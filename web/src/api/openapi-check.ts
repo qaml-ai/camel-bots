@@ -65,4 +65,5 @@ export type Contract = [
   Check<Fits<HelpRequest, S["HelpRequest"]>>,
   Check<Fits<{ address: string }, S["EmailCodeRequest"]>>,
   Check<Fits<{ code: string }, S["EmailConfirm"]>>,
+  Check<Fits<{ version: string }, S["AgreeToTerms"]>>,
 ];

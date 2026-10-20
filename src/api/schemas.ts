@@ -29,6 +29,7 @@ export const Me = z.object({
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
+  termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
@@ -39,6 +40,9 @@ export const OpsRows = z.object({
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const AgreeToTerms = z.object({
+  version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken"),
+}).meta({ id: "AgreeToTerms" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
 }).meta({ id: "CreateFlowStep" });

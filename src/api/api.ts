@@ -18,6 +18,7 @@ import type { OAuth } from "./oauth.ts";
 import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
+import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {
@@ -165,20 +166,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
-  const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }) => {
+  const signin = async (request: Request, next?: string, from?: { prompt: string | null; ref: string | null }, agreed = false) => {
     let prepared = { request, cookie: null as string | null };
     if (config.journey) await config.journey.safely(async () => { prepared = await config.journey!.prepareAuth(request); });
-    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request), "cache-control": "no-store" } });
+    const response = new Response(null, { status: 302, headers: { location: await auth.start(next, from, prepared.request, agreed), "cache-control": "no-store" } });
     if (prepared.cookie) response.headers.append("set-cookie", prepared.cookie);
     return response;
   };
 
   // Sign-in. `ref`: where the link that opened the sign-in page came from (the sales site's LOG IN, `/?ref=nav-login`,
   // which the page's button passes on: web/src/lib/sign-in.ts), kept with the sign-in as /new's is, so an account it
-  // makes gets it as `signup_ref`. Anything cleanRef refuses is dropped.
+  // makes gets it as `signup_ref`. Anything cleanRef refuses is dropped. `agree`: the sign-in page's button, under its
+  // line "By signing in, you agree to our Terms and Privacy Policy", sends the Terms' version; the current one, from a
+  // page of this app (Sec-Fetch-Site same-origin), is recorded as their agreement once the sign-in finishes. Any other
+  // version, none, or the same link opened from another site or an email records nothing: they're asked in the web app.
   route("GET", "/auth/discord", async request => {
     const url = new URL(request.url), ref = cleanRef(url.searchParams.get("ref"));
-    return signin(request, url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined);
+    const agreed = url.searchParams.get("agree") === TERMS_VERSION && request.headers.get("sec-fetch-site") === "same-origin";
+    return signin(request, url.searchParams.get("next") ?? undefined, ref ? { prompt: null, ref } : undefined, agreed);
   });
   // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
   // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
@@ -419,6 +424,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
+  });
+  // Agreeing to the Terms and Privacy Policy in the web app's dialog, which shows while /api/me says termsAgreed false.
+  // Only to the version they are now: a tab opened before they changed showed other words, so it reloads first.
+  route("POST", "/api/me/terms", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if ((await body(request, S.AgreeToTerms)).version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
+    await auth.agreeToTerms(user.id, "dialog");
+    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
   });
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts), for operations.
   route("POST", "/api/me/create-flow", async (request, _params, context) => {
@@ -827,6 +840,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  {
+    method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
+    summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",
+  },
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {

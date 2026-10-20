@@ -113,7 +113,7 @@ test("a code to the address, then the code back: it's their email (added), shown
   assert.deepEqual(wrong.body, { error: { code: "code_wrong", message: "That code isn't right." } });
   const confirmed = await confirm("ana", code);
   assert.equal(confirmed.status, 200);
-  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "Ana.New@Example.com", emailSource: "added", notifyOffline: true, ops: false });
+  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "Ana.New@Example.com", emailSource: "added", notifyOffline: true, ops: false, termsAgreed: false });
   assert.deepEqual(emailIn((await call(cookies.ana, "GET", "/api/me")).body), { email: "Ana.New@Example.com", emailSource: "added" });
   const { rows: [user] } = await db.query("select email, contact_email, contact_email_verified_at from users where id = $1", [USERS.ana.id]);
   assert.equal(user.email, "ana@example.com");

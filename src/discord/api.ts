@@ -114,7 +114,7 @@ export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, li
  * IS_COMPONENTS_V2: the message is its components only (no content, embeds, stickers or poll; files show only where a
  * component names them), and once set the flag can't be removed: such a message is edited with components only.
  */
-export const MessageFlags = { EPHEMERAL: 1 << 6, IS_COMPONENTS_V2: 1 << 15 } as const;
+export const MessageFlags = { SUPPRESS_EMBEDS: 1 << 2, EPHEMERAL: 1 << 6, IS_COMPONENTS_V2: 1 << 15 } as const;
 
 /** Discord's documented limits that the host validates against before a request is made. */
 export const Limits = {

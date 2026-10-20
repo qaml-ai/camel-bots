@@ -56,9 +56,10 @@ export const realApi: Api = {
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
   sendHelp: (request) => json(helpSentSchema, "POST", "/api/help", request),
-  signIn() {
-    void Promise.race([flushBotJourney(), new Promise(resolve => setTimeout(resolve, 800))]).finally(() => window.location.assign(signInUrl(window.location)));
+  signIn(options) {
+    void Promise.race([flushBotJourney(), new Promise(resolve => setTimeout(resolve, 800))]).finally(() => window.location.assign(signInUrl(window.location, options)));
   },
+  agreeToTerms: (version) => json(meSchema, "POST", "/api/me/terms", { version }),
   async signOut() {
     await request("POST", "/auth/logout");
   },

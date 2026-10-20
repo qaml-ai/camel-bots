@@ -71,6 +71,11 @@ export interface MockState {
   looks?: Record<string, { addedUnknown?: boolean; nameRefused?: boolean }>;
   /** The person's email (`?mockEmail`, or added with a code); not set yet: Discord's (mock/help.ts). */
   email?: MeEmail | null;
+  /**
+   * Whether they agreed to the Terms as they are now (/api/me's termsAgreed): `?mockTerms=ask` (`fail`, `changed`)
+   * false, so the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
+   */
+  termsAgreed?: boolean;
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -542,6 +547,18 @@ export function load(): MockState {
   } catch {
     // Tests run with storage on.
   }
+  const state = loadState(params);
+  // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
+  // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how).
+  const terms = params.get("mockTerms");
+  if (terms === "ask" || terms === "fail" || terms === "changed") {
+    state.termsAgreed = false;
+    save(state);
+  }
+  return state;
+}
+
+function loadState(params: URLSearchParams): MockState {
   const scenario = params.get("mock");
   if (scenario) {
     const state = seedState(scenario);

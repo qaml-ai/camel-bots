@@ -36,6 +36,15 @@ describe("signing in comes back to the page it started from", () => {
     expect(signInUrl({ pathname: "/", search: "?fast" })).toBe("/auth/discord?next=%2F%3Ffast");
   });
 
+  it("from the sign-in page's button, carries the Terms' version it agrees to, after the rest", () => {
+    expect(signInUrl({ pathname: "/", search: "" }, { agree: "2026-10-19" })).toBe("/auth/discord?agree=2026-10-19");
+    expect(signInUrl({ pathname: "/new", search: "?ref=nav-login" }, { agree: "2026-10-19" })).toBe("/auth/discord?next=%2Fnew&ref=nav-login&agree=2026-10-19");
+    expect(signInUrl({ pathname: "/bots/b123", search: "?tab=logs" }, { agree: "2026-10-19" })).toBe("/auth/discord?next=%2Fbots%2Fb123%3Ftab%3Dlogs&agree=2026-10-19");
+    // Anything else signing in (no agree): as before.
+    expect(signInUrl({ pathname: "/new", search: "" }, {})).toBe("/auth/discord?next=%2Fnew");
+    expect(signInUrl({ pathname: "/", search: "" }, { agree: "" })).toBe("/auth/discord");
+  });
+
   it("never leaves the app", () => {
     expect(signInUrl({ pathname: "//evil.example/x", search: "" })).toBe("/auth/discord");
     expect(signInUrl({ pathname: "/\\evil.example", search: "" })).toBe("/auth/discord");

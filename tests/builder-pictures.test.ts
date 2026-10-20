@@ -11,6 +11,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, PICTURE_LIMITS, downloadRefused } from "../src/api/builder.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -72,6 +73,8 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
     return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
   };
   const [ana, bo] = [await signIn("ana"), await signIn("bo")];
+  // Ana agreed to the Terms (her DMs go straight to camel-builder, with no card first).
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS.ana.id, TERMS_VERSION]);
   const api = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },

@@ -111,8 +111,10 @@ export function ChatPage({ me }: { me: Me }) {
       waiting.clear();
     };
   }, []);
+  // Not before they've agreed to the Terms (the dialog over the chat asks): a kickoff left from before waits for it.
+  const agreed = me.termsAgreed;
   useEffect(() => {
-    if (!ready || !chat) return;
+    if (!ready || !chat || !agreed) return;
     if (tried.current.chat !== chat) tried.current = { chat, ids: new Set() };
     const fresh = list.filter((bot) => !tried.current.ids.has(bot.id));
     for (const bot of fresh) tried.current.ids.add(bot.id);
@@ -134,7 +136,7 @@ export function ChatPage({ me }: { me: Me }) {
         timers.current.set(bot.id, window.setTimeout(() => setRecheck((count) => count + 1), Math.min(delay, KICKOFF_WAIT_MS) + 50));
       }
     })();
-  }, [ready, chat, list, recheck, messages.length, snapshot.status]);
+  }, [ready, chat, agreed, list, recheck, messages.length, snapshot.status]);
 
   // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
   // last opened for building, if there was one), else the first.

@@ -109,6 +109,15 @@ export function useUpdateMe() {
   });
 }
 
+/** Agree to the Terms and Privacy Policy as the dialog showed them: their account says so at once, and the dialog goes. */
+export function useAgreeToTerms() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (version: string) => api.agreeToTerms(version),
+    onSuccess: (me) => client.setQueryData(keys.me, me),
+  });
+}
+
 /** Email a code to an address the person wants to add. */
 export const useRequestEmailCode = () => useMutation({ mutationFn: (address: string) => api.requestEmailCode(address) });
 

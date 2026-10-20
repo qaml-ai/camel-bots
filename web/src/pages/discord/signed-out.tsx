@@ -4,18 +4,22 @@ import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { CAMELAI_INVITE } from "@/lib/help";
-import { PRIVACY_URL, TERMS_URL } from "@/lib/legal";
+import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
 
 let focusNext = false;
 
-const legal = "hover:text-dc-link hover:underline focus-visible:underline focus-visible:outline-none";
+const legal = "whitespace-nowrap text-dc-link underline underline-offset-2 hover:decoration-2 focus-visible:decoration-2 focus-visible:outline-none";
 
 /** After signing out from the account menu: the sign-in page's button takes focus when it shows, as the menu goes. */
 export function focusSignInNext() {
   focusNext = true;
 }
 
-/** The Discord-style UI signed out: Camel, Sign in with Discord, the camelAI Discord for questions, and the privacy policy and terms. `notice`: why the last sign-in didn't finish. */
+/**
+ * The Discord-style UI signed out: Camel, Sign in with Discord, under it that signing in agrees to the Terms and
+ * Privacy Policy (the button's sign-in says so: the server records it), and the camelAI Discord for questions.
+ * `notice`: why the last sign-in didn't finish.
+ */
 export function SignedOut({ notice }: { notice?: string }) {
   const signIn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -34,24 +38,26 @@ export function SignedOut({ notice }: { notice?: string }) {
           {notice}
         </p>
       ) : null}
-      <Button ref={signIn} variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn()}>
+      <Button ref={signIn} variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn({ agree: TERMS_VERSION })}>
         Sign in with Discord
       </Button>
+      <p className="max-w-sm text-[13px] text-foreground">
+        By signing in, you agree to our{" "}
+        <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>
+          Terms
+        </a>{" "}
+        and{" "}
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>
+          Privacy Policy
+        </a>
+        .
+      </p>
       <p className="mt-2 text-[13px] text-muted-foreground">
         Questions? Join our{" "}
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" className="text-dc-link hover:underline focus-visible:underline focus-visible:outline-none">
           camelAI Discord
         </a>
         .
-      </p>
-      <p className="text-xs text-muted-foreground">
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>
-          Privacy
-        </a>
-        {" · "}
-        <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>
-          Terms
-        </a>
       </p>
     </main>
   );

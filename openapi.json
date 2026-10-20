@@ -70,6 +70,44 @@
         }
       }
     },
+    "/api/me/terms": {
+      "post": {
+        "summary": "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",
+        "operationId": "postApiMeTerms",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgreeToTerms"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/create-flow": {
       "post": {
         "summary": "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204",
@@ -3104,6 +3142,10 @@
           "ops": {
             "type": "boolean",
             "description": "Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"
+          },
+          "termsAgreed": {
+            "type": "boolean",
+            "description": "Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"
           }
         },
         "required": [
@@ -3112,7 +3154,8 @@
           "avatarUrl",
           "email",
           "notifyOffline",
-          "ops"
+          "ops",
+          "termsAgreed"
         ]
       },
       "OpsRows": {
@@ -3168,6 +3211,19 @@
             "type": "boolean"
           }
         }
+      },
+      "AgreeToTerms": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken"
+          }
+        },
+        "required": [
+          "version"
+        ]
       },
       "CreateFlowStep": {
         "type": "object",

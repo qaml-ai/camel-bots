@@ -3,6 +3,7 @@ import type { Db } from "../db.ts";
 import { escapeHtml } from "./http.ts";
 import type { Auth } from "./auth.ts";
 import { localPath } from "./auth.ts";
+import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -51,6 +52,14 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** The consent form's field with the Terms' version it showed (TERMS_VERSION), when it asked them to agree. */
+const TERMS_FIELD = "terms_version";
+/**
+ * The authorization request's parameters (what `authorization()` reads): the consent form carries these, once each,
+ * and nothing else of the address. Anything else there (a `decision=allow` someone put in a link, say) would be sent
+ * with the form ahead of the button pressed.
+ */
+const AUTHORIZATION_PARAMS = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"];
 
 /** A rotated refresh token's successor, sealed with a key only that refresh token derives. */
 const sealKey = (refreshToken: string) => createHash("sha256").update(`mcp-successor:${refreshToken}`).digest();
@@ -366,6 +375,9 @@ export class OAuth {
       const here = `/oauth/authorize?${url.searchParams}`;
       if (!session) return this.signInPage(authorization, here);
       if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
+      // Someone who signed in here (ChatGPT, say) may never open the web app, where they'd be asked: Allow is how
+      // they agree, and the page says so. Its form carries the version it showed.
+      const terms = !(await this.config.auth.termsAgreed(session.user.id));
       const destination = escapeHtml(destinationOf(authorization.redirectUri));
       const asks = authorization.resource === "ops"
         ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets). It reads as this account until you revoke it."
@@ -375,20 +387,28 @@ export class OAuth {
 <p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
 <p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
 <p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>
-<form method="post" action="/oauth/authorize">${[...url.searchParams].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("")}
-<button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button></form>`);
+<form method="post" action="/oauth/authorize">${AUTHORIZATION_PARAMS.filter(key => url.searchParams.has(key)).map(key => `<input type="hidden" name="${key}" value="${escapeHtml(url.searchParams.get(key)!)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}
+<button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button>${terms ? `
+<p class="terms">By allowing, you agree to our <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a> and <a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>` : ""}</form>`);
     }
     if (path === "/oauth/authorize" && method === "POST") {
       if (!this.sameOrigin(request)) return this.forbidden();
       const params = new URLSearchParams(await request.text());
-      const decision = params.get("decision");
+      // One button pressed, and the one version the page showed, if any: more is a form someone made up.
+      if (params.getAll("decision").length !== 1 || params.getAll(TERMS_FIELD).length > 1) {
+        return this.page(400, "Cannot connect", "<h1>Can't connect this application</h1><p>This form was changed. Start connecting again from the application.</p>");
+      }
+      const decision = params.get("decision"), terms = params.get(TERMS_FIELD);
       params.delete("decision");
+      params.delete(TERMS_FIELD);
       let authorization: AuthorizationRequest;
       try { authorization = this.authorization(params); } catch (error) { return this.shown(error); }
       const session = await this.config.auth.session(request);
       if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
       if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
       if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
+      // Allowed under "By allowing, you agree to our Terms": their agreement, if those are still the Terms now.
+      if (terms === TERMS_VERSION) await this.config.auth.agreeToTerms(session.user.id, "mcp");
       console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name, resource: authorization.resource }));
       return this.redirectTo(authorization, { code: await this.code(session.user.id, authorization) });
     }
@@ -481,16 +501,12 @@ function redirectMatches(registered: string, given: string) {
 
 const PAGE = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)} · camelBots</title><link rel="icon" href="/favicon.svg"><style>
-:root{color-scheme:light dark;--bg:#f2f3f5;--fg:#060607;--muted:#5c5e66;--card:#fff;--line:#e3e5e8;--accent:#5865f2;--on:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1f22;--fg:#f2f3f5;--muted:#b5bac1;--card:#2b2d31;--line:#3f4147;--accent:#5865f2;--on:#fff}}
+:root{color-scheme:light dark;--bg:#f2f3f5;--fg:#060607;--muted:#5c5e66;--card:#fff;--line:#e3e5e8;--accent:#5865f2;--on:#fff;--link:#4e5bdf}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f22;--fg:#f2f3f5;--muted:#b5bac1;--card:#2b2d31;--line:#3f4147;--accent:#5865f2;--on:#fff;--link:#00a8fc}}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;padding:16px;box-sizing:border-box}
 main{max-width:440px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px;box-sizing:border-box}
-h1{font-size:20px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}code{font-size:13px}a{color:var(--accent)}
+h1{font-size:20px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}code{font-size:13px}a{color:var(--link)}
 button,.button{display:inline-block;border:1px solid var(--accent);background:var(--accent);color:var(--on);border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer;text-decoration:none}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}label{display:block;font-size:13px}input[type=password],input[type=email]{display:block;width:100%;box-sizing:border-box;margin:4px 0 12px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
-.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}.legal{margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}
+.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}.legal{margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}.terms{margin:12px 0 0;font-size:13px}.terms a{text-decoration:underline}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}
 <p class="muted legal"><a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy</a> · <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a></p></main></body></html>`;
-
-/** camelBots' privacy policy and camelAI's terms, under every page here (the web app links the same two: web/src/lib/legal.ts). */
-export const PRIVACY_URL = "https://camelai.com/bot/privacy";
-export const TERMS_URL = "https://camelai.com/terms";

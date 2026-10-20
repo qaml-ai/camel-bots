@@ -20,6 +20,10 @@ const PRODUCTION_NODE = {
 };
 
 describe("this node, production's page", () => {
+  it("drops termsAgreed, as it does emailSource", () => {
+    expect(productionMeSchema.parse({ ...THIS_NODE.discord, termsAgreed: false })).toEqual({ ...person, email: "ana@example.com" });
+  });
+
   it("reads every answer: the address as before, emailSource dropped", () => {
     expect(productionMeSchema.parse(THIS_NODE.added)).toEqual({ ...person, email: "ana.added@example.com" });
     expect(productionMeSchema.parse(THIS_NODE.discord)).toEqual({ ...person, email: "ana@example.com" });
@@ -37,11 +41,20 @@ describe("this node, production's page", () => {
   });
 });
 
+// termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed.
+const agreed = { termsAgreed: true };
+
 describe("this node, this page", () => {
   it("reads the address and where it came from as one email", () => {
-    expect(meSchema.parse(THIS_NODE.added)).toEqual({ ...person, email: { address: "ana.added@example.com", source: "added" } });
-    expect(meSchema.parse(THIS_NODE.discord)).toEqual({ ...person, email: { address: "ana@example.com", source: "discord" } });
-    expect(meSchema.parse(THIS_NODE.none)).toEqual({ ...person, email: null });
+    expect(meSchema.parse(THIS_NODE.added)).toEqual({ ...person, ...agreed, email: { address: "ana.added@example.com", source: "added" } });
+    expect(meSchema.parse(THIS_NODE.discord)).toEqual({ ...person, ...agreed, email: { address: "ana@example.com", source: "discord" } });
+    expect(meSchema.parse(THIS_NODE.none)).toEqual({ ...person, ...agreed, email: null });
+  });
+
+  it("reads whether they agreed to the Terms as they are now; none sent (an older node) is agreed", () => {
+    expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false }).termsAgreed).toBe(false);
+    expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: true }).termsAgreed).toBe(true);
+    expect(meSchema.parse(THIS_NODE.discord).termsAgreed).toBe(true);
   });
 
   it("reads a source it doesn't know (a later node's) without failing, and doesn't call it Discord's", () => {
@@ -51,9 +64,9 @@ describe("this node, this page", () => {
 
 describe("production's node, this page", () => {
   it("reads an address without emailSource as Discord's, and none as none", () => {
-    expect(meSchema.parse(PRODUCTION_NODE.discord)).toEqual({ ...person, email: { address: "ana@example.com", source: "discord" } });
-    expect(meSchema.parse(PRODUCTION_NODE.none)).toEqual({ ...person, email: null });
-    expect(meSchema.parse(PRODUCTION_NODE.bare)).toEqual({ id: "300000000000000031", name: "Ana", avatarUrl: null, email: null });
+    expect(meSchema.parse(PRODUCTION_NODE.discord)).toEqual({ ...person, ...agreed, email: { address: "ana@example.com", source: "discord" } });
+    expect(meSchema.parse(PRODUCTION_NODE.none)).toEqual({ ...person, ...agreed, email: null });
+    expect(meSchema.parse(PRODUCTION_NODE.bare)).toEqual({ id: "300000000000000031", name: "Ana", avatarUrl: null, email: null, ...agreed });
   });
 });
 

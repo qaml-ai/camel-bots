@@ -5,6 +5,11 @@
  * - A DM for camel-builder (`dmTarget`: no bot's) is sent to the person's agent as them, within the same limits as the
  *   web (Builder.admit). Its files go along by URL (camelRun fetches them, and transcribes a voice message). A plain
  *   reply while camel-builder waits on its question answers the question instead.
+ * - Someone who hasn't agreed to the Terms of Service and Privacy Policy as they are now (src/api/terms.ts) gets a card
+ *   first, with their links and I agree (`cb:t:<version>`), for a DM or /camel create; nothing goes to camelRun
+ *   before. What they send meanwhile waits in Postgres (builder_dm_waiting: 20 DMs, 23 hours at most), and goes to
+ *   camel-builder as one message once they click, from whichever node takes the click (/camel create without an idea:
+ *   its greeting). Cards they had before (approvals, questions, Publish) work as ever.
  * - Each turn started here is a row (builder_dm_turns), leased to the node that follows it, as bots' agent turns are
  *   (turns.ts): its answer streams into the DM (stream.ts), with what it is doing as a status line under it.
  * - A turn that asks the person something (publish, roll back or delete a bot; ask_user; a token's page) ends there
@@ -24,7 +29,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -38,6 +43,9 @@ import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.t
 import { creditRefused } from "./credits.ts";
 import { shownReply } from "./reply-text.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
+import { transaction } from "../db.ts";
+import { agreeToTerms, termsAgreed } from "../api/terms.ts";
+import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -74,6 +82,13 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   textFileBytes: 64 * 1024,
   /** After this long without an answer, its status line says it's still working, and for how long. */
   progressMs: 45_000,
+  /**
+   * What waits for its person to agree to the Terms (builder_dm_waiting): DMs per person at most (past it, a reminder
+   * only), how often the reminder is said at most, and how long they wait (Discord's file links expire after a day).
+   */
+  waitingMax: 20,
+  remindMs: 60_000,
+  waitingHours: 23,
 });
 
 /** What a DM holding a bot token gets back (it never reaches camel-builder). */
@@ -81,6 +96,35 @@ export const DM_TOKEN_REFUSED = (publicUrl: string) =>
   "That looks like a Discord bot token, so I didn't pass it on. It's in a Discord message now, so treat it as leaked: reset it " +
   `on your app's **Bot** page in the Developer Portal, delete your message, and paste the new token only on ${publicUrl} ` +
   "(the token card camel-builder shows, or your app's settings). Never send a token in a message.";
+
+/** What camel-builder says first after /camel create without an idea. */
+export const GREETING = "What do you want your bot to do? Describe it in a sentence or two, and I'll build it, try it, and put it in your server.";
+
+/**
+ * The card a DM for camel-builder (or /camel create) gets from someone who hasn't agreed to the Terms and Privacy
+ * Policy as they are now (src/shared/legal.ts): their links, what happens once they agree, and I agree, whose custom id
+ * carries the version it showed (`cb:t:<version>`). Links without previews (SUPPRESS_EMBEDS). `kind`: what waits, which
+ * its second line says: their DM (`message`), /camel create's idea (`idea`), or nothing of theirs (`greet`, /camel
+ * create without an idea: `cb:t:<version>:g`, its greeting follows the click).
+ */
+export function termsCard(kind: "message" | "idea" | "greet"): { content: string; flags: number; components: Component[] } {
+  const next = { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind];
+  return {
+    content: `Before we start, please read our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).\n-# ${next}`,
+    flags: MessageFlags.SUPPRESS_EMBEDS,
+    components: [row([button("I agree", ButtonStyle.success, { customId: `cb:t:${TERMS_VERSION}${kind === "greet" ? ":g" : ""}` })])],
+  };
+}
+/** The card once its I agree was clicked (or they had agreed elsewhere): what they agreed to, without the button. */
+export const TERMS_AGREED = `-# You agreed to our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).`;
+/** A card whose Terms are no longer the current ones (a new card follows it). */
+export const TERMS_CHANGED = "-# The Terms changed.";
+/** A DM sent while the card waits: it waits too. Said once a minute at most. */
+export const TERMS_FIRST = "-# Click **I agree** above first.";
+/** I agree clicked, but what it waited for is gone (a day old, or never kept), or couldn't be passed on. */
+export const SEND_AGAIN = "-# Please send your message again.";
+/** /camel create's answer, in the DM itself, beside the card (above or below it, as Discord shows the answer). */
+export const CREATE_CARD_ABOVE = "Check the card in this DM to get started.";
 
 /** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
@@ -131,6 +175,8 @@ export function uploadNames(names: string[]): string[] {
 const toolName = (name: string) => name.replace(/^bot__/, "");
 const shortPath = (path: unknown) => typeof path === "string" ? path.replace(/^\/bot\//, "").replace(/^\/workspace\//, "") : "";
 const clipText = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+/** A /camel create idea said back as it goes to camel-builder. */
+const onIt = (idea: string) => `On it: “${clipText(idea, 300)}”`;
 
 /** Items as a sentence lists them: "a", "a and b", "a, b and c"; past 4, the first 4 "and 3 more". */
 const listed = (items: string[]) => {
@@ -284,6 +330,13 @@ interface TurnRow {
   stream: StreamState | null; inputs: Record<string, CardRow>; created_at: Date; worker?: WorkerFollow | null;
 }
 
+/**
+ * A DM (or /camel create) as it waits for its person to agree to the Terms (builder_dm_waiting): its words, text files
+ * read in, and its other files, as sending needs them. `kind`: `idea`, /camel create's (said back once it goes);
+ * `greet`, /camel create without one; else a DM.
+ */
+interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet" }
+
 export interface BuilderDmOptions {
   db: pg.Pool;
   node: string;
@@ -328,6 +381,8 @@ export class BuilderDm {
   /** The tick under way, if any: stop and crash wait for it, so none of its lease writes lands after theirs. */
   private ticking: Promise<void> = Promise.resolve();
   private stopped = true;
+  /** When builder_dm_waiting was last pruned (tick): hourly. */
+  private prunedWaitingAt = 0;
 
   constructor(options: BuilderDmOptions) { this.options = options; }
 
@@ -392,32 +447,143 @@ export class BuilderDm {
     return { text: read, rest };
   }
 
-  /** A DM for camel-builder: sent to the person's agent (or answering its question), and its turn followed here. */
-  async message(message: RawMessage): Promise<void> {
-    const { builder } = this.options;
-    const author = message.author;
-    const channel = message.channel_id;
-    const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
-    const attached = read.rest;
-    const kept = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files);
+  /**
+   * A DM's files that go along (at most BUILDER_DM_LIMITS.files, none over fileBytes), and how many don't: too big, or
+   * past the count.
+   */
+  private static filesOf(attached: RawAttachment[]) {
+    const fitting = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes);
+    const kept = fitting.slice(0, BUILDER_DM_LIMITS.files);
     const files = kept.map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
-    const skipped = attached.length - files.length;
-    if (!read.text && !files.length) {
-      if (skipped) await this.say(channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
-      return;
+    return { kept, files, tooBig: attached.length - fitting.length, tooMany: fitting.length - kept.length };
+  }
+
+  /**
+   * A DM for camel-builder: refused at once when it can't go (too big, too long, a bot token in it); held while its
+   * person hasn't agreed to the Terms (`hold`: the card asks, and it goes once they click); else sent to the person's
+   * agent (or answering its question), and its turn followed here.
+   */
+  async message(message: RawMessage): Promise<void> {
+    const author = message.author;
+    const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
+    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest };
+    if (!await this.sendable(author, given)) return;
+    await this.options.builder.discordUser(author);
+    const going = await this.hold(author, given);
+    if (going) await this.deliver(author, going);
+  }
+
+  /** Whether a DM can go to camel-builder at all: too big, too long or a bot token in it is said here, and goes nowhere. */
+  private async sendable(author: RawUser, given: Waiting): Promise<boolean> {
+    const { files, tooBig } = BuilderDm.filesOf(given.attached);
+    if (!given.text && !files.length) {
+      if (tooBig) await this.say(given.channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
+      return false;
     }
-    if (read.text.length > MAX_MESSAGE) {
-      return void await this.say(channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most. Send it as a .txt file.`);
+    if (given.text.length > MAX_MESSAGE) {
+      await this.say(given.channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most. Send it as a .txt file.`);
+      return false;
     }
-    if (containsToken(read.text)) {
+    if (containsToken(given.text)) {
       // Never to the model; and a token posted in a Discord message is one to reset (scanners find them).
       console.error(JSON.stringify({ type: "builder_token_refused", owner: author.id, via: "discord" }));
-      return void await this.say(channel, DM_TOKEN_REFUSED(this.options.publicUrl));
+      await this.say(given.channel, DM_TOKEN_REFUSED(this.options.publicUrl));
+      return false;
     }
+    return true;
+  }
+
+  /**
+   * The Terms first. Someone who agreed to them as they are now: what goes to camel-builder, what waited from before
+   * (they agreed elsewhere since) and `given`. Someone who hasn't: `given` waits (builder_dm_waiting, up to
+   * BUILDER_DM_LIMITS.waitingMax), and nothing goes (null). A wait without a card gets one (termsCard: the first DM, or
+   * the next after one couldn't be posted); with one, a line saying to click it, once a minute at most. Each person's
+   * waits are taken under a lock, as I agree takes them (termsClick): a DM is held or sent, never left behind.
+   */
+  private async hold(author: RawUser, given: Waiting): Promise<Waiting[] | null> {
+    const { db } = this.options;
+    if (await termsAgreed(db, author.id)) return [...await BuilderDm.claim(db, author.id), given];
+    type Held = { going: Waiting[] } | { id: string | null; card: boolean; remind: boolean };
+    const held = await transaction<Held>(db, async sql => {
+      await BuilderDm.lockWaiting(sql, author.id);
+      if (await termsAgreed(sql, author.id)) return { going: [...await BuilderDm.claim(sql, author.id), given] };
+      const { rows: [wait] } = await sql.query(`
+        select count(*)::int as waiting, coalesce(bool_or(card is not null), false) as carded,
+          coalesce(bool_or(reminded_at > now() - $2 * interval '1 millisecond'), false) as reminded
+        from builder_dm_waiting where owner = $1`, [author.id, BUILDER_DM_LIMITS.remindMs]);
+      const card = !wait.carded, remind = !card && !wait.reminded;
+      // Past the most that waits, nothing more is kept: they're reminded to click.
+      if (wait.waiting >= BUILDER_DM_LIMITS.waitingMax) {
+        if (remind) await sql.query("update builder_dm_waiting set reminded_at = now() where id = (select max(id) from builder_dm_waiting where owner = $1)", [author.id]);
+        return { id: null, card, remind };
+      }
+      const { rows: [{ id }] } = await sql.query(`
+        insert into builder_dm_waiting (owner, channel, kind, text, attachments, reminded_at) values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id`,
+        [author.id, given.channel, given.kind ?? "message", given.text, JSON.stringify(given.attached.map(({ url, filename, content_type, size }) => ({ url, filename, content_type, size }))), remind]);
+      return { id, card, remind };
+    });
+    if ("going" in held) return held.going;
+    console.log(JSON.stringify({ type: "builder_dm_terms_held", owner: author.id, kept: held.id !== null, card: held.card, kind: given.kind ?? "message" }));
+    if (held.remind) await this.say(given.channel, TERMS_FIRST);
+    if (held.card) {
+      // Its row keeps the card's id; one that couldn't be posted leaves none, so the next DM posts one.
+      const card = await this.termsCard(given.channel, given.kind ?? "message");
+      await db.query("update builder_dm_waiting set card = $2 where id = coalesce($3, (select max(id) from builder_dm_waiting where owner = $1))", [author.id, card, held.id]);
+    }
+    return null;
+  }
+
+  /** One person's waits are held and taken one at a time (hold, termsClick): until the transaction ends. */
+  private static async lockWaiting(sql: Pick<pg.ClientBase, "query">, owner: string) {
+    await sql.query("select pg_advisory_xact_lock(hashtext('builder_dm_waiting:' || $1))", [owner]);
+  }
+
+  /** What waited for `owner` to agree, taken (deleted) in order: whoever takes it sends it, once. */
+  private static async claim(sql: Pick<pg.ClientBase, "query">, owner: string): Promise<Waiting[]> {
+    const { rows } = await sql.query("delete from builder_dm_waiting where owner = $1 returning id, channel, kind, text, attachments", [owner]);
+    return rows.sort((a, b) => Number(a.id) - Number(b.id))
+      .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : {}) }));
+  }
+
+  /** The Terms card in `channel` (termsCard), recorded as camel-builder's, as `say`'s messages are. Its message id. */
+  private async termsCard(channel: Snowflake, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind), allowed_mentions: NONE } });
+    await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
+    return sent.id;
+  }
+
+  /**
+   * What goes to camel-builder once its person agreed (hold): their DMs, in order, as one message (their words joined by
+   * blank lines, their files together), each /camel create idea said back first as it was before the Terms ("On it"),
+   * or, when only /camel create waited, its greeting.
+   */
+  private async deliver(author: RawUser, going: Waiting[]) {
+    const sent = going.filter(entry => entry.kind !== "greet");
+    const channel = going.at(-1)!.channel;
+    if (!sent.length) return void await this.say(channel, GREETING);
+    for (const entry of sent) if (entry.kind === "idea") await this.say(channel, onIt(entry.text));
+    if (sent.length === 1) return this.send(author, sent[0]!);
+    // Whole messages, from the first, as many as fit camel-builder's limit; any past it are said.
+    const texts: string[] = [];
+    let dropped = 0;
+    for (const entry of sent) {
+      if (!entry.text) continue;
+      if ([...texts, entry.text].join("\n\n").length > MAX_MESSAGE) { dropped++; continue; }
+      texts.push(entry.text);
+    }
+    if (dropped) await this.say(channel, `-# ${dropped === 1 ? "One of your messages was" : `${dropped} of your messages were`} too long to pass on with the rest. Send ${dropped === 1 ? "it" : "them"} again.`);
+    console.log(JSON.stringify({ type: "builder_dm_waited_sent", owner: author.id, messages: sent.length }));
+    await this.send(author, { channel, text: texts.join("\n\n"), attached: sent.flatMap(entry => entry.attached) });
+  }
+
+  /** A DM (or what waited, as one) to the person's agent, or answering its question; its turn followed here. */
+  private async send(author: RawUser, given: Waiting): Promise<void> {
+    const { builder } = this.options;
+    const channel = given.channel;
+    const { kept, files, tooBig, tooMany } = BuilderDm.filesOf(given.attached);
     // Other keys are hidden, and the message goes on without them; they're in a Discord message now, so to reset.
-    const masked = maskSecrets(read.text, { discordTokens: false });
+    const masked = maskSecrets(given.text, { discordTokens: false });
     const text = masked.text;
-    await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
     if (refused) return void await this.say(channel, refused);
@@ -454,7 +620,11 @@ export class BuilderDm {
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
     }
     const own = [ownWords(text), described].filter(Boolean).join("\n\n");
-    const said = skipped ? `${own}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : own;
+    const left = [
+      ...tooBig ? [`(${tooBig} more file${tooBig === 1 ? " was" : "s were"} too big to send along.)`] : [],
+      ...tooMany ? [`(${tooMany} more file${tooMany === 1 ? "" : "s"} couldn't be sent along.)`] : [],
+    ];
+    const said = left.length ? `${own}\n\n${left.join(" ")}`.trim() : own;
     // Files alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
     // them. A stopgap until it takes image-only prompts (as agents' sends, src/app/agents.ts).
     const pictures = files.every(file => file.contentType?.startsWith("image/"));
@@ -581,8 +751,9 @@ export class BuilderDm {
 
   /**
    * `/camel create [idea]`: the person's DMs go to camel-builder from now on, and it greets them there (or, with an
-   * idea, takes it as their first message). What the command answers them, privately: where to go on, or, when camel
-   * can't DM them, how to let it.
+   * idea, takes it as their first message). Someone who hasn't agreed to the Terms gets the card first (hold): the idea
+   * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
+   * go on, or, when camel can't DM them, how to let it.
    */
   async create(user: RawUser, channel: Snowflake | null, idea?: string): Promise<string> {
     await this.options.builder.discordUser(user);
@@ -593,23 +764,32 @@ export class BuilderDm {
       return this.unreachable();
     }
     await this.options.directory.setDmBot(user.id, BUILDER);
+    const elsewhere = `Check your DMs: https://discord.com/channels/@me/${dm}`;
     const given = idea?.trim();
+    const waiting: Waiting = { channel: dm, text: given ?? "", attached: [], kind: given ? "idea" : "greet" };
+    let going: Waiting[] | null;
     try {
-      await this.say(dm, given ? `On it: “${clipText(given, 300)}”`
-        : "What do you want your bot to do? Describe it in a sentence or two, and I'll build it, try it, and put it in your server.");
+      // A bot token in the idea is refused there, as in a DM.
+      if (given && !await this.sendable(user, waiting)) return channel === dm ? "camel-builder is listening. Just write here." : elsewhere;
+      going = await this.hold(user, waiting);
+      // Agreed: the idea said back now (where a closed DM shows), or the greeting.
+      if (going && given) {
+        await this.say(dm, onIt(given));
+        going = going.map(entry => entry === waiting ? { ...waiting, kind: undefined } : entry);
+      } else if (going?.every(entry => entry.kind === "greet")) {
+        await this.say(dm, GREETING);
+        going = null;
+      } else if (!going && channel === dm) return CREATE_CARD_ABOVE;
     } catch (error) {
       if (error instanceof DiscordApiError && error.code === 50007) return this.unreachable();
       throw error;
     }
-    if (given) void this.ideaLater(user, dm, given);
-    return channel === dm ? "camel-builder is listening: just write here." : `Check your DMs: https://discord.com/channels/@me/${dm}`;
-  }
-
-  /** An idea given with /camel create, sent as the person's first message once the interaction is answered. */
-  private async ideaLater(user: RawUser, channel: Snowflake, idea: string) {
-    await this.message({ id: "0", channel_id: channel, author: user, content: idea }).catch(error => {
-      console.error(JSON.stringify({ type: "builder_dm_idea_failed", user: user.id, error: (error as Error).message }));
-    });
+    // To camel-builder once the interaction is answered: the idea (and anything that waited) as the first message.
+    if (going) {
+      const sending = going;
+      void this.deliver(user, sending).catch(error => console.error(JSON.stringify({ type: "builder_dm_idea_failed", user: user.id, error: (error as Error).message })));
+    }
+    return channel === dm ? "camel-builder is listening. Just write here." : elsewhere;
   }
 
   private unreachable() {
@@ -836,6 +1016,7 @@ export class BuilderDm {
     const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
     if (!user || !inputId) return;
     if (kind === "p") return this.publishClick(interaction, user, inputId);
+    if (kind === "t") return this.termsClick(interaction, user, inputId, rest[0] === "g");
     const { builder, db } = this.options;
     const agent = (await db.query("select agent from builder_agents where owner = $1", [user.id])).rows[0]?.agent as string | undefined;
     const input = agent ? (await builder.pendingInputs(agent)).find(entry => entry.id === inputId) : undefined;
@@ -929,6 +1110,11 @@ export class BuilderDm {
         returning *`, [node, BUILDER_DM_LIMITS.leaseMs]);
       for (const turn of rows as TurnRow[]) this.follow(turn);
       await db.query("delete from builder_dm_turns where state = 'ended' and updated_at < now() - interval '7 days'");
+      // What waited for the Terms goes after 23 hours, hourly: Discord's links to its files expire after about a day.
+      if (Date.now() - this.prunedWaitingAt > 3_600_000) {
+        this.prunedWaitingAt = Date.now();
+        await db.query("delete from builder_dm_waiting where created_at < now() - $1 * interval '1 hour'", [BUILDER_DM_LIMITS.waitingHours]);
+      }
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_dm_tick_failed", error: (error as Error).message }));
     }
@@ -1305,6 +1491,52 @@ export class BuilderDm {
     await edit(`${card}\n✅ Published version ${version} by ${user.global_name || user.username}`);
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (channel) await this.addCard(channel, { id, name: bot.name });
+  }
+
+  /**
+   * I agree on the Terms card (cb:t:<version>, `:g` after /camel create without an idea), by the DM's own person. The
+   * Terms it showed are the current ones: their agreement (via discord, unless they agreed already, elsewhere or with
+   * another click) and what waited are taken together under the lock that holds it, so a second click, here or on
+   * another node, sends nothing. The card then says they agreed, without its button, and what waited goes to
+   * camel-builder as one message (or /camel create's greeting). This click's agreement with nothing left to send (a
+   * day old, or a card whose DM was never kept): the greeting, or a line asking them to send it again. The Terms
+   * changed since: a new card with the current version first, then the old one says so; what waited keeps waiting.
+   */
+  private async termsClick(interaction: RawInteraction, user: RawUser, version: string, greet: boolean) {
+    const { db, rest, applicationId } = this.options;
+    // The card in place, without its button. It keeps the flags it was posted with (SUPPRESS_EMBEDS), and its links
+    // are in <>, so no previews either way. One that can't be edited doesn't stop the rest.
+    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`,
+      { auth: false, body: { content, components: [], allowed_mentions: NONE } })
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
+    const channel = interaction.channel_id ?? interaction.channel?.id;
+    if (!channel) return;
+    await this.options.builder.discordUser(user);
+    if (version !== TERMS_VERSION && !await termsAgreed(db, user.id)) {
+      // The new card first: should it fail, the old one still has its button.
+      const { rows: [waits] } = await db.query("select count(*) filter (where kind = 'message')::int as messages, count(*) filter (where kind = 'idea')::int as ideas from builder_dm_waiting where owner = $1", [user.id]);
+      const card = await this.termsCard(channel, waits?.messages ? "message" : waits?.ideas ? "idea" : "greet");
+      await db.query("update builder_dm_waiting set card = $2 where owner = $1", [user.id, card]);
+      await edit(TERMS_CHANGED);
+      console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));
+      return;
+    }
+    const { recorded, going } = await transaction(db, async sql => {
+      await BuilderDm.lockWaiting(sql, user.id);
+      return { recorded: await agreeToTerms(db, user.id, "discord", sql), going: await BuilderDm.claim(sql, user.id) };
+    });
+    await edit(TERMS_AGREED);
+    console.log(JSON.stringify({ type: "builder_dm_terms_agreed", owner: user.id, recorded, waited: going.length }));
+    if (!going.length) {
+      if (recorded) await this.say(channel, greet ? GREETING : SEND_AGAIN);
+      return;
+    }
+    try { await this.deliver(user, going); }
+    catch (error) {
+      // Taken from the wait, but not passed on: theirs to send again.
+      console.error(JSON.stringify({ type: "builder_dm_waited_failed", owner: user.id, error: (error as Error).message }));
+      await this.say(channel, SEND_AGAIN);
+    }
   }
 
   /** Stop following and hand this node's turns to the others at once (a drain): they go on from their rows. */

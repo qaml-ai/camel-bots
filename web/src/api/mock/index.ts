@@ -2,6 +2,7 @@ import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
+import { TERMS_VERSION } from "@/lib/legal";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
@@ -41,6 +42,10 @@ export function mockIdea(prompt: string): string {
   ideas.set(id, { prompt, botId: null });
   return id;
 }
+// `?mockIdea=<idea>`: an idea's link the server kept at sign-in, as `idea_link` (open `/new?idea=idea_link`), for this
+// page load.
+const linkIdea = new URLSearchParams(window.location.search).get("mockIdea");
+if (linkIdea) ideas.set("idea_link", { prompt: linkIdea, botId: null });
 /**
  * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
  * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
@@ -301,6 +306,11 @@ const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLog
 let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
+/**
+ * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
+ * Terms changed since the page loaded (409 terms_changed).
+ */
+let termsFailNext = new URLSearchParams(window.location.search).get("mockTerms");
 
 export const mockApi: Api = {
   ...apps,
@@ -319,18 +329,32 @@ export const mockApi: Api = {
   async createFlowStep() {
     await latency();
   },
-  signIn() {
+  signIn(options) {
     state.signedIn = true;
+    // The sign-in page's button: they agreed by signing in, as the server records it.
+    if (options?.agree === TERMS_VERSION) state.termsAgreed = true;
     save(state);
-    // Back to the same page, without the scenario that would seed it signed out again.
+    // Back to the same page, without the scenario that would seed it signed out again (nor the switch that would ask
+    // what signing in just agreed to).
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
+    at.searchParams.delete("mockTerms");
     window.location.assign(signInReturn(at));
   },
   async signOut() {
     await latency();
     state.signedIn = false;
     save(state);
+  },
+  async agreeToTerms(version) {
+    await latency();
+    const failing = termsFailNext;
+    termsFailNext = null;
+    if (failing === "fail") throw new ApiError(500, "internal", "Something went wrong");
+    if (failing === "changed" || version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
+    state.termsAgreed = true;
+    save(state);
+    return mockMe(state, { ops: onTeam });
   },
   async guilds() {
     await latency();
