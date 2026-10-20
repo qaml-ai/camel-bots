@@ -110,6 +110,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/community-card.test.ts, "the shown bucket" (main 0ad27fe6, 2026-10-20): the first action on a card writes two
+  ops events, community_card_eligible and the action's own, without waiting for either. They race on the pool, so
+  shown could get the lower id, and the test read the events by id. Nothing reads these events in order, so the test
+  now reads them by kind. 5 of 10 runs failed before; 20 of 20 pass now. With the server forced to write shown first,
+  the fixed test passed 5 of 5 and the old one failed 3 of 3.
+
 - `get-help.spec.ts`, wrong email code (2026-10-20): `requestAnimationFrame` could focus before React committed
   the cleared digits. `focusCode` then read six full DOM inputs and picked the last one. The reset now triggers a
   React effect after the commit. A regression forces the frame-before-commit ordering (3/3 fail before the fix).
