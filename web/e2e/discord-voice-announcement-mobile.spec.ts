@@ -58,7 +58,7 @@ test("phone: penny's LiveBar wins; on mochi the bar is one short row over the bo
 
   await tryIt.tap();
   await expect(bar(page)).toHaveCount(0);
-  await expect(box(page)).toHaveValue("Make @mochi join our voice channel when we use /join, and talk out loud.");
+  await expect(box(page)).toHaveValue("Make @mochi talk in voice chat. It should join our voice channel and answer out loud.");
   await noSideScroll(page);
   await snap(page, "phone-after-try-it");
 });
@@ -87,5 +87,5 @@ test("phone: with no bot left, the bar asks for a new voice bot", async ({ page 
   await noSideScroll(page);
   await snap(page, "phone-no-bot");
   await bar(page).getByRole("button", { name: "Try it" }).tap();
-  await expect(box(page)).toHaveValue("Make me a voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name.");
+  await expect(box(page)).toHaveValue("Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.");
 });

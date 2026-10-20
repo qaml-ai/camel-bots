@@ -14,7 +14,7 @@ const liveBar = (page: Page, bot: string) => page.getByRole("status", { name: `@
 const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const picker = (page: Page) => page.getByRole("button", { name: /Pick a bot to test/ });
 const told = (page: Page) => page.evaluate(() => (JSON.parse(sessionStorage.getItem("camel-bots:mock") ?? "{}") as { announcement?: { actions: string[] } }).announcement?.actions ?? []);
-const MOCHI_PROMPT = "Make @mochi join our voice channel when we use /join, and talk out loud.";
+const MOCHI_PROMPT = "Make @mochi talk in voice chat. It should join our voice channel and answer out loud.";
 /** `VOICE_BAR_SHOTS=<dir>`: screenshots there, sharp, once the bar's entrance and the box's glow are over. */
 const shot = process.env.VOICE_BAR_SHOTS;
 test.use({ deviceScaleFactor: shot ? 2 : 1 });
@@ -70,6 +70,12 @@ test("on the chat's bot: the bar between the chat and the box; Try it fills the 
   expect(area.y + area.height).toBeLessThanOrEqual(field.y);
   expect(area.height).toBeLessThan(100);
   await snap(page, "desktop-about-bot");
+  if (shot) {
+    // A smaller laptop, the test channel beside the chat.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await snap(page, "desktop-1280-about-bot");
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
 
   // The keyboard's ring on Try it.
   const tryIt = bar(page).getByRole("button", { name: "Try it" });
@@ -148,7 +154,7 @@ test("with no bot left in the chat, Try it asks for a new voice bot", async ({ p
   await expect(bar(page)).toBeVisible();
   await snap(page, "desktop-no-bot");
   await bar(page).getByRole("button", { name: "Try it" }).click();
-  await expect(box(page)).toHaveValue("Make me a voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name.");
+  await expect(box(page)).toHaveValue("Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.");
   await snap(page, "desktop-no-bot-after-try-it");
 });
 

@@ -26,8 +26,8 @@ export const ANNOUNCEMENT_COPY: Record<Announcement, AnnouncementCopy> = {
     button: "Try it",
     prompt: (bot) =>
       bot
-        ? `Make @${bot.name} join our voice channel when we use /join, and talk out loud.`
-        : "Make me a voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name.",
+        ? `Make @${bot.name} talk in voice chat. It should join our voice channel and answer out loud.`
+        : "Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.",
   },
 };
 

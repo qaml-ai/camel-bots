@@ -45,8 +45,8 @@ describe("the voice announcement's Try it", () => {
   const bots = [{ id: "bot_mochi", name: "mochi" }, { id: "bot_penny", name: "penny" }];
   const prompt = copy.prompt(bots[0]);
   it("asks about the bot the chat is about, or for a new voice bot", () => {
-    expect(prompt).toBe("Make @mochi join our voice channel when we use /join, and talk out loud.");
-    expect(copy.prompt(null)).toBe("Make me a voice chat bot that joins our voice channel when we use /join, and answers out loud when someone says its name.");
+    expect(prompt).toBe("Make @mochi talk in voice chat. It should join our voice channel and answer out loud.");
+    expect(copy.prompt(null)).toBe("Make me a voice chat bot. It joins our voice channel and answers out loud when someone says its name.");
   });
   it("fills an empty box, or one with only what the app put there or a bare mention", () => {
     expect(withPrompt({ text: "", kept: {} }, prompt, bots)).toEqual({ text: prompt, kept: {}, generated: prompt });
