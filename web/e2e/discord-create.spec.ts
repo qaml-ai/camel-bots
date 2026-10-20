@@ -72,9 +72,10 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await expect(box(page)).toBeFocused();
   await expect(button(page, "Continue")).toBeDisabled();
 
-  // Ideas, from the simple ones to what people built most: one click fills the box.
+  // Ideas: the voice chat bot first (its New badge comes and goes with the date), then from the simple ones to what
+  // people built most. One click fills the box.
   const ideas = page.getByRole("group", { name: "Or start from an idea:" }).getByRole("button");
-  await expect(ideas).toHaveText(["🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles", "🎙️ Voice buddy"]);
+  await expect(ideas).toHaveText([/^🎙️ Voice chat bot/, "🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles"]);
   await button(page, "Support tickets").click();
   await expect(box(page)).toHaveValue(/^Let members open a support ticket with a button/);
   await expect(box(page)).toBeFocused();
@@ -127,6 +128,28 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await page.reload();
   await expect(page.getByText(/is ready to try/)).toBeVisible();
   await expect(asked).toHaveCount(1);
+});
+
+test("the voice chat bot idea is marked New until 2026-11-17, then the badge goes by itself", async ({ page }) => {
+  const ideas = page.getByRole("group", { name: "Or start from an idea:" });
+  // The last minute before: a NEW pill, and "(new)" for screen readers.
+  await page.clock.setFixedTime(new Date("2026-11-16T23:59:00Z"));
+  await page.goto("/new?mock=seeded&fast");
+  await expect(ideas.getByRole("button").first()).toHaveAccessibleName("Voice chat bot (new)");
+  const pill = ideas.getByText("New", { exact: true });
+  await expect(pill).toHaveCount(1);
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveCSS("text-transform", "uppercase");
+  await expect(pill).toHaveCSS("animation-name", "none");
+  await button(page, "Voice chat bot (new)").click();
+  await expect(box(page)).toHaveValue("A voice chat bot that joins our voice channel and answers out loud when someone says its name");
+
+  // From 2026-11-17 (UTC): the same idea, still first, with no badge.
+  await page.clock.setFixedTime(new Date("2026-11-17T00:00:00Z"));
+  await page.reload();
+  await expect(ideas.getByRole("button").first()).toHaveAccessibleName("Voice chat bot");
+  await expect(ideas.getByRole("button").first()).toHaveText("🎙️ Voice chat bot");
+  await expect(pill).toHaveCount(0);
 });
 
 test("Back keeps what you typed and picked; the dots go back too", async ({ page }) => {
@@ -268,9 +291,10 @@ test("an address past what's filled in starts at the first step", async ({ page 
 test("Back and Continue sit under the step, and stick with a fade only while content scrolls under them", async ({ page }) => {
   await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Post a trivia question when asked");
-  // A short step: right under it, no fade.
+  // A short step: right under it (well above the window's bottom, 900), no fade.
   let bar = (await footer(page).boundingBox())!;
-  expect(bar.y + bar.height).toBeLessThan(600);
+  expect(bar.y + bar.height).toBeLessThan(650);
+  await expect(footer(page)).not.toHaveAttribute("data-stuck");
   expect(await fade(page)).toBe("0");
 
   await button(page, "Continue").click();
