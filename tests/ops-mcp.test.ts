@@ -513,7 +513,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
-    ["used_by_others", {}], ["used_by_others", { days: 90 }],
+    ["used_by_others", {}], ["used_by_others", { days: 90 }], ["first_users", {}],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
     ["dms", {}], ["dms", { days: 365 }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],

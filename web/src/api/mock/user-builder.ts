@@ -291,6 +291,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
               ? await token(target)
               : /\bdraw\b/i.test(text)
                 ? await draw(target, /\bbanner\b/i.test(text))
+              : /\bsay (hi|hello)\b|\bhello post\b/i.test(text)
+                ? await hello(target)
               : /\b(remove|clear)\b.*\blook\b/i.test(text) && !target.bot.app
                 ? await unlook(target)
               : /\blook\b/i.test(text) && !target.bot.app
@@ -428,6 +430,43 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           failed: `I couldn't change @${name}'s look`,
         },
       );
+    }
+    /**
+     * "say hi": its hello (post_hello), a card that waits on the person: the offer and its words (a form: Post it or
+     * Copy it; declined, Not now), as src/api/builder.ts asks it. The mock posts nowhere.
+     */
+    async function hello(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      const where = target.bot.bindings.find((binding) => binding.channelId);
+      if (!where?.channelId) return `@${name} isn't in a server yet. Add it to one first, then it can say hi there.`;
+      const commands = target.commands.slice(0, 3);
+      const words = commands.length
+        ? [`Hi, I'm ${name}. Here's what I can do:`, ...commands.map((command) => `- /${name} ${command}${COMMANDS[command] ? ` · ${COMMANDS[command].spec.description}` : ""}`)].join("\n")
+        : `Hi, I'm ${name}, the new bot here.`;
+      const part = { name: "bot__post_hello", args: { bot } };
+      const settled = await ask(part, {
+        kind: "form",
+        message: `${name} is live in ${where.guildName}. Want ${name} to say hi so your group knows it's there? It would post this in #${where.channelName}. Reply to change the words or the channel.\n\n${words}`,
+        detail: { requestedSchema: { type: "object", properties: { hello: { type: "string", enum: ["post", "copy"] } }, required: ["hello"] } },
+      });
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return null;
+      }
+      const choice = settled.answer.action === "accept" ? (settled.answer.content as { hello?: unknown } | undefined)?.hello : null;
+      if (choice !== "post" && choice !== "copy") {
+        record.parts.push({ ...part, result: JSON.stringify({ posted: false, reason: "Not now" }) });
+        return `OK, @${name} won't say hi for now.`;
+      }
+      if (choice === "copy") {
+        record.parts.push({ ...part, result: JSON.stringify({ posted: false, copied: true, channel: `#${where.channelName}`, text: words }) });
+        return `It's copied. Paste it in #${where.channelName} whenever you like.`;
+      }
+      show([tool(`${id}-p${record.parts.length}`, part, "running")]);
+      await wait(400 * speed());
+      record.parts.push({ ...part, result: JSON.stringify({ posted: true, bot: { id: bot, name }, channel: `#${where.channelName}`, url: `https://discord.com/channels/${where.guildId}/${where.channelId}/${Date.now()}`, text: words }) });
+      show();
+      return `@${name} said hi in #${where.channelName}.`;
     }
     // Its look removed ("remove its look"): set_bot_profile with `clear`, behind its removal card.
     async function unlook(target: MockBot) {

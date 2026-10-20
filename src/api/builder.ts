@@ -39,6 +39,7 @@ import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
+import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -123,7 +124,18 @@ export interface BuilderConfig {
    * and facts. On unless false.
    */
   web?: boolean;
+  /** A bot's hello at its go-live (src/api/first-users.ts): post_hello, and request_install's offer of it. */
+  firstUsers?: FirstUsers;
 }
+
+/**
+ * post_hello's card: a form whose one field is the person's choice, Post it or Copy it (declined: Not now). Its message
+ * is offerText's words, a blank line, then the hello: the web chat's card and the DM's read it so.
+ */
+export const HELLO_FORM = Object.freeze({ type: "object", properties: { hello: { type: "string", enum: ["post", "copy"], title: "Post it or copy it" } }, required: ["hello"] });
+/** Whether an input is post_hello's card (HELLO_FORM): a form asking for `hello`. */
+export const helloForm = (input: Pick<AgentInput, "kind" | "detail">) =>
+  input.kind === "form" && !!(input.detail.requestedSchema as { properties?: Record<string, unknown> } | undefined)?.properties?.hello;
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
@@ -1387,28 +1399,33 @@ export class Builder {
    * camel-builder's call waiting on it is answered as the owner, so it goes on (the web chat's and the DM's cards
    * settle with it). Once: a second install through the same link changes nothing here.
    */
-  async installed(owner: string, id: string, guild: string, channel: string) {
-    await this.fulfil(owner, id, guild, channel);
+  async installed(owner: string, id: string, guild: string, channel: string): Promise<boolean> {
+    return this.fulfil(owner, id, guild, channel);
   }
 
   /**
    * The bot was added to a channel on its page (its own app's picker, where request_install's card sends a bot that
    * Discord's one screen can't take): each of its install requests still waiting is answered, as `installed`.
    */
-  async pickedHere(owner: string, bot: string, guild: string, channel: string) {
+  async pickedHere(owner: string, bot: string, guild: string, channel: string): Promise<boolean> {
     const { rows } = await this.config.db.query(
       "select id from builder_install_requests where owner = $1 and bot = $2 and expires_at > now() and fulfilled_at is null", [owner, bot]);
-    for (const row of rows) await this.fulfil(owner, row.id, guild, channel);
+    let resumed = false;
+    for (const row of rows) resumed = await this.fulfil(owner, row.id, guild, channel) || resumed;
+    return resumed;
   }
 
-  private async fulfil(owner: string, id: string, guild: string, channel: string) {
+  /** Whether camel-builder's call waiting on the request was answered (its turn goes on). */
+  private async fulfil(owner: string, id: string, guild: string, channel: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query(`
       update builder_install_requests set fulfilled_at = now(), fulfilled_guild = $3, fulfilled_channel = $4
       where id = $1 and owner = $2 and fulfilled_at is null returning agent, bot`, [id, owner, guild, channel]);
-    if (!row) return;
+    if (!row) return false;
     const page = this.installPage(row.bot, id);
     const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
-    if (input) await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    if (!input) return false;
+    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    return true;
   }
 
   /** A client secret request of the owner's (request_client_secret), as its card and page show it; anyone else's: 404. */
@@ -1931,10 +1948,56 @@ export class Builder {
       return {
         done: true, bot: { id: row.bot, name: row.name }, guild: { id: row.fulfilled_guild, name: row.guild_name ?? null },
         ...(row.fulfilled_channel === ALL_CHANNELS ? { allChannels: true } : { channel: { id: row.fulfilled_channel, name: row.channel_name ?? null } }),
+        ...await this.helloNext(caller.owner, row.bot),
       };
     }
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
     throw new Error("It wasn't added: the person closed the card first");
+  }
+
+  /**
+   * What an add's result tells camel-builder about the bot's hello (src/api/first-users.ts): to offer it now, when this
+   * add was its first go-live and it is offered here (camel-builder's add card was the path); else nothing.
+   */
+  private async helloNext(owner: string, bot: string): Promise<{ hello?: string }> {
+    const draft = await this.config.firstUsers?.tellBuilder(owner, bot).catch(error => {
+      console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
+      return null;
+    });
+    return draft ? { hello: `Call post_hello for @${draft.bot.name} now, with nothing before it: its card says it's live in ${draft.guild.name} and offers to post its hello in #${draft.channel.name}. Don't write the hello yourself.` } : {};
+  }
+
+  /**
+   * post_hello: a bot's hello (src/api/first-users.ts), posted once as the bot after the person says so in its card,
+   * a form (HELLO_FORM): Post it or Copy it; declined, Not now. Each answer is kept. Asked first, acted after: what
+   * comes before the ask runs again on the call that brings the answer.
+   */
+  private async postHello(caller: { owner: string; agent: string }, args: { bot: string; text?: string | undefined; channel?: string | undefined }, context: ToolContext) {
+    const hellos = this.config.firstUsers;
+    if (!hellos) throw new Error("A bot's hello can't be posted from here");
+    const found = await this.botFor(caller.owner, args.bot);
+    let draft: HelloDraft;
+    try { draft = await hellos.draft(caller.owner, found.id, { text: args.text, channel: args.channel }); }
+    catch (error) {
+      if (error instanceof ApiError) throw new Error(error.message);
+      throw error;
+    }
+    await hellos.record(caller.owner, found.id, "shown");
+    const answer = await context.ask<{ hello?: unknown }>(`${offerText(draft, "builder")}\n\n${draft.text}`, HELLO_FORM);
+    if (!answer) {
+      await hellos.record(caller.owner, found.id, "dismissed");
+      return { posted: false, reason: "Not now: they don't want it posted. Don't offer it again unless they ask." };
+    }
+    if (answer.hello === "copy") {
+      await hellos.record(caller.owner, found.id, "copied");
+      return { posted: false, copied: true, channel: `#${draft.channel.name}`, text: draft.text, next: "They copied it to post it themselves: nothing more to do." };
+    }
+    return this.once(context, caller, "post_hello", async (): Promise<{ refused: string } | { channel: string; url: string }> => {
+      const posted = await hellos.post(caller.owner, draft);
+      return "refused" in posted ? { refused: posted.refused } : { channel: posted.posted.channel.name, url: posted.posted.url };
+    }, async kept => "refused" in kept
+      ? { posted: false, refused: kept.refused, next: "Tell them in a line, with who can allow it. Offer to try again once it's allowed, or another channel." }
+      : { posted: true, bot: { id: found.id, name: found.name }, channel: `#${kept.channel}`, url: kept.url, text: draft.text });
   }
 
   /**
@@ -2497,7 +2560,7 @@ export class Builder {
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels }));
           // Where it hears every channel already, nothing changed.
           if (after.bindings.some(binding => binding.guildId === args.guild && binding.allChannels)) return { bot: { id: found.id, name: found.name }, allChannels: true, note: "It hears every channel of that server already: nothing changed", channels: after.bindings.map(channelOf) };
-          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: after.bindings.map(channelOf) };
+          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: after.bindings.map(channelOf), ...await this.helloNext(owner, found.id) };
         },
       }),
       add_all_channels: tool({
@@ -2521,7 +2584,7 @@ export class Builder {
               bot: { id: found.id, name: found.name }, added: { guild: args.guild, allChannels: true }, channels: after.bindings.map(channelOf),
               note: `It hears every channel ${found.app.name} can view there, channels made later too. Private channels need View Channel for ${found.app.name} in their settings.`,
             };
-          }, async kept => kept);
+          }, async kept => ({ ...kept, ...await this.helloNext(caller.owner, kept.bot.id) }));
         },
       }),
       request_install: tool({
@@ -2532,6 +2595,17 @@ export class Builder {
         }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
+      }),
+      post_hello: tool({
+        description: "Post a bot's hello once, as the bot (its name and picture), after the person says so in a card: Post it, Copy it (they post it themselves) or Not now. Its words are made from the bot's commands; give `text` only when the person asks for other words (in the bot's voice, 1,500 characters at most; it pings no one), and `channel` (a channel's name or id) only when they ask for another channel of a server it's in (by default the one it went live in). When request_install or add_channel says to offer it, call it at once with nothing before it: the card says it's live and shows the words. A reply to the card closes it: call this again with what they asked.",
+        input: schema.Object({
+          bot,
+          text: schema.Optional(schema.String({ description: "Other words for it, as the bot says them" })),
+          channel: schema.Optional(schema.String({ description: "Another channel, in a server it's in: its name (general) or id" })),
+        }),
+        exposure: "direct",
+        timeoutMs: 60_000,
+        execute: async (args, context) => this.postHello(await this.caller(context.identity), args, context),
       }),
       request_client_secret: tool({
         description: "Ask the person for their own Discord app's client secret, in a card in the chat (a link in a DM) where they paste it, with the redirect to add on the app's OAuth2 page: the secret reaches the app, never the chat or you. With it, Add to Discord (request_install) is Discord's one screen for a bot under that app. `app`: its id (list_apps). Returns once they answer: done, or done false.",

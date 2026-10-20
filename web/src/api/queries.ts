@@ -16,6 +16,7 @@ export const keys = {
   check: (id: string) => ["bots", id, "check"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
+  hello: (id: string) => ["bots", id, "hello"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
@@ -69,6 +70,8 @@ export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: key
 export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
 /** What adding it asks next, from its newest version (not retried: without it, a channel is asked for and no voice steps show). */
 export const useNextSteps = (id: string, enabled = true) => useQuery({ queryKey: keys.nextSteps(id), queryFn: () => api.nextSteps(id), enabled, retry: false });
+/** Its hello as the success screen offers it now (null: none); asked once a screen, as it opens. */
+export const useHello = (id: string, enabled = true) => useQuery({ queryKey: keys.hello(id), queryFn: () => api.hello(id), enabled, retry: false, staleTime: Infinity });
 /** Its look in its servers on Camel's app; re-read every few seconds while a server's change is on its way. */
 export const useServerProfile = (id: string, enabled = true) =>
   useQuery({

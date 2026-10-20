@@ -1,4 +1,4 @@
-import type { ChatInput, InputAnswer, ToolPart } from "@camelai/run/chat";
+import type { ChatInput, InputAnswer, InputValue, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { allChannelsWarning } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
-import { appBot, botById, findBot } from "@/lib/cards";
+import { appBot, botById, findBot, helloParts } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
@@ -44,6 +44,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   token: TokenCard,
   install: InstallRequestCard,
   secret: SecretRequestCard,
+  hello: HelloCard,
 };
 
 export const BLURPLE = "#5865f2";
@@ -105,7 +106,7 @@ function Mention({ bot, onMention }: { bot: Bot; onMention: (bot: Bot) => void }
  */
 function useAnswer(chat: BuilderChat) {
   const [problem, setProblem] = useState<string | null>(null);
-  const answer = async (input: ChatInput, value: boolean | string | null | InputAnswer) => {
+  const answer = async (input: ChatInput, value: InputValue | null | InputAnswer) => {
     setProblem(null);
     try {
       await (value === null ? chat.decline(input) : chat.answer(input, value));
@@ -586,6 +587,76 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
             <Dots /> Waiting for Discord…
           </span>
         ) : null}
+      </div>
+    </Embed>
+  );
+}
+
+/**
+ * post_hello: a bot's hello (src/api/first-users.ts), in its words, posted once as the bot when the person says so.
+ * The card's words are the call's own (its form's message: the offer, then the hello). Post it posts it; Copy it copies
+ * the words to post them yourself; Not now closes it; a reply closes it too, and camel-builder asks again with what
+ * they said.
+ */
+function HelloCard({ part, chat }: CardProps) {
+  const input = part.state === "input_required" ? part.input : undefined;
+  const { problem, answer } = useAnswer(chat);
+  const [choice, setChoice] = useState<"post" | "copy" | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { posted?: boolean; copied?: boolean; channel?: string; url?: string; refused?: string; text?: string } | undefined;
+  if (!input) {
+    const said = data?.text ? <blockquote className="border-l-4 border-dc-faint py-0.5 pl-3 whitespace-pre-wrap text-sm text-dc-text">{data.text}</blockquote> : null;
+    if (outcome === "done" && data?.posted) {
+      return (
+        <div className="mt-1.5 grid max-w-[440px] gap-1.5">
+          {said}
+          <Resolved>
+            Posted in {data.channel ?? "its channel"}.{" "}
+            {data.url ? (
+              <a href={data.url} target="_blank" rel="noreferrer" className="font-medium text-dc-link hover:underline">
+                See it in Discord
+              </a>
+            ) : null}
+          </Resolved>
+        </div>
+      );
+    }
+    if (outcome === "done" && data?.copied) return <Resolved>Copied. You'll post it yourself.</Resolved>;
+    if (outcome === "done" && data?.refused) return <Resolved tone="warn">{data.refused}</Resolved>;
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.posted === false)) return <Resolved tone="muted">Not now</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || "It wasn't posted"}</Resolved>;
+    return null;
+  }
+  const { intro, text } = helloParts(input.message);
+  const busy = input.answering;
+  const copy = () =>
+    void navigator.clipboard.writeText(text).then(
+      () => {
+        setChoice("copy");
+        void answer(input, { hello: "copy" });
+      },
+      () => setCopyFailed(true),
+    );
+  return (
+    <Embed accent={GREEN}>
+      <p className="text-sm text-dc-strong">{intro}</p>
+      <blockquote className="border-l-4 border-dc-faint py-0.5 pl-3 whitespace-pre-wrap text-sm text-dc-text">{text}</blockquote>
+      <AnswerError input={input} local={problem} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <Button variant="green" size="sm" className="px-3.5" disabled={busy} onClick={() => (setChoice("post"), void answer(input, { hello: "post" }))}>
+          {busy && choice === "post" ? <Dots /> : null}
+          Post it
+        </Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={copy}>
+          {busy && choice === "copy" ? <Dots /> : null}
+          {copyFailed ? "Select it and copy" : "Copy it"}
+        </Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={busy} onClick={() => void answer(input, null)}>
+          Not now
+        </Button>
       </div>
     </Embed>
   );

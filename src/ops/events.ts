@@ -43,7 +43,10 @@ export type OpsEventKind =
   | "heal_attempted" | "heal_verified" | "heal_failed"
   // Announcements above the chat's message box (src/api/announcements.ts): each once per person and announcement, with
   // its id. Written once each, so they need no limit of their own.
-  | "announcement_shown" | "announcement_tried" | "announcement_dismissed";
+  | "announcement_shown" | "announcement_tried" | "announcement_dismissed"
+  // First real users (src/api/first-users.ts): a bot's first go-live (with its owner's arm), and its hello offered (where),
+  // shown, posted, refused (what its role lacked), copied or dismissed. Each once per bot, but a refusal.
+  | "bot_went_live" | "hello_offered" | "hello_shown" | "hello_posted" | "hello_refused" | "hello_copied" | "hello_dismissed";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take

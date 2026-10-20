@@ -216,7 +216,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -452,6 +452,24 @@ export interface paths {
         head?: never;
         /** Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own */
         patch: operations["patchApiBotsBy_id"];
+        trace?: never;
+    };
+    "/api/bots/{id}/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here */
+        get: operations["getApiBotsBy_idHello"];
+        put?: never;
+        /** What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when its role can't post there (nothing sent; the message says what it lacks); 409 not_in_a_server; 503 hello_unavailable */
+        post: operations["postApiBotsBy_idHello"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/bots/{id}/profile": {
@@ -1221,6 +1239,35 @@ export interface components {
              * @enum {string}
              */
             source: "direct" | "ref" | "referrer" | "retry";
+        };
+        HelloDraft: {
+            /** @description Its words, as the bot posts them (made from its commands) */
+            text: string;
+            /** @description The server it goes to */
+            guild: {
+                id: string;
+                name: string;
+            };
+            /** @description The channel it goes to: the one the bot went live in */
+            channel: {
+                id: string;
+                name: string;
+            };
+        };
+        Hello: {
+            /** @description The bot's hello as the success screen offers it now (its first go-live, in the test's arm that gets it, not offered in camel-builder's chat, not answered yet, within the hour); null: none */
+            offer: components["schemas"]["HelloDraft"] | null;
+        };
+        HelloEvent: {
+            /**
+             * @description shown: the offer showed; post: post it now, as the bot; copied: Copy it; dismissed: Not now. Each is kept the first time
+             * @enum {string}
+             */
+            action: "shown" | "post" | "copied" | "dismissed";
+        };
+        HelloResult: {
+            /** @description post: the message in Discord; otherwise null */
+            url: string | null;
         };
         CreateFlowStep: {
             /**
@@ -3305,6 +3352,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idHello: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Hello"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idHello: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelloEvent"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelloResult"];
                 };
             };
             /** @description An error */

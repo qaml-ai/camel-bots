@@ -438,7 +438,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, first_users, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -1289,6 +1289,90 @@
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/hello": {
+      "get": {
+        "summary": "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here",
+        "operationId": "getApiBotsBy_idHello",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hello"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "What happened to the bot's hello offer: shown, copied or dismissed are kept the first time; post posts it now as the bot, in its channel, mentioning no one (once: posted already, its link again). 409 cannot_post when its role can't post there (nothing sent; the message says what it lacks); 409 not_in_a_server; 503 hello_unavailable",
+        "operationId": "postApiBotsBy_idHello",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelloEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelloResult"
+                }
+              }
+            }
           },
           "default": {
             "description": "An error",
@@ -3491,6 +3575,102 @@
         "required": [
           "event",
           "source"
+        ]
+      },
+      "HelloDraft": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Its words, as the bot posts them (made from its commands)"
+          },
+          "guild": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The server it goes to"
+          },
+          "channel": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The channel it goes to: the one the bot went live in"
+          }
+        },
+        "required": [
+          "text",
+          "guild",
+          "channel"
+        ]
+      },
+      "Hello": {
+        "type": "object",
+        "properties": {
+          "offer": {
+            "nullable": true,
+            "description": "The bot's hello as the success screen offers it now (its first go-live, in the test's arm that gets it, not offered in camel-builder's chat, not answered yet, within the hour); null: none",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HelloDraft"
+              }
+            ]
+          }
+        },
+        "required": [
+          "offer"
+        ]
+      },
+      "HelloEvent": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "post",
+              "copied",
+              "dismissed"
+            ],
+            "description": "shown: the offer showed; post: post it now, as the bot; copied: Copy it; dismissed: Not now. Each is kept the first time"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "HelloResult": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "nullable": true,
+            "description": "post: the message in Discord; otherwise null",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
         ]
       },
       "CreateFlowStep": {

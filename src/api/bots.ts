@@ -158,6 +158,8 @@ export interface BotsDeps {
   sharedAppId?: string;
   /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
   voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice">;
+  /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
+  firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -1771,6 +1773,11 @@ export class Bots {
     const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
+    // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
+    // #general (else the first it can view).
+    const hello = all ? (listing.channels.find(entry => /general/i.test(entry.name)) ?? listing.channels[0])?.id ?? null : wanted[0];
+    await this.deps.firstUsers?.wentLive(bot, owner, guild, hello)
+      .catch(error => console.error(JSON.stringify({ type: "went_live_failed", bot, error: (error as Error).message })));
     if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_added_to_server"));
     return this.get(owner, bot);
   }
