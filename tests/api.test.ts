@@ -12,6 +12,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
+import { USAGE_SQL } from "../src/ops/queries.ts";
 import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -1052,9 +1053,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const paused = await node.dispatcher.dispatch({ kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: "tp" } });
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, 'log', 'someone said hi', now())", [bot.id]);
+  // No rollup has read its events yet (the watcher's first round is 5 minutes in): its days in use and first version.
+  const { rows: [usedOn] } = await db.query(`
+    select (select array_agg(day order by day) from (select distinct to_char((e.at at time zone 'utc')::date, 'YYYY-MM-DD') as day
+        from bot_events e where e.bot = $1 and ${USAGE_SQL("e")} in ('used', 'quiet')) used) as days,
+      (select min(created_at) from bot_versions where bot = $1) as first_live`, [bot.id]);
+  assert.ok(usedOn.days?.length, "its live commands were used");
+  assert.equal((await db.query("select count(*)::int as n from bot_days where bot = $1", [bot.id])).rows[0].n, 0);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   // Its logs and events' rows go with it.
   assert.deepEqual((await db.query("select (select count(*)::int from bot_logs where bot = $1) as logs, (select count(*)::int from bot_events where bot = $1) as events", [bot.id])).rows[0], { logs: 0, events: 0 });
+  // Its days in use and its life stay, for the team's retention figures: counts and days only.
+  assert.deepEqual((await db.query("select array_agg(to_char(day, 'YYYY-MM-DD') order by day) as days, min(owner) as owner from bot_days where bot = $1", [bot.id])).rows[0],
+    { days: usedOn.days, owner: USERS.ana.id });
+  assert.deepEqual((await db.query("select owner, first_live_at, deleted_at is not null as deleted from bot_lifetimes where bot = $1", [bot.id])).rows,
+    [{ owner: USERS.ana.id, first_live_at: usedOn.first_live, deleted: true }]);
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
   // Its draft volume (taken out of camel-builder, where it was open), live and preview databases went with it; the
   // owner's camel-builder stays.

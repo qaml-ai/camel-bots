@@ -4,7 +4,7 @@ import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
-import { backfillBuilderHistory, type BackfillResult } from "./activity.ts";
+import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
 import { prunePayloads } from "./heal.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
@@ -1342,6 +1342,8 @@ export class OpsWatcher {
   private backfilled = 0;
   /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
   private capturing?: Promise<void>;
+  /** Bots' lives and days in use (rollUpBots): a round's rollup, under way. */
+  private rolling?: Promise<void>;
   private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
@@ -1369,9 +1371,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh, the backfill and the spend reads under way are done (stopped, after `stop`). */
+  /** Once a servers refresh, the backfill, the spend reads and the bot rollup under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill, this.capturing]);
+    await Promise.all([this.refreshing, this.backfill, this.capturing, this.rolling]);
   }
 
   /**
@@ -1407,6 +1409,7 @@ export class OpsWatcher {
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
     this.startSpendCapture();
+    this.startBotRollup();
     const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -1457,6 +1460,19 @@ export class OpsWatcher {
       .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
       .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
       .finally(() => { this.backfill = undefined; });
+  }
+
+  /**
+   * bot_lifetimes and bot_days (rollUpBots), by the lease holder each round, in the background so the checks never wait
+   * on it: the last few minutes of bot events, and after this release's deploy every day back to the first event, a
+   * month of days a round. Logged when it read more than today and yesterday.
+   */
+  private startBotRollup() {
+    if (this.rolling) return;
+    this.rolling = rollUpBots(this.options.db, { signal: this.stopping.signal })
+      .then(rollup => { if (rollup.days > 2) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
+      .catch(error => console.error(JSON.stringify({ type: "bot_rollup_failed", error: clip(error, 200) })))
+      .finally(() => { this.rolling = undefined; });
   }
 
   /**

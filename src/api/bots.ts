@@ -33,6 +33,7 @@ import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type Ra
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
+import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
@@ -648,7 +649,10 @@ export class Bots {
     return this.serverProfile(user, bot);
   }
 
-  /** Delete a bot: its commands leave every guild, and its versions, schedules, files, databases, logs and events go. */
+  /**
+   * Delete a bot: its commands leave every guild, and its versions, schedules, files, databases, logs and events go. Its
+   * days in use and when it went live stay, for the team's retention figures (keepDeletedBot: counts and days only).
+   */
   async remove(user: string, bot: string) {
     const { previewGeneration } = await this.owned(user, bot);
     await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
@@ -662,6 +666,9 @@ export class Bots {
     await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);
     // Its logs (what its code logged, message text included) and its events' rows (who, where, an error's text).
     await this.deps.db.query("delete from bot_logs where bot = $1", [bot]);
+    // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions
+    // they come from go: a failure here fails the delete, which can be asked again.
+    await keepDeletedBot(this.deps.db, bot);
     await this.deps.db.query("delete from bot_events where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);

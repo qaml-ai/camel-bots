@@ -39,7 +39,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "voice", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -240,6 +240,16 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "actives", title: "Who comes back, by day",
+    description: "Builders and bots that keep coming back, outside the team, by UTC day: one row per day, oldest first (today the last, still going; a day with nothing a row of zeros). " +
+      "day (YYYY-MM-DD); builders (people who messaged camel-builder that day, from the web, Discord DMs or the ChatGPT app: daily's builders_active); builders_7d and builders_30d (distinct people in the 7 and the 30 UTC days ending that day, it included); of builders_7d, builders_new (their first message ever is in those 7 days), builders_returning (they messaged in the 7 days before too) and builders_back (not in the 7 days before, but some time earlier), which add up to builders_7d; and builders_lost (messaged in the 7 days before, not in the 7). " +
+      `bots, bots_7d, bots_30d, bots_new, bots_returning, bots_back and bots_lost: the same for bots in use (a day with a used event: ${USED}; daily's bots_active), a bot's first day being its first in use. Deleted bots count: their days are kept (since migrations/105; bots deleted before it are gone), with whose they were. ` +
+      "A day before what bots did was recorded (migrations/063 and 065) counts commands and buttons alone as a bot's use.",
+    input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90; 30 by default)") }),
+    async run(args) { return { rows: await Q.actives(db, team, args.days) }; },
+  });
+
+  define({
     name: "servers", title: "Servers",
     description: `One row per Discord server our apps are in (never one server twice, however many of our apps are in it), biggest first: guild (its id), name, apps (each of our apps in it: shared camel app, or own app: <name>, as bots' runs_on; own apps that are ready only), members and online (Discord's approximate counts, read every 6 hours), locale (its preferred language, like en-US), community (a Community server), verified_or_partnered, boost_tier (0 to 3), created (from its id), joined_at (when the first of our apps joined it), counted_at (when the counts were read), owner_is_builder (its owner made one of our bots in it: likely their own server), bots (our bots in it, from all its apps), events_7d and people_reached_7d (the used events of the last 7 days that came from it, quiet ones included, as the bots tool counts them, and the people they did something visible for, a person once however many bots they used; an event that says no server, such as a DM, a schedule or one recorded before servers were, counts in every server its bot is in), used_7d and heard_7d (its own alone: events that came from it, used, quiet ones included, and heard: the messages, reactions and member joins bots there ran on and did nothing for) and team (every bot in it is the team's). A detail Discord hasn't told us yet is null.`,
     input: z.object({}),
@@ -275,6 +285,15 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     description: "Outside sign-ups grouped by the UTC week they signed up in (cohort: its Monday, YYYY-MM-DD), the last weeks, and per week since their sign-up (week 0: their first 7 days, sign-up day included; 1: the 7 after; ...): rows of cohort, size (people who signed up that week), week, reached (members whose week has begun), active (of them, how many signed in or messaged camel-builder in it) and complete (the week is over for every member). A week no member has reached has no row.",
     input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many sign-up weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
     async run(args) { return { rows: await Q.cohorts(db, team, args.weeks) }; },
+  });
+
+  define({
+    name: "bot_cohorts", title: "Do bots stay in use",
+    description: "Outside bots grouped by the UTC week they first went live in (cohort: its Monday, YYYY-MM-DD; going live is publishing a first version), the last weeks, and per week since that bot went live (week 0: its first 7 days, its go-live day included; 1: the 7 after; ...): " +
+      `rows of cohort, size (bots that first went live that week; deleted ones count, kept since migrations/105, ones deleted before it are gone), week, reached (bots whose week has begun), active (of them, how many were in use in it: a day with a used event, ${USED}), complete (the week is over for every bot) and minimum (the week reaches back to before what bots did was recorded, migrations/063 and 065, when only commands and buttons counted as use: its share is a minimum). ` +
+      "Week 0 is not all of them: a bot can go live and never be used. A week no bot has reached has no row.",
+    input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many go-live weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
+    async run(args) { return { rows: await Q.botCohorts(db, team, args.weeks) }; },
   });
 
   define({

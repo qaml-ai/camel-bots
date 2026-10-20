@@ -119,6 +119,33 @@ export type OpsDay = z.infer<typeof opsDaySchema>;
  */
 export const opsCohortSchema = z.object({ cohort: z.string(), size: z.number(), week: z.number(), reached: z.number(), active: z.number(), complete: z.boolean() });
 export type OpsCohort = z.infer<typeof opsCohortSchema>;
+/**
+ * Who is active (`actives`), outside users only, one row per UTC day (YYYY-MM-DD), oldest first, today (still going) the
+ * last. For builders (people who messaged camel-builder): how many that day, in the 7 UTC days ending that day and in
+ * the 30 ending it; the 7 days' split into `new` (their first message ever was in those 7 days), `returning` (also
+ * active in the 7 days before) and `back` (not in the 7 days before, but some time earlier), so new + returning + back
+ * = builders_7d; and `lost`: active in the 7 days before, not in these 7. The same for outside bots in use (a bot did
+ * something: answered, posted or worked quietly), deleted bots included. Required: an API from before the tool has no
+ * /api/ops/actives (404).
+ */
+export const opsActiveDaySchema = z.object({
+  day: z.string(),
+  builders: z.number(), builders_7d: z.number(), builders_30d: z.number(),
+  builders_new: z.number(), builders_returning: z.number(), builders_back: z.number(), builders_lost: z.number(),
+  bots: z.number(), bots_7d: z.number(), bots_30d: z.number(),
+  bots_new: z.number(), bots_returning: z.number(), bots_back: z.number(), bots_lost: z.number(),
+});
+export type OpsActiveDay = z.infer<typeof opsActiveDaySchema>;
+/**
+ * Do bots stay in use (`bot_cohorts`): outside bots by the UTC week they first went live (`cohort`, its Monday), and per
+ * week since (`week` 0: the bot's first 7 days from its own go-live day, so not every bot by definition: one can go
+ * live and never be used): bots whose week has begun (`reached`), of them used in it, and whether it is over for all
+ * of them. `minimum`: the cell includes days from before what bots did with events was recorded (then only commands
+ * and buttons counted), so `active` is at least this. Required: an API from before the tool has no
+ * /api/ops/bot_cohorts (404).
+ */
+export const opsBotCohortSchema = opsCohortSchema.extend({ minimum: z.boolean() });
+export type OpsBotCohort = z.infer<typeof opsBotCohortSchema>;
 /** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
 export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({

@@ -131,7 +131,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -2327,13 +2327,13 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
+                /** @description signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
                 /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
                 /** @description events_hourly: hour (rows per UTC hour, the default) or day (per UTC day) */
                 by?: string;
-                /** @description cohorts: 1 to 12 sign-up weeks (12 by default) */
+                /** @description cohorts: 1 to 12 sign-up weeks; bot_cohorts: 1 to 12 go-live weeks (12 by default) */
                 weeks?: string;
                 /** @description bot_insights: only this category */
                 category?: string;

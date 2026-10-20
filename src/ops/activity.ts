@@ -3,6 +3,7 @@ import { agentNotice } from "@camelai/run";
 import { transaction, type Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
+import { BOT_DAYS_SQL } from "./queries.ts";
 
 /**
  * camel-builder's use and people's active days, kept for good for the team's dashboard (builder_daily and user_days,
@@ -308,4 +309,80 @@ async function backfillOne(db: Db, camelRun: Pick<CamelRun, "history">, pass: Hi
     before = next;
   }
   return { ...await pass.write(db, owner, agent, perDay), pages, truncated };
+}
+
+// --- Bots' days in use and lives, kept for good (bot_days, bot_lifetimes: migrations/105_bot_days.sql) ---
+
+/** ops_state's key for rollUpBots: `at`, the time every bot event before which (less ROLLUP_MARGIN_MS) is in bot_days. */
+export const BOT_ROLLUP_KEY = "bot_days_rollup";
+/**
+ * How far back each rollup reads again: an event's `at` is when its insert began (Dispatcher.record, one statement of
+ * milliseconds), so one committed just after a rollup read past its time is read by the next.
+ */
+const ROLLUP_MARGIN_MS = 5 * 60_000;
+/** UTC days of bot_events read at most in one rollup (the first ones after this release read back to the first event). */
+const ROLLUP_MAX_DAYS = 31;
+
+/**
+ * bot_lifetimes from app_bots: every bot not kept yet, and the first-live time (its first version) of each kept one
+ * that wasn't live. bot_versions is read by its primary key, and only for bots not live yet.
+ */
+const KEEP_LIFETIMES = `
+  insert into bot_lifetimes (bot, owner, created_at, first_live_at)
+  select b.bot, b.owner, b.created_at, (select min(v.created_at) from bot_versions v where v.bot = b.bot)
+  from app_bots b left join bot_lifetimes l using (bot)
+  where l.bot is null or l.first_live_at is null
+  on conflict (bot) do update set first_live_at = excluded.first_live_at
+    where bot_lifetimes.first_live_at is null and excluded.first_live_at is not null`;
+
+/** What one rollUpBots did: bots kept or first live (`kept`), bot_days rows added, UTC days of events read, and through when. */
+export interface BotRollup { kept: number; added: number; days: number; through: string | null; caughtUp: boolean }
+
+/**
+ * Keep bot_lifetimes and bot_days up to date, from app_bots, bot_versions and bot_events: each watcher round, on the
+ * node holding its lease (src/ops/watcher.ts), in the background. First new bots and first-live times (KEEP_LIFETIMES),
+ * and a kept bot whose app_bots row is gone without Bots.remove (a bot whose making failed) marked deleted. Then
+ * bot_events from where the last rollup got (BOT_ROLLUP_KEY, less ROLLUP_MARGIN_MS) to now, a UTC day at a time through
+ * bot_events_at (BOT_DAYS_SQL), each day's progress kept as it goes: the first rollup after this release reads back to
+ * the first event (the backfill, `maxDays` days a call, resumed by the next), and each one after it the last few
+ * minutes. Every write is insert-or-nothing, so a rollup run twice, or on two nodes at once in a lease handover,
+ * writes the same rows. A bot deleted between rollups keeps its days: Bots.remove keeps them first (keepDeletedBot).
+ * `signal` stops it between days, its progress kept.
+ */
+export async function rollUpBots(db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}): Promise<BotRollup> {
+  const { rowCount: kept } = await db.query(KEEP_LIFETIMES);
+  await db.query("update bot_lifetimes l set deleted_at = now() where l.deleted_at is null and not exists (select 1 from app_bots b where b.bot = l.bot)");
+  const { rows: [clock] } = await db.query<{ now: Date; state: string | null; first: Date | null }>(
+    "select now() as now, (select value from ops_state where key = $1) as state, (select min(at) from bot_events) as first", [BOT_ROLLUP_KEY]);
+  const saved = clock.state ? Date.parse((JSON.parse(clock.state) as { at?: string }).at ?? "") : NaN;
+  let from = Number.isFinite(saved) ? new Date(saved - ROLLUP_MARGIN_MS) : clock.first ?? clock.now;
+  let added = 0, days = 0, through: string | null = Number.isFinite(saved) ? new Date(saved).toISOString() : null;
+  while (from < clock.now && days < (options.maxDays ?? ROLLUP_MAX_DAYS) && !options.signal?.aborted) {
+    const midnight = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1);
+    const to = new Date(Math.min(midnight, clock.now.getTime()));
+    const { rowCount } = await db.query(`insert into bot_days (bot, owner, day) ${BOT_DAYS_SQL("e.at >= $1 and e.at < $2")} on conflict do nothing`, [from, to]);
+    added += rowCount ?? 0;
+    days++;
+    through = to.toISOString();
+    await db.query("insert into ops_state (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()",
+      [BOT_ROLLUP_KEY, JSON.stringify({ at: through })]);
+    from = to;
+  }
+  return { kept: kept ?? 0, added, days, through, caughtUp: from >= clock.now };
+}
+
+/**
+ * Before a bot is deleted (Bots.remove, before its events and versions go): every day it was in use (from its own
+ * events, by bot_events_bot: the days no rollup has read yet too), and its life marked deleted, with its owner, made and
+ * first-live times when no rollup kept it yet. One transaction: should it fail, the delete fails, and deleting it again
+ * keeps them again.
+ */
+export async function keepDeletedBot(db: Db, bot: string): Promise<void> {
+  await transaction(db, async sql => {
+    await sql.query(`
+      insert into bot_lifetimes (bot, owner, created_at, first_live_at, deleted_at)
+      select b.bot, b.owner, b.created_at, (select min(v.created_at) from bot_versions v where v.bot = b.bot), now() from app_bots b where b.bot = $1
+      on conflict (bot) do update set first_live_at = coalesce(bot_lifetimes.first_live_at, excluded.first_live_at), deleted_at = excluded.deleted_at`, [bot]);
+    await sql.query(`insert into bot_days (bot, owner, day) ${BOT_DAYS_SQL("e.bot = $1")} on conflict do nothing`, [bot]);
+  });
 }

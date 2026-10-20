@@ -23,8 +23,9 @@ agent that files GitHub issues from the findings below, has its own page: [triag
 The code is in src/ops/, and the tables are in migrations/035_ops.sql (and the findings' class in 046),
 060_builder_activity.sql (`builder_daily`, `user_days`), 061_guild_details.sql (the servers), 062_bot_insights.sql
 (the profiler's), 063_bot_event_acted.sql (`bot_events.acted` and `guild`), 064_version_handlers.sql (which handlers a
-released version has: messages reach only a bot with a message handler) and 065_bot_event_worked.sql
-(`bot_events.worked`, quiet use).
+released version has: messages reach only a bot with a message handler), 065_bot_event_worked.sql
+(`bot_events.worked`, quiet use) and 105_bot_days.sql (`bot_days`, `bot_lifetimes`: bots' days in use, kept when a bot is
+deleted).
 
 ## Setup
 
@@ -57,9 +58,9 @@ exception is `builder <user> --content`, which shows that person's builder messa
 it only to debug something they reported, and give a reason (`--reason "their bug report about X"`). Each such read is
 recorded (`ops_events`, kind `ops_content_read`). tests/ops.test.ts checks all of this.
 
-Operations never stores what anyone wrote, either: `builder_daily` and `user_days` hold counts and UTC days only, and
-the backfill that reads camel-builder's histories keeps only how many messages each day had
-([below](#camel-builder-use-and-active-days-kept-for-good)). The one text it keeps is the bot profiler's: an
+Operations never stores what anyone wrote, either: `builder_daily`, `user_days`, `bot_days` and `bot_lifetimes` hold
+counts, UTC days and times only, and the backfill that reads camel-builder's histories keeps only how many messages each
+day had ([below](#camel-builder-use-and-active-days-kept-for-good)). The one text it keeps is the bot profiler's: an
 AI-written line, category and tags about each published bot, read from its code, never from what its owner or its
 users wrote ([below](#what-bots-do-the-bot-profiler)).
 
@@ -165,6 +166,43 @@ Its limits: a builder agent made again (`forgetAgent`) has only its own history,
 who wrote after it has only those messages counted that day. `user_days` before the deploy is seeded by the migration
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
+
+### Bots' days in use, kept for good
+
+Deleting a bot deletes its `bot_events`, `bot_versions` and `app_bots` row, so a figure read from them loses every bot
+that was given up on and deleted, and retention looks better than it is. Two tables outlive the bot (deleted only with
+its owner's account; src/ops/activity.ts, migrations/105_bot_days.sql):
+
+- **`bot_days`**: one row per UTC day a bot was in use, as daily's `bots_active` counts it: a used or quiet event
+  ([what "used" means](#what-used-means)); heard, failed-only, untracked and AI events don't count. With its owner
+  then, so the team's bots stay the team's. A bot without an `app_bots` row (scripts/release.ts's, local only) has no
+  owner and none.
+- **`bot_lifetimes`**: each bot's owner, when it was made, when it first went live (its first `bot_versions` row; null:
+  never) and when it was deleted (null: still here).
+
+**The rollup.** Each watcher round, on the node holding its lease and in the background (never holding up the checks),
+`rollUpBots` adds bots not kept yet and the first-live times of those that went live since (one statement over
+`app_bots`, reading `bot_versions` by its primary key for bots not live yet), marks deleted a kept bot whose `app_bots`
+row went without `Bots.remove` (one whose making failed), then reads `bot_events` from where the last round got to now
+through `bot_events_at`, a UTC day per statement. Where it got is `ops_state` `bot_days_rollup` (`at`); each round reads
+again from 5 minutes before it, since an event's `at` is when its insert began. In steady state that is the last few
+minutes of events, about 40 ms. Nothing is written per event: `Dispatcher.record` is unchanged.
+
+**The backfill** is the same rollup's first rounds: with no `bot_days_rollup` yet, it starts at the first event in
+`bot_events` and reads at most 31 days a round, its progress kept after each day, so a deploy never waits on it (it runs
+after start, in the background) and a drain or a new lease holder goes on from the last day read. Every write is
+insert-or-nothing: run twice, or on two nodes at once in a lease handover, it writes the same rows. About 150 ms a day of
+16,000 events on a laptop. To run it again, delete the `bot_days_rollup` row. Bots deleted before this release are gone
+with their events: they are in neither table.
+
+**A bot deleted between rounds** keeps every day: `Bots.remove` calls `keepDeletedBot` before its events and versions
+go, which writes all of its days from its own events (`bot_events_bot`), the ones no round has read yet included, and
+its `bot_lifetimes` row marked deleted (made from `app_bots` and `bot_versions` if no round kept it yet), in one
+transaction. Should it fail, the delete fails and can be asked again. Should the delete fail after it, the bot stays
+with `deleted_at` set until it is deleted again.
+
+A round that read more than two days (the backfill) logs a `metric` line `bot_rollup` with its counts; a failed one
+logs `bot_rollup_failed`, and the next round tries again from the same place.
 
 ### Spend, kept by day
 
@@ -320,6 +358,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 | `cohorts` | `weeks` (1 to 12, default 12) | sign-up week (outside the team) and week since sign-up, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete` |
+| `bot_cohorts` | `weeks` (1 to 12, default 12) | go-live week (outside bots, deleted ones included) and week since going live, oldest first: `cohort` (the week's Monday, UTC), `size, week, reached, active, complete, minimum` |
+| `actives` | `days` (1 to 90 UTC days, today's included, default 30) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, builders, builders_7d, builders_30d, builders_new, builders_returning, builders_back, builders_lost, bots, bots_7d, bots_30d, bots_new, bots_returning, bots_back, bots_lost` |
 | `spend` | `days` (1 to 90, default 30); `team` (true: the team's accounts counted in and listed; false by default) | UTC day, oldest first, today the last ([Spend, kept by day](#spend-kept-by-day)): `day, camelrun_usd` (null: before the meter was read back to), `builder_usd, previews_usd, bots_usd, profiler_usd, team_usd` (the team's, while kept apart), `other_usd` (the rest; never below 0; null with no total), `over_usd`; `people` (top 25: `id, name, team, builder_usd, previews_usd, bots_usd, total_usd`) and `bots` (top 25 by their own AI: `id, name, owner, owner_id, team, deleted, usd, days`); `summary`: the month against the cap (`month_spent_usd, cap_usd, cap_share`), `daily_rate_usd` (the last 7 full days the meter knows), `projected_month_usd`, the window's totals, `active_builders` and `per_active_builder_usd` ((camel-builder + test runs) ÷ people who messaged camel-builder), `bots_used` and `per_bot_used_usd` (bots' own AI ÷ bots with a used, quiet or AI event), and how far back each part is known |
 | `blockers` | `days` (1 to 14 UTC days, today's included, default 7: `ops_events` are kept 14 days); `parts` (`all`, the default, or `days`: the days alone, for a chart) | outside person with something in their way, latest first ([What blocks builders](#what-blocks-builders-blockers)): `id, name, budget` (times camel-builder turned them away at their daily budget) and `budget_days`, `tool_errors, turn_errors` (refusals not counted), `refusals, reports, apps_need_token, apps_turned_off` (now, whenever it began), `last_at` (null: only an app), `app_refused_at`; `days` (one per UTC day, oldest first: `day, people, budget, tool_errors, turn_errors, refusals, reports`); `bots` (outside bots failing a lot, most failed first, at most 50: `id, name, owner, owner_id, events, failed, last_failed_at, reason, reason_failed, error`) and `bots_below` (how many other outside bots failed) |
 | `triage` | none | the alert-triage agent's view ([triage-agent.md](triage-agent.md)), what `scripts/ops.ts triage` shows, from the same code (`Triage.written`): problem with an occurrence open or resolved within the recurrence window: `key, class, check, severity, open, affected, occurrences, oldest_open, last_seen, undrafted, issue` (null, or `state, number, url, title, labels, recurrences, opened_at, commented_at, closed_at` and a theme's `status, status_paths, status_note`), `next` (what the agent will do next, and why); `others`: feature themes, report themes and issues whose findings are gone (`key, class, requesters` (how many asked), `requester_note, issue, next`); `summary`: `mode, repo, digest, ticked_at, spend_day, breaker` (`closed`, or `open_until` and `github_failures`), `open_issues, issues, pending, dry_run_open, labels_missing, thresholds`. Never its drafts, notes for requesters or record of writes (`scripts/ops.ts triage` has those). Where the agent is off, `summary.mode` is `off_on_this_node` and the lists are empty |
@@ -373,6 +413,26 @@ messaged camel-builder), and `complete` whether it is over for every member (tod
 reached has no row. It reads `user_days` by its primary key, each member's days from their sign-up on. `user_days`
 began on 2026-10-12: a week before it knows only what could be rebuilt (sign-ins still on record, last-seen days,
 camel-builder messages from its history), so its share is a minimum, and the page marks it so (≥).
+
+`bot_cohorts` asks the same of bots: do they stay in use? Outside bots are grouped by the UTC week they first went
+live in (`bot_lifetimes.first_live_at`: their first version), deleted ones included, and each bot's weeks count from
+its own go-live day. `reached` is how many bots' week has begun, `active` how many of them have a `bot_days` day in it
+(today's and yesterday's read from `bot_events` too, so a bot used since the last round counts already), `complete`
+whether it is over for every bot. Week 0 is not 100%: a bot can go live and never be used. `minimum` marks a cell whose
+days reach back to the day what bots did began to be recorded (the later of migrations 063 and 065, by
+`schema_migrations.applied_at`) or before, when a message, reaction or schedule a bot answered was not told from one
+it only heard: only commands and buttons counted, so its share is a minimum. A bot that went live since the last
+watcher round is in no cohort until the next. It reads `bot_days` by its primary key, each bot's days from its go-live
+day.
+
+`actives` is who keeps coming back, by UTC day, for builders (people with a `builder_daily` day: daily's
+`builders_active`) and bots (bots in use, as in `bot_cohorts`: daily's `bots_active`, plus deleted bots on the days
+they were used). For each day: active that day, in the 7 UTC days ending it (`_7d`) and the 30 (`_30d`); of the 7
+days' ones, `_new` (their first day ever is in those 7), `_returning` (active in the 7 days before too) and `_back`
+(not in the 7 before, but some time earlier), which add up to `_7d`; and `_lost` (active in the 7 days before, not in
+the 7). A row's windows read back past the first row (its 30 days, and the 7 before its 7), so a day reads the same in
+a 7-day and a 90-day answer. It counts sliding windows from each id's days and the gap to its next (never a row per
+id and day): about 1.5 s for 90 days with 7,000 bots and 900 builders active a day on a laptop.
 
 ### What blocks builders (`blockers`)
 
@@ -552,7 +612,8 @@ as a failure. Tabs picked with a click are steps Back returns through; the arrow
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
   `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `daily?days=`, `servers`,
-  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `spend?days=&team=true`, `blockers?days=`, `triage`,
+  `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `bot_cohorts?weeks=`, `actives?days=`,
+  `spend?days=&team=true`, `blockers?days=`, `triage`,
   `triage_problem?key=`), with the web session cookie: signed out 401,
   off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET),
   `cache-control: no-store`. A tab reads its tools when it opens, each kept a minute; the header's `users`, `bots` and

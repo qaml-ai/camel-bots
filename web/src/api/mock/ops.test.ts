@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { opsBlockersSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
+import { opsActiveDaySchema, opsBlockersSchema, opsBotCohortSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
 
 // The mock's person on the team (`?mockOps=team`), read when the module loads.
 vi.stubGlobal("window", { location: { search: "?mockOps=team" } });
@@ -93,4 +93,37 @@ it("answers triage and triage_problem as the tools do: problems with and without
   expect(theme.reports.map((report) => report.user_name).sort()).toEqual(["kit", "mira"]);
   expect((await ops.triageProblem("#41")).key).toBe("bot_failures:handler");
   await expect(ops.triageProblem("nothing:here")).rejects.toMatchObject({ status: 404 });
+});
+
+it("answers actives as the tool counts it: a row per UTC day, today last, each 7 days split into new, returning and back, lost the 7 days before's rest", async () => {
+  const rows = (await ops.actives(90)).map((row) => opsActiveDaySchema.parse(row));
+  expect(rows).toHaveLength(90);
+  expect(rows.at(-1)!.day).toBe(new Date().toISOString().slice(0, 10));
+  expect(await ops.actives(7)).toEqual(rows.slice(-7));
+  for (const [index, row] of rows.entries()) {
+    for (const kind of ["builders", "bots"] as const) {
+      const [day, week, month] = [row[kind], row[`${kind}_7d`], row[`${kind}_30d`]];
+      expect(day <= week && week <= month).toBe(true);
+      expect(row[`${kind}_new`] + row[`${kind}_returning`] + row[`${kind}_back`]).toBe(week);
+      // The 7 days before are this row's a week back: its count is these 7 days' returning plus lost.
+      if (index >= 7) expect(row[`${kind}_returning`] + row[`${kind}_lost`]).toBe(rows[index - 7][`${kind}_7d`]);
+    }
+  }
+  // Growing, with some lost every week.
+  expect(rows.at(-2)!.builders_30d).toBeGreaterThan(rows[0].builders_30d);
+  expect(rows.slice(-30).every((row) => row.builders_lost > 0 && row.bots_lost > 0)).toBe(true);
+});
+
+it("answers bot_cohorts as the tool does: go-live weeks from week 0, some bots never used, minimums before what bots did was recorded", async () => {
+  const rows = (await ops.botCohorts(12)).map((row) => opsBotCohortSchema.parse(row));
+  const first = rows.filter((row) => row.week === 0);
+  expect(first.length).toBeGreaterThan(8);
+  expect(first.some((row) => row.active < row.reached)).toBe(true);
+  for (const row of rows) expect(row.active <= row.reached && row.reached <= row.size).toBe(true);
+  expect(rows.some((row) => row.minimum) && rows.some((row) => !row.minimum)).toBe(true);
+  expect(rows.some((row) => !row.complete)).toBe(true);
+  // Fewer weeks: the latest groups, and weeks since up to that many.
+  const four = await ops.botCohorts(4);
+  expect(new Set(four.map((row) => row.cohort)).size).toBeLessThanOrEqual(4);
+  expect(four.every((row) => row.week < 4)).toBe(true);
 });

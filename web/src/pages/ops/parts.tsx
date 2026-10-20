@@ -49,37 +49,47 @@ export function Hint({ children }: { children: ReactNode }) {
  * A card: its title (the region's name), a figure beside it, a note saying what it counts, and its content once every
  * query it reads has answered (placeholders until then; one that failed says so, with Try again). A tool the server
  * doesn't have yet (404: a page newer than its API, a half-done deploy) is no failure: the card says it shows once
- * the server is updated.
+ * the server is updated. With `paired`, in a grid of two columns (from lg), its title and note, then its content, share
+ * two rows with the paired card beside it (a subgrid), so their charts start at the same height whatever their notes.
  */
-export function Card({ title, note, query, tools, figure, className, id, children }: {
-  title: string; note?: ReactNode; query?: UseQueryResult | UseQueryResult[]; tools?: ReactNode; figure?: ReactNode; className?: string; id?: string; children: ReactNode;
+export function Card({ title, note, query, tools, figure, className, id, paired, children }: {
+  title: string; note?: ReactNode; query?: UseQueryResult | UseQueryResult[]; tools?: ReactNode; figure?: ReactNode; className?: string; id?: string; paired?: boolean;
+  children: ReactNode;
 }) {
   const queries = query ? (Array.isArray(query) ? query : [query]) : [];
   const missing = queries.some((entry) => toolMissing(entry.error));
   const failed = queries.find((entry) => entry.isError);
-  return (
-    <section aria-label={title} id={id} className={cn("min-w-0 rounded-xl border bg-card p-4", className)}>
+  const content = missing ? (
+    <Empty>Shows once the server is updated: this needs a newer release than the one running.</Empty>
+  ) : failed ? (
+    <div role="alert" className="flex min-h-28 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+      <span className="flex items-center gap-1.5">
+        <CircleAlert className="size-4 text-dc-red-text" />
+        Failed to load
+      </span>
+      <Button variant="grey" size="sm" onClick={() => void failed.refetch()}>Try again</Button>
+    </div>
+  ) : queries.some((entry) => entry.isPending) ? (
+    <Skeleton aria-busy="true" aria-label="Loading" className="h-40 w-full" />
+  ) : (
+    children
+  );
+  const head = (
+    <>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <h3 className="text-[15px] font-semibold text-dc-strong">{title}</h3>
-        {figure ? <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{figure}</span> : null}
+        {/* A long figure wraps under the title on a phone rather than run past the card. */}
+        {figure ? <span className="min-w-0 text-xs text-muted-foreground tabular-nums sm:whitespace-nowrap">{figure}</span> : null}
         {tools}
       </div>
       {note ? <p className="mt-0.5 mb-3 max-w-[70ch] text-xs text-muted-foreground">{note}</p> : <div className="mb-3" />}
-      {missing ? (
-        <Empty>Shows once the server is updated: this needs a newer release than the one running.</Empty>
-      ) : failed ? (
-        <div role="alert" className="flex min-h-28 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <CircleAlert className="size-4 text-dc-red-text" />
-            Failed to load
-          </span>
-          <Button variant="grey" size="sm" onClick={() => void failed.refetch()}>Try again</Button>
-        </div>
-      ) : queries.some((entry) => entry.isPending) ? (
-        <Skeleton aria-busy="true" aria-label="Loading" className="h-40 w-full" />
-      ) : (
-        children
-      )}
+    </>
+  );
+  return (
+    <section aria-label={title} id={id} className={cn("min-w-0 rounded-xl border bg-card p-4", paired && "lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0", className)}>
+      {/* Paired: two rows shared with the card beside it, its title and note, then its content. */}
+      {paired ? <div>{head}</div> : head}
+      {paired ? <div className="min-w-0">{content}</div> : content}
     </section>
   );
 }
