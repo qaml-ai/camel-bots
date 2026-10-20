@@ -271,7 +271,8 @@ test("the bot's errors (secrets removed) and the user's recent reports go to the
   assert.deepEqual(context.reports.map((report: any) => [report.id, report.kind, report.replied]), [["rpt_old_bug", "bug", true]]);
   await help.settled();
   const [internal] = mailsFor(sentNow.body.id);
-  assert.match(internal.text, /×2 · command: Error: fetch https:\/\/api\.example\/x\?key=2 failed for \[email removed\]/);
+  // A link's query is removed too: it can carry a key (src/ops/events.ts redactSecrets).
+  assert.match(internal.text, /×2 · command: Error: fetch https:\/\/api\.example\/x\?\[query removed\] failed for \[email removed\]/);
   assert.ok(internal.text.includes("· bug · \"Save fails\" · rpt_old_bug · replied"));
   assert.ok(internal.text.includes("Last 24 h: 0 used, 3 failed"));
 });
