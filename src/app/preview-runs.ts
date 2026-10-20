@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import type { EventOutcome, LayoutComponent, MessageButton, MessagePickerSelect, MessageSelect, Snowflake } from "../types.ts";
+import type { EventOutcome, LayoutComponent, MessageButton, MessageDmButton, MessagePickerSelect, MessageSelect, Snowflake } from "../types.ts";
 import type { PreviewAction, PreviewMessage } from "./preview.ts";
 import { maskSecrets } from "../shared/secrets.ts";
 
@@ -367,7 +367,7 @@ function triggerText(request: PreviewRunRequest): string {
 }
 
 /** A layout component as text: its kind, its words (clipped), and its buttons' and selects' custom ids. */
-function layoutText(component: LayoutComponent, said: (component: MessageButton | MessageSelect | MessagePickerSelect) => string): string {
+function layoutText(component: LayoutComponent, said: (component: MessageButton | MessageDmButton | MessageSelect | MessagePickerSelect) => string): string {
   switch (component.type) {
     case "container": return `container${component.accentColor !== undefined ? ` #${component.accentColor.toString(16).padStart(6, "0")}` : ""}${component.spoiler ? " (spoiler)" : ""} [${component.components.map(child => layoutText(child, said)).join("; ")}]`;
     case "section": return `section ${[component.text].flat().map(text => quote(text, 120)).join(" ")} with ${component.accessory.type === "button" ? said(component.accessory) : `thumbnail ${component.accessory.url}`}`;
@@ -384,8 +384,10 @@ function messageText(message: PreviewMessage): string {
   const parts: string[] = [];
   if (message.content) parts.push(quote(message.content, 240));
   if (message.embeds?.length) parts.push(`${message.embeds.length} embed${message.embeds.length === 1 ? "" : "s"}${message.embeds[0].title ? ` (${quote(message.embeds[0].title, 60)})` : ""}`);
-  const said = (component: MessageButton | MessageSelect | MessagePickerSelect) => component.type === "button"
-    ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.modal ? ` (opens form ${component.modal})` : ""}${component.disabled ? " (disabled)" : ""}`
+  const said = (component: MessageButton | MessageDmButton | MessageSelect | MessagePickerSelect) => component.type === "button"
+    ? component.dm
+      ? `button ${quote(component.label ?? "Chat in DMs", 40)} customId ${component.customId ?? "dm"} (Chat in DMs: opens their DM with the bot)${component.disabled ? " (disabled)" : ""}`
+      : `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.modal ? ` (opens form ${component.modal})` : ""}${component.disabled ? " (disabled)" : ""}`
     : component.type === "select" ? `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`
     : `${component.type} customId ${component.customId}`;
   const components = (message.components ?? []).flatMap(row => row.components);

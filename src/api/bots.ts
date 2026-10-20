@@ -1323,9 +1323,12 @@ export class Bots {
           };
         };
       } else {
-        // A member, role or channel select's values name the test server's (the component, from the message it is on).
-        const picker = values?.length && input.messageId ? await this.componentType(bot, input.messageId, customId) : undefined;
+        // The component, from the message the preview showed it on: a member, role or channel select's values name the
+        // test server's; a click on a Chat in DMs button (dm: true) is marked dmOpened, as live once the DM is open.
+        const component = input.messageId ? await this.component(bot, input.messageId, customId) : undefined;
+        const picker = values?.length ? component?.type : undefined;
         const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
+        const dmOpened = component?.type === "button" && component.dm === true;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
         event = bundled => {
           // A command's name with no values: its form, submitted empty (previewForm says what it needs, if anything).
@@ -1338,7 +1341,7 @@ export class Bots {
           }
           return {
             ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
-            interaction: { id: id(), token: "preview" }, message: { id: messageId },
+            interaction: { id: id(), token: "preview" }, message: { id: messageId }, ...(dmOpened ? { dmOpened: true as const } : {}),
           };
         };
       }
@@ -1525,15 +1528,16 @@ export class Bots {
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
-/** The type of the component with this custom id on a message the preview showed (its latest version), if any. */
-  private async componentType(bot: string, messageId: string, customId: string): Promise<string | undefined> {
+/** The component with this custom id on a message the preview showed (its latest version), as written: its type, and a button's `dm`. */
+  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
       "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
       [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
-    const walk = (components: unknown[]): string | undefined => {
-      for (const component of components as Array<{ type?: string; customId?: string; components?: unknown[]; accessory?: unknown }>) {
-        if (component?.customId === customId) return component.type;
+    type Written = { type?: string; customId?: string; dm?: boolean; components?: unknown[]; accessory?: unknown };
+    const walk = (components: unknown[]): { type: string; dm?: boolean } | undefined => {
+      for (const component of components as Written[]) {
+        if (component?.customId === customId && component.type) return { type: component.type, ...(component.dm ? { dm: true } : {}) };
         const inner = walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]);
         if (inner) return inner;
       }

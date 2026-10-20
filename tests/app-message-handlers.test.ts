@@ -3,17 +3,18 @@
 // row), DMs reach only a bot that chats in DMs (dmChat), replies route as before, and a version made before handlers
 // were kept gets its first message as it always did, which works them out for the next. What became of each DM is
 // counted (src/discord/dm-counts.ts). One node over real Postgres, v8-exec and SQLite; the shared gateway's handler and
-// the inbox as the node wires them, fed by hand.
+// the inbox as the node wires them, fed by hand. And a bot's Chat in DMs button, through the node's interactions
+// endpoint: its click reaches the bot's interaction handler with `dmOpened`, once its DM is open.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Inbox } from "../src/app/inbox.ts";
-import { gatewayHandler, type RawMessage } from "../src/discord/index.ts";
+import { dmButtonRow, gatewayHandler, type RawMessage } from "../src/discord/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { AgentEvent } from "../src/types.ts";
-import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
+import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -195,4 +196,73 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
   versions.released = released;
   assert.deepEqual([late, stale], [{ ran: false, reason: "the bot has no message handler", skipped: true }, false]);
   assert.deepEqual(await ran("chatter"), [...chatted3, "message"], "no Activity row");
+});
+
+/** Chats in DMs; its Chat in DMs button's click greets the person there, with where they came from. */
+const ARIA = `
+  export const manifest = { dmChat: true };
+  export default {
+    async message(event, ctx) { await ctx.reply("I hear you"); },
+    async interaction(event, ctx) {
+      if (event.dmOpened) await ctx.discord.dm(event.user.id, "Back at the fire from <#" + event.channel + ">. Where were we?");
+      else await ctx.reply("plain click " + event.customId);
+    },
+  };`;
+
+test("Chat in DMs, through the node: the click opens the DM talking to the bot, then its interaction handler gets dmOpened and greets them there", { skip, timeout: 120_000 }, async () => {
+  const DM = "700000000000000001";
+  const rest = await new FakeRest().start();
+  rest.handler = req => {
+    if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    if (req.method === "POST" && req.path === "/users/@me/channels") return { body: { id: DM, type: 1 } };
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}/members/${USER.id}`) return { body: { user: USER, roles: [] } };
+    return undefined;
+  };
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 1 });
+  const keys = ed25519();
+  let node: BotsNode | undefined;
+  after(async () => {
+    await node?.crash().catch(() => {});
+    v8.close();
+    await rest.stop();
+  });
+  node = await createNode({
+    node: "node-b", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
+  });
+  const aria = await bundleBot({ "bot.ts": ARIA }, "bot.ts", { pool: v8 });
+  await node.directory.upsertBot({ id: "aria", name: "aria" });
+  await node.directory.bind("aria", GUILD, [SHARED]);
+  await node.release("aria", (await node.versions.create("aria", aria.script, aria.manifest, { handlers: aria.handlers })).version);
+  // Its server message, with the button as validate.ts makes it.
+  const said = snowflake();
+  await node.directory.recordSent("aria", SHARED, said);
+  const click = async (customId: string) => {
+    const token = `token-${snowflake()}`;
+    const body = JSON.stringify({
+      id: snowflake(), application_id: APP, type: 3, token, guild_id: GUILD, channel_id: SHARED, member: { user: USER }, message: { id: said },
+      data: { custom_id: customId, component_type: 2 },
+    });
+    const response = await fetch(`${node!.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+    return { token, answer: await response.json() };
+  };
+  const { token, answer } = await click("dm:c:aria:dm");
+  assert.deepEqual(answer, { type: 6 });
+  // The switch box, "Check your DMs" privately, and then aria's greeting in the DM: its name line, and Back to
+  // camel-builder, as they talk to it now.
+  await until(() => rest.find("POST", `/channels/${DM}/messages`).length === 2, 30_000);
+  const [box, greeting] = rest.find("POST", `/channels/${DM}/messages`).map(request => request.body);
+  assert.equal(box.embeds[0].description, "You're talking to aria now.");
+  assert.equal(greeting.content, `-# aria\nBack at the fire from <#${SHARED}>. Where were we?`);
+  assert.deepEqual(greeting.components, [dmButtonRow({ id: "aria", name: "aria" }, true)]);
+  assert.deepEqual(rest.find("POST", `/webhooks/${APP}/${token}`).map(request => request.body.content), [`Check your DMs: https://discord.com/channels/@me/${DM}`]);
+  assert.equal((await node.directory.dmTalk(USER.id))?.to, "aria");
+  // Its ordinary buttons are as ever: no dmOpened, and no DM.
+  const plain = await click("b:aria:again");
+  assert.deepEqual(plain.answer, { type: 6 });
+  await until(() => rest.find("POST", `/webhooks/${APP}/${plain.token}`).length === 1, 30_000);
+  assert.equal(rest.find("POST", `/webhooks/${APP}/${plain.token}`)[0]!.body.content, "plain click again");
+  assert.equal(rest.find("POST", "/users/@me/channels").length, 2, "the click's, and the greeting's");
 });

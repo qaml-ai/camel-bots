@@ -1,7 +1,7 @@
 /**
  * What a bot sends is untrusted: validate an `OutgoingMessage` against Discord's limits and build the Discord payload
- * from known fields only. Component custom ids are namespaced to the sending bot (`b:<bot>:<id>`), so a bot's buttons
- * come back to it and never to another bot.
+ * from known fields only. Component custom ids are namespaced to the sending bot (`b:<bot>:<id>`; a form's `f:`, a
+ * Chat in DMs button's `dm:c:`), so a bot's buttons come back to it and never to another bot.
  */
 
 import type { OutgoingFile, OutgoingMessage } from "../types.ts";
@@ -66,6 +66,32 @@ export function formCustomId(bot: string, modal: string, id: string): string {
   return namespaced;
 }
 
+/**
+ * A bot's **Chat in DMs** button (`dm: true`, the shared app's bots only): `dm:c:<bot>:<id>`, in camelBot's own `dm:`
+ * namespace, so the node answers its click (dm-chat.ts: it opens the DM talking to the bot) before the bot gets it as
+ * its event, with its own id. Made here only, from the bot sending it: no bot can make another's.
+ */
+const DM_BUTTON_PREFIX = "dm:c:";
+/** What a Chat in DMs button says, and its own id, when the bot leaves them out. */
+export const DM_BUTTON_LABEL = "Chat in DMs";
+export const DM_BUTTON_ID = "dm";
+
+export function dmButtonCustomId(bot: string, id: string): string {
+  if (!BOT_ID.test(bot)) throw new ValidationError(`invalid bot id`);
+  if (typeof id !== "string" || id.length === 0) throw new ValidationError("customId must be a non-empty string");
+  const namespaced = `${DM_BUTTON_PREFIX}${bot}:${id}`;
+  if (namespaced.length > Limits.customId) {
+    throw new ValidationError(`customId is too long: a Chat in DMs button takes at most ${Limits.customId - DM_BUTTON_PREFIX.length - bot.length - 1} characters for this bot`);
+  }
+  return namespaced;
+}
+
+/** The bot and its own id from a Chat in DMs button's custom id, or null when it isn't one. */
+export function parseDmButtonCustomId(customId: string): { bot: string; id: string } | null {
+  const m = /^dm:c:([A-Za-z0-9_-]{1,64}):(.+)$/s.exec(customId);
+  return m ? { bot: m[1]!, id: m[2]! } : null;
+}
+
 /** The bot, the modal and the button's own id from a form's custom id, or null when it isn't one. */
 export function parseFormCustomId(customId: string): { bot: string; modal: string; id: string } | null {
   const m = /^f:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32}):(.+)$/su.exec(customId);
@@ -105,9 +131,10 @@ export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
  * `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). `warn`: where a
  * part left out is said (a button's emoji Discord wouldn't take); without it, that part fails the message. `line`: the
  * name line the message will start with, in a DM with the shared app (dm-line.ts): content past what is left is
- * shortened (and `warn` says so), a layout past it refused.
+ * shortened (and `warn` says so), a layout past it refused. `ownApp`: the bot is on its own app, where a Chat in DMs
+ * button (`dm: true`) is a plain one, and `warn` says so.
  */
-type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string; edit?: boolean };
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string; edit?: boolean; ownApp?: boolean };
 
 /** Why a DM message's limit is lower than Discord's, said where one is over it. */
 const lineRoom = (line: string) => `in a DM, as the bot's messages there start with a line with its name ("${line}")`;
@@ -214,14 +241,17 @@ function embed(value: unknown, i: number, total: { chars: number }, attached: At
   return out;
 }
 
-/** A component's custom id as Discord gets it: namespaced to the bot, and used once in its message. */
-type CustomIds = (raw: unknown, field: string, modal?: string) => string;
+/**
+ * A component's custom id as Discord gets it: namespaced to the bot (`dm`: as a Chat in DMs button's), and used once in
+ * its message.
+ */
+type CustomIds = (raw: unknown, field: string, modal?: string, dm?: boolean) => string;
 
 function customIds(ctx: Context): CustomIds {
   const seen = new Set<string>();
-  return (raw, field, modal) => {
+  return (raw, field, modal, dm) => {
     const own = str(raw, field, Limits.customId);
-    const id = modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
+    const id = dm ? dmButtonCustomId(ctx.bot, own) : modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
     if (seen.has(id)) throw new ValidationError(`${field} "${raw as string}" is used twice in this message`);
     seen.add(id);
     return id;
@@ -238,15 +268,24 @@ function modalName(value: unknown, at: string, ctx: Context): string | undefined
   return value;
 }
 
+/**
+ * A button. `dm: true` makes it **Chat in DMs** (dm-chat.ts): its label and own id may be left out ("Chat in DMs",
+ * "dm"); never a link or a form. On an own app, where people DM the bot's app directly, it is a plain button, said.
+ */
 function button(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context): Record<string, unknown> {
+  const dm = bool(item.dm, `${at}.dm`) === true;
+  if (dm && (item.url !== undefined || item.style === "link")) throw new ValidationError(`${at}: a Chat in DMs button (dm: true) opens the DM, so it has no url`);
+  if (dm && item.modal !== undefined) throw new ValidationError(`${at}: a Chat in DMs button (dm: true) opens the DM, not a modal`);
+  if (dm && ctx.ownApp) ctx.warn?.(`${at}.dm: Chat in DMs works on the camel app only. On the bot's own app people DM its app directly, so this is a plain button: DM them from its handler (ctx.discord.dm)`);
   const style = item.style ?? (item.url !== undefined ? "link" : "primary");
   if (typeof style !== "string" || !(style in ButtonStyle)) throw new ValidationError(`${at}.style must be one of ${Object.keys(ButtonStyle).join(", ")}`);
   const out: Record<string, unknown> = {
     type: ComponentType.BUTTON,
     style: ButtonStyle[style as keyof typeof ButtonStyle],
-    label: str(item.label, `${at}.label`, Limits.buttonLabel),
+    label: str(dm ? item.label ?? DM_BUTTON_LABEL : item.label, `${at}.label`, Limits.buttonLabel),
   };
-  if (style === "link") {
+  if (dm) out.custom_id = customId(item.customId ?? DM_BUTTON_ID, `${at}.customId`, undefined, !ctx.ownApp);
+  else if (style === "link") {
     if (item.customId !== undefined) throw new ValidationError(`${at}: a link button has a url, not a customId`);
     if (item.modal !== undefined) throw new ValidationError(`${at}: a link button opens its url, not a modal`);
     out.url = httpsUrl(item.url, `${at}.url`, Limits.buttonUrl);

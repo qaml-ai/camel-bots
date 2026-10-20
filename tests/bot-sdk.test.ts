@@ -139,6 +139,34 @@ test("the manifest's dmChat (chatting in DMs with the camel app) is a boolean, a
   assert.match(sdk, /Talk to/);
 });
 
+test("a Chat in DMs button (dm: true) needs no label or customId, takes no url or form, and its click says dmOpened", async () => {
+  const source = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { dmChat: true } satisfies Manifest;
+    export default {
+      async message(event, ctx) {
+        await ctx.reply({ content: "The tavern is quiet.", components: [{ type: "row", components: [{ type: "button", dm: true }, { type: "button", dm: true, label: "Talk privately", customId: "scene", style: "secondary" }] }] });
+        await ctx.reply({ layout: [{ type: "section", text: "Aria waits.", accessory: { type: "button", dm: true } }] });
+      },
+      async interaction(event, ctx) {
+        const opened: true | undefined = event.dmOpened;
+        if (opened && event.user) await ctx.discord.dm(event.user.id, "Where were we?");
+      },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  for (const [wrong, pattern] of [
+    [`{ type: "button", dm: true }`, `{ type: "button", dm: true, url: "https://x.test" }`],
+    [`{ type: "button", dm: true }`, `{ type: "button", dm: true, modal: "apply" }`],
+    // A plain button still needs its label.
+    [`{ type: "button", dm: true }`, `{ type: "button", customId: "x" }`],
+  ].map(([from, to]) => [source.replace(from!, to!), to])) {
+    assert.ok((await typecheck({ "bot.ts": wrong! })).length > 0, pattern);
+  }
+  const sdk = readFileSync(new URL("../src/runtime/bot-sdk.d.ts", import.meta.url), "utf8");
+  assert.match(sdk, /export interface DmButton \{ type: "button"; dm: true;/);
+  assert.match(sdk, /dmOpened\?: true;/);
+});
+
 test("layout messages typecheck, and the SDK catches mixing them with content, a misplaced component, or a misspelt field", async () => {
   const source = `
     import type { Bot, LayoutComponent, OutgoingMessage } from "camel-bots";

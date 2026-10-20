@@ -1,11 +1,11 @@
 import { randomInt } from "node:crypto";
 import type {
   AuditEntry, AuditLogOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
-  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
   ButtonStyle, CHANNEL_KINDS, avatarUrl, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
-  parseEmoji, parseFormCustomId, toDiscordMessage,
+  parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -106,12 +106,15 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly warn: (message: string) => void;
   /** The name line its DMs start with live (a shared-app bot's), or null. */
   private readonly dmLine: string | null;
+  private readonly ownApp: boolean;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>; sent?: (messageId: Snowflake) => Promise<boolean>;
     warn?: (message: string) => void;
     /** A shared-app bot's name line (src/discord/dm-line.ts): its DMs keep room for it, as live. */
     dmLine?: string;
+    /** An own app's bot: its Chat in DMs buttons are plain ones, as live (validate.ts). */
+    ownApp?: boolean;
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
@@ -119,6 +122,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.writes = options.server?.writes ?? null;
     this.warn = options.warn ?? (() => {});
     this.dmLine = options.dmLine ?? null;
+    this.ownApp = options.ownApp === true;
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
     this.sent = options.sent ?? null;
@@ -155,7 +159,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
   private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -290,7 +294,9 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   async dm(user: Snowflake, message: OutgoingMessage | string) {
-    requireCapability(this.manifest, "messages", "dm");
+    // As live: the person of a Chat in DMs click (dmOpened) asked for the DM, so no `messages: true` for them.
+    const e = this.event;
+    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
     const who = this.person(snowflake(user, "user"));
     const written = this.message(message, false, this.dmLine);
     const id = fakeId();
@@ -748,7 +754,14 @@ const formOf = (customId: string) => parseFormCustomId(customId);
 
 type Built = Record<string, any>;
 
-function writtenButton(item: Built): MessageButton {
+function writtenButton(item: Built): MessageButton | MessageDmButton {
+  const dm = item.custom_id ? parseDmButtonCustomId(item.custom_id) : null;
+  if (dm) {
+    return {
+      type: "button", dm: true, label: item.label, style: STYLE_NAMES[item.style] as MessageDmButton["style"], customId: dm.id,
+      ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+    };
+  }
   const form = item.custom_id ? parseFormCustomId(item.custom_id) : null;
   return {
     type: "button", label: item.label, style: STYLE_NAMES[item.style],

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -335,4 +335,38 @@ test("a select that opens a modal: a form custom id, with room for the choices i
   bad({ components: [row({ type: "userSelect", customId: "who", max: 5, modal: "apply" })] }, /lower max/, withModals);
   bad({ components: [row({ type: "select", customId: "role", options, modal: "nope" })] }, /the manifest has no modal "nope"/, withModals);
   bad({ components: [row({ type: "select", customId: "a\u001fb", options, modal: "apply" })] }, /control characters/, withModals);
+});
+
+test("Chat in DMs (dm: true): camelBot's dm:c: namespace around the bot's own id, its label and id when left out; never a link or a form", () => {
+  const sent = ok({ content: "Want to keep going?", components: [{ type: "row", components: [{ type: "button", dm: true }, { type: "button", dm: true, label: "Talk to me privately", customId: "scene-3", style: "secondary", emoji: "💬" }] }] });
+  assert.deepEqual(sent.components, [{ type: 1, components: [
+    { type: 2, style: 1, label: "Chat in DMs", custom_id: "dm:c:mochi1:dm" },
+    { type: 2, style: 2, label: "Talk to me privately", custom_id: "dm:c:mochi1:scene-3", emoji: { name: "💬" } },
+  ] }]);
+  assert.deepEqual(parseDmButtonCustomId("dm:c:mochi1:scene-3"), { bot: "mochi1", id: "scene-3" });
+  // A section's accessory too.
+  const laid = ok({ layout: [{ type: "section", text: "Aria waits by the fire.", accessory: { type: "button", dm: true } }] });
+  assert.equal((laid.components![0] as { accessory: { custom_id: string } }).accessory.custom_id, "dm:c:mochi1:dm");
+  bad({ components: [row({ type: "button", dm: true }, { type: "button", dm: true, label: "Again" })] }, /customId "dm" is used twice/);
+  // A bot names only itself: another bot's id inside its own is just its own id.
+  assert.deepEqual(parseDmButtonCustomId(dmButtonCustomId("mochi1", "dm:c:rex1:x")), { bot: "mochi1", id: "dm:c:rex1:x" });
+  assert.deepEqual([parseCustomId("dm:c:mochi1:dm"), parseFormCustomId("dm:c:mochi1:dm"), parseDmButtonCustomId("b:mochi1:dm"), parseDmButtonCustomId("dm:t:mochi1")], [null, null, null, null]);
+  // The namespace counts toward Discord's 100 characters.
+  assert.equal(dmButtonCustomId("mochi1", "x".repeat(100 - "dm:c:mochi1:".length)).length, 100);
+  assert.throws(() => dmButtonCustomId("mochi1", "x".repeat(101 - "dm:c:mochi1:".length)), /a Chat in DMs button takes at most 88 characters/);
+  // It opens the DM: no url, no link style, no form; dm is a boolean.
+  bad({ components: [row({ type: "button", dm: true, url: "https://x.test" })] }, /opens the DM, so it has no url/);
+  bad({ components: [row({ type: "button", dm: true, style: "link" })] }, /opens the DM, so it has no url/);
+  bad({ components: [row({ type: "button", dm: true, modal: "apply" })] }, /opens the DM, not a modal/);
+  bad({ components: [row({ type: "button", dm: "yes" })] }, /dm must be a boolean/);
+  // dm: false is a plain button, its label needed as ever.
+  bad({ components: [row({ type: "button", dm: false, customId: "x" })] }, /label must be a string/);
+});
+
+test("Chat in DMs on an own app is a plain button of the bot's, said in a warning, so its messages don't break when it moves there", () => {
+  const warnings: string[] = [];
+  const sent = loose({ components: [row({ type: "button", dm: true })] }, { ...ctx, ownApp: true, warn: (warning: string) => { warnings.push(warning); } });
+  assert.deepEqual(sent.components, [{ type: 1, components: [{ type: 2, style: 1, label: "Chat in DMs", custom_id: "b:mochi1:dm" }] }]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /^components\[0\]\.components\[0\]\.dm: Chat in DMs works on the camel app only\. On the bot's own app people DM its app directly, so this is a plain button/);
 });

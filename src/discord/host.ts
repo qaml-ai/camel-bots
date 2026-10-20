@@ -83,6 +83,8 @@ export class SendLimiter {
 export interface DiscordHostOptions {
   rest: DiscordRest;
   applicationId: Snowflake;
+  /** The bot is on its own app (`applicationId` is its app's): its Chat in DMs buttons are plain ones (validate.ts). */
+  ownApp?: boolean;
   directory: BotDirectory;
   limiter: SendLimiter;
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
@@ -185,6 +187,7 @@ const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { 
 export class DiscordBotHost implements DiscordHost {
   readonly #rest: DiscordRest;
   readonly #app: Snowflake;
+  readonly #ownApp: boolean;
   readonly #directory: BotDirectory;
   readonly #limiter: SendLimiter;
   readonly #event: BotEvent;
@@ -220,6 +223,7 @@ export class DiscordBotHost implements DiscordHost {
   constructor(options: DiscordHostOptions) {
     this.#rest = options.rest;
     this.#app = options.applicationId;
+    this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
     this.#limiter = options.limiter;
     this.#event = options.event;
@@ -359,6 +363,7 @@ export class DiscordBotHost implements DiscordHost {
     try {
       return toDiscordMessage(message, {
         bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+        ...(this.#ownApp ? { ownApp: true } : {}),
       });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
@@ -669,7 +674,10 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
-    requireCapability(this.#capabilities, "messages", "dm");
+    // The person whose Chat in DMs click this is (dmOpened) asked for the DM: no `messages: true` for them, as for an
+    // ephemeral reply sent as a DM.
+    const e = this.#event;
+    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.#capabilities, "messages", "dm");
     const member = await this.#user(user, "DM");
     const line = await this.#line();
     const { files, ...payload } = this.#message(message, false, line);
