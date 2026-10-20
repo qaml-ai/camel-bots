@@ -82,7 +82,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The web app couldn't start, or a page showed its error, for operations; signed in or not. 204 */
+        /** The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter) */
         post: operations["postApiApperror"];
         delete?: never;
         options?: never;
@@ -1177,6 +1177,10 @@ export interface components {
             }[];
             /** @description spend only: the bots whose own AI cost the most */
             bots?: {
+                [key: string]: unknown;
+            }[];
+            /** @description after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped */
+            stalled?: {
                 [key: string]: unknown;
             }[];
         };

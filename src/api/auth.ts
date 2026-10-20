@@ -92,8 +92,11 @@ export type SigninPath = {
   device: BrowserKind["device"]; inApp: string | null; startDevice: BrowserKind["device"] | null; startInApp: string | null;
 };
 
-/** The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. */
-const startCookieName = (state: string) => `camel_signin_${state.slice(0, 16)}`;
+/**
+ * The cookie that marks the browser a sign-in started in, one per sign-in (its state's start), for 10 minutes. Null for
+ * a state that isn't one of ours (base64url, start's 32 characters): anyone can send the callback anything.
+ */
+const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `camel_signin_${state.slice(0, 16)}` : null;
 
 /**
  * An error from Discord's answer: the person gets the ApiError as ever, and operations its HTTP status and its OAuth
@@ -211,15 +214,15 @@ export class Auth {
    * started that sign-in"; the sign-in works without it.
    */
   startCookie(authorizeUrl: string): string | null {
-    const state = new URL(authorizeUrl).searchParams.get("state");
-    return state ? `${startCookieName(state)}=1; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
+    const name = startCookieName(new URL(authorizeUrl).searchParams.get("state"));
+    return name ? `${name}=1; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_MS / 1000}` : null;
   }
 
   /** The callback's answer clearing its sign-in's start cookie, if its request carried one. */
   startCookieCleared(url: URL, request: Request): string | null {
-    const state = url.searchParams.get("state");
-    if (!state || cookies(request)[startCookieName(state)] === undefined) return null;
-    return `${startCookieName(state)}=; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+    const name = startCookieName(url.searchParams.get("state"));
+    if (!name || cookies(request)[name] === undefined) return null;
+    return `${name}=; Path=/auth/discord/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
   }
 
   private async token(params: Record<string, string>): Promise<Tokens> {
@@ -261,7 +264,7 @@ export class Auth {
       const begun = rows[0].start as SigninStart | null, finished = browserOf(request?.headers.get("user-agent"));
       const path: SigninPath = {
         to: rows[0].idea_prompt ? "app" : signinTo(rows[0].next), started: begun?.started ?? null,
-        sameBrowser: !!request && cookies(request)[startCookieName(state)] === "1",
+        sameBrowser: !!request && cookies(request)[startCookieName(state) ?? ""] === "1",
         device: finished.device, inApp: finished.inApp, startDevice: begun?.device ?? null, startInApp: begun?.inApp ?? null,
       };
       stage = "token";

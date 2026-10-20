@@ -47,6 +47,7 @@ export const OpsRows = z.object({
   truncated: z.boolean().optional().describe("journey lists: whether more records matched than the returned limit"),
   people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
+  stalled: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({

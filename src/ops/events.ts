@@ -64,11 +64,18 @@ export const SIGNIN_FAILED_PER_MINUTE = 30;
  * so a page sending them in a loop can't crowd out the other kinds. About 25 people sign up a day.
  */
 export const CREATE_FLOW_STEP_PER_MINUTE = 30;
-/** The web app's errors' own limit a minute on a node: anyone can send one (POST /api/app-error needs no session). */
+/**
+ * The web app's errors' own limit a minute on a node: anyone can send one (POST /api/app-error needs no session). One
+ * client gets APP_ERROR_PER_CLIENT of them a minute before a 429 (src/api/client-limit.ts).
+ */
 export const APP_ERROR_PER_MINUTE = 30;
+export const APP_ERROR_PER_CLIENT = 10;
+/** The MCP consent page's Allow and Deny: a signed-in form, but one anyone with an account can post again and again. */
+export const MCP_CONSENT_PER_MINUTE = 30;
 /** The kinds with a limit of their own, and each one's count this minute. */
 const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
   signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
+  mcp_consent: MCP_CONSENT_PER_MINUTE,
 };
 const kindCount = new Map<OpsEventKind, number>();
 
@@ -89,12 +96,14 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
   [/\b(?:sk|pk|rk)[-_](?:live_|test_|ant-|proj-)?[\w-]{16,}/g, "[key removed]"],
   [/\b(?:gh[pousr]_|github_pat_|xox[abposr]-|AKIA|ASIA|AIza|cb[a-z]_)[\w-]{12,}/g, "[key removed]"],
   [/\b(token|secret|password|passwd|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/gi, (_, name, separator) => `${name}${separator}[removed]`],
+  // A link's or a path's query (an OAuth code or state, an idea's id, a page's search): its address stays.
+  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]+)\?[^\s#"'<>]+/gi, "$1?[query removed]"],
 ];
 
 /**
  * Text with what could be a secret or a person removed: Discord tokens (`redactTokens`), emails, bearer and API keys,
- * JWTs, credentials in URLs and `token=...`-style values. For text bound for the team's tools (src/ops/mcp.ts), which a
- * scheduled agent reads too.
+ * JWTs, credentials in URLs, `token=...`-style values and links' queries. For text bound for the team's tools
+ * (src/ops/mcp.ts), which a scheduled agent reads too.
  */
 export function redactSecrets(text: string): string {
   return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactTokens(text));

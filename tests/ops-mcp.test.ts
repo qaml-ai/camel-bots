@@ -336,7 +336,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     first_live_at: (await db.query("select created_at from bot_versions where bot = 'b00000000000000e1'")).rows[0].created_at.toISOString(), versions_published: 1,
     // Made by signing in on the website; no agreement to the Terms (no sign-in page's button); she connected an MCP
     // client to /mcp above (an /ops/mcp grant doesn't count); the web app never said it started for her.
-    signup_via: "web", terms_via: null, app_booted_at: null,
+    signup_via: "web", signup_via_inferred: false, terms_via: null, app_booted_at: null, builder_sources: [],
     mcp_connected_at: (await db.query("select min(created_at) as at from mcp_grants where owner = $1 and resource = 'bots'", [EVE.id])).rows[0].at.toISOString(),
   });
   // Someone who never published: no first live time, no versions.

@@ -172,7 +172,7 @@
     },
     "/api/app-error": {
       "post": {
-        "summary": "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204",
+        "summary": "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter)",
         "operationId": "postApiApperror",
         "requestBody": {
           "required": true,
@@ -3383,6 +3383,14 @@
           },
           "bots": {
             "description": "spend only: the bots whose own AI cost the most",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "stalled": {
+            "description": "after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped",
             "type": "array",
             "items": {
               "type": "object",

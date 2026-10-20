@@ -10,6 +10,8 @@ import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
+import { ClientLimit } from "./client-limit.ts";
+import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
@@ -150,6 +152,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
+  /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
+  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -474,7 +478,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
-    auth.appError(context.session?.user.id ?? null, await body(request, S.AppError), request);
+    const report = await body(request, S.AppError);
+    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
   // The camelAI community card's A/B test (src/api/community-card.ts): what happened with it, each the first time only.
@@ -897,7 +903,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "POST", path: "/api/me/create-flow", summary: "The create flow's step a user with no bots yet reached, for operations (where sign-ups stop before making a bot): 204", body: S.CreateFlowStep, status: 204 },
   { method: "POST", path: "/api/me/booted", summary: "The web app started for the signed-in user, for operations (where new accounts stop after signing up): the first time is kept, later ones change nothing. 204", body: S.AppBooted, status: 204 },
-  { method: "POST", path: "/api/app-error", summary: "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204", body: S.AppError, status: 204 },
+  { method: "POST", path: "/api/app-error", summary: "The web app couldn't start, or a page showed its error, for operations; signed in or not. 204; 429 app_error_limited past a client's limit a minute (10; with retryAfter)", body: S.AppError, status: 204 },
   {
     method: "POST", path: "/api/front-door", body: S.FrontDoorEvent, status: 204,
     summary: "A view of the front door (bots.camelai.com/ signed out: the sign-in page) or a press of its Sign in with Discord, with how the visit came, counted by UTC day for operations: no session needed, and nothing about who sent it is kept. 204; 429 front_door_limited past a client's limit a minute (10) or the node's (not counted; with retryAfter)",

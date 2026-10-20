@@ -133,8 +133,8 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
-dropped before they count, and a flood of them can't crowd out the other kinds. So do `create_flow_step` and
-`app_error`, 30 a minute each, for the same reason.
+dropped before they count, and a flood of them can't crowd out the other kinds. So do `create_flow_step`, `app_error` and
+`mcp_consent`, 30 a minute each, for the same reason.
 
 ### camel-builder use and active days, kept for good
 
@@ -310,7 +310,13 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
 - **How the account was made** (`users.signup_via`, migrations/115): `web`, a sign-in with Discord on the website (to
   the web app or an install link); `mcp`, a sign-in for the MCP consent page (`/oauth/authorize`: the ChatGPT app
   connecting); `discord`, a DM to camelBot or `/camel create` (src/api/builder.ts `discordUser`), which makes the
-  account before the person agrees to the Terms. Null for accounts from before.
+  account before the person agrees to the Terms. For accounts made from 2026-10-13 until it was recorded, 115 inferred
+  it from what was on record, best effort, and marks it so (`users.signup_via_inferred`): `discord` with no Discord
+  @handle and no signed-in web request ever; `mcp` with an MCP grant made within 15 minutes of the account (grants
+  revoked since, or deleted when a refresh token was used twice, are gone), or camel-builder messages from the ChatGPT
+  app and none from the web; `web` with a create-flow step or camel-builder messages from the web chat. Anything else
+  stays null: a last-seen time alone can't tell the website from the ChatGPT app's consent page, which is a signed-in
+  web request too. Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
 - **How its sign-in went** (`signin_completed`, above). `started` reads the browser's `Sec-Fetch-Site` at
   `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from a
   cookie set there for that sign-in alone (`camel_signin_<its state's start>`, sent only to the callback, 10 minutes,
@@ -323,9 +329,12 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
   `reason` asset, a file that didn't load after its one reload; timeout, 10 seconds without the app starting, which
   may still start after; error, an exception before it did), and a page showing its error instead (`stage` render,
   `reason` error, or stale for a page's code of another build). Signed in, it is that person's; the startup screen's
-  may come from someone signed out. The error's first 200 characters, anything like a secret removed.
-- **The ChatGPT app**: Allow or Deny on its consent page (`mcp_consent`), and a connection that finished (a grant in
-  `mcp_grants`, made when the client exchanged its code).
+  may come from someone signed out. The error's first 200 characters, anything like a secret and any link's query
+  removed (`scrub`). One client (its address, hashed in memory for the minute only, src/api/client-limit.ts) sends 10
+  a minute at most, then gets a 429 `app_error_limited`; a node records 30 a minute.
+- **The ChatGPT app**: Allow or Deny on its consent page (`mcp_consent`, 30 a minute a node), and a connection that
+  finished (a grant in `mcp_grants`, made when the client exchanged its code; one revoked since counts once its
+  messages to camel-builder say so, `builder_daily` source `mcp`).
 
 The browser's kind is `device` (phone, tablet, desktop, unknown) and `inApp` (the app whose built-in browser it was,
 when its User-Agent names it: discord, instagram, facebook, tiktok, snapchat, twitter, reddit, line, wechat; or
@@ -341,6 +350,10 @@ Where an account stopped (`stopped`, in this order): `built` (it messaged camel-
 create flow never said so), `app_failed` (the web app said it couldn't start), `other_browser` (the sign-in came back
 in another browser, and the app never started), `app_never` (it never started), or `unknown` (an account from before
 these were recorded).
+
+The summary says where in words of ours only (the stage and reason of a failure, the kinds of browser): it is emailed,
+and the triage agent writes it to GitHub. An error's text stays in the detail (`appError`). The readouts look up one
+person's events of these kinds since their account was made (`ops_events_after_signin`, migrations/115).
 
 ### The servers bots are in
 
@@ -412,8 +425,8 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, signup_via, terms_via, mcp_connected_at, app_booted_at` ([After a sign-up](#after-a-sign-up)) |
-| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `via, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, via, signin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words) |
+| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, signup_via, signup_via_inferred, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
+| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `via, via_inferred, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, via, viaInferred, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |

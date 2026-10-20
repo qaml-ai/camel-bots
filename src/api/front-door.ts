@@ -9,16 +9,14 @@
  * makes up, held in memory for the minute only: never written, logged or sent. Counting never throws: a write that
  * fails is logged and lost.
  */
-import { createHmac, randomBytes } from "node:crypto";
 import type { Db } from "../db.ts";
+import { ClientLimit } from "./client-limit.ts";
 import type { FrontDoorEvent, FrontDoorSource } from "../shared/front-door.ts";
 
 /** A node's most a minute: well past a busy day's (a few hundred views), well short of filling the table. */
 export const FRONT_DOOR_PER_MINUTE = 300;
 /** One client's most a minute: a visit sends two (its view and its sign-in), a reload or a retry a few more. */
 export const FRONT_DOOR_PER_CLIENT = 10;
-/** The most clients kept in a minute: past it, a new one that minute isn't counted. */
-const CLIENTS_PER_MINUTE = 10_000;
 
 const UPSERT = `
   insert into front_door_days (day, event, source, count) values ((now() at time zone 'utc')::date, $1, $2, 1)
@@ -27,16 +25,14 @@ const UPSERT = `
 export class FrontDoorCounts {
   readonly #db: Pick<Db, "query">;
   readonly #perMinute: number;
-  readonly #perClient: number;
-  readonly #key = randomBytes(32);
+  readonly #clients: ClientLimit;
   #minute = 0;
   #count = 0;
-  readonly #clients = new Map<string, number>();
 
   constructor(db: Pick<Db, "query">, limits: { perMinute?: number; perClient?: number } = {}) {
     this.#db = db;
     this.#perMinute = limits.perMinute ?? FRONT_DOOR_PER_MINUTE;
-    this.#perClient = limits.perClient ?? FRONT_DOOR_PER_CLIENT;
+    this.#clients = new ClientLimit(limits.perClient ?? FRONT_DOOR_PER_CLIENT);
   }
 
   /** Count one from `client` (its address): false when this minute's are used up, the client's or the node's. */
@@ -45,12 +41,8 @@ export class FrontDoorCounts {
     if (minute !== this.#minute) {
       this.#minute = minute;
       this.#count = 0;
-      this.#clients.clear();
     }
-    const who = createHmac("sha256", this.#key).update(client).digest("base64url");
-    const sent = this.#clients.get(who) ?? 0;
-    if (sent >= this.#perClient || (sent === 0 && this.#clients.size >= CLIENTS_PER_MINUTE)) return false;
-    this.#clients.set(who, sent + 1);
+    if (!this.#clients.take(client, now)) return false;
     if (++this.#count > this.#perMinute) return false;
     await this.#db.query(UPSERT, [event, source]).catch((error: unknown) => console.error(JSON.stringify({ type: "front_door_count_failed", event, source, error: (error as Error).message })));
     return true;
