@@ -2,11 +2,8 @@
 // so a flood of them can't crowd the other kinds out of the minute. On Postgres; the clock held at one minute.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { opsEvent, SIGNIN_FAILED_PER_MINUTE } from "../src/ops/events.ts";
+import { APP_ERROR_PER_MINUTE, CREATE_FLOW_STEP_PER_MINUTE, MCP_CONSENT_PER_MINUTE, opsEvent, PER_MINUTE, scrub, SIGNIN_FAILED_PER_MINUTE } from "../src/ops/events.ts";
 import { testDatabase } from "./storage-helpers.ts";
-
-/** events.ts' PER_MINUTE: every kind's events a minute on a node. */
-const PER_MINUTE = 120;
 
 test("sign-in failures past their own limit are dropped before they take places from the other kinds", async () => {
   const { pool } = await testDatabase();
@@ -29,4 +26,37 @@ test("sign-in failures past their own limit are dropped before they take places 
   } finally {
     mock.timers.reset();
   }
+});
+
+test("every kind with a limit of its own, flooding at once, leaves half the minute to the others", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const counts = async () => Object.fromEntries((await db.query("select kind, count(*)::int as n from ops_events group by kind")).rows.map(row => [row.kind, row.n]));
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 9, 20, 12, 0, 5) });
+  try {
+    for (let i = 0; i < 100; i++) {
+      await opsEvent(db, "signin_failed", "signin_expired", { stage: "state" });
+      await opsEvent(db, "create_flow_step", "300000000000000001", { step: "describe" });
+      await opsEvent(db, "app_error", null, { stage: "startup", reason: "timeout", page: "home" });
+      await opsEvent(db, "mcp_consent", "300000000000000001", { allowed: false, resource: "bots" });
+    }
+    const limited = SIGNIN_FAILED_PER_MINUTE + CREATE_FLOW_STEP_PER_MINUTE + APP_ERROR_PER_MINUTE + MCP_CONSENT_PER_MINUTE;
+    assert.ok(limited * 2 <= PER_MINUTE, "they take half the minute at most");
+    for (let i = 0; i < PER_MINUTE; i++) await opsEvent(db, "http_5xx", null, { method: "GET", route: "/api/bots", status: 500 });
+    await opsEvent(db, "smoke_failed", "pippy", { release: 1 });
+    assert.deepEqual(await counts(), {
+      signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
+      mcp_consent: MCP_CONSENT_PER_MINUTE, http_5xx: PER_MINUTE - limited,
+    });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("scrub removes a link's or a path's query, a bare / included, and keeps the address", () => {
+  assert.equal(scrub("GET /?code=abc123&state=xyz failed"), "GET /?[query removed] failed");
+  assert.equal(scrub("at https://bots.camelai.com/new?idea=secret (main.js)"), "at https://bots.camelai.com/new?[query removed] (main.js)");
+  assert.equal(scrub("fetch /api/bots/b1/add?request=r1 failed"), "fetch /api/bots/b1/add?[query removed] failed");
+  // Not a question in words.
+  assert.equal(scrub("and/or? who knows"), "and/or? who knows");
 });

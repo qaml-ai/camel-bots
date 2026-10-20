@@ -261,9 +261,11 @@ test("a sign-in that fails clears the start cookie too, and a state that isn't o
 
 test("funnel_drop says where a new account stopped, and after_signin counts them", async () => {
   // Accounts made 45 minutes ago that built nothing, each stopped somewhere else.
-  // [id, name, how it was made: web (no ref), chatgpt (the sign-in page's ref), dm (DMing camelBot: no handle yet), its
-  // creating sign-in]. A DM-made account that signed in on the website later has a handle, and no creating sign-in.
-  const accounts: Array<[string, string, "web" | "chatgpt" | "dm", Record<string, unknown> | null]> = [
+  // [id, name, how it was made: web (no ref), chatgpt (the sign-in page's ref), dm (DMing camelBot: no handle yet),
+  // dm-web (DMing camelBot since its ref says so, then a sign-in on the website), its creating sign-in]. A DM-made
+  // account that signed in on the website later has a handle, and no creating sign-in: DmLater, from before DMs set a
+  // ref, is told by that alone.
+  const accounts: Array<[string, string, "web" | "chatgpt" | "dm" | "dm-web", Record<string, unknown> | null]> = [
     ["400000000000000001", "Never", "web", { to: "app", started: "page", sameBrowser: true, device: "phone", inApp: null, startDevice: "phone", startInApp: null }],
     ["400000000000000002", "Moved", "web", { to: "app", started: "link", sameBrowser: false, device: "phone", inApp: null, startDevice: "phone", startInApp: "discord" }],
     ["400000000000000003", "Booted", "web", { to: "app", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
@@ -274,12 +276,12 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
     ["400000000000000008", "Installer", "web", { to: "install", started: "link", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
     ["400000000000000009", "Old", "web", null],
     ["400000000000000010", "DmLater", "web", null],
-    ["400000000000000011", "DmOpened", "web", null],
+    ["400000000000000011", "DmOpened", "dm-web", null],
     // Made for ChatGPT, then tried the create flow on the website: still the ChatGPT app's, never a web sign-up's drop.
     ["400000000000000012", "ChatStep", "chatgpt", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
   ];
   for (const [id, name, made, signin] of accounts) {
-    const ref = made === "chatgpt" ? "chatgpt" : null;
+    const ref = made === "chatgpt" ? "chatgpt" : made === "dm-web" ? "discord-dm" : null;
     await db.query("insert into users (id, name, username, signup_ref, created_at) values ($1, $2, $3, $4, now() - interval '45 minutes')", [id, name, made === "dm" ? null : name.toLowerCase(), ref]);
     if (signin) await db.query("insert into ops_events (kind, subject, detail) values ('signin_completed', $1, $2)", [id, JSON.stringify({ isNew: true, ref, ...signin })]);
   }

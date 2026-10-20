@@ -65,15 +65,18 @@ const iso = (value: Date | null | undefined) => value ? value.toISOString() : nu
  * link's ?ref=, or since 2026-10-20 the MCP client whose sign-in page made the account: src/api/oauth.ts) if set; else,
  * when their earliest /mcp grant (mcp_grants, resource 'bots') came within an hour of the account, that client:
  * 'chatgpt' or 'codex' by its name (case-insensitive, as mcpSignupRef), 'mcp' for any other; else 'discord-dm' with no
- * Discord @handle (an account made by DMing camelBot has none until its first sign-in on the website, which records it);
- * else 'direct'. The grant fallback covers accounts from before signup_ref was set for them, with no backfill. Someone
+ * Discord @handle (an account made by DMing camelBot has none until its first sign-in on the website, which records it;
+ * since this release such an account has signup_ref 'discord-dm' from the start, Builder.discordUser), but only for an
+ * account made after handles began to be recorded: migrations/072 (#176, merged 2026-10-13 20:53 UTC, deployed minutes
+ * later; 22:00 UTC is safely after), never backfilled, so a website account from before has none either; else 'direct'. The grant fallback covers accounts from before signup_ref was set for them, with no backfill. Someone
  * who had an account and connected ChatGPT later keeps their own source. A revoked grant is deleted, so an older account
  * whose first grant was revoked reads as direct. mcp_grants is read by its owner index.
  */
 export const SIGNUP_SOURCE_SQL = (u: string) => `coalesce(nullif(${u}.signup_ref, ''), (
     select case when lower(f.client_name) like '%chatgpt%' then 'chatgpt' when lower(f.client_name) like '%codex%' then 'codex' else 'mcp' end
     from (select g.client_name, g.created_at from mcp_grants g where g.owner = ${u}.id and g.resource = 'bots' order by g.created_at limit 1) f
-    where f.created_at <= ${u}.created_at + interval '1 hour'), case when ${u}.username is null then 'discord-dm' end, 'direct')`;
+    where f.created_at <= ${u}.created_at + interval '1 hour'),
+  case when ${u}.username is null and ${u}.created_at >= '2026-10-13 22:00:00+00' then 'discord-dm' end, 'direct')`;
 
 /**
  * Every user, last seen first, with their bots' last 24 hours (USAGE_SQL): used events (quiet ones included, and

@@ -34,6 +34,8 @@ const PEOPLE: Array<{ id: string; ref: string | null; ago: number; grants: Array
   // Made by DMing camelBot; and by /camel create, whose ref says so.
   { id: "200000000000000011", ref: null, ago: 4, grants: [], expected: "discord-dm", dm: true },
   { id: "200000000000000012", ref: "camel-create", ago: 4, grants: [], expected: "camel-create", dm: true },
+  // Made by a DM since this release (its ref says so), then signed in on the website (a handle): still from DMs.
+  { id: "200000000000000014", ref: "discord-dm", ago: 2, grants: [], expected: "discord-dm" },
 ];
 
 for (const person of PEOPLE) {
@@ -82,6 +84,14 @@ test("signups_daily, users and cohorts say the derived source; the team's accoun
   const chatgpt = (await tools.cohorts!.run({ weeks: 2, source: "chatgpt" })).rows as Array<{ week: number; size: number; sources: Record<string, number> }>;
   assert.equal(chatgpt.filter(row => row.week === 0).reduce((sum, row) => sum + row.size, 0), expected.chatgpt);
   for (const row of chatgpt) assert.deepEqual(Object.keys(row.sources), ["chatgpt"]);
+});
+
+test("no Discord handle means a DM's account only since handles were recorded (migrations/072, 2026-10-13)", async () => {
+  await db.query(`insert into users (id, name, created_at) values ('200000000000000020', 'Before', '2026-10-13T12:00:00Z'),
+    ('200000000000000021', 'After', '2026-10-13T22:30:00Z')`);
+  const { rows } = await db.query(`select u.id, ${SIGNUP_SOURCE_SQL("u")} as source from users u where u.id in ('200000000000000020', '200000000000000021') order by u.id`);
+  assert.deepEqual(rows.map(row => row.source), ["direct", "discord-dm"]);
+  await db.query("delete from users where id in ('200000000000000020', '200000000000000021')");
 });
 
 test("front_door_daily's direct sign-ups leave out accounts made in camelBot's DMs (discord-dm)", async () => {
