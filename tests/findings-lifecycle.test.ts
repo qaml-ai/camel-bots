@@ -157,3 +157,17 @@ test("a waiting finding escalates to a platform fault without being handed back"
   await reconcile(db, [f]);
   assert.equal((await state(f.key)).state, "open");
 });
+
+
+test("a previous hidden-channel notice cannot hide a fresh incident in the same channel", async () => {
+  await db.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, at)
+    values ('bot', 'owner', '{one}', 'View Channel', 'email', 'sent', now() - interval '2 days')`);
+  await db.query(`insert into builder_app_news (owner, key, at)
+    values ('owner', 'hidden:bot:one:old', now() - interval '2 days')`);
+  const f = finding("hidden_channels", { channels: ["one"], since: new Date(Date.now() - 3600_000).toISOString() });
+  await reconcile(db, [f]);
+  assert.equal((await state(f.key)).state, "open");
+  await db.query("insert into builder_app_news (owner, key) values ('owner', 'hidden:bot:one:new')");
+  await reconcile(db, [f]);
+  assert.equal((await state(f.key)).state, "waiting_on_owner");
+});

@@ -1109,11 +1109,13 @@ async function waitOnOwner(db: Db) {
         select 1 from permission_notices n where n.bot = f.detail->>'bot' and n.result = 'sent' and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz)
           and (f."check" = 'missing_permissions' and n.permission <> 'View Channel'
               and n.at > now() - interval '7 days' and n.channels @> array(select jsonb_array_elements_text(f.detail->'channelIds'))
-            or f."check" = 'hidden_channels' and n.permission = 'View Channel' and n.channels @> array(select jsonb_array_elements_text(f.detail->'channels')))))
+            or f."check" = 'hidden_channels' and n.permission = 'View Channel'
+              and n.at >= coalesce((f.detail->>'since')::timestamptz, '-infinity'::timestamptz) and n.channels @> array(select jsonb_array_elements_text(f.detail->'channels')))))
       or (f."check" = 'hidden_channels' and not exists (
         select 1 from jsonb_array_elements_text(f.detail->'channels') ch where not exists (
           select 1 from builder_app_news n join app_bots b on b.owner = n.owner
-          where b.bot = f.detail->>'bot' and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz) and starts_with(n.key, 'hidden:' || b.bot || ':' || ch || ':'))))
+          where b.bot = f.detail->>'bot' and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz)
+            and n.at >= coalesce((f.detail->>'since')::timestamptz, '-infinity'::timestamptz) and starts_with(n.key, 'hidden:' || b.bot || ':' || ch || ':'))))
       or (f."check" = 'bot_failures' and f.detail->>'example' like '%(50013) Missing Permissions%' and exists (
         select 1 from permission_notices n where n.bot = f.detail->>'bot' and n.result = 'sent'
           and n.at >= coalesce(f.attention_at, '-infinity'::timestamptz) and n.at > now() - interval '60 minutes'))
