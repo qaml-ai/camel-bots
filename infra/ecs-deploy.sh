@@ -39,9 +39,14 @@ if [[ $# -eq 0 ]]; then
 fi
 
 declare -A revision
+old_tasks=()
 # When the rollout starts, for the deploy check at the end.
 rolled_ms=$(($(date +%s) * 1000))
 for service in "${SERVICES[@]}"; do
+  # Snapshot predecessors before replacing PRIMARY. Deployment metadata can disappear before containers exit.
+  predecessor_arns=$(aws ecs list-tasks --cluster "$CLUSTER" --service-name "$service" --desired-status RUNNING --query taskArns --output text)
+  read -r -a predecessors <<<"$predecessor_arns"
+  for task in "${predecessors[@]}"; do [[ "$task" == None ]] || old_tasks+=("$task"); done
   echo "==> Registering a $service revision with $image"
   current=$(aws ecs describe-task-definition --task-definition "$service" --include TAGS --output json)
   input=$(CURRENT="$current" python3 - "$image" "$CONTAINER" <<'PY'
@@ -138,23 +143,31 @@ if [[ -z "${superseded:-}" && "$tag" != *-dirty-* ]]; then
   done
 fi
 
-# The deploy check (src/ops/deploy-check.ts): once every old task has drained and stopped, how the gateway messages
-# since the rollout started fared. Lost (given up on, or never run) fails the deploy; late (received more than 15 s after
-# Discord sent it) is a warning. The old tasks are gone either way: this tells, it can't roll back.
+# Check after predecessor containers exit, without waiting for ECS deployment bookkeeping or ENI teardown.
+# executionStoppedAt is when the essential container exits; lastStatus=STOPPED also covers tasks stopped before boot.
+# A missing task is not proof of exit. Fail closed on describe failures.
 if [[ -z "${superseded:-}" ]]; then
   check_deadline=$((SECONDS + 600))
-  for service in "${SERVICES[@]}"; do
-    until [[ "$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --query 'length(services[0].deployments)' --output text)" == 1 ]]; do
-      ((SECONDS < check_deadline)) || { echo "deploy check: $service's old tasks still running after 10 minutes; not checked" >&2; exit 1; }
+  if ((${#old_tasks[@]})); then
+    while :; do
+      exited=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "${old_tasks[@]}" \
+        --query 'length(tasks[?executionStoppedAt!=`null` || lastStatus==`STOPPED`])' --output text)
+      [[ "$exited" == "${#old_tasks[@]}" ]] && break
+      ((SECONDS < check_deadline)) || { echo "deploy check: predecessor containers have not all exited after 10 minutes" >&2; exit 1; }
       sleep 5
     done
+  fi
+  while :; do
+    report=$(curl -fsS -m 30 "https://${HOSTNAMES[0]}/healthz/deploy?since=$rolled_ms" || echo '{"state":"unreachable"}')
+    echo "deploy check: $report"
+    # Require every counter, even when an old release reports state=ok. Pending messages may still finish: poll them.
+    result=$(python3 "$here/deploy-report.py" "$report")
+    case "$result" in
+      ok) break ;;
+      pending) ;;
+      *) echo "deploy check FAILED: dropped/late gateway messages or an invalid report" >&2; exit 1 ;;
+    esac
+    ((SECONDS < check_deadline)) || { echo "deploy check FAILED: gateway messages still pending after 10 minutes" >&2; exit 1; }
+    sleep 5
   done
-  report=$(curl -sS -m 30 "https://${HOSTNAMES[0]}/healthz/deploy?since=$rolled_ms" || echo '{"state":"unreachable"}')
-  echo "deploy check: $report"
-  case "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("state","unreachable"))' "$report" 2>/dev/null || echo unreachable)" in
-    ok|none) ;;
-    late) echo "::warning::deploy check: gateway messages arrived late during the rollout ($report). Logs: gateway_given, gateway_taken, app_gateway_resumed." ;;
-    lost) echo "deploy check FAILED: gateway messages were lost during the rollout ($report). Logs: event_dropped, event_not_run, gateway_lost." >&2; exit 1 ;;
-    *) echo "::warning::deploy check: no answer from /healthz/deploy" ;;
-  esac
 fi

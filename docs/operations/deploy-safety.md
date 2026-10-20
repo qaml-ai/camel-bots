@@ -19,6 +19,10 @@ The drain, in order: stop taking work (`/healthz` and `/internal/events` answer 
 gateways close), hand the shared gateway session off, wait for gateway dispatches, release agent-turn and builder-DM
 leases, wait for running events, close the server, snapshot and release every bot, and leave the cluster.
 
+The post-deploy gate waits for every predecessor task's essential container to exit before checking gateway messages
+since the rollout began. It requires zero dropped, pending and late messages; pending work is polled until it finishes
+or the gate times out. ECS deployment metadata alone does not prove the old containers have exited.
+
 ## Findings
 
 Severity is about what a person on Discord sees: **high** means it can happen on an ordinary deploy, **medium** means a
