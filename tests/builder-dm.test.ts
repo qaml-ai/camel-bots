@@ -11,7 +11,7 @@ import { CHAT_PATH, DISCORD_DM_REF, MAX_MESSAGE, TURN_LIMIT_REPLY, userAgentKey 
 import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
-import { BUILDER, MADE_WITH_LINE, dmButtonRow } from "../src/discord/index.ts";
+import { BUILDER, MADE_WITH_LINE, WHO_FOR, dmButtonRow } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
@@ -52,6 +52,7 @@ const USERS = {
   xb: { id: "300000000000000026", username: "xb", global_name: "Xb", avatar: null },
   // Try it here's.
   xy: { id: "300000000000000027", username: "xy", global_name: "Xy", avatar: null },
+  yy: { id: "300000000000000028", username: "yy", global_name: "Yy", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -60,6 +61,7 @@ const DMS: Record<Who, string> = {
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
+  yy: "700000000000000028",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy"];
@@ -1435,6 +1437,29 @@ test("what waited goes with its files together, past the count said as not sent 
   assert.deepEqual(await agree("vv"), agreedCard);
   const prompt = await prompted("vv", "first pages\n\nthe rest\n\n(2 more files couldn't be sent along.)");
   assert.deepEqual(prompt.files!.map(file => file.name), files(1, 10).map(file => file.filename));
+});
+
+test("a held DM picked for camel-builder by someone who hasn't agreed to the Terms gets the card first, and goes once they agree", async () => {
+  // A bot that chats in DMs messaged them just now, so camelBot asks who what they type is for.
+  await node.directory.upsertBot({ id: "kit", name: "kit", description: "Kit" });
+  await node.directory.setManifest("kit", { dmChat: true });
+  await node.directory.dmFromBot(USERS.yy.id, "kit", snowflake());
+  const held = dm("yy", "can you make me a bot?");
+  await until(() => posts("yy").some(request => request.body.content === WHO_FOR), 5000);
+  const question = posts("yy").find(request => request.body.content === WHO_FOR)!;
+  assert.deepEqual(question.body.components[0].components.map((b: any) => [b.label, b.custom_id]), [["kit", `dm:w:${held}:kit`], ["camel-builder", `dm:w:${held}:@builder`]]);
+  assert.deepEqual([cards("yy").length, agentOf("yy")], [0, undefined], "held: no card yet, nothing to camelRun");
+  // camel-builder, through the node's interactions endpoint: the question says so, then the Terms card, and nothing to
+  // camelRun before they agree.
+  const picked = await interact("yy", `dm:w:${held}:@builder`, {}, { content: WHO_FOR });
+  assert.deepEqual(picked.body, { type: 7, data: { content: "Sent to camel-builder.", components: [], allowed_mentions: { parse: [] } } });
+  await node.asks!.settled();
+  await until(() => cards("yy").length === 1, 5000);
+  assert.ok(posts("yy").indexOf(cards("yy")[0]) > posts("yy").indexOf(question));
+  assert.deepEqual(await waiting("yy"), [{ kind: "message", text: "can you make me a bot?" }]);
+  assert.equal(agentOf("yy"), undefined);
+  assert.deepEqual(await agree("yy"), agreedCard);
+  await prompted("yy", "can you make me a bot?");
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {
