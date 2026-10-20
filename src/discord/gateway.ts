@@ -19,7 +19,7 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmEvent, dmRoute, routeMessage, type BotMessageOptions } from "./messages.ts";
+import { BUILDER, dmEvent, routeDm, routeMessage, type BotMessageOptions } from "./messages.ts";
 import type { DmAsks } from "./dm-asks.ts";
 import type { DmChat } from "./dm-chat.ts";
 import type { DmCounter } from "./dm-counts.ts";
@@ -573,7 +573,10 @@ export function gatewayHandler(options: {
    * (GET /users/@me).
    */
   self?: () => Promise<Snowflake>;
-  /** Claims `MESSAGE_CREATE:<message id>` before camel-builder runs; a message already claimed is skipped (gateway-state.ts). */
+  /**
+   * Claims `MESSAGE_CREATE:<message id>` for a person's DM before it goes anywhere (held, a bot, camel-builder), and
+   * for other messages when there is no inbox; a message already claimed is skipped (gateway-state.ts).
+   */
   claim?: (key: string) => Promise<boolean>;
   /**
    * Takes a message's bot events under `MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim`: written durably,
@@ -593,9 +596,9 @@ export function gatewayHandler(options: {
   dmChat?: Pick<DmChat, "refused" | "switchTo">;
   /**
    * camelBot's "Who's this for?" (dm-asks.ts): a typed DM it holds to ask, or sends to camel-builder after a bot that
-   * can't read DMs messaged them, is taken there (claimed under the message's key) and goes no further here.
+   * can't read DMs messaged them, is taken there and goes no further here; DM edits and deletes change what it holds.
    */
-  asks?: Pick<DmAsks, "typed">;
+  asks?: Pick<DmAsks, "typed" | "changed">;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -612,8 +615,12 @@ export function gatewayHandler(options: {
   const deliver = async (key: string, events: BotEvent[]): Promise<boolean> => {
     // Only what some bot takes is written or claimed, so other traffic costs no write.
     if (!events.length) return false;
+    if (!options.inbox && options.claim && !(await options.claim(key))) return false;
+    return send(key, events);
+  };
+  /** Bot events into the inbox under `key` (false: a key seen before), or dispatched: whatever claimed them, claimed. */
+  const send = async (key: string, events: BotEvent[]): Promise<boolean> => {
     if (options.inbox) return (await options.inbox(key, events)) !== false;
-    if (options.claim && !(await options.claim(key))) return false;
     for (const event of events) await Promise.resolve(options.dispatch(event)).catch(onError);
     return true;
   };
@@ -643,22 +650,23 @@ export function gatewayHandler(options: {
    * A person's DM, where `dmRoute` says, once (a bot's event under its message's key; else claimed under it): to a bot,
    * to camel-builder, or, a reply to a bot that doesn't chat in DMs, nowhere but camelBot's note saying so. When the
    * bot they talk to no longer chats in DMs, they're switched to camel-builder first. Counted (dm-counts.ts), and when
-   * they last wrote kept. What they type may be held first, while camelBot asks who it's for (`asks`).
+   * they last wrote kept. What they type may be held first, while camelBot asks who it's for (`asks`). Claimed first,
+   * wherever it goes, so another session's copy goes nowhere: never held on one node and sent on by another.
    */
   const personDm = async (message: RawMessage) => {
     const key = `MESSAGE_CREATE:${message.id}`;
-    const dm = await dmRoute(options.directory, message);
-    // Should that fail before it was taken, the DM goes where dmRoute says.
-    if (options.asks && (await options.asks.typed(message, dm).catch((error) => { onError(error); return false; }))) return;
+    const { route: dm, talk } = await routeDm(options.directory, message);
+    if (options.claim && !(await options.claim(key))) return;
+    // Should that fail before it took the DM, the DM goes where dmRoute says.
+    if (options.asks && (await options.asks.typed(message, dm, talk).catch((error) => { onError(error); return false; }))) return;
     const typed = () => options.directory.dmTyped(message.author.id).catch(onError);
     if (dm.to !== null && dm.to !== BUILDER) {
-      // Another session's copy isn't taken, nor counted again.
-      if (!(await deliver(key, [dmEvent(message, dm.to)]))) return;
+      // The inbox's key: a retry runs it once.
+      if (!(await send(key, [dmEvent(message, dm.to)]))) return;
       options.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
       return typed();
     }
     if (dm.to === null ? !options.dmChat : !options.builder) return;
-    if (options.claim && !(await options.claim(key))) return;
     await typed();
     if (dm.via === "refused") {
       options.dms?.add("reply_refused");
@@ -702,6 +710,9 @@ export function gatewayHandler(options: {
         case "MESSAGE_UPDATE":
         case "MESSAGE_DELETE":
         case "MESSAGE_DELETE_BULK": {
+          const change = data as RawMessageUpdate | RawMessageDelete;
+          // In a DM, only what camelBot holds changes with it (dm-asks.ts): bots get no DM edits or deletes.
+          if (!change.guild_id) return void await options.asks?.changed(type, change).catch(onError);
           const self = await me();
           if (!self) return;
           return deliver(dispatchKey(type, meta), await routeMessageChange(options.directory, self, type, data as RawMessageUpdate | RawMessageDelete, options.threads));

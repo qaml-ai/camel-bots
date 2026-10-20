@@ -3,13 +3,16 @@
  * person types there (not a reply, not a forward) and asks who it's for, when:
  * - **another bot wrote**: a bot that chats in DMs, other than the one they talk to, messaged them in the last hour,
  *   after they last wrote (`DmTalk.lastBot`; a bot they just replied to counts, by its answer);
- * - **they were away**: they talk to a bot (not camel-builder) and last wrote 3 days ago or more.
+ * - **they were away**: they talk to a bot (not camel-builder) and last wrote 3 days ago or more, and switched to it
+ *   before that (a switch is as good as writing). Not while they haven't written since that was kept (PR 2a).
  *
  * The question has a button per candidate (`dm:w:<first held message>:<bot>`, `@builder` for camel-builder): the bot
  * that wrote, the one they talk to, and camel-builder. Only bots that chat in DMs now are offered; with none, nothing is
  * asked. What they hold waits in Postgres (dm_held, migrations/117_dm_held.sql), one question per person: what they type
- * while it asks joins it, and its candidates merge. A question left 23 hours says "Not sent." and is dropped (Discord's
- * file links expire after about a day).
+ * while it asks joins it, and a bot that wrote since gets a button (the newest 4 bots have one). A held message they
+ * delete leaves it (the question says "Not sent." once none is left); one they edit changes. A question not posted a
+ * minute after a node began (it stopped) is posted by the next DM or sweep, or what it holds goes on to who they talk
+ * to. Any row 23 hours old goes, its question saying "Not sent." (Discord's file links expire after about a day).
  *
  * A pick, on whichever node takes the click (the row is taken once):
  * - **the bot that just wrote**: it gets what was held, just that once, like a reply; who they talk to stays, and its
@@ -17,14 +20,16 @@
  * - **the bot or camel-builder they talk to**: it gets it, and nothing changes. camel-builder while they talk to a bot:
  *   just that once.
  * - **after 3 days away**: the pick is who they talk to from now on, with the switch box when that changes.
- * The question then says where it went, without buttons. A bot gets each held message as its own event, under its own
- * inbox key (`held:<message id>`, src/app/inbox.ts): once, whichever node delivers it, and after a restart; camel-builder
- * gets them through its receive path (src/app/builder-dm.ts), so its Terms card still comes first. A node that stops
- * before delivering a pick leaves it to another's sweep.
+ * A switch relabels the bots' buttons as any does (dm-chat.ts switchTo). The question then says where it went, without
+ * buttons. The held messages go in the order they were sent: to a bot each as its own event, under its own inbox key
+ * (`held:<message id>`, src/app/inbox.ts), once, whichever node delivers it, and after a restart; to camel-builder
+ * through its receive path (src/app/builder-dm.ts), so its Terms card still comes first. The node delivering a pick
+ * holds it while it lives (`nodes`); one that stopped, or let it go after a failure, leaves it to a sweep.
  *
- * **Bots that can't read.** They type (not a reply) after a bot that can't read DMs messaged them in the last hour, since
- * they last wrote: camel-builder gets it, after camelBot's grey line "remindy can't read messages, so this went to
- * camel-builder." Once per message of that bot (`DmTalk.cantRead`). A question, when one applies too, comes first.
+ * **Bots that can't read.** Someone talking to camel-builder types (not a reply) after a bot that can't read DMs
+ * messaged them in the last hour, since they last wrote: camel-builder gets it, after camelBot's grey line "remindy
+ * can't read messages, so this went to camel-builder." Once per message of that bot (`DmTalk.cantRead`). A question,
+ * when one applies too, comes first. Someone talking to a bot just goes on with it.
  *
  * Own apps' bots have none of it: their DMs are their own app's.
  */
@@ -35,21 +40,24 @@ import type { BotDirectory, DmTalk } from "./directory.ts";
 import { cantReadNow, type DmChat } from "./dm-chat.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
+import type { RawMessageDelete, RawMessageUpdate } from "./guild-events.ts";
 import { BUILDER, CAMEL, dmEvent, isForward, type DmRoute } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 
 export const DM_ASK_LIMITS = Object.freeze({
   /** Another bot that chats in DMs messaged them this recently, since they last wrote: asked. */
   otherBotMs: 3600_000,
-  /** They talk to a bot and last wrote this long ago or more: asked. */
+  /** They talk to a bot and last wrote (and switched) this long ago or more: asked. */
   awayMs: 3 * 86_400_000,
   /** A bot that can't read DMs messaged them this recently, since they last wrote: the note, and camel-builder. */
   cantReadMs: 3600_000,
-  /** A question left this long says "Not sent.": Discord's file links expire after about a day. */
+  /** Any held row this old goes, its question saying "Not sent.": Discord's file links expire after about a day. */
   expireMs: 23 * 3600_000,
-  /** A pick still not delivered after this long (its node stopped) is delivered by a sweep. */
+  /** A question a node began posting this long ago and didn't (it stopped) is taken over. */
+  askingMs: 60_000,
+  /** A pick let go after a failed delivery is tried again this long after. */
   redeliverMs: 60_000,
-  /** Bots a question offers at most: camel-builder's button makes 5, a row's most. */
+  /** Bots a question offers at most, the newest: camel-builder's button makes 5, a row's most. */
   bots: 4,
 });
 
@@ -61,7 +69,7 @@ const ASK_ID = /^dm:w:(\d{1,20}):(@builder|[A-Za-z0-9_-]{1,64})$/;
 export const WHO_FOR = "Who's this for?";
 /** The question once answered. */
 export const sentTo = (name: string) => `Sent to ${escapeMarkdown(name)}.`;
-/** The question left too long. */
+/** The question left too long, or with nothing left in it. */
 export const NOT_SENT = "Not sent.";
 /** camelBot's line before a DM that went to camel-builder after a bot that can't read DMs messaged them. */
 export const cantReadSent = (name: string | null) => `-# ${name ? escapeMarkdown(name) : "That bot"} can't read messages, so this went to camel-builder.`;
@@ -73,8 +81,10 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 export type HeldMessage = Pick<RawMessage, "id" | "channel_id" | "author" | "content" | "flags" | "attachments">;
 const kept = ({ id, channel_id, author, content, flags, attachments }: RawMessage): HeldMessage =>
   ({ id, channel_id, author, content, ...(flags ? { flags } : {}), ...(attachments?.length ? { attachments } : {}) });
+/** Held messages in the order they were sent (by id: two saved at once can land the other way round). */
+const inOrder = (messages: HeldMessage[]) => [...messages].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
 
-/** A dm_held row. `candidates`: the bots offered, in order (camel-builder is always offered, last). */
+/** A dm_held row. `candidates`: the bots offered, in the order they came (camel-builder is always offered, last). */
 interface HeldRow {
   user_id: Snowflake; channel: Snowflake; first_message: Snowflake; messages: HeldMessage[]; candidates: string[]; away: boolean;
   ask: Snowflake | null; picked: string | null; switches: boolean | null;
@@ -96,22 +106,22 @@ export function pickOf(to: string, now: string, away: boolean, last: string | nu
 
 export interface DmAsksOptions {
   db: Pick<Db, "query">;
+  /** This node, and its heartbeat's session (Ownership.sessionId): a pick it delivers is its own while it lives. */
+  node: string;
+  session: () => string;
   /** The shared app's REST client. */
   rest: DiscordRest;
   directory: BotDirectory;
-  /** The switch box (a pick after 3 days away, the same bot twice), and camelBot's notes. */
+  /** The switch box and the bots' buttons (a pick after 3 days away, the same bot twice), and camelBot's notes. */
   chat: Pick<DmChat, "switchTo" | "note">;
   /** A bot's events under an inbox key: written durably, run once into the bot (src/app/inbox.ts); false, a key seen before. */
   inbox: (key: string, events: BotEvent[]) => Promise<unknown>;
   /** camel-builder's receive path (src/app/builder-dm.ts): the Terms card first. */
   builder: (message: RawMessage) => void | Promise<void>;
-  /**
-   * Claims a key once across nodes (gateway-state.ts): a person's DM taken here (`MESSAGE_CREATE:<id>`, the gateway's
-   * own claim, so another session's copy goes nowhere), a held message for camel-builder (`held:<id>`).
-   */
+  /** Claims a key once across nodes (gateway-state.ts): a held message for camel-builder (`held:<id>`). */
   claim?: (key: string) => Promise<boolean>;
   dms?: DmCounter;
-  /** How often the sweep looks for questions left too long and picks not delivered (30 s). */
+  /** How often the sweep looks for questions to post, picks to deliver and rows past their time (30 s). */
   tickMs?: number;
   limits?: Partial<Record<keyof typeof DM_ASK_LIMITS, number>>;
   onError?: (error: unknown) => void;
@@ -174,103 +184,130 @@ export class DmAsks {
   }
 
   /**
-   * A person's typed DM, where `route` (messages.ts dmRoute) would send it: held while camelBot asks who it's for, or,
-   * after a bot that can't read DMs, sent to camel-builder after the note. Whether it was taken here (false: route it as
-   * usual). Taken, it is claimed first (`MESSAGE_CREATE:<id>`), so another session's copy of it goes nowhere.
+   * A person's typed DM, claimed by the gateway, where `route` (messages.ts dmRoute) would send it: held while camelBot
+   * asks who it's for, or, after a bot that can't read DMs, sent to camel-builder after the note. `talk`: who they talk
+   * to as dmRoute read it (read again when not given). Whether it was taken here (false: route it as usual). One taken
+   * that can't be held is sent to who they talk to, never lost.
    */
-  async typed(message: RawMessage, route: DmRoute): Promise<boolean> {
+  async typed(message: RawMessage, route: DmRoute, talkRead?: DmTalk | null): Promise<boolean> {
     if (route.via === "reply" || route.via === "refused" || isForward(message)) return false;
     const { directory } = this.#o;
     const user = message.author.id;
     const limits = this.#limits;
-    // Read before their question: #hold writes a question before when they wrote, so one asked meanwhile (for another
-    // session's copy of this message, or the message before it) is seen here, never missed.
-    const talk = await directory.dmTalk(user);
-    const pending = await this.#pending(user);
+    const talk = talkRead === undefined ? await directory.dmTalk(user) : talkRead;
+    // Postgres says with who they talk to whether a question waits; without that (no row yet), it is looked up.
+    const pending = talk?.held === false ? null : await this.#pending(user);
     const now = Date.now();
     // A bot that no longer chats in DMs (the fallback) is never offered: they talk to camel-builder.
     const to = route.via === "fallback" ? BUILDER : talk?.to ?? BUILDER;
     const wrote = talk?.typedAt ?? 0;
     const other = talk?.lastBot && talk.lastBot.bot !== to && talk.lastBot.at > wrote && now - talk.lastBot.at < limits.otherBotMs ? talk.lastBot.bot : null;
-    const away = to !== BUILDER && now - (talk?.typedAt ?? talk?.since ?? now) >= limits.awayMs;
+    // Away: since they last wrote and since they switched to it, whichever is later.
+    const away = to !== BUILDER && !!talk && talk.typedAt !== null && now - Math.max(talk.typedAt, talk.since) >= limits.awayMs;
     const offered = other || away ? await this.#offered([other, to]) : [BUILDER];
     // A case asks only while its own bot is offered.
     const why = { bot: !!other && offered.includes(other), away: away && offered.includes(to) };
     const asks = why.bot || why.away;
     const mute = talk?.cantRead;
-    const cantRead = !pending && !asks && mute && mute.at > wrote && now - mute.at < limits.cantReadMs && !(await directory.dmChats(mute.bot)) ? mute : null;
+    const cantRead = !pending && !asks && to === BUILDER && mute && mute.at > wrote && now - mute.at < limits.cantReadMs && !(await directory.dmChats(mute.bot)) ? mute : null;
     if (!pending && !asks && !cantRead) return false;
-    if (this.#o.claim && !(await this.#o.claim(`MESSAGE_CREATE:${message.id}`))) return true;
+    const taken = { kept: false };
     try {
       if (route.via === "fallback") {
         this.#count("fallback");
         await this.#o.chat.switchTo(user, message.channel_id, BUILDER);
       }
-      if (pending) await this.#join(message, asks ? offered : []);
-      else if (cantRead) await this.#cantRead(message, cantRead);
-      else await this.#hold(message, offered, why);
+      if (pending) await this.#join(message, why.bot ? [other!] : [], taken);
+      else if (cantRead) await this.#cantRead(message, cantRead, taken);
+      else await this.#hold(message, offered, why, taken);
     } catch (error) {
       this.#error("dm_ask_failed", error);
+      // Not kept anywhere: it goes to who they talk to.
+      if (!taken.kept) await this.#direct(kept(message)).catch((failed) => this.#error("dm_ask_direct_failed", failed));
     }
     return true;
   }
 
-  /** `message` held, and the question asked: whom it offers, and which case asked it. */
-  async #hold(message: RawMessage, offered: string[], why: { bot: boolean; away: boolean }) {
+  /**
+   * `message` held, and the question asked: whom it offers, and which case asked it. The row first, then the question,
+   * then when they wrote: a question that can't be posted sends what it holds on instead, and one a stopped node left
+   * unposted is posted by whatever comes next (`#join`, `sweep`).
+   */
+  async #hold(message: RawMessage, offered: string[], why: { bot: boolean; away: boolean }, taken: { kept: boolean }) {
     const { db, directory } = this.#o;
     const user = message.author.id, channel = message.channel_id;
-    const bots = offered.filter((bot) => bot !== BUILDER).slice(0, this.#limits.bots);
+    const bots = offered.filter((bot) => bot !== BUILDER);
     const { rowCount } = await db.query(
       "insert into dm_held (user_id, channel, first_message, messages, candidates, away) values ($1, $2, $3, $4, $5, $6) on conflict (user_id) do nothing",
       [user, channel, message.id, JSON.stringify([kept(message)]), JSON.stringify(bots), why.away]);
     // Another message of theirs was held just now: this one joins its question.
-    if (!rowCount) return this.#join(message, offered);
-    await directory.dmTyped(user);
+    if (!rowCount) return this.#join(message, why.bot ? bots.slice(0, 1) : [], taken);
+    taken.kept = true;
     this.#count("held");
     if (why.bot) this.#count("asked_bot");
     if (why.away) this.#count("asked_away");
+    await this.#ask({ user_id: user, channel, first_message: message.id, candidates: bots });
+    await directory.dmTyped(user);
+  }
+
+  /**
+   * The question for a held row, posted (recorded as camelBot's own, so a reply to it counts as typed); what joined
+   * while it was posted shows too. One Discord won't take asks nothing: what the row holds goes to who they talk to.
+   */
+  async #ask(row: Pick<HeldRow, "user_id" | "channel" | "first_message" | "candidates">) {
+    const { db, directory, rest } = this.#o;
     let sent: { id: Snowflake };
     try {
-      sent = await this.#o.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content: WHO_FOR, components: [await this.#buttons(message.id, bots)], allowed_mentions: NONE } });
+      sent = await rest.post<{ id: Snowflake }>(`/channels/${row.channel}/messages`, { body: { content: WHO_FOR, components: [await this.#buttons(row.first_message, row.candidates)], allowed_mentions: NONE } });
     } catch (error) {
-      // Not asked: what it holds goes where it would have.
       this.#error("dm_ask_post_failed", error);
-      const { rows: [row] } = await db.query<Pick<HeldRow, "messages">>(
-        "delete from dm_held where user_id = $1 and first_message = $2 and ask is null and picked is null returning messages", [user, message.id]);
-      for (const held of row?.messages ?? []) await this.#direct(held);
+      const { rows: [gone] } = await db.query<Pick<HeldRow, "messages">>(
+        "delete from dm_held where user_id = $1 and first_message = $2 and ask is null and picked is null returning messages", [row.user_id, row.first_message]);
+      for (const message of inOrder(gone?.messages ?? [])) await this.#direct(message);
       return;
     }
-    await directory.recordSent(CAMEL, channel, sent.id).catch(() => {});
-    // What joined while it was posted shows too.
-    const { rows: [row] } = await db.query<Pick<HeldRow, "candidates">>("update dm_held set ask = $3 where user_id = $1 and first_message = $2 returning candidates", [user, message.id, sent.id]);
-    if (row && row.candidates.length !== bots.length) await this.#edit(channel, sent.id, message.id, row.candidates);
+    await directory.recordSent(CAMEL, row.channel, sent.id).catch(() => {});
+    const { rows: [now] } = await db.query<Pick<HeldRow, "candidates">>(
+      "update dm_held set ask = $3 where user_id = $1 and first_message = $2 and ask is null returning candidates", [row.user_id, row.first_message, sent.id]);
+    if (now && JSON.stringify(now.candidates) !== JSON.stringify(row.candidates)) await this.#edit(row.channel, sent.id, row.first_message, now.candidates);
   }
 
-  /** `message` joins their question, and its candidates merge (the question's buttons change with them). */
-  async #join(message: RawMessage, offered: string[]) {
+  /**
+   * `message` joins their question, and `writers` (the bot that wrote since) come last in its candidates, the newest
+   * with buttons. A question a stopped node left unposted is taken over and posted now.
+   */
+  async #join(message: RawMessage, writers: string[], taken: { kept: boolean }) {
     const { db, directory } = this.#o;
     const user = message.author.id;
-    const bots = offered.filter((bot) => bot !== BUILDER);
-    const { rows: [row] } = await db.query<HeldRow & { was: number }>(`
-      with before as (select jsonb_array_length(candidates) as was from dm_held where user_id = $1 and picked is null for update)
+    const { rows: [row] } = await db.query<HeldRow & { was: string[]; stale: boolean }>(`
+      with before as (
+        select candidates as was, ask is null and asking_at < now() - $4 * interval '1 millisecond' as stale
+        from dm_held where user_id = $1 and picked is null for update)
       update dm_held set messages = messages || $2::jsonb,
-        candidates = candidates || coalesce((
-          select jsonb_agg(bot order by n) from jsonb_array_elements($3::jsonb) with ordinality as offered(bot, n)
-          where not dm_held.candidates @> jsonb_build_array(bot)), '[]'::jsonb)
+        candidates = coalesce((
+          select jsonb_agg(bot order by n) from jsonb_array_elements(candidates) with ordinality as was(bot, n)
+          where not $3::jsonb @> jsonb_build_array(bot)), '[]'::jsonb) || $3::jsonb,
+        asking_at = case when (select stale from before) then now() else asking_at end
       where user_id = $1 and picked is null
-      returning channel, first_message, ask, candidates, (select was from before) as was`,
-      [user, JSON.stringify([kept(message)]), JSON.stringify(bots)]);
-    // Answered (or dropped) just now: it goes where they talk to now.
-    if (!row) return this.#direct(kept(message));
-    await directory.dmTyped(user);
+      returning user_id, channel, first_message, ask, candidates, (select was from before) as was, (select stale from before) as stale`,
+      [user, JSON.stringify([kept(message)]), JSON.stringify(writers), this.#limits.askingMs]);
+    if (!row) {
+      // Answered (or dropped) just now: it goes to who they talk to now.
+      await this.#direct(kept(message));
+      taken.kept = true;
+      return;
+    }
+    taken.kept = true;
     this.#count("held");
-    if (row.ask && row.candidates.length !== row.was) await this.#edit(row.channel, row.ask, row.first_message, row.candidates);
+    if (row.stale) await this.#ask(row);
+    else if (row.ask && JSON.stringify(row.candidates) !== JSON.stringify(row.was)) await this.#edit(row.channel, row.ask, row.first_message, row.candidates);
+    await directory.dmTyped(user);
   }
 
-  /** The question's buttons: each bot offered (the first `bots` of them), then camel-builder. */
-  async #buttons(first: Snowflake, bots: string[]): Promise<Record<string, unknown>> {
+  /** The question's buttons: the newest bots offered (`bots` of them), then camel-builder. */
+  async #buttons(first: Snowflake, candidates: string[]): Promise<Record<string, unknown>> {
     const named: Array<{ id: string; name: string }> = [];
-    for (const bot of bots.slice(0, this.#limits.bots)) {
+    for (const bot of candidates.slice(-this.#limits.bots)) {
       const name = (await this.#o.directory.bot(bot))?.name;
       if (name) named.push({ id: bot, name });
     }
@@ -283,13 +320,13 @@ export class DmAsks {
   }
 
   /** The question's buttons as its candidates are now. */
-  async #edit(channel: Snowflake, ask: Snowflake, first: Snowflake, bots: string[]) {
-    await this.#o.rest.patch(`/channels/${channel}/messages/${ask}`, { body: { components: [await this.#buttons(first, bots)] } })
+  async #edit(channel: Snowflake, ask: Snowflake, first: Snowflake, candidates: string[]) {
+    await this.#o.rest.patch(`/channels/${channel}/messages/${ask}`, { body: { components: [await this.#buttons(first, candidates)] } })
       .catch((error) => this.#error("dm_ask_edit_failed", error));
   }
 
   /** Typed after a bot that can't read DMs messaged them: camel-builder's, after the note (once per that bot's message). */
-  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>) {
+  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>, taken: { kept: boolean }) {
     const { directory } = this.#o;
     await directory.dmTyped(message.author.id);
     if (await directory.dmNoted(message.author.id, mute.message)) {
@@ -298,6 +335,7 @@ export class DmAsks {
       this.#count("cant_read");
     }
     this.#count("to_builder");
+    taken.kept = true;
     await this.#o.builder(message);
   }
 
@@ -313,7 +351,7 @@ export class DmAsks {
     return true;
   }
 
-  /** A held message no question took (it couldn't be posted, or was answered just now): to who they talk to now. */
+  /** A message no question took (it couldn't be held or posted, or was answered just now): to who they talk to now. */
   async #direct(message: HeldMessage) {
     const talk = await this.#o.directory.dmTalk(message.author.id);
     const to = talk?.to && talk.to !== BUILDER && (await this.#o.directory.dmChats(talk.to)) ? talk.to : BUILDER;
@@ -321,10 +359,42 @@ export class DmAsks {
   }
 
   /**
+   * A DM edited or deleted (the gateway's MESSAGE_UPDATE, MESSAGE_DELETE, MESSAGE_DELETE_BULK without a server): a held
+   * message deleted leaves its question, which says "Not sent." once none is left; one edited is held as it reads now.
+   * Bots get no DM edits or deletes.
+   */
+  async changed(type: string, change: RawMessageUpdate | RawMessageDelete): Promise<void> {
+    const { db, rest } = this.#o;
+    if (type === "MESSAGE_UPDATE") {
+      const edit = change as RawMessageUpdate;
+      if (typeof edit.content !== "string" || edit.author?.bot || edit.webhook_id) return;
+      await db.query(`
+        update dm_held set messages = (
+          select jsonb_agg(case when m ->> 'id' = $2 then jsonb_set(m, '{content}', to_jsonb($3::text)) else m end order by n)
+          from jsonb_array_elements(messages) with ordinality as held(m, n))
+        where channel = $1 and picked is null and messages @> jsonb_build_array(jsonb_build_object('id', $2::text))`, [change.channel_id, edit.id, edit.content]);
+      return;
+    }
+    const gone = (change as RawMessageDelete).ids ?? ((change as RawMessageDelete).id ? [(change as RawMessageDelete).id!] : []);
+    if (!gone.length) return;
+    const { rows } = await db.query<{ user_id: Snowflake; first_message: Snowflake; left: number }>(`
+      update dm_held set messages = coalesce((
+        select jsonb_agg(m order by n) from jsonb_array_elements(messages) with ordinality as held(m, n) where not (m ->> 'id' = any($2::text[]))), '[]'::jsonb)
+      where channel = $1 and picked is null and exists (select 1 from jsonb_array_elements(messages) m where m ->> 'id' = any($2::text[]))
+      returning user_id, first_message, jsonb_array_length(messages) as left`, [change.channel_id, gone]);
+    for (const row of rows) {
+      if (row.left) continue;
+      const { rows: [closed] } = await db.query<Pick<HeldRow, "channel" | "ask">>(
+        "delete from dm_held where user_id = $1 and first_message = $2 and picked is null and messages = '[]'::jsonb returning channel, ask", [row.user_id, row.first_message]);
+      if (closed?.ask) await rest.patch(`/channels/${closed.channel}/messages/${closed.ask}`, { body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_close_failed", error));
+    }
+  }
+
+  /**
    * A click on a question's button (`dm:w:…`), by its person in their own DM, answered at once (Discord gives 3 s): the
-   * row is taken (once, whichever node), the question says where it went, and what it held goes there after. A second
-   * click, here or on another node, changes nothing; one on a question answered or dropped is out of date; a bot that
-   * has stopped chatting in DMs since can't be picked.
+   * row is taken (once, whichever node, held by this node while it lives), the question says where it went, and what
+   * it held goes there after. A second click, here or on another node, changes nothing; one on a question answered or
+   * dropped is out of date; a bot that has stopped chatting in DMs since can't be picked.
    */
   async component(interaction: RawInteraction): Promise<Response> {
     const user = interaction.user ?? interaction.member?.user;
@@ -340,8 +410,9 @@ export class DmAsks {
     if (to !== BUILDER && !(name && (await directory.dmChats(to)))) return privately(cantReadNow(name));
     const talk = await directory.dmTalk(user.id);
     const pick = pickOf(to, talk?.to ?? BUILDER, held.away, talk?.picked ?? null);
-    const { rowCount } = await db.query(
-      "update dm_held set picked = $3, switches = $4, picked_at = now() where user_id = $1 and first_message = $2 and picked is null", [user.id, first, to, pick.switches]);
+    const { rowCount } = await db.query(`
+      update dm_held set picked = $3, switches = $4, picked_at = now(), picked_node = $5, picked_session = $6
+      where user_id = $1 and first_message = $2 and picked is null`, [user.id, first, to, pick.switches, this.#o.node, this.#o.session()]);
     if (!rowCount) return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
     await directory.dmPicked(user.id, pick.kind === "once" ? to : null).catch((error) => this.#error("dm_picked_failed", error));
     this.#count(`picked_${pick.kind}`);
@@ -349,37 +420,53 @@ export class DmAsks {
     return json({ type: ResponseType.UPDATE_MESSAGE, data: { content: sentTo(name!), components: [], allowed_mentions: NONE } });
   }
 
-  /** A pick's delivery: the switch first when it switches them (its box), then each held message, then the row goes. */
+  /**
+   * A pick's delivery: the switch first when it switches them (its box, the bots' buttons), then each held message in
+   * the order they were sent, then the row goes. A failure lets the row go: a sweep delivers it again, each message once.
+   */
   async #deliver(row: HeldRow) {
     const to = row.picked!;
+    const { db } = this.#o;
     try {
       if (row.switches) await this.#o.chat.switchTo(row.user_id, row.channel, to);
-      for (const message of row.messages) if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
-      await this.#o.db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
+      for (const message of inOrder(row.messages)) if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
+      await db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
     } catch (error) {
-      // Left picked: a sweep delivers it again (once each, by its keys).
       this.#error("dm_held_delivery_failed", error);
+      await db.query("update dm_held set picked_node = null, picked_session = null where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message])
+        .catch((failed) => this.#error("dm_held_release_failed", failed));
     }
   }
 
   /**
-   * Questions left too long say "Not sent." and are dropped (with them, a pick of the same bot twice); picks whose node
-   * stopped before delivering them are delivered here. Each row is taken by one node.
+   * Each row is taken by one node: any row 23 hours old goes, its question saying "Not sent." (picked or not: held text
+   * is kept no longer); a question a node began posting a minute ago and didn't is posted, or what it holds sent on;
+   * a pick let go after a failure, or whose node is gone (its heartbeat in `nodes`), is delivered here.
    */
   async sweep(): Promise<void> {
     const { db, rest, directory } = this.#o;
+    const limits = this.#limits;
     try {
-      const { rows: expired } = await db.query<Pick<HeldRow, "user_id" | "channel" | "ask">>(
-        "delete from dm_held where picked is null and created_at < now() - $1 * interval '1 millisecond' returning user_id, channel, ask", [this.#limits.expireMs]);
+      const { rows: expired } = await db.query<Pick<HeldRow, "user_id" | "channel" | "ask" | "picked">>(
+        "delete from dm_held where created_at < now() - $1 * interval '1 millisecond' returning user_id, channel, ask, picked", [limits.expireMs]);
       for (const row of expired) {
         this.#count("ask_expired");
-        await directory.dmPicked(row.user_id, null).catch((error) => this.#error("dm_picked_failed", error));
+        if (!row.picked) await directory.dmPicked(row.user_id, null).catch((error) => this.#error("dm_picked_failed", error));
         if (row.ask) await rest.patch(`/channels/${row.channel}/messages/${row.ask}`, { body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_expire_failed", error));
       }
+      const { rows: unasked } = await db.query<HeldRow>(`
+        update dm_held set asking_at = now() where user_id in (
+          select user_id from dm_held where ask is null and picked is null and asking_at < now() - $1 * interval '1 millisecond' for update skip locked)
+        returning *`, [limits.askingMs]);
+      for (const row of unasked) await this.#ask(row);
       const { rows: stuck } = await db.query<HeldRow>(`
-        update dm_held set picked_at = now() where user_id in (
-          select user_id from dm_held where picked is not null and picked_at < now() - $1 * interval '1 millisecond' for update skip locked)
-        returning *`, [this.#limits.redeliverMs]);
+        update dm_held set picked_node = $1, picked_session = $2, picked_at = now() where user_id in (
+          select user_id from dm_held h where picked is not null and (
+            (picked_node is null and picked_at < now() - $3 * interval '1 millisecond')
+            or (picked_node is not null and not exists (
+              select 1 from nodes n where n.node = h.picked_node and n.session = h.picked_session and n.expires_at > now())))
+          for update skip locked)
+        returning *`, [this.#o.node, this.#o.session(), limits.redeliverMs]);
       for (const row of stuck) {
         const work = this.#deliver(row);
         this.#track(work);

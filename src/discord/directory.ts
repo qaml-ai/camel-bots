@@ -74,6 +74,8 @@ export interface DmTalk {
   cantRead: { bot: string; message: Snowflake; at: number } | null;
   /** The bot their held DMs went to just once at the last "Who's this for?" (dm-asks.ts), or null. */
   picked: string | null;
+  /** Whether a "Who's this for?" waits for their pick (dm_held; read with the rest in Postgres, else not known). */
+  held?: boolean;
 }
 
 /** What `bind` takes for a bot that hears every channel of a guild its app can view (GuildBot.all). */

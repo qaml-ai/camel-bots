@@ -18,6 +18,7 @@ import { DiscordRest } from "../src/discord/rest.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
+import type { Db } from "../src/db.ts";
 
 const pg = await testDatabase();
 const skip = pg ? false : "TEST_DATABASE_URL is not set";
@@ -32,10 +33,13 @@ const APP_USER = "999000000000000001";
 
 /** Discord's DM channels as the fake keeps them: each message as posted, and as edited since, by id. */
 const stored = new Map<string, { channel: string; body: any; posted: any }>();
+/** DM channels where Discord refuses camelBot's question (a 500). */
+const refusing = new Set<string>();
 beforeEach(() => {
   fake.handler = (req) => {
     const path = req.path.split("?")[0]!;
     const posted = /^\/channels\/(\d+)\/messages$/.exec(path);
+    if (req.method === "POST" && posted && refusing.has(posted[1]!) && req.body?.content === WHO_FOR) return { status: 500, body: { message: "Internal Server Error", code: 0 } };
     if (req.method === "POST" && posted) {
       const id = fake.nextId();
       stored.set(id, { channel: posted[1]!, body: req.body, posted: req.body });
@@ -74,7 +78,7 @@ type Person = ReturnType<typeof person>;
  * A node: its gateway's dispatch handler, inbox, DM chats and questions, over the shared database. What reached bots
  * (through its inbox) and camel-builder, and what it counted, are its own.
  */
-async function node(name: string, limits: ConstructorParameters<typeof DmAsks>[0]["limits"] = {}) {
+async function node(name: string, options: { limits?: ConstructorParameters<typeof DmAsks>[0]["limits"]; db?: Pick<Db, "query"> } = {}) {
   const counted: DmKind[] = [];
   const dms = { add: (kind: DmKind) => void counted.push(kind) };
   const events: Array<MessageEvent & { delivery?: string }> = [];
@@ -90,7 +94,10 @@ async function node(name: string, limits: ConstructorParameters<typeof DmAsks>[0
   };
   const builder = (message: RawMessage) => void toBuilder.push(message);
   const claim = (key: string) => state.claim(`shared:${key}`);
-  const asks = new DmAsks({ db: pg!.db, rest, directory, chat, dms, inbox: submit, builder, claim, limits, onError: () => {} });
+  const asks = new DmAsks({
+    db: options.db ?? pg!.db, node: name, session: () => `${name}-session`, rest, directory, chat, dms, inbox: submit, builder, claim,
+    limits: options.limits ?? {}, onError: () => {},
+  });
   const handle = gatewayHandler({ directory, dispatch: () => {}, inbox: submit, builder, claim, dms, dmChat: chat, asks, onError: (error) => { throw error; } });
   await handle("READY", { user: { id: APP_USER } });
   /** A DM `who` types (or replies, or forwards: `extra`), through the gateway. */
@@ -133,7 +140,7 @@ const labels = (message: { body: any }) => message.body.components?.[0]?.compone
 const boxes = (who: Person) => dmOf(who).filter((message) => message.body.embeds).map((message) => message.body.embeds[0].description);
 const held = async (who: Person) => (await pg!.db.query("select * from dm_held where user_id = $1", [who.id])).rows[0];
 const talk = async (who: Person) => (await directory.dmTalk(who.id))!;
-/** Moves one of `who`'s discord_dm times back by `ms` from now. */
+/** Moves one of `who`'s discord_dm times back by `ms` from now (`since`: when they switched to who they talk to). */
 const ago = (who: Person, column: "typed_at" | "last_bot_at" | "cant_read_at" | "since", ms: number) =>
   pg!.db.query(`update discord_dm set ${column} = now() - $2 * interval '1 millisecond' where user_id = $1`, [who.id, ms]);
 const MIN = 60_000, DAY = 86_400_000;
@@ -185,6 +192,7 @@ test("another bot wrote: what they type is held and asked about; the bot that wr
   await a.pick(ana, "aria1");
   assert.deepEqual([(await talk(ana)).to, (await talk(ana)).picked, boxes(ana)], ["aria1", null, ["You're talking to aria now."]]);
   assert.deepEqual(contents(a.events).at(-1), ["aria1", "what should I wear?"]);
+  assert.deepEqual(stored.get(answer.id)!.body.components, [dmButtonRow(ARIA, true)], "aria's newest message says Back to camel-builder now");
   // Talking to aria: what they type goes to it, unasked.
   await a.type(ana, "thanks!");
   assert.deepEqual([contents(a.events).at(-1), questions(ana).length], [["aria1", "thanks!"], 2]);
@@ -243,6 +251,7 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   const fy = person("fy");
   await directory.switchDm(fy.id, MOCHI.id);
   await a.type(fy, "hi mochi");
+  await ago(fy, "since", 10 * DAY);
   await ago(fy, "typed_at", 3 * DAY - 5 * MIN);
   await a.type(fy, "still there?");
   assert.deepEqual([contents(a.events).slice(-2), questions(fy).length], [[["mochi1", "hi mochi"], ["mochi1", "still there?"]], 0]);
@@ -250,6 +259,19 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   await a.type(fy, "make me a bot");
   assert.deepEqual(labels(questions(fy)[0]!), ["mochi", "camel-builder"]);
   assert.ok(a.counted.includes("asked_away"));
+  // A switch is as good as writing: days since they wrote, but they pressed Talk to (or Chat in DMs) just now.
+  const ka = person("ka");
+  await a.type(ka, "hi");
+  await ago(ka, "typed_at", 5 * DAY);
+  await directory.switchDm(ka.id, MOCHI.id);
+  await a.type(ka, "hello mochi");
+  assert.deepEqual([contents(a.events).at(-1), questions(ka).length], [["mochi1", "hello mochi"], 0]);
+  // Never written since that was kept (PR 2a): `since` is their last server command then, so nothing is asked.
+  const lu = person("lu");
+  await directory.switchDm(lu.id, MOCHI.id);
+  await ago(lu, "since", 20 * DAY);
+  await a.type(lu, "hey");
+  assert.deepEqual([contents(a.events).at(-1), questions(lu).length], [["mochi1", "hey"], 0]);
   // Talking to camel-builder, days away: nothing to ask.
   const gu = person("gu");
   await a.type(gu, "hi");
@@ -280,13 +302,13 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   assert.deepEqual([a.toBuilder.at(-1)!.content, (await talk(hy)).to, questions(hy).length], ["hello?", "@builder", 0]);
 });
 
-test("one question at a time: what they type joins it, a bot that writes meanwhile joins its buttons, and both cases ask once", { skip }, async () => {
+test("one question at a time: what they type joins it, a bot that wrote since gets a button, and both cases ask once", { skip }, async () => {
   const a = await node("join-a");
   const iz = person("iz");
   await a.says(iz, ARIA, "Coming?");
   await a.type(iz, "who's asking?");
   assert.deepEqual(labels(questions(iz)[0]!), ["aria", "camel-builder"]);
-  // mochi writes while it asks; what they type next joins the question, and mochi's button comes in before camel-builder's.
+  // mochi writes while it asks; what they type next joins the question, and mochi gets a button, before camel-builder's.
   await a.says(iz, MOCHI, "Roll for initiative!");
   await a.type(iz, "wait");
   assert.equal(questions(iz).length, 1);
@@ -301,9 +323,11 @@ test("one question at a time: what they type joins it, a bot that writes meanwhi
   // the pick, after days away, is who they talk to now.
   const jo = person("jo");
   await directory.switchDm(jo.id, MOCHI.id);
+  const mochiSaid = await a.says(jo, MOCHI, "Good night!");
   await a.type(jo, "hi");
   await ago(jo, "typed_at", 4 * DAY);
-  await a.says(jo, ARIA, "Long time no see");
+  await ago(jo, "since", 5 * DAY);
+  const ariaSaid = await a.says(jo, ARIA, "Long time no see");
   await ago(jo, "last_bot_at", 10 * MIN);
   const counted = a.counted.length;
   await a.type(jo, "I'm back");
@@ -311,6 +335,8 @@ test("one question at a time: what they type joins it, a bot that writes meanwhi
   assert.deepEqual(a.counted.slice(counted), ["held", "asked_bot", "asked_away"]);
   await a.pick(jo, "aria1");
   assert.deepEqual([(await talk(jo)).to, boxes(jo), contents(a.events).at(-1)], ["aria1", ["You're talking to aria now."], ["aria1", "I'm back"]]);
+  // The buttons: aria's newest message says Back to camel-builder now, mochi's Talk to mochi.
+  assert.deepEqual([stored.get(ariaSaid.id)!.body.components, stored.get(mochiSaid.id)!.body.components], [[dmButtonRow(ARIA, true)], [dmButtonRow(MOCHI, false)]]);
 });
 
 test("after 3 days away the pick is who they talk to: camel-builder with its switch box, the bot they talked to with nothing changed", { skip }, async () => {
@@ -319,6 +345,7 @@ test("after 3 days away the pick is who they talk to: camel-builder with its swi
   await directory.switchDm(ka.id, MOCHI.id);
   await a.type(ka, "bye for now");
   await ago(ka, "typed_at", 7 * DAY);
+  await ago(ka, "since", 8 * DAY);
   await a.type(ka, "make me another bot");
   await a.pick(ka, "@builder");
   assert.deepEqual([(await talk(ka)).to, boxes(ka), a.toBuilder.map((m) => m.content)], ["@builder", ["You're talking to camel-builder now."], ["make me another bot"]]);
@@ -328,6 +355,7 @@ test("after 3 days away the pick is who they talk to: camel-builder with its swi
   await directory.switchDm(lu.id, MOCHI.id);
   await a.type(lu, "night");
   await ago(lu, "typed_at", 4 * DAY);
+  await ago(lu, "since", 4 * DAY);
   await a.type(lu, "morning, mochi");
   await a.pick(lu, "mochi1");
   assert.deepEqual([(await talk(lu)).to, boxes(lu), contents(a.events).at(-1)], ["mochi1", [], ["mochi1", "morning, mochi"]]);
@@ -335,7 +363,7 @@ test("after 3 days away the pick is who they talk to: camel-builder with its swi
 });
 
 test("once across nodes: a message both sessions got is held once, a click on both nodes picks once, and a pick whose node stopped is delivered by another's sweep, each message once", { skip }, async () => {
-  const a = await node("once-a"), b = await node("once-b", { redeliverMs: 0 });
+  const a = await node("once-a"), b = await node("once-b", { limits: { redeliverMs: 0 } });
   const mo = person("mo");
   await a.says(mo, ARIA, "Coming?");
   const message = { id: snowflake(), channel_id: mo.dm, author: { id: mo.id, username: mo.name }, content: "yes" };
@@ -405,7 +433,7 @@ test("clicks: only by its person in their DM, never a bot that stopped chatting 
   assert.deepEqual(a.toBuilder.map((m) => m.content), ["hey yourself"]);
 });
 
-test("a bot that can't read DMs wrote: what they type goes to camel-builder after camelBot's note, once per that bot's message", { skip }, async () => {
+test("a bot that can't read DMs wrote: what someone talking to camel-builder types goes there after camelBot's note, once per that bot's message; someone talking to a bot goes on", { skip }, async () => {
   const a = await node("cant-a");
   const rr = person("rr");
   const stand = await a.says(rr, REMINDY, "Stand-up in 10 min, coming?");
@@ -432,12 +460,13 @@ test("a bot that can't read DMs wrote: what they type goes to camel-builder afte
   assert.equal(dmOf(rr).filter((message) => message.body.content === cantReadSent("remindy")).length, 2);
   assert.deepEqual(a.toBuilder.map((m) => m.content), ["yes", "on my way", "ok", "later"]);
   assert.deepEqual(a.counted.filter((kind) => kind === "cant_read" || kind === "reply_refused"), ["cant_read", "cant_read", "reply_refused"]);
-  // Talking to aria, the rule is the same: camel-builder gets it, after the note.
+  // Talking to aria: aria gets it, with no note.
   const ss = person("ss");
   await directory.switchDm(ss.id, ARIA.id);
   await a.says(ss, REMINDY, "Meeting moved");
   await a.type(ss, "thanks");
-  assert.deepEqual([a.toBuilder.at(-1)!.content, a.events.length, (await talk(ss)).to], ["thanks", 0, "aria1"]);
+  assert.deepEqual([contents(a.events), a.toBuilder.at(-1)!.content, (await talk(ss)).to], [[["aria1", "thanks"]], "later", "aria1"]);
+  assert.ok(!dmOf(ss).some((message) => message.body.content === cantReadSent("remindy")));
 });
 
 test("own apps are untouched: their bots are never offered, and a DM to an own app reaches its bot as before", { skip }, async () => {
@@ -456,4 +485,161 @@ test("own apps are untouched: their bots are never offered, and a DM to an own a
   const routed = await routeAppMessage(directory, { id: "pebble1", name: "pebble" }, "710000000000000001", own);
   assert.deepEqual(routed.map((event) => [event.bot, event.message.content, event.message.mentionsBot]), [["pebble1", "hi pebble", true]]);
   assert.equal((await held(tt)).messages.length, 1);
+});
+
+/** A held row as a node that stopped after saving it leaves it: no question posted, begun `ms` ago. */
+const unasked = async (who: Person, texts: string[], candidates: string[], ms = 2 * MIN) => {
+  const messages = texts.map((content) => ({ id: snowflake(), channel_id: who.dm, author: { id: who.id, username: who.name }, content }));
+  await pg!.db.query("insert into dm_held (user_id, channel, first_message, messages, candidates, asking_at) values ($1, $2, $3, $4, $5, now() - $6 * interval '1 millisecond')",
+    [who.id, who.dm, messages[0]!.id, JSON.stringify(messages), JSON.stringify(candidates), ms]);
+  return messages;
+};
+
+test("a question that was never posted: the sweep or their next DM posts it, or what it holds goes to who they talk to; one Discord refuses sends it on at once", { skip }, async () => {
+  const a = await node("unasked-a");
+  // A node stopped between saving and posting: a minute on, the sweep posts the question, and it works.
+  const uu = person("uu");
+  const [lost] = await unasked(uu, ["are you there?"], ["aria1"]);
+  await a.asks.sweep();
+  assert.deepEqual(labels(questions(uu)[0]!), ["aria", "camel-builder"]);
+  assert.equal((await held(uu)).ask, questions(uu)[0]!.id);
+  await a.pick(uu, "aria1");
+  assert.deepEqual(a.events.map((event) => [event.bot, event.message.id]), [["aria1", lost!.id]]);
+  // Discord refuses it then too: what it holds goes to who they talk to (camel-builder), and nothing waits.
+  const vv = person("vv");
+  refusing.add(vv.dm);
+  await unasked(vv, ["hello?"], ["aria1"]);
+  await a.asks.sweep();
+  assert.deepEqual([a.toBuilder.map((m) => m.content), await held(vv), questions(vv).length], [["hello?"], undefined, 0]);
+  // Their next DM finds it: it joins, and the question is posted now, with both.
+  const ww = person("ww");
+  await unasked(ww, ["one"], ["aria1"]);
+  await a.type(ww, "two");
+  assert.deepEqual([questions(ww).length, labels(questions(ww)[0]!), (await held(ww)).messages.map((m: RawMessage) => m.content)], [1, ["aria", "camel-builder"], ["one", "two"]]);
+  await a.pick(ww, "aria1");
+  assert.deepEqual(contents(a.events).slice(-2), [["aria1", "one"], ["aria1", "two"]]);
+  // One being posted right now (under a minute): what they type joins it quietly, and the poster shows it.
+  const xa = person("xa");
+  await unasked(xa, ["first"], ["aria1"], 0);
+  await a.type(xa, "second");
+  assert.deepEqual([questions(xa).length, (await held(xa)).messages.length], [0, 2]);
+  // Discord refusing the question as it's asked: the DM goes to who they talk to at once.
+  const xb = person("xb");
+  refusing.add(xb.dm);
+  await a.says(xb, ARIA, "Coming?");
+  await a.type(xb, "maybe");
+  assert.deepEqual([a.toBuilder.at(-1)!.content, await held(xb), questions(xb).length], ["maybe", undefined, 0]);
+});
+
+test("a DM taken but not held (a write failed) goes to who they talk to, not lost", { skip }, async () => {
+  const failing = { query: (text: string, values?: unknown[]) => /insert into dm_held/.test(text) ? Promise.reject(new Error("the database is down")) : pg!.db.query(text, values) } as unknown as Pick<Db, "query">;
+  const a = await node("lost-a", { db: failing });
+  const yb = person("yb");
+  await a.says(yb, ARIA, "Coming?");
+  await a.type(yb, "yes");
+  assert.deepEqual([a.toBuilder.map((m) => m.content), await held(yb), questions(yb).length], [["yes"], undefined, 0]);
+  // Talking to mochi, it goes to mochi.
+  const yc = person("yc");
+  await directory.switchDm(yc.id, MOCHI.id);
+  await a.says(yc, ARIA, "Coming?");
+  await a.type(yc, "who's asking");
+  assert.deepEqual(contents(a.events), [["mochi1", "who's asking"]]);
+});
+
+test("a held message deleted leaves its question (\"Not sent.\" once none is left); one edited is held as it reads now; bots get neither", { skip }, async () => {
+  const a = await node("edits-a");
+  const yd = person("yd");
+  await a.says(yd, ARIA, "Coming?");
+  const draft = await a.type(yd, "yse");
+  const oops = await a.type(yd, "wrong chat");
+  const last = await a.type(yd, "see you there");
+  await a.handle("MESSAGE_UPDATE", { id: draft.id, channel_id: yd.dm, author: { id: yd.id, username: yd.name }, content: "yes", edited_timestamp: new Date().toISOString() });
+  await a.handle("MESSAGE_DELETE", { id: oops.id, channel_id: yd.dm });
+  // An edit by a bot (camelBot's own) changes nothing.
+  await a.handle("MESSAGE_UPDATE", { id: last.id, channel_id: yd.dm, author: { id: APP_USER, username: "camel", bot: true }, content: "no" });
+  assert.deepEqual((await held(yd)).messages.map((m: RawMessage) => m.content), ["yes", "see you there"]);
+  assert.equal(a.events.length, 0);
+  await a.pick(yd, "aria1");
+  assert.deepEqual(a.events.map((event) => [event.message.id, event.message.content]), [[draft.id, "yes"], [last.id, "see you there"]]);
+
+  // Every held message deleted: the question says "Not sent.", without buttons, and nothing waits.
+  const ye = person("ye");
+  await a.says(ye, ARIA, "Coming?");
+  const only = await a.type(ye, "sorry, wrong chat");
+  await a.handle("MESSAGE_DELETE_BULK", { ids: [only.id], channel_id: ye.dm });
+  assert.deepEqual([questions(ye)[0]!.body.content, questions(ye)[0]!.body.components, await held(ye)], [NOT_SENT, [], undefined]);
+  assert.equal(a.events.length, 2);
+});
+
+test("held messages go in the order they were sent, whatever order they were saved in", { skip }, async () => {
+  const a = await node("order-a");
+  const yf = person("yf");
+  await a.says(yf, ARIA, "Coming?");
+  const one = await a.type(yf, "one");
+  const two = await a.type(yf, "two");
+  await pg!.db.query("update dm_held set messages = (select jsonb_agg(m order by n desc) from jsonb_array_elements(messages) with ordinality as held(m, n)) where user_id = $1", [yf.id]);
+  assert.deepEqual((await held(yf)).messages.map((m: RawMessage) => m.id), [two.id, one.id]);
+  await a.pick(yf, "aria1");
+  assert.deepEqual(a.events.map((event) => event.message.id), [one.id, two.id]);
+});
+
+test("a pick is delivered by the node that took it while it lives; a sweep takes it once that node is gone; any row 23 hours old says \"Not sent.\"", { skip }, async () => {
+  const a = await node("slow-a"), b = await node("slow-b", { limits: { redeliverMs: 0 } });
+  const yg = person("yg");
+  await a.says(yg, ARIA, "Coming?");
+  const message = await a.type(yg, "yes");
+  // As if a click on a node still running aria's handler: its row picked by a node whose heartbeat is live.
+  await pg!.db.query("insert into nodes (node, session, expires_at) values ('slow-node', 's1', now() + interval '1 minute') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  await pg!.db.query("update dm_held set picked = 'aria1', switches = false, picked_at = now() - interval '5 minutes', picked_node = 'slow-node', picked_session = 's1' where user_id = $1", [yg.id]);
+  await b.asks.sweep();
+  assert.deepEqual([b.events.length, (await held(yg)).picked_node], [0, "slow-node"]);
+  // Its heartbeat stopped: another node delivers it.
+  await pg!.db.query("update nodes set expires_at = now() - interval '1 second' where node = 'slow-node'");
+  await b.asks.sweep();
+  await b.asks.settled();
+  assert.deepEqual([b.events.map((event) => [event.bot, event.message.id]), await held(yg)], [[["aria1", message.id]], undefined]);
+
+  // A picked row that kept failing for 23 hours goes too, its question saying "Not sent.".
+  const yh = person("yh");
+  await a.says(yh, ARIA, "Coming?");
+  await a.type(yh, "yes");
+  await pg!.db.query("update nodes set expires_at = now() + interval '1 minute' where node = 'slow-node'");
+  await pg!.db.query("update dm_held set picked = 'aria1', switches = false, picked_at = now(), picked_node = 'slow-node', picked_session = 's1', created_at = now() - interval '23 hours 1 minute' where user_id = $1", [yh.id]);
+  await b.asks.sweep();
+  assert.deepEqual([await held(yh), questions(yh)[0]!.body.content, b.events.length], [undefined, NOT_SENT, 1]);
+});
+
+test("the newest 4 bots that wrote get buttons, then camel-builder; one that writes again is the newest", { skip }, async () => {
+  const a = await node("many-a");
+  const yi = person("yi");
+  const bots = [1, 2, 3, 4, 5].map((n) => ({ id: `writer${n}`, name: `writer${n}` }));
+  for (const bot of bots) {
+    await directory.upsertBot(bot);
+    await directory.setManifest(bot.id, { dmChat: true });
+  }
+  for (const bot of bots) {
+    await a.says(yi, bot, "hi!");
+    await a.type(yi, `hi ${bot.name}`);
+  }
+  assert.equal(questions(yi).length, 1);
+  assert.deepEqual(labels(questions(yi)[0]!), ["writer2", "writer3", "writer4", "writer5", "camel-builder"]);
+  await a.says(yi, bots[0]!, "me again");
+  await a.type(yi, "ok writer1");
+  assert.deepEqual(labels(questions(yi)[0]!), ["writer3", "writer4", "writer5", "writer1", "camel-builder"]);
+  await a.pick(yi, "writer1");
+  assert.equal(a.events.filter((event) => event.bot === "writer1").length, 6);
+});
+
+test("one message is held or sent on, never both: another session's copy after the pick goes nowhere", { skip }, async () => {
+  const a = await node("dup-a"), b = await node("dup-b");
+  const yj = person("yj");
+  await directory.switchDm(yj.id, ARIA.id);
+  await a.says(yj, MOCHI, "Roll for initiative!");
+  const message = { id: snowflake(), channel_id: yj.dm, author: { id: yj.id, username: yj.name }, content: "rolling" };
+  await a.handle("MESSAGE_CREATE", message);
+  assert.deepEqual(labels(questions(yj)[0]!), ["mochi", "aria", "camel-builder"]);
+  await a.pick(yj, "mochi1");
+  // The copy another session got comes late, once nothing is held and they talk to aria: aria doesn't get it.
+  await b.handle("MESSAGE_CREATE", message);
+  assert.deepEqual([...contents(a.events), ...contents(b.events)], [["mochi1", "rolling"]]);
 });

@@ -733,7 +733,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   if (builderDm) {
     const builderDms = builderDm;
     asks = new DmAsks({
-      db, rest, directory, chat: dmChat, dms, inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: message => builderDms.receive(message),
+      db, node: config.node, session: () => ownership.sessionId, rest, directory, chat: dmChat, dms,
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: message => builderDms.receive(message),
       claim: key => gatewayState.claim(`shared:${key}`),
     });
   }

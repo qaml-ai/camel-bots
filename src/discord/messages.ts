@@ -23,7 +23,7 @@
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { person, snowflakeTime, type RawMessage } from "./api.ts";
-import { hears, type BotDirectory, type BotProfile, type GuildBot } from "./directory.ts";
+import { hears, type BotDirectory, type BotProfile, type DmTalk, type GuildBot } from "./directory.ts";
 import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -155,13 +155,22 @@ const dmReplyTo = (message: RawMessage) => isForward(message) ? undefined : mess
 
 /** Where a person's DM goes (`DmRoute`). It changes nothing: the gateway switches them on a fallback. */
 export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<DmRoute> {
+  return (await routeDm(directory, message)).route;
+}
+
+/**
+ * `dmRoute`, with who they talk to as it was read for it (`talk`; undefined for a reply, which doesn't read it), for
+ * what the gateway does next (dm-asks.ts) without reading it again.
+ */
+export async function routeDm(directory: BotDirectory, message: RawMessage): Promise<{ route: DmRoute; talk?: DmTalk | null }> {
   const replyTo = dmReplyTo(message);
   const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
-  if (replied === BUILDER) return { to: BUILDER, via: "reply" };
-  if (replied && replied !== CAMEL) return (await directory.dmChats(replied)) ? { to: replied, via: "reply" } : { to: null, via: "refused", bot: replied };
-  const to = (await directory.dmTalk(message.author.id))?.to ?? BUILDER;
-  if (to === BUILDER || (await directory.dmChats(to))) return { to, via: "target" };
-  return { to: BUILDER, via: "fallback", from: to };
+  if (replied === BUILDER) return { route: { to: BUILDER, via: "reply" } };
+  if (replied && replied !== CAMEL) return { route: (await directory.dmChats(replied)) ? { to: replied, via: "reply" } : { to: null, via: "refused", bot: replied } };
+  const talk = await directory.dmTalk(message.author.id);
+  const to = talk?.to ?? BUILDER;
+  if (to === BUILDER || (await directory.dmChats(to))) return { route: { to, via: "target" }, talk };
+  return { route: { to: BUILDER, via: "fallback", from: to }, talk };
 }
 
 /** A person's DM as the event of the bot it goes to (`dmRoute`): addressed to it. */

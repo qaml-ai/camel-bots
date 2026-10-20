@@ -273,17 +273,19 @@ export class PgBotDirectory implements BotDirectory {
 
   async dmTalk(user: Snowflake): Promise<DmTalk | null> {
     type Row = {
-      to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null;
+      to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
       last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null; cant_read_bot: string | null; cant_read_message: string | null; cant_read_at: Date | null;
     };
     const { rows: [row] } = await this.#db.query<Row>(`
-      select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once
+      select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
+        exists (select 1 from dm_held h where h.user_id = $1 and h.picked is null) as held
       from discord_dm where user_id = $1`, [user]);
     if (!row) return null;
     const message = (bot: string | null, message: string | null, at: Date | null) => bot && message && at ? { bot, message, at: at.getTime() } : null;
     return {
       to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
       lastBot: message(row.last_bot, row.last_bot_message, row.last_bot_at), cantRead: message(row.cant_read_bot, row.cant_read_message, row.cant_read_at), picked: row.picked_once,
+      held: row.held,
     };
   }
 
