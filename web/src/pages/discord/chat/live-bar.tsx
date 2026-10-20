@@ -3,23 +3,30 @@ import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
-import { errorText, keys, useCheck } from "@/api/queries";
+import { errorText, keys, useCheck, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { picksHere } from "@/lib/errors";
-import { liveBar } from "@/lib/live-bar";
+import { liveBar, liveBarSettled, type LiveBarState } from "@/lib/live-bar";
 import { usePending } from "../../bot/use-publish";
+
+/** The LiveBar of the bot the chat is about (null: none), and whether that's settled or still loading (lib/live-bar.ts). */
+export function useLiveBar(bot: Bot): { bar: LiveBarState | null; settled: boolean } {
+  const pending = usePending(bot);
+  const versions = useVersions(bot.id);
+  const check = useCheck(bot.id);
+  const bar = liveBar(bot, { pending, commands: check.data?.manifest?.commands?.length ?? 0 });
+  return { bar, settled: bar !== null || liveBarSettled(bot, { versions: !versions.isPending, check: !check.isPending }) };
+}
 
 /**
  * Above the message box, for the bot the chat is about, while it isn't what people get in Discord: "2 changes not live"
  * with Publish (or, never published, "isn't live yet"), then, published in no channel, Add to a channel. It stays until
  * done: the cards in the log go by as the chat moves on, and "saved but not published" was the trap nearly everyone hit.
+ * `bar`: what useLiveBar says. It goes before any announcement (announcement-bar.tsx).
  */
-export function LiveBar({ bot }: { bot: Bot }) {
+export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const pending = usePending(bot);
-  const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
-  const bar = liveBar(bot, { pending, commands });
   const refresh = () => {
     void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
     void client.invalidateQueries({ queryKey: keys.bots, exact: true });
@@ -39,7 +46,6 @@ export function LiveBar({ bot }: { bot: Bot }) {
     onSuccess: (url) => window.open(url, "_blank", "noopener"),
     onError: (error) => (picksHere(error) ? pick() : toast.error(errorText(error))),
   });
-  if (!bar) return null;
   const busy = publish.isPending || add.isPending;
   return (
     <div role="status" aria-label={`@${bot.name} in Discord`} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">

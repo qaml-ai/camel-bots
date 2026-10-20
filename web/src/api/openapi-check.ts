@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
+import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type {
   activitySchema, appCheckSchema, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverIdentitySchema, serverProfileSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
@@ -65,6 +66,7 @@ export type Contract = [
   Check<Fits<HelpRequest, S["HelpRequest"]>>,
   Check<Fits<{ address: string }, S["EmailCodeRequest"]>>,
   Check<Fits<{ action: CommunityCardAction }, S["CommunityCardEvent"]>>,
+  Check<Fits<{ announcement: Announcement; action: AnnouncementAction }, S["AnnouncementEvent"]>>,
   Check<Fits<{ code: string }, S["EmailConfirm"]>>,
   Check<Fits<{ version: string }, S["AgreeToTerms"]>>,
 ];

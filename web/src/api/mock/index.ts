@@ -329,6 +329,13 @@ export const mockApi: Api = {
   async createFlowStep() {
     await latency();
   },
+  async announcement(id, action) {
+    await latency();
+    if (state.announcement?.id !== id) return;
+    state.announcement.actions.push(action);
+    if (!state.announcement.closed && action !== "shown") state.announcement.closed = action;
+    save(state);
+  },
   async communityCard(action) {
     await latency();
     if (!state.community) return;

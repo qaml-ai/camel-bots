@@ -3,6 +3,7 @@ import { DESCRIPTION_MAX } from "@/lib/help";
 import type { Api } from "../contract";
 import { ApiError, HELP_BLOCKING, HELP_TOPICS, meSchema, type HelpRequest, type HelpSent, type Me, type MeEmail, type MeResponse } from "../types";
 import { ME, save, type MockState } from "./db";
+import { announcementRunning } from "@shared/announcements";
 
 /**
  * Get help and adding an email, imitated. `?mockEmail=discord` (the default), `added` or `none` is the person's email
@@ -33,7 +34,12 @@ export function mockEmailOf(state: MockState, search: string): MeEmail | null {
  */
 export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}): MeResponse {
   const email = state.email === undefined ? DISCORD_EMAIL : state.email;
-  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, communityCard: mockCommunityCard(state), ...extra };
+  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
+}
+/** The announcements as the server says them: the one the address asked for, until it's closed or ends. */
+function mockAnnouncements(state: MockState): string[] {
+  const announcement = state.announcement;
+  return announcement && !announcement.closed && announcementRunning(announcement.id, Date.now()) ? [announcement.id] : [];
 }
 /** The community card as the server says it: on its bot, until it's closed. */
 function mockCommunityCard(state: MockState): MeResponse["communityCard"] {
