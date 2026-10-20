@@ -44,6 +44,26 @@ test("lean: camel-builder's prompt is its core and every topic's index line, in 
   assert.doesNotMatch(LEAN_BUILDER_INSTRUCTIONS, /a table without a `PRIMARY KEY`|## ctx|## Settings/);
 });
 
+test("community: both builder prompts and the conversation guide invite gently within budget", () => {
+  const invite = "https://discord.gg/7aMc7s9V3h";
+  // These are the assembled prompts, including the lean guide index; keep the existing caps.
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_000);
+  assert.ok(LEAN_BUILDER_INSTRUCTIONS.length <= LEAN_MAX);
+  for (const text of [BUILDER_INSTRUCTIONS, LEAN_BUILDER_INSTRUCTIONS, readGuide("conversation")]) {
+    const prompt = text.replace(/\s+/g, " ");
+    for (const rule of [
+      /only when it fits naturally, at most once per conversation, after the person's first two messages/,
+      /after a bot goes live or is published successfully, a feature request, a confusing limitation, or a request for human help/,
+      /add one short, friendly line/,
+      /Never nag or repeat it; skip it if they are frustrated mid-fix or said they are already in the server/,
+      /Share your bot in #showcase, ask questions or suggest features on the camelAI Discord if you'd like:/,
+    ]) assert.match(prompt, rule);
+    assert.equal(text.split(invite).length - 1, 1);
+  }
+  // Workers build code; only the builder talks to the person about the community.
+  for (const prompt of [WORKER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS]) assert.ok(!prompt.includes(invite));
+});
+
 test("lean: a worker's prompt is its role, the core about code, and the code topics' index", () => {
   assert.ok(LEAN_WORKER_INSTRUCTIONS.length <= LEAN_MAX, `${LEAN_WORKER_INSTRUCTIONS.length} characters`);
   assert.ok(LEAN_WORKER_INSTRUCTIONS.startsWith(doc("bot-worker.md").trimEnd()));
