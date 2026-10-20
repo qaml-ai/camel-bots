@@ -27,6 +27,13 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
     const box = (await page.getByRole("img", { name }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
   }
+  // A long note is cut to one line, More at its end within the screen; opened, it wraps inside its card.
+  const active = page.getByRole("region", { name: "Daily Active Builders", exact: true });
+  const more = (await active.getByRole("button", { name: "More" }).boundingBox())!;
+  expect(more.x + more.width).toBeLessThanOrEqual(375);
+  await active.getByRole("button", { name: "More" }).click();
+  await expect(active.getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
+  expect(await noSidewaysScroll(page)).toBe(true);
   expect(await scrollsInside(page, "Share of each sign-up week who came back, by weeks since they signed up")).toBe(true);
   expect(await scrollsInside(page, "Share of each go-live week's bots used, by weeks since they went live")).toBe(true);
 

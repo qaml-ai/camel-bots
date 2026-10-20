@@ -39,12 +39,18 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
   for (const title of ["Bots created", "Bots that went live", "Messages to camel-builder", "People reached"]) await expect(card(page, title)).toBeVisible();
 
-  // Who is active: that day, the last 7 days and the last 30 as three lines, how sticky as the figure; beside each, the
-  // 7 days' new, back after a gap and returning, and the lost below zero.
+  // Who is active: that day as columns, the last 7 days and the last 30 as lines over them, how sticky as the figure;
+  // beside each, the 7 days' new, back after a gap and returning, and the lost below zero.
   for (const [active, turnover, who] of [["Daily Active Builders", "New, returning and lost builders", "builders"], ["Daily Active Bots", "New, returning and lost bots", "bots"]]) {
     const lines = card(page, active), moves = card(page, turnover);
     await expect(lines.getByText(new RegExp(`^\\d+%of the last 30 days' ${who} (show up|are used) on a typical day$`))).toBeVisible();
-    for (const name of ["That day", "Last 7 days", "Last 30 days"]) await expect(lines.getByRole("list", { name: "Legend" })).toContainText(name);
+    // The legend's keys: a square for the columns, a stroke for each line.
+    const keys = lines.getByRole("list", { name: "Legend" }).getByRole("listitem");
+    await expect(keys).toHaveText(["That day", "Last 7 days", "Last 30 days"]);
+    for (const [index, height] of ["10px", "2px", "2px"].entries()) await expect(keys.nth(index).locator("span")).toHaveCSS("height", height);
+    // A column for each day with anyone active (the bars' blue), and two lines, each dashed for today.
+    await expect(lines.getByRole("img").locator('path[fill="var(--chart-1)"]')).not.toHaveCount(0);
+    await expect(lines.getByRole("img").locator("path[stroke-dasharray]")).toHaveCount(2);
     await expect(lines.getByRole("img", { name: new RegExp(`^${active}, the last 90 days\\. \\w+ \\d+: [\\d,]+ that day, [\\d,]+ in the last 7 days, [\\d,]+ in the last 30 days$`) })).toBeVisible();
     for (const name of ["New", "Back after a gap", "Returning", "Lost"]) await expect(moves.getByRole("list", { name: "Legend" })).toContainText(name);
     await expect(moves.getByRole("img", { name: new RegExp(`^${turnover}, the last 90 days\\. The 7 days up to \\w+ \\d+: [\\d,]+ ${who}, [\\d,]+ new, [\\d,]+ back after a gap, [\\d,]+ returning, and [\\d,]+ lost$`) })).toBeVisible();
@@ -53,14 +59,40 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
     expect([right.x > left.x + left.width, Math.abs(right.y - left.y) < 1]).toEqual([true, true]);
   }
   await expect(card(page, "Daily Active Bots").getByText(/only commands and buttons count/)).toBeVisible();
-  // A day's three lines in the tooltip, wherever the pointer is over the plot; a day's split, its 7 days and the change.
+  // A day's column and two lines in the tooltip, wherever the pointer is over the plot; a day's split, its 7 days and
+  // the change.
   const builders = card(page, "Daily Active Builders");
   await builders.getByRole("img").hover({ position: { x: 300, y: 20 } });
-  for (const name of ["That day", "Last 7 days", "Last 30 days"]) await expect(builders.getByRole("tooltip")).toContainText(name);
+  await expect(builders.getByRole("tooltip")).toContainText(/That day[\d,]+Last 7 days[\d,]+Last 30 days[\d,]+$/);
   await card(page, "New, returning and lost builders").getByRole("img").hover({ position: { x: 300, y: 100 } });
   await expect(card(page, "New, returning and lost builders").getByRole("tooltip")).toContainText(/Lost\d+Last 7 days[\d,]+vs the 7 days before[+−±]\d+/);
   await builders.getByText("Table view").click();
   await expect(builders.getByRole("columnheader", { name: "Last 30 days" })).toBeVisible();
+
+  // A long note is cut to one line, More after it; More shows it whole and reads Less. Screen readers get it whole
+  // either way. Opened, it moves both charts of its pair down together, nothing on top of it.
+  const note = builders.getByText(/^People who messaged camel-builder\./);
+  const more = builders.getByRole("button", { name: "More" });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(note).toHaveAttribute("id", (await more.getAttribute("aria-controls"))!);
+  await expect(note).toHaveText(/The dashed end is today, still going\.$/);
+  const line = (await note.boundingBox())!.height;
+  expect(line).toBeLessThan(20);
+  await more.click();
+  const less = builders.getByRole("button", { name: "Less" });
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  const whole = (await note.boundingBox())!;
+  expect(whole.height).toBeGreaterThan(line * 2);
+  const [left, right] = [(await builders.getByRole("img").boundingBox())!, (await card(page, "New, returning and lost builders").getByRole("img").boundingBox())!];
+  expect(Math.abs(right.y - left.y)).toBeLessThan(1);
+  expect((await builders.getByRole("list", { name: "Legend" }).boundingBox())!.y).toBeGreaterThanOrEqual(whole.y + whole.height);
+  await less.click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  expect((await note.boundingBox())!.height).toBeCloseTo(line, 0);
+  // A note that fits its line shows whole, with no button.
+  const created = card(page, "Bots created");
+  await expect(created.getByText("New bots each day, drafts included.")).toBeVisible();
+  await expect(created.getByRole("button", { name: /^(More|Less)$/ })).toHaveCount(0);
 
   // Bot activity, as before: 7 days of hourly columns of times used, quiet work and AI work their own layers; what bots
   // saw but didn't act on, on a switch; days past a week.
@@ -69,6 +101,7 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(activity.getByRole("img", { name: /per hour: [\d,]+ times used, [\d,]+ failed$/ })).toBeVisible();
   const legend = activity.getByRole("list", { name: "Legend" });
   for (const layer of ["Commands and buttons", "Responded to messages", "Worked quietly", "AI working", "Failed"]) await expect(legend).toContainText(layer);
+  await activity.getByRole("button", { name: "More" }).click();
   await expect(activity.getByText(/worked quietly \(saved data, called an outside service or used AI without posting\)/)).toBeVisible();
   await activity.getByText("Show events bots saw but didn't act on").click();
   await expect(activity.getByRole("img", { name: /failed, [\d,]+ saw but didn't act$/ })).toBeVisible();
@@ -95,6 +128,7 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(grid.getByRole("columnheader", { name: "1 week later" })).toBeVisible();
   await expect(grid.getByRole("cell", { name: /, first week: (at least )?\d+ of \d+ were used/ }).first()).toBeVisible();
   await expect(bots.getByText(/^≥ means a minimum\. On some of these days only commands and buttons counted\.$/)).toBeVisible();
+  await bots.getByRole("button", { name: "More" }).click();
   await expect(bots.getByText(/Bots deleted before Oct 20 aren't recorded/)).toBeVisible();
 });
 
@@ -169,7 +203,7 @@ test("a tool the server doesn't have yet (404) says it shows once the server is 
   await expect(cohorts.getByText(/^Shows once the server is updated/)).toBeVisible();
   await expect(cohorts.getByRole("alert")).toHaveCount(0);
   await expect(card(page, "Bots created").getByRole("img")).toBeVisible();
-  // Without actives, the Daily Active cards fall back to their one line from daily; their pairs and the bots' grid wait.
+  // Without actives, the Daily Active cards fall back to that day's columns from daily; their pairs and the bots' grid wait.
   for (const title of ["Daily Active Builders", "Daily Active Bots"]) {
     await expect(card(page, title).getByRole("img", { name: new RegExp(`^${title}, the last 30 days$`) })).toBeVisible();
     await expect(card(page, title).getByText("a day on average")).toBeVisible();
@@ -237,6 +271,7 @@ test("Usage: Top builders with search, the team switch, sorting and each person'
   await expect(card(page, "Server size").getByText(/1 more server isn't counted yet/)).toBeVisible();
   await expect(card(page, "Personal or community?").getByRole("img", { name: /Community \d+, Personal \d+/ })).toBeVisible();
   await expect(card(page, "Server language").getByText("English", { exact: true })).toBeVisible();
+  await card(page, "Server language").getByRole("button", { name: "More" }).click();
   await expect(card(page, "Server language").getByText(/Community servers only: other servers default to English/)).toBeVisible();
   await expect(card(page, "How chatty each server is").getByRole("listitem").first()).toContainText("Clube do Livro");
   await expect(page.getByRole("table", { name: "Largest servers" }).getByRole("row").nth(1)).toContainText("Pixel Arcade");
@@ -429,6 +464,7 @@ test("Health: the figures, findings and nodes, camelRun's spend and the profiler
   // Each finding's class: who hears of it.
   await expect(findings.getByRole("listitem").first()).toContainText("user fault");
   await expect(findings.getByText("platform fault", { exact: true })).toBeVisible();
+  await card(page, "Watcher findings").getByRole("button", { name: "More" }).click();
   await expect(card(page, "Watcher findings").getByText(/Platform faults are emailed as they open/)).toBeVisible();
   await expect(card(page, "Nodes").getByRole("listitem")).toHaveCount(2);
   await expect(page.getByRole("meter", { name: "camelRun spend of this month's cap" })).toHaveAttribute("aria-valuenow", "52");

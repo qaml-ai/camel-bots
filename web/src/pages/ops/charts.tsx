@@ -58,6 +58,11 @@ export function signedTicks(max: number, low: number, wanted = 4, least = 1): nu
 /** A tick's text with a real minus below zero. */
 const signed = (axis: (value: number) => string) => (value: number) => (value < 0 ? `−${axis(-value)}` : axis(value));
 
+/** A column's width in its band: thin, at most `maxWidth`, and 2px of the card between neighbours. */
+const columnWidth = (band: number, maxWidth: number) => Math.max(1, Math.min(maxWidth, band - 2, band * 0.7 > 3 ? band * 0.7 : band - 1));
+/** A chart of UTC days' widest column: 24px, 8px past 45 days. */
+const dayColumn = (days: number) => (days > 45 ? 8 : 24);
+
 /** A column's outline: its top corners rounded (r), square at the bottom. */
 function column(x: number, y: number, width: number, height: number, r: number) {
   const radius = Math.min(r, width / 2, height);
@@ -73,7 +78,7 @@ interface Tip {
   x: number;
   y: number;
   title: string;
-  /** `line`: keyed with a short stroke (a line chart's series), not a square. */
+  /** `line`: keyed with a short stroke (a line's series), not a square. */
   lines: Array<{ label: string; value: string; color?: string; line?: boolean }>;
 }
 
@@ -103,13 +108,13 @@ function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
   );
 }
 
-/** The series' names and colours; `line` for a line chart's (a short stroke each, as the lines are drawn). */
-export function Legend({ items, line }: { items: Array<{ label: string; color: string }>; line?: boolean }) {
+/** The series' names and colours: a square for columns, `line` for a line's (a short stroke, as it is drawn). */
+export function Legend({ items }: { items: Array<{ label: string; color: string; line?: boolean }> }) {
   return (
     <ul aria-label="Legend" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-1.5">
-          <Key color={item.color} line={line} size="legend" />
+          <Key color={item.color} line={item.line} size="legend" />
           {item.label}
         </li>
       ))}
@@ -185,8 +190,7 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
   const y = (value: number) => plot.bottom - ((value - floor) / Math.max(top - floor, Number.EPSILON)) * (plot.bottom - plot.top);
   const tickText = signed(axis);
   const band = (plot.right - plot.left) / Math.max(1, columns.length);
-  // Thin: at most `maxWidth`, and 2px of the card between neighbours.
-  const barWidth = Math.max(1, Math.min(maxWidth, band - 2, band * 0.7 > 3 ? band * 0.7 : band - 1));
+  const barWidth = columnWidth(band, maxWidth);
   return (
     <div ref={ref} className="relative" onMouseLeave={() => setTip(null)}>
       {width ? (
@@ -272,7 +276,7 @@ export function SignupsChart({ data }: { data: SignupDays }) {
   return (
     <>
       {data.sources.length > 1 ? <Legend items={data.sources.map((source, slot) => ({ label: sourceLabel(source), color: seriesColor(source, slot) }))} /> : null}
-      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={data.days.length > 45 ? 8 : 24} />
+      <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={dayColumn(data.days.length)} />
       <TableView
         head={["Day", ...data.sources.map(sourceLabel), "Total"]}
         rows={data.days
@@ -392,7 +396,7 @@ export function DailyChart({ days, values, label, name, color = "var(--chart-1)"
   }));
   return (
     <>
-      <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
+      <Columns columns={columns} label={label} maxWidth={dayColumn(days.length)} />
       <TableView head={["Day", name]} rows={days.map((day, index) => ({ key: day, cells: [dayLabel(day), values[index]] })).filter((row) => row.cells[1] !== 0).reverse()} />
     </>
   );
@@ -406,27 +410,33 @@ export interface Line {
 
 /**
  * Lines over UTC days (today, so far, the last; its stretch dashed, as it is still going), on one y axis of clean ticks
- * from 0. Hovering anywhere over the plot snaps a hairline to the nearest day and marks each line's point there, and a
- * tooltip lists every line's value that day. A legend names the lines; the table view has every figure.
+ * from 0. With `bars`, one series drawn as DailyChart's columns under the lines (its widths, today's column as any
+ * other), the ticks from the largest value of all, and each line on a 1px ring of the card so it reads where it crosses
+ * a column. Hovering anywhere over the plot snaps a hairline to the nearest day and marks each line's point there, and a
+ * tooltip lists every series' value that day. A legend names them (a square for the columns, a stroke for a line); the
+ * table view has every figure.
  */
-export function LinesChart({ days, lines, label }: { days: string[]; lines: Line[]; label: string }) {
+export function LinesChart({ days, lines, bars, label }: { days: string[]; lines: Line[]; bars?: Line; label: string }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
   const plot = { left: MARGIN.left, right: Math.max(MARGIN.left + 1, width - MARGIN.right), top: MARGIN.top, bottom: HEIGHT - MARGIN.bottom };
-  const max = Math.max(0, ...lines.flatMap((line) => line.values));
+  // Every series, the columns first: the legend, the tooltip and the table list them in this order.
+  const series = [...(bars ? [{ ...bars, line: false }] : []), ...lines.map((line) => ({ ...line, line: true }))];
+  const max = Math.max(0, ...series.flatMap((entry) => entry.values));
   const yTicks = ticks(max, 4, 1);
   const top = yTicks.at(-1)!;
   const y = (value: number) => plot.bottom - (value / top) * (plot.bottom - plot.top);
   // Each day at the middle of its band, as the column charts beside it place theirs.
   const band = (plot.right - plot.left) / Math.max(1, days.length);
   const x = (index: number) => plot.left + index * band + band / 2;
+  const barWidth = columnWidth(band, dayColumn(days.length));
   const every = Math.max(1, Math.ceil(days.length / 5));
   const path = (values: number[]) => values.map((value, index) => `${index ? "L" : "M"}${x(index)},${y(value)}`).join("");
   const last = days.length - 1;
   const at = hover?.index ?? null;
   return (
     <>
-      <Legend items={lines} line />
+      <Legend items={series} />
       <div ref={ref} className="relative" onMouseLeave={() => setHover(null)}>
         {width ? (
           <svg role="img" aria-label={label} width={width} height={HEIGHT} className="block overflow-visible">
@@ -441,13 +451,24 @@ export function LinesChart({ days, lines, label }: { days: string[]; lines: Line
                 <text key={day} x={x(index)} y={HEIGHT - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">{dayLabel(day)}</text>
               ) : null,
             )}
+            {bars?.values.map((value, index) => {
+              if (value <= 0) return null;
+              const height = Math.max(0.5, plot.bottom - y(value));
+              return <path key={days[index]} d={column(x(index) - barWidth / 2, plot.bottom - height, barWidth, height, 4)} fill={bars.color} />;
+            })}
             {at !== null ? <line x1={x(at)} x2={x(at)} y1={plot.top} y2={plot.bottom} stroke="var(--chart-axis)" strokeWidth={1} shapeRendering="crispEdges" /> : null}
-            {lines.map((line) => (
-              <g key={line.label} fill="none" stroke={line.color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d={path(line.values.slice(0, Math.max(1, last)))} />
-                {last > 0 ? <path d={`M${x(last - 1)},${y(line.values[last - 1])}L${x(last)},${y(line.values[last])}`} strokeDasharray="3 4" /> : null}
-              </g>
-            ))}
+            {/* The first line named on top, the last (the widest context) under it. */}
+            {[...lines].reverse().map((line) => {
+              const done = path(line.values.slice(0, Math.max(1, last)));
+              const today = last > 0 ? `M${x(last - 1)},${y(line.values[last - 1])}L${x(last)},${y(line.values[last])}` : "";
+              return (
+                <g key={line.label} fill="none" strokeLinecap="round" strokeLinejoin="round">
+                  {bars ? <path d={done + today} stroke="var(--card)" strokeWidth={4} /> : null}
+                  <path d={done} stroke={line.color} strokeWidth={2} />
+                  {today ? <path d={today} stroke={line.color} strokeWidth={2} strokeDasharray="3 4" /> : null}
+                </g>
+              );
+            })}
             {at !== null
               ? lines.map((line) => <circle key={line.label} cx={x(at)} cy={y(line.values[at])} r={4} fill={line.color} stroke="var(--card)" strokeWidth={2} />)
               : null}
@@ -469,14 +490,14 @@ export function LinesChart({ days, lines, label }: { days: string[]; lines: Line
           <div style={{ height: HEIGHT }} />
         )}
         <Tooltip
-          tip={at !== null && hover ? { x: hover.x, y: hover.y, title: dayTitle(days[at], at === last), lines: lines.map((line) => ({ label: line.label, value: count(line.values[at]), color: line.color, line: true })) } : null}
+          tip={at !== null && hover ? { x: hover.x, y: hover.y, title: dayTitle(days[at], at === last), lines: series.map((entry) => ({ label: entry.label, value: count(entry.values[at]), color: entry.color, line: entry.line })) } : null}
           width={width}
         />
       </div>
       <TableView
-        head={["Day", ...lines.map((line) => line.label)]}
+        head={["Day", ...series.map((entry) => entry.label)]}
         rows={days
-          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...lines.map((line) => line.values[index])] }))
+          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...series.map((entry) => entry.values[index])] }))
           .filter((row) => row.cells.slice(1).some((value) => value !== 0))
           .reverse()}
       />
@@ -510,7 +531,7 @@ export function TurnoverChart({ data, label }: { data: Turnover; label: string }
   return (
     <>
       <Legend items={[...TURNOVER_PARTS.map((part) => ({ label: part.label, color: TURNOVER_COLORS[part.key] })), { label: LOST, color: TURNOVER_COLORS.lost }]} />
-      <Columns columns={columns} label={label} maxWidth={days.length > 45 ? 8 : 24} />
+      <Columns columns={columns} label={label} maxWidth={dayColumn(days.length)} />
       <TableView
         head={["Day", ...TURNOVER_PARTS.map((part) => part.label), LOST, "Last 7 days"]}
         rows={days
@@ -578,7 +599,7 @@ export function SpendChart({ data }: { data: SpendDays }) {
     <>
       <Legend items={kinds.map((kind) => ({ label: spendLabel(kind), color: spendColor(kind) }))} />
       <Columns
-        columns={columns} format={money} axis={dollarTick} least={0.01} zeros={false} maxWidth={bars.length > 45 ? 8 : 24}
+        columns={columns} format={money} axis={dollarTick} least={0.01} zeros={false} maxWidth={dayColumn(bars.length)}
         label={`AI spend per day: ${known.length ? `${money(total)} in ${bars.length} days` : `camelRun's total not known for these ${bars.length} days`}`}
       />
       <TableView
@@ -638,7 +659,7 @@ export function HBars({ items, label, max, format = count, selected, onSelect, u
                 aria-pressed={on}
                 aria-label={`${item.label}: ${format(item.value)}${unit ? ` ${unit}` : ""}.${item.definition ? ` ${item.definition}.` : ""}`}
                 onClick={() => onSelect(item.key)}
-                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
+                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
               >
                 {inner}
               </button>

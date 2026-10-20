@@ -23,8 +23,8 @@ const DAILY_DAYS = 90;
 const COHORT_WEEKS = 12;
 
 /**
- * The Daily Active cards (from `actives`), and what each falls back to on a server from before it (from `daily`): its
- * one line, that day's count. A Daily Active card's figure is its stickiness (DAU/MAU).
+ * The Daily Active cards (from `actives`), and what each falls back to on a server from before it (from `daily`): that
+ * day's count alone, as columns. A Daily Active card's figure is its stickiness (DAU/MAU).
  */
 const ACTIVE_CARDS: Record<ActiveKind, {
   title: string; note: string; figure: (days: number) => string; turnoverTitle: string; turnoverNote: string; who: string;
@@ -32,7 +32,7 @@ const ACTIVE_CARDS: Record<ActiveKind, {
 }> = {
   builders: {
     title: "Daily Active Builders",
-    note: "People who messaged camel-builder. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' builders show up on a typical day. Until we have 30 days of builders, it uses the days we have. Higher means people come back more often. The dashed end is today, still going.",
+    note: "People who messaged camel-builder. Each bar counts that day. The lines count the last 7 days and the last 30 days. The percent is how many of the last 30 days' builders show up on a typical day. Until we have 30 days of builders, it uses the days we have. Higher means people come back more often. The dashed end is today, still going.",
     figure: (days) => `of the last ${days} days' builders show up on a typical day`,
     turnoverTitle: "New, returning and lost builders",
     turnoverNote: "Each bar is the 7 days up to that day. Above zero is everyone who messaged camel-builder in those 7 days. New means their first message ever. Returning means they were also active in the 7 days before that. Back after a gap means active earlier, but not in the 7 days before that. Below zero are the ones lost. They were active in the 7 days before that, but not in these 7.",
@@ -41,7 +41,7 @@ const ACTIVE_CARDS: Record<ActiveKind, {
   },
   bots: {
     title: "Daily Active Bots",
-    note: "Outside bots that answered, posted or did work without posting. The lines count that day, the last 7 days and the last 30 days. The percent is how many of the last 30 days' bots are used on a typical day. Until we have 30 days of bots in use, it uses the days we have. A deleted bot still counts on the days it was used. The dashed end is today, still going.",
+    note: "Outside bots that answered, posted or did work without posting. Each bar counts that day. The lines count the last 7 days and the last 30 days. The percent is how many of the last 30 days' bots are used on a typical day. Until we have 30 days of bots in use, it uses the days we have. A deleted bot still counts on the days it was used. The dashed end is today, still going.",
     figure: (days) => `of the last ${days} days' bots are used on a typical day`,
     turnoverTitle: "New, returning and lost bots",
     turnoverNote: "Each bar is the 7 days up to that day. Above zero is every outside bot used in those 7 days. New means used for the first time ever. Returning means also used in the 7 days before that. Back after a gap means used earlier, but not in the 7 days before that. Below zero are the ones lost. They were used in the 7 days before that, but not in these 7. A deleted bot still counts on the days it was used.",
@@ -53,13 +53,15 @@ const ACTIVE_CARDS: Record<ActiveKind, {
   },
 };
 /**
- * The three lines' names and colours: one blue (index.css --chart-1), brightest for that day and dimmest for the 30
- * days, as the three are nested and never cross; so they don't share colours with the turnover chart beside them.
+ * A Daily Active chart's series: that day as columns, in every daily card's blue (index.css --chart-1), so today's
+ * count reads as on "Bots created"; the last 7 and 30 days as lines over them (each at or above its day's column, as
+ * the three are nested), the 7 days a light blue and the 30 days a dim grey, so the widest context recedes (the two
+ * checked apart from each other and the columns, for colour-blind readers too, on the dark card).
  */
+const ACTIVE_BARS = { key: "day", label: "That day", color: "var(--chart-1)" } as const;
 const ACTIVE_LINES = [
-  { key: "day", label: "That day", color: "color-mix(in oklab, var(--chart-1) 60%, var(--foreground))" },
-  { key: "week", label: "Last 7 days", color: "var(--chart-1)" },
-  { key: "month", label: "Last 30 days", color: "color-mix(in oklab, var(--chart-1) 75%, var(--card))" },
+  { key: "week", label: "Last 7 days", color: "color-mix(in oklab, var(--chart-1) 50%, var(--foreground))" },
+  { key: "month", label: "Last 30 days", color: "var(--dc-faint)" },
 ] as const;
 
 /** The bots' retention grid, in its words (CohortTable's are the builders'). */
@@ -182,7 +184,8 @@ export function GrowthTab({ users, bots, view, setView }: {
 
   /**
    * A Daily Active card and its pair, side by side from lg: from `actives`; on a server from before it (404), the
-   * Daily Active card falls back to its one line from `daily`, and the pair says it shows once the server is updated.
+   * Daily Active card falls back to that day's columns from `daily`, and the pair says it shows once the server is
+   * updated.
    */
   const activePair = (kind: ActiveKind) => {
     const words = ACTIVE_CARDS[kind];
@@ -216,6 +219,7 @@ export function GrowthTab({ users, bots, view, setView }: {
           <>
             <LinesChart
               days={lines.days}
+              bars={{ label: ACTIVE_BARS.label, color: ACTIVE_BARS.color, values: lines[ACTIVE_BARS.key] }}
               lines={ACTIVE_LINES.map((line) => ({ label: line.label, color: line.color, values: lines[line.key] }))}
               label={`${words.title}, the last ${range} days. ${shortDay(lines.days[at])}: ${count(lines.day[at])} that day, ${count(lines.week[at])} in the last 7 days, ${count(lines.month[at])} in the last 30 days`}
             />
