@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { CommunityCard } from "@/components/discord/community-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -147,6 +148,7 @@ function Page({ bot }: { bot: Bot }) {
             setAdding(true);
           }}
         />
+        <CommunityCard bot={bot} />
         {/* Once it's been used, as "Last used" says: never because of what it ignored. */}
         {bot.lastActivityAt ? (
           <div className="grid gap-3 md:grid-cols-3">

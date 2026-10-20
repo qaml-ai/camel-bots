@@ -32,7 +32,10 @@ export type OpsEventKind =
   | "busy_agent_limit"
   // Someone agreed to the Terms and Privacy Policy (src/shared/legal.ts): the version, and where (sign-in, the web
   // app's dialog, the MCP consent page). Once per person and version.
-  | "terms_agreed";
+  | "terms_agreed"
+  // The camelAI community card's A/B test (src/api/community-card.ts): each once per person, with their bucket (shown,
+  // holdout) and the bot. A person's are written once each, so they need no limit of their own.
+  | "community_card_eligible" | "community_card_shown" | "community_card_join_clicked" | "community_card_dismissed";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

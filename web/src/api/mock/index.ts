@@ -329,6 +329,13 @@ export const mockApi: Api = {
   async createFlowStep() {
     await latency();
   },
+  async communityCard(action) {
+    await latency();
+    if (!state.community) return;
+    state.community.actions.push(action);
+    if (state.community.bucket === "shown" && !state.community.closed && (action === "join_clicked" || action === "dismissed")) state.community.closed = action === "join_clicked" ? "joined" : "dismissed";
+    save(state);
+  },
   signIn(options) {
     state.signedIn = true;
     // The sign-in page's button: they agreed by signing in, as the server records it.

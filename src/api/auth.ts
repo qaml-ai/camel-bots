@@ -9,6 +9,7 @@ import { clip, opsEvent } from "../ops/events.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
+import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -245,6 +246,11 @@ export class Auth {
     void opsEvent(this.config.db, "create_flow_step", user, { step });
   }
 
+  /** What happened with `user`'s camelAI community card (POST /api/me/community-card): kept the first time only. */
+  async communityCard(user: string, action: CommunityCardAction): Promise<void> {
+    await recordCommunityCard(this.config.db, user, action);
+  }
+
   signinFailed(failure: SigninError) {
     const { code, stage, discordStatus: status, discordError, ref, unexpected: error } = failure;
     console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, ...(error ? { error } : {}) }));
@@ -296,13 +302,17 @@ export class Auth {
    * before its source was sent: a page already open still reads it. And whether they agreed to the Terms as they are
    * now (`termsAgreed`): the web app asks them while not.
    */
-  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean }> {
+  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean; communityCard: CommunityCard | null }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
+    const columns = `email, contact_email, notify_offline, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}`;
     const { rows } = change.notifyOffline === undefined
-      ? await this.config.db.query(`select email, contact_email, notify_offline, ${agreed} from users where id = $1`, [user, TERMS_VERSION])
-      : await this.config.db.query(`update users set notify_offline = $3, updated_at = now() where id = $1 returning email, contact_email, notify_offline, ${agreed}`, [user, TERMS_VERSION, change.notifyOffline]);
+      ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
+      : await this.config.db.query(`update users set notify_offline = $3, updated_at = now() where id = $1 returning ${columns}`, [user, TERMS_VERSION, change.notifyOffline]);
     const email = emailOf(rows[0]);
-    return { email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false };
+    return {
+      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
+    };
   }
 
   /** Whether `user` agreed to the Terms and Privacy Policy as they are now (src/api/terms.ts). */

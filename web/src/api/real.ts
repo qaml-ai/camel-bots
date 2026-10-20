@@ -53,6 +53,9 @@ export const realApi: Api = {
   async createFlowStep(step) {
     await request("POST", "/api/me/create-flow", { step });
   },
+  async communityCard(action) {
+    await request("POST", "/api/me/community-card", { action });
+  },
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
   sendHelp: (request) => json(helpSentSchema, "POST", "/api/help", request),

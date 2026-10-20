@@ -76,6 +76,12 @@ export interface MockState {
    * false, so the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
    */
   termsAgreed?: boolean;
+  /**
+   * The camelAI community card (`?mockCommunity=shown` or `holdout`): its bucket, on the first live bot in the list
+   * (mochi, seeded); closed once Join or × is clicked. `actions`: what the page told the server, every time (the server
+   * keeps each once).
+   */
+  community?: { bucket: "shown" | "holdout"; botId: string | null; closed?: "joined" | "dismissed"; actions: string[] };
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -553,6 +559,12 @@ export function load(): MockState {
   const terms = params.get("mockTerms");
   if (terms === "ask" || terms === "fail" || terms === "changed") {
     state.termsAgreed = false;
+    save(state);
+  }
+  // `?mockCommunity=shown` (or `holdout`): their first bot just went live, so they have the community card.
+  const community = params.get("mockCommunity");
+  if (community === "shown" || community === "holdout") {
+    state.community = { bucket: community, botId: state.bots.find((entry) => entry.bot.releasedVersion !== null)?.bot.id ?? null, actions: [] };
     save(state);
   }
   return state;

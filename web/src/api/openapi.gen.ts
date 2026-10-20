@@ -56,6 +56,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/community-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204 */
+        post: operations["postApiMeCommunitycard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/camel-bot": {
         parameters: {
             query?: never;
@@ -1058,6 +1075,16 @@ export interface components {
             ops: boolean;
             /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree */
             termsAgreed: boolean;
+            /** @description The camelAI community card (src/api/community-card.ts): for 7 days after their first bot went live (its first version), until they join or dismiss it; null: none */
+            communityCard: {
+                /** @description Their first live bot: the card is on its page */
+                botId: string;
+                /**
+                 * @description shown: the card shows; holdout: it never does (the A/B test's other half)
+                 * @enum {string}
+                 */
+                bucket: "shown" | "holdout";
+            } | null;
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
@@ -1089,6 +1116,13 @@ export interface components {
         AgreeToTerms: {
             /** @description The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken */
             version: string;
+        };
+        CommunityCardEvent: {
+            /**
+             * @description eligible: their first live bot's page opened while they have the card (either bucket); shown: it showed; join_clicked: Join the camelAI Discord; dismissed: its ×. Join and dismiss close it for good
+             * @enum {string}
+             */
+            action: "eligible" | "shown" | "join_clicked" | "dismissed";
         };
         CreateFlowStep: {
             /**
@@ -2175,6 +2209,37 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateFlowStep"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeCommunitycard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommunityCardEvent"];
             };
         };
         responses: {

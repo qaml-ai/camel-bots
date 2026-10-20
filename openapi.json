@@ -139,6 +139,37 @@
         }
       }
     },
+    "/api/me/community-card": {
+      "post": {
+        "summary": "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
+        "operationId": "postApiMeCommunitycard",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommunityCardEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/camel-bot": {
       "get": {
         "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
@@ -3146,6 +3177,29 @@
           "termsAgreed": {
             "type": "boolean",
             "description": "Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"
+          },
+          "communityCard": {
+            "nullable": true,
+            "description": "The camelAI community card (src/api/community-card.ts): for 7 days after their first bot went live (its first version), until they join or dismiss it; null: none",
+            "type": "object",
+            "properties": {
+              "botId": {
+                "type": "string",
+                "description": "Their first live bot: the card is on its page"
+              },
+              "bucket": {
+                "type": "string",
+                "enum": [
+                  "shown",
+                  "holdout"
+                ],
+                "description": "shown: the card shows; holdout: it never does (the A/B test's other half)"
+              }
+            },
+            "required": [
+              "botId",
+              "bucket"
+            ]
           }
         },
         "required": [
@@ -3155,7 +3209,8 @@
           "email",
           "notifyOffline",
           "ops",
-          "termsAgreed"
+          "termsAgreed",
+          "communityCard"
         ]
       },
       "OpsRows": {
@@ -3223,6 +3278,24 @@
         },
         "required": [
           "version"
+        ]
+      },
+      "CommunityCardEvent": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "shown",
+              "join_clicked",
+              "dismissed"
+            ],
+            "description": "eligible: their first live bot's page opened while they have the card (either bucket); shown: it showed; join_clicked: Join the camelAI Discord; dismissed: its ×. Join and dismiss close it for good"
+          }
+        },
+        "required": [
+          "action"
         ]
       },
       "CreateFlowStep": {

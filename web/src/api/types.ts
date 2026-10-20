@@ -19,6 +19,11 @@ export type MeEmail = { address: string; source: (typeof EMAIL_SOURCES)[number] 
  * its whole account), and `emailSource`, where it came from. A node from before `emailSource` sends none: its address
  * is Discord's. A source this page doesn't know (a later node's) doesn't fail it either: it's not said to be Discord's.
  */
+export const COMMUNITY_BUCKETS = ["shown", "holdout"] as const;
+/** What the bot page tells the server about the community card (POST /api/me/community-card), each kept once. */
+export const COMMUNITY_CARD_ACTIONS = ["eligible", "shown", "join_clicked", "dismissed"] as const;
+export type CommunityCardAction = (typeof COMMUNITY_CARD_ACTIONS)[number];
+
 export const meSchema = z
   .object({
     id: z.string(),
@@ -36,6 +41,11 @@ export const meSchema = z
      * before it sends none: agreed, so a page newer than its server never asks what that server can't record.
      */
     termsAgreed: z.boolean().optional(),
+    /**
+     * The camelAI community card (lib/community-card.ts): for a while after their first bot went live, on that bot's
+     * page, in the A/B test's shown bucket (holdout: never shown). null: none; absent from a server from before it.
+     */
+    communityCard: z.object({ botId: z.string(), bucket: z.enum(COMMUNITY_BUCKETS) }).nullable().optional().catch(null),
   })
   .transform(({ email, emailSource, termsAgreed, ...me }) => ({
     ...me,
