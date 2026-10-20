@@ -45,7 +45,11 @@ export type OpsEventKind =
   // its id. Written once each, so they need no limit of their own.
   | "announcement_shown" | "announcement_tried" | "announcement_dismissed";
 
-const PER_MINUTE = 120;
+/**
+ * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
+ * together, so a flood of those still leaves room for a 5xx, a smoke test's result or a gateway's trouble.
+ */
+export const PER_MINUTE = 240;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
 /** An error's text in a detail: its first characters, tokens redacted. */
 export const ERROR_CHARS = 300;
@@ -97,7 +101,7 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
   [/\b(?:gh[pousr]_|github_pat_|xox[abposr]-|AKIA|ASIA|AIza|cb[a-z]_)[\w-]{12,}/g, "[key removed]"],
   [/\b(token|secret|password|passwd|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/gi, (_, name, separator) => `${name}${separator}[removed]`],
   // A link's or a path's query (an OAuth code or state, an idea's id, a page's search): its address stays.
-  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]+)\?[^\s#"'<>]+/gi, "$1?[query removed]"],
+  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]*)\?[^\s#"'<>]+/gi, "$1?[query removed]"],
 ];
 
 /**

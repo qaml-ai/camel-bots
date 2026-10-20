@@ -131,10 +131,11 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
 | `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
 
-Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
+Writes never fail the request, and each node writes at most 240 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
 dropped before they count, and a flood of them can't crowd out the other kinds. So do `create_flow_step`, `app_error` and
-`mcp_consent`, 30 a minute each, for the same reason.
+`mcp_consent`, 30 a minute each, for the same reason. Together those take half the minute at most: the other half stays
+for the rest (a 5xx, a smoke test's result, a gateway's trouble).
 
 ### camel-builder use and active days, kept for good
 
@@ -309,9 +310,10 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
 
 - **Where it came from**: its source ([Sign-up source](#sign-up-source)), the one definition every sign-up count reads:
   a link's ref; `chatgpt`, `codex` or `mcp` for an account made signing in for an MCP client; `discord-dm` for one made
-  by DMing camelBot (src/api/builder.ts `discordUser` makes it before the person agrees to the Terms; `/camel create`'s
-  says `camel-create`); else `direct`. A DM-made account that signs in on the website later gets a handle and reads as
-  `direct` from then on: its first web sign-in didn't make it (`isNew` false), which the readouts still tell.
+  by DMing camelBot (src/api/builder.ts `discordUser` makes it before the person agrees to the Terms, with `signup_ref`
+  `discord-dm`; `/camel create`'s says `camel-create`); else `direct`. One made in DMs before that ref was set reads as
+  `direct` once it signs in on the website (a handle): its first web sign-in didn't make it (`isNew` false), which the
+  readouts still tell.
   Agreements to the Terms (`terms_agreements`, so `terms_via`) begin 2026-10-20 16:03 UTC.
 - **How its sign-in went** (`signin_completed`, above). `started` reads the browser's `Sec-Fetch-Site` at
   `GET /auth/discord`, or, from a browser without it, whether the Referer is this site. `sameBrowser` comes from a
@@ -534,8 +536,11 @@ Where an account came from is one SQL expression, `SIGNUP_SOURCE_SQL` in src/ops
 2. Else, for older accounts: if their earliest `mcp_grants` row with `resource = 'bots'` was created within an hour of
    `users.created_at`, that client: `chatgpt` or `codex` by `client_name`, `mcp` for any other. No backfill. A revoked
    grant is deleted, so an older account whose first grant was revoked reads as direct.
-3. Else `discord-dm` when the account has no Discord @handle (`users.username`): one made by DMing camelBot has none
-   until its first sign-in on the website, which records it.
+3. Else `discord-dm` when the account has no Discord @handle (`users.username`) and was made from 2026-10-13 22:00 UTC:
+   one made by DMing camelBot has none until its first sign-in on the website, which records it. Handles began with
+   migrations/072 (#176, merged 2026-10-13 20:53 UTC) and were never backfilled, so an older website account has none
+   either. Since #463 a DM's account also has `signup_ref` `discord-dm` from the start (`Builder.discordUser`, step 1),
+   so it keeps that source after a later sign-in on the website.
 4. Else `direct`.
 
 Someone who had an account and connected ChatGPT later keeps their own source. `users` answers `ref` (signup_ref as it

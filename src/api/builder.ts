@@ -134,6 +134,8 @@ export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-build
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";
+/** The signup_ref of an account made by a DM to camelBot (Builder.discordUser with no ref of its own). */
+export const DISCORD_DM_REF = "discord-dm";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
 
@@ -1059,8 +1061,9 @@ export class Builder {
   /**
    * A Discord user as a camel-bots user: Discord vouched for who they are (a gateway message or an interaction), as it
    * does at sign-in, so they are made a user on first use, and their name and avatar kept up to date. `ref`: where an
-   * account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is `camel-create`); an
-   * existing account keeps its own. `created`: this made the account.
+   * account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is `camel-create`; else
+   * DISCORD_DM_REF, a DM to camelBot), so it keeps that source after a later sign-in on the website
+   * (src/ops/queries.ts SIGNUP_SOURCE_SQL); an existing account keeps its own. `created`: this made the account.
    */
   async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null }: { ref?: string | null } = {}): Promise<{ created: boolean }> {
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
@@ -1068,7 +1071,7 @@ export class Builder {
       insert into users (id, name, avatar_url, signup_ref) values ($1, $2, $3, $4)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
       where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url
-      returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref]);
+      returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref ?? DISCORD_DM_REF]);
     return { created: rows[0]?.created === true };
   }
 
