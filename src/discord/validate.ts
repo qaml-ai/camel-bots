@@ -103,9 +103,13 @@ export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
 /**
  * `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). `warn`: where a
- * part left out is said (a button's emoji Discord wouldn't take); without it, that part fails the message.
+ * part left out is said (a button's emoji Discord wouldn't take); without it, that part fails the message. `line`: the
+ * name line the message will start with, in a DM with the shared app (dm-line.ts): its room is kept out of the limits.
  */
-type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void };
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string };
+
+/** Why a DM message's limit is lower than Discord's, said where one is over it. */
+const lineRoom = (line: string) => `in a DM, as the bot's messages there start with a line with its name ("${line}")`;
 /** The message's file names, which an embed's image or thumbnail may show as `attachment://<name>`. */
 type Attached = ReadonlySet<string>;
 
@@ -522,14 +526,20 @@ function layoutComponent(value: unknown, at: string, state: LayoutState, inConta
   throw new ValidationError(`${at}.type is not a layout component`);
 }
 
-/** A layout message's components, as Discord takes them, with their limits: 40 components and 4000 characters of text in all. */
+/**
+ * A layout message's components, as Discord takes them, with their limits: 40 components and 4000 characters of text in
+ * all; in a DM with a name line, one component and the line's characters fewer (the line is a text component of its own).
+ */
 function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<OutgoingFile>>): unknown[] {
   const state: LayoutState = { customId: customIds(ctx), ctx, files: new Map(files.map((file) => [file.name, file.contentType])), shown: new Set(), components: 0, chars: 0 };
   const top = array(value, "layout", Limits.layoutComponents);
   if (top.length === 0) throw new ValidationError("layout must not be empty");
   const built = top.map((c, i) => layoutComponent(c, `layout[${i}]`, state, false));
-  if (state.components > Limits.layoutComponents) throw new ValidationError(`layout has ${state.components} components (nested ones, a section's texts and accessory, a row's buttons count); the limit is ${Limits.layoutComponents}`);
-  if (state.chars > Limits.layoutText) throw new ValidationError(`layout's texts have ${state.chars} characters in all; the limit is ${Limits.layoutText}`);
+  const line = ctx.line;
+  const components = Limits.layoutComponents - (line ? 1 : 0);
+  const chars = Limits.layoutText - (line?.length ?? 0);
+  if (state.components > components) throw new ValidationError(`layout has ${state.components} components (nested ones, a section's texts and accessory, a row's buttons count); the limit is ${components}${line ? ` ${lineRoom(line)}` : ""}`);
+  if (state.chars > chars) throw new ValidationError(`layout's texts have ${state.chars} characters in all; the limit is ${chars}${line ? ` ${lineRoom(line)}` : ""}`);
   files.forEach((file, i) => {
     if (!state.shown.has(file.name)) throw new ValidationError(`files[${i}] "${file.name}" isn't shown: a layout message shows a file only where a file, gallery or thumbnail names it as attachment://${file.name}`);
   });
@@ -558,7 +568,14 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
       if (message[field] !== undefined) throw new ValidationError(`a layout message has no ${field}: it is its layout only (text goes in { type: "text", content }, rows of buttons and selects in the layout)`);
     }
   }
-  if (message.content !== undefined) out.content = str(message.content, "content", Limits.content, { min: 0 });
+  if (message.content !== undefined) {
+    // In a DM, the name line and its line break come first.
+    const max = Limits.content - (ctx.line ? ctx.line.length + 1 : 0);
+    if (ctx.line && typeof message.content === "string" && message.content.length > max) {
+      throw new ValidationError(`content is ${message.content.length} characters; the limit is ${max} ${lineRoom(ctx.line)}`);
+    }
+    out.content = str(message.content, "content", Limits.content, { min: 0 });
+  }
   const files = message.files !== undefined ? checkFiles(message.files) : [];
   if (files.length) {
     out.files = files;

@@ -19,6 +19,8 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
+//   scripts/ops.ts dms [--days 14]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), those to
+//                                              bots that went nowhere, and what bots sent there
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)
@@ -58,6 +60,7 @@ const turns = flag("turns");
 const messages = flag("messages");
 const fromDraft = flag("draft") !== undefined;
 const apply = flag("apply") !== undefined;
+const days = flag("days");
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -255,6 +258,21 @@ const commands: Record<string, () => Promise<void> | void> = {
     table(`released bots that listen (${body.listening?.length ?? 0})`, (body.listening ?? []).map((row: any) => ({
       bot: row.name ?? row.bot, speak: row.speak, speech: row.speech, say: row.say, converse: row.converse, stop: row.stop, removed: row.removedKeys.join(" "),
     })));
+  },
+  async dms() {
+    const body = await get(`dms${days ? `?days=${encodeURIComponent(days)}` : ""}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    // A column per kind, in DM_KINDS' order, then any this script doesn't know yet.
+    const kinds = [...Object.keys(body.kinds), ...Object.keys(body.totals).filter(kind => !(kind in body.kinds))];
+    const byDay = new Map<string, Record<string, unknown>>();
+    for (const row of body.rows) {
+      const day = byDay.get(row.day) ?? Object.fromEntries([["day", row.day], ...kinds.map(kind => [kind, 0])]);
+      day[row.kind] = row.count;
+      byDay.set(row.day, day);
+    }
+    table(`DMs with camelBot, the last ${body.days} UTC days (days with none left out)`, [...byDay.values(), ...byDay.size ? [{ day: "total", ...Object.fromEntries(kinds.map(kind => [kind, body.totals[kind] ?? 0])) }] : []]);
+    console.log("");
+    for (const kind of kinds) console.log(`  ${kind.padEnd(14)} ${body.kinds[kind] ?? ""}`);
   },
   async health() {
     const body = await get("health");

@@ -1,0 +1,57 @@
+/**
+ * What happens in people's DMs with the shared app, counted by UTC day (dm_counts, migrations/107_dm_counts.sql): where
+ * their messages went, what became of those that went to bots, and what bots sent there. Before these, a DM that went
+ * nowhere (to a bot with no message handler, say) left no trace. Counts by day and kind only: never who, which bot or
+ * what was said. Own apps' DMs aren't counted: they are their own app's, not the shared one's.
+ *
+ * A kind is a name here, not in the table, so a new one needs no migration. Counting never fails or holds up a message:
+ * each is one upsert, not waited for; one that fails is logged and lost.
+ */
+import type { Db } from "../db.ts";
+
+/** Each kind, and what it counts (scripts/ops.ts dms and the ops connector's dms tool say these). */
+export const DM_KINDS = {
+  to_builder: "a person's DM that went to camel-builder: a reply to its message, or with no bot to go to",
+  to_bot_reply: "a person's DM that went to a bot, as a reply to its message",
+  to_bot_target: "a person's DM that went to a bot as their DM target: the bot whose command or button they used last",
+  skipped: "of those to bots, one to a bot with no message handler: it never ran, and nothing answered",
+  not_run: "of those to bots, one to a bot that didn't run it: paused, or with no published version",
+  heard: "of those to bots, one a bot ran on and posted nothing for (no message, reaction or agent turn)",
+  failed: "of those to bots, one whose bot's handler failed",
+  bot_reply: "a bot's message in a DM conversation: ctx.reply or ctx.discord.send there, or its agent's answer",
+  bot_dm: "a DM a bot started (ctx.discord.dm)",
+  bot_ephemeral: "a bot's ephemeral reply in a server, sent to the person as a DM instead",
+} as const;
+
+export type DmKind = keyof typeof DM_KINDS;
+
+/** Where DMs are counted. */
+export interface DmCounter {
+  add(kind: DmKind): void;
+}
+
+const UPSERT = `
+  insert into dm_counts (day, kind, count) values ((now() at time zone 'utc')::date, $1, 1)
+  on conflict (day, kind) do update set count = dm_counts.count + 1`;
+
+export class DmCounts implements DmCounter {
+  readonly #db: Pick<Db, "query">;
+  readonly #pending = new Set<Promise<void>>();
+
+  constructor(db: Pick<Db, "query">) {
+    this.#db = db;
+  }
+
+  add(kind: DmKind): void {
+    const write = Promise.resolve()
+      .then(() => this.#db.query(UPSERT, [kind]))
+      .then(() => {}, (error: unknown) => console.error(JSON.stringify({ type: "dm_count_failed", kind, error: (error as Error).message })));
+    this.#pending.add(write);
+    void write.finally(() => this.#pending.delete(write));
+  }
+
+  /** Once every count asked for so far is written (or failed): for drain and tests. */
+  async settled(): Promise<void> {
+    await Promise.all([...this.#pending]);
+  }
+}

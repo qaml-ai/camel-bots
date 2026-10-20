@@ -10,7 +10,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
-import { splitMessage } from "../src/app/stream.ts";
+import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
@@ -110,6 +110,38 @@ test("splitting: at line breaks, under the size, and a code block cut in two is 
   assert.ok(inner, "a continued code block reopens with its language");
   assert.deepEqual(splitMessage("short"), ["short"]);
   assert.deepEqual(splitMessage(""), []);
+});
+
+test("a shared-app bot's answer in a DM: every message of the stream starts with its name line, an image's alone too, and each new one is told", async () => {
+  const calls: Array<{ method: string; path: string; body: any }> = [];
+  let id = 0;
+  const rest = {
+    post: async (path: string, init?: { body?: unknown }) => { calls.push({ method: "POST", path, body: init?.body }); return { id: `90000000000000000${++id}` }; },
+    patch: async (path: string, init?: { body?: unknown }) => { calls.push({ method: "PATCH", path, body: init?.body }); return { id: "x" }; },
+    delete: async (path: string) => { calls.push({ method: "DELETE", path, body: null }); },
+  };
+  const DM = "200000000000000099";
+  let posted = 0;
+  const stream = (download?: () => Promise<Uint8Array>) => new TurnStream({
+    bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state: { target: { kind: "reply", channel: DM, replyTo: "800000000000000001" }, messages: [] },
+    save: async () => {}, nameLine: "-# support", posted: () => { posted++; }, ...(download ? { download } : {}),
+  });
+  // Past 1,900 characters: two messages, each with the line, within Discord's 2,000.
+  await stream().finish("word ".repeat(500).trim());
+  const texts = calls.filter(call => call.method === "POST").map(call => call.body.content as string);
+  assert.equal(texts.length, 2);
+  assert.ok(texts.every(text => text.startsWith("-# support\n") && text.length <= 2_000), texts.map(text => text.length).join());
+  assert.equal(posted, 2);
+  // An answer that is an image alone: the line is its content; one that couldn't be fetched says so under the line.
+  calls.length = 0;
+  const pictured = stream(async () => new Uint8Array([1, 2, 3]));
+  await pictured.present({ path: "/out/cat.png", contentType: "image/png", size: 3 });
+  await pictured.finish("");
+  const lost = stream(async () => { throw new Error("gone"); });
+  await lost.present({ path: "/out/cat.png", contentType: "image/png", size: 3 });
+  await lost.finish("");
+  assert.deepEqual(calls.map(call => [call.method, call.body.content, call.body.attachments?.length ?? 0]), [["POST", "-# support", 1], ["POST", "-# support\n-# The image couldn't be shown.", 0]]);
+  assert.equal(posted, 4);
 });
 
 test("how a turn reads: its end from the request's record, its text and status from its events", () => {
@@ -227,6 +259,35 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.deepEqual(recorded.rows.map(row => [row.kind, row.ok, row.name, row.acted]), [["message", true, null, true], ["tool", true, "lookup_order", false], ["agent", true, "support", false]]);
   // Its cost counts against the bot's day, with ctx.ai's.
   assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd), 0.0123);
+});
+
+test("a shared-app bot's agent answering a DM: each message starts with the bot's name line, and is counted", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+  const DM = "200000000000000099";
+  camelRun.state.script = async turn => {
+    const answer = `Order A-1001 has shipped. ${"More detail. ".repeat(200)}`;
+    await turn.say(answer, 6);
+    return { reply: answer, costUsd: 0.001 };
+  };
+  const event: MessageEvent = { ...env.message("Where is my order A-1001?"), guild: null, channel: DM };
+  const dispatched = await a.dispatcher.dispatch(event);
+  assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  const [row] = await env.delivered(1);
+  const posts = rest.find("POST", `/channels/${DM}/messages`);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.message_reference.message_id, event.message.id);
+  const contents = await env.shown(row.id, posts);
+  assert.ok(contents.every(content => content.startsWith("-# support\n") && content.length <= 2_000), JSON.stringify(contents.map(content => content.slice(0, 30))));
+  assert.equal(contents.map(content => content.slice("-# support\n".length)).join(" ").replace(/\s+/g, " ").trim(), row.outcome.text.replace(/\s+/g, " ").trim());
+  // Every edit as it grew had the line too.
+  const edits = rest.find("PATCH", new RegExp(`^/channels/${DM}/messages/`));
+  assert.ok(edits.length && edits.every(edit => edit.body.content.startsWith("-# support\n")));
+  // Its two messages, counted; the message it ran on started a turn, so it isn't heard.
+  await a.dms.settled();
+  const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
+  assert.deepEqual(counts, { bot_reply: 2 });
 });
 
 test("voice is realtime: an agent answering a transcript writes in the voice chat, never spoken; a call's realtime brain asks the bot's first agent, one per server", { skip, timeout: 120_000 }, async () => {

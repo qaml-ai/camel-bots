@@ -25,6 +25,8 @@ import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerL
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
+import type { DmCounter, DmKind } from "./dm-counts.ts";
+import { withNameLine, withNameLineEdit } from "./dm-line.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 export { HostError };
@@ -115,6 +117,13 @@ export interface DiscordHostOptions {
    * own name and picture. Without them every message is the app's.
    */
   personas?: Personas;
+  /**
+   * A shared-app bot's name line (dm-line.ts `nameLine`): its messages in a DM start with it, so people can tell it
+   * from camel-builder and other bots in their one DM with the app. Without it (an own app's bot), none.
+   */
+  dmLine?: string;
+  /** Where its messages in DMs are counted (dm-counts.ts): the shared app's, as `dmLine`. */
+  dms?: DmCounter;
 }
 
 /** A new SendLimiter for creates, at MANAGE_LIMITS' rate. */
@@ -186,6 +195,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #log: (message: string, level?: "info" | "warn") => void;
   readonly #report: (line: Record<string, unknown>) => void;
   readonly #personas: Personas | null;
+  readonly #dmLine: string | null;
+  readonly #dms: DmCounter | null;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
   #moderations = 0;
@@ -216,6 +227,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#log = options.log ?? (() => {});
     this.#report = options.report ?? (line => console.error(JSON.stringify(line)));
     this.#personas = options.personas ?? null;
+    this.#dmLine = options.dmLine ?? null;
+    this.#dms = options.dms ?? null;
   }
 
   /**
@@ -330,13 +343,34 @@ export class DiscordBotHost implements DiscordHost {
     return parent ? { kind: "thread", parent, made: null } : { kind: "bound" };
   }
 
-  #message(message: OutgoingMessage | string, allowEphemeral: boolean) {
+  /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
+  #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null) {
     try {
-      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}) });
+      return toDiscordMessage(message, {
+        bot: this.#bot, allowEphemeral, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+      });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;
     }
+  }
+
+  /**
+   * The name line for a message in `channel`, or null: only the event's own channel can be a DM (no other DM is the
+   * bot's), and only on the shared app.
+   */
+  #lineIn(channel: Snowflake): string | null {
+    return this.#inDm(channel) ? this.#dmLine : null;
+  }
+
+  /** Whether `channel` is the event's own DM. */
+  #inDm(channel: Snowflake): boolean {
+    return channel === this.#event.channel && !this.#event.guild;
+  }
+
+  /** Count a message of the bot's in a DM (dm-counts.ts); never fails it. */
+  #countDm(kind: DmKind): void {
+    try { this.#dms?.add(kind); } catch { /* a count is never worth a message */ }
   }
 
   /** A message the bot just posted (or put in place of "thinking…"): it has acted, and the ledger names it the sender. */
@@ -376,7 +410,10 @@ export class DiscordBotHost implements DiscordHost {
     const asked = interactive ? { ephemeral: false, message } : ephemeralOf(message);
     if (asked.ephemeral && e.guild) return { id: await this.#ephemeralAsDm("ctx.reply", asked.message) };
     if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
-    const { files, ...payload } = this.#message(asked.message, interactive);
+    // In a DM (no server): it starts with the bot's name line.
+    const line = this.#lineIn(e.channel);
+    const { files, ...built } = this.#message(asked.message, interactive, line);
+    const payload = line ? withNameLine(built, line) : built;
     this.#take();
 
     // A message's reply, a reaction's (to the message reacted to), an edit's (to the message edited) and a boost's (to its message).
@@ -393,6 +430,7 @@ export class DiscordBotHost implements DiscordHost {
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
         body: { ...payload, ...nonce, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
+      if (this.#inDm(e.channel)) this.#countDm("bot_reply");
       return { id: await this.#record(e.channel, sent) };
     }
 
@@ -407,11 +445,13 @@ export class DiscordBotHost implements DiscordHost {
       // deferral removes it and follows up privately instead.
       if (privately || !((payload.flags ?? 0) & MessageFlags.EPHEMERAL)) {
         const sent = await this.#viaHook("reply", () => this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: editBody(payload), ...uploading(files) }));
+        if (this.#inDm(e.channel)) this.#countDm("bot_reply");
         return { id: await this.#record(e.channel, sent) };
       }
       await this.#rest.delete(`${hook}/messages/@original`, { auth: false }).catch(() => undefined);
     }
     const sent = await this.#viaHook("reply", () => this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body: payload, ...uploading(files) }));
+    if (this.#inDm(e.channel)) this.#countDm("bot_reply");
     return { id: await this.#record(e.channel, sent) };
   }
 
@@ -435,7 +475,9 @@ export class DiscordBotHost implements DiscordHost {
       this.#log("ctx.discord.send: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
       message = asked.message;
     }
-    const { files, ...payload } = this.#message(message, false);
+    const line = this.#lineIn(target);
+    const { files, ...built } = this.#message(message, false, line);
+    const payload = line ? withNameLine(built, line) : built;
     this.#take();
     const nonce = this.#nonce();
     const persona = await this.#persona(target);
@@ -444,6 +486,7 @@ export class DiscordBotHost implements DiscordHost {
       if (id) { this.#acted = true; return { id }; }
     }
     const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...nonce }, ...uploading(files) });
+    if (this.#inDm(target)) this.#countDm("bot_reply");
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
     return { id };
@@ -457,8 +500,10 @@ export class DiscordBotHost implements DiscordHost {
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
-    const { files, ...payload } = this.#message(message, false);
-    const body = editBody(payload);
+    const line = this.#lineIn(target);
+    const { files, ...payload } = this.#message(message, false, line);
+    // In a DM, the name line again where the edit replaces the content or layout that had it.
+    const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
     this.#take();
     // A persona's message is its webhook's to change (personas.ts).
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
@@ -572,14 +617,18 @@ export class DiscordBotHost implements DiscordHost {
   async dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
     requireCapability(this.#capabilities, "messages", "dm");
     const member = await this.#user(user, "DM");
-    const { files, ...payload } = this.#message(message, false);
+    const { files, ...payload } = this.#message(message, false, this.#dmLine);
     const guild = await this.#sharedGuild(member);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
-    return { id: await this.#sendDm(guild, member, payload, files) };
+    return { id: await this.#sendDm(guild, member, payload, files, "bot_dm") };
   }
 
-  /** A DM to a member of `guild`, in the ledger and the bot's logs, at the DM rate. */
-  async #sendDm(guild: Snowflake, member: Snowflake, payload: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"]): Promise<Snowflake> {
+  /**
+   * A DM to a member of `guild`, in the ledger and the bot's logs, at the DM rate, starting with the bot's name line
+   * (`built` was checked with its room); counted as `kind`.
+   */
+  async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind): Promise<Snowflake> {
+    const payload = this.#dmLine ? withNameLine(built, this.#dmLine) : built;
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
     await this.#act({ guild, action: "dm", target: member, reason: null }, `sent a DM to user ${member}`, async () => {
@@ -590,6 +639,7 @@ export class DiscordBotHost implements DiscordHost {
       id = await this.#record(channel.id, sent);
     }, undefined, { limiter: this.#dmLimiter, again: true });
     if (!id) throw new HostError("Discord didn't return the message");
+    this.#countDm(kind);
     return id;
   }
 
@@ -604,10 +654,10 @@ export class DiscordBotHost implements DiscordHost {
     const e = this.#event;
     const user = "user" in e && e.user ? e.user.id : null;
     // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
-    const { files, ...payload } = this.#message(message, false);
+    const { files, ...payload } = this.#message(message, false, this.#dmLine);
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
-      const id = await this.#sendDm(e.guild, user, payload, files);
+      const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral");
       this.#log(`${call}: ${EPHEMERAL_ONLY}, so this message went to user ${user} as a DM instead of the channel`, "warn");
       return id;
     } catch (error) {
@@ -1472,7 +1522,12 @@ export class DiscordBotHost implements DiscordHost {
     this.#originalUsed = true;
     const original = `${this.#hook()}/messages/@original`;
     if (outcome.ok) await this.#viaHook("finalize", () => this.#rest.delete(original, { auth: false }));
-    else await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, body: { content: "Something went wrong running this command.", allowed_mentions: { parse: [] } } }));
+    else {
+      // Said for the bot, so in a DM it starts with the bot's name line too.
+      const line = this.#lineIn(this.#event.channel!);
+      const failed = "Something went wrong running this command.";
+      await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, body: { content: line ? `${line}\n${failed}` : failed, allowed_mentions: { parse: [] } } }));
+    }
   }
 }
 

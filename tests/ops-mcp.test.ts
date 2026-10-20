@@ -10,6 +10,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
+import { DM_KINDS } from "../src/discord/dm-counts.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -164,6 +165,11 @@ await db.query(`insert into triage_occurrences (finding, problem, "check", class
   [JSON.stringify({ reason: `Threshold crossed (Bearer ${SECRETS.bearer})` })]);
 await db.query(`insert into bot_journey_accounts (user_id, account_ref, signup_at, analytics_consent, ads_consent, acquisition_known)
   values ($1, 'a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1', now(), 'granted', 'unknown', false)`, [EVE.id]);
+
+// What happened in DMs with camelBot (src/discord/dm-counts.ts): counts by UTC day and kind only.
+await db.query(`insert into dm_counts (day, kind, count) values
+  ((now() at time zone 'utc')::date, 'to_builder', 3), ((now() at time zone 'utc')::date, 'to_bot_target', 1), ((now() at time zone 'utc')::date, 'skipped', 1),
+  ((now() at time zone 'utc')::date - 2, 'bot_reply', 4), ((now() at time zone 'utc')::date - 40, 'heard', 2)`);
 
 /** Arguments for the tools that need some, in the loops over every tool. */
 const ARGS: Record<string, Record<string, string>> = { journey_account: { account: EVE.id }, triage_problem: { key: "bot_failures:handler" } };
@@ -487,6 +493,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
+    ["dms", {}], ["dms", { days: 365 }],
     ["triage", {}], ["triage_problem", { key: "bot_failures:handler" }], ["triage_problem", { key: "feature:dark-mode" }], ["triage_problem", { key: "#42" }],
   ];
   for (const [name, args] of asked) {
@@ -501,6 +508,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
     "/api/ops/reports?days=0", "/api/ops/errors?hours=721", "/api/ops/cohorts?weeks=13", "/api/ops/cohorts?weeks=0",
     "/api/ops/actives?days=91", "/api/ops/actives?days=0", "/api/ops/bot_cohorts?weeks=13", "/api/ops/bot_cohorts?weeks=0", "/api/ops/spend?days=91", "/api/ops/spend?team=1",
+    "/api/ops/dms?days=366", "/api/ops/dms?days=0",
     "/api/ops/blockers?days=15", "/api/ops/blockers?days=0", "/api/ops/blockers?parts=people", "/api/ops/triage_problem", "/api/ops/triage_problem?key="]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
@@ -952,4 +960,21 @@ test("the clients the dashboard's \"Use with your AI\" card offers register and 
     assert.equal(to, callback);
     assert.ok(new URLSearchParams(params).get("code"), callback);
   }
+});
+
+test("dms: what happened in DMs with camelBot, by UTC day and kind, oldest first, with each kind's total; every kind described", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
+  const tool = tools.find((entry: any) => entry.name === "dms");
+  assert.deepEqual(tool.inputSchema.properties.days, { type: "integer", minimum: 1, maximum: 365, default: 30, description: tool.inputSchema.properties.days.description });
+  for (const [kind, what] of Object.entries(DM_KINDS)) assert.ok(tool.description.includes(`${kind} (${what})`), kind);
+  const month = (await call(access_token, "dms")).structuredContent;
+  assert.deepEqual(month.rows, [
+    { day: dayAgo(2), kind: "bot_reply", count: 4 },
+    { day: dayAgo(0), kind: "skipped", count: 1 }, { day: dayAgo(0), kind: "to_bot_target", count: 1 }, { day: dayAgo(0), kind: "to_builder", count: 3 },
+  ]);
+  assert.deepEqual(month.totals, { bot_reply: 4, skipped: 1, to_bot_target: 1, to_builder: 3 });
+  // Further back, the older day's; today's alone with one day.
+  assert.equal((await call(access_token, "dms", { days: 60 })).structuredContent.totals.heard, 2);
+  assert.deepEqual((await call(access_token, "dms", { days: 1 })).structuredContent.rows.map((row: any) => row.kind), ["skipped", "to_bot_target", "to_builder"]);
 });

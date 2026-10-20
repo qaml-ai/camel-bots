@@ -19,7 +19,8 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmTarget, routeMessage, type BotMessageOptions } from "./messages.ts";
+import { BUILDER, dmRoute, routeMessage, type BotMessageOptions } from "./messages.ts";
+import type { DmCounter } from "./dm-counts.ts";
 import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
 import type { ThreadMap } from "./threads.ts";
 import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
@@ -581,6 +582,8 @@ export function gatewayHandler(options: {
   builder?: (message: RawMessage) => void | Promise<void>;
   /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker. */
   bots?: BotMessageOptions;
+  /** Where people's DMs are counted (dm-counts.ts): to camel-builder, or to a bot and how, once each. */
+  dms?: DmCounter;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -590,13 +593,17 @@ export function gatewayHandler(options: {
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
   const rolesChanged = (guild: Snowflake, change: Parameters<NonNullable<BotDirectory["rolesChanged"]>>[1]) =>
     Promise.resolve(options.directory.rolesChanged?.(guild, change)).catch(onError);
-  /** Bot events from a dispatch: into the inbox under `key`, or claimed and dispatched. */
-  const deliver = async (key: string, events: BotEvent[]) => {
+  /**
+   * Bot events from a dispatch: into the inbox under `key`, or claimed and dispatched. Whether they were taken: false
+   * for none, or a key seen before (another session's copy).
+   */
+  const deliver = async (key: string, events: BotEvent[]): Promise<boolean> => {
     // Only what some bot takes is written or claimed, so other traffic costs no write.
-    if (!events.length) return;
-    if (options.inbox) return void (await options.inbox(key, events));
-    if (options.claim && !(await options.claim(key))) return;
+    if (!events.length) return false;
+    if (options.inbox) return (await options.inbox(key, events)) !== false;
+    if (options.claim && !(await options.claim(key))) return false;
     for (const event of events) await Promise.resolve(options.dispatch(event)).catch(onError);
+    return true;
   };
   /** Channels bound bots can't view, as the shared gateway sends them (visibility.ts). */
   const seen = async (visibility: ChannelVisibility | null) => {
@@ -684,13 +691,20 @@ export function gatewayHandler(options: {
         case "MESSAGE_CREATE": {
           if (!(await me())) return;
           const message = data as RawMessage;
-          if (options.builder && !message.guild_id && !message.author.bot && !message.webhook_id && (await dmTarget(options.directory, message)) === BUILDER) {
+          // A person's DM: who it is for, and why (dmTarget).
+          const dm = !message.guild_id && !message.author.bot && !message.webhook_id && (options.builder || options.dms) ? await dmRoute(options.directory, message) : null;
+          if (options.builder && dm?.to === BUILDER) {
             if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
+            options.dms?.add("to_builder");
             await Promise.resolve(options.builder(message)).catch(onError);
             return;
           }
           // A boost message is a message too: its events go with the message's, under its key.
-          return deliver(`MESSAGE_CREATE:${message.id}`, [...await routeMessage(options.directory, appUserId!, message, options.threads, options.bots), ...await routeBoost(options.directory, message)]);
+          const events = [...await routeMessage(options.directory, appUserId!, message, options.threads, options.bots), ...await routeBoost(options.directory, message)];
+          const taken = await deliver(`MESSAGE_CREATE:${message.id}`, events);
+          // A DM to a bot, counted once (another session's copy isn't taken).
+          if (taken && dm && dm.to !== BUILDER) options.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
+          return;
         }
         case "CHANNEL_CREATE":
         case "CHANNEL_UPDATE":
@@ -702,6 +716,6 @@ export function gatewayHandler(options: {
         }
       }
     };
-    return run().catch(onError);
+    return run().then(() => {}, onError);
   };
 }
