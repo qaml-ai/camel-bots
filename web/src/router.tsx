@@ -53,7 +53,12 @@ const index = createRoute({
     const search = index.useSearch();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
-    return <RequireMe notice={notice}>{(me) => <DiscordHome me={me} />}</RequireMe>;
+    // Signed out, the sign-in page here is the front door: its views and sign-ins are counted.
+    return (
+      <RequireMe notice={notice} front>
+        {(me) => <DiscordHome me={me} />}
+      </RequireMe>
+    );
   },
 });
 
