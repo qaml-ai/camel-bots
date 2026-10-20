@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmCounts, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
@@ -260,6 +260,8 @@ export interface BotsNode {
   readonly builderDm?: BuilderDm;
   /** What happens in people's DMs with the shared app, counted by day (src/discord/dm-counts.ts). */
   readonly dms: DmCounts;
+  /** Who people talk to in their DMs with the shared app, the bots' buttons there and the switch box (src/discord/dm-chat.ts). */
+  readonly dmChat: DmChat;
   /** Bots' per-server profiles on the shared app, with the Postgres directory. */
   readonly serverProfiles?: ServerProfiles;
   /** Settled once camelRun's end-user credits are configured (in the background: startCredits). */
@@ -390,8 +392,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }) : undefined;
   // What happens in people's DMs with the shared app, by day: where they went, and what bots sent there.
   const dms = new DmCounts(db);
+  // Who they talk to there, the bots' buttons and the switch box (src/discord/dm-chat.ts).
+  const dmChat = new DmChat({ rest, directory, db, dms, ...(config.web ? { publicUrl: config.web.publicUrl } : {}) });
   const dispatcher = new Dispatcher({
-    node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms,
+    node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
     outbound,
     ai,
     ...(previewFiles ? { previewFiles } : {}),
@@ -407,7 +411,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return (await apps.client(app)).rest;
   };
   turns = new Turns({
-    db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, dms, ...(personas ? { personas } : {}), ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
+    db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, dms, dmChat, ...(personas ? { personas } : {}), ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });
@@ -440,12 +444,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web
   // API, its interactions get "not available". camel-builder's cards in DMs (custom ids `cb:`, src/app/builder-dm.ts)
-  // are answered beside it.
+  // and the bots' Talk to and Back buttons there (`dm:`, src/discord/dm-chat.ts) are answered beside it: never a bot's.
   let camel: ReturnType<typeof createCamelHandler> | undefined;
   let builderDm: BuilderDm | undefined;
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) return dmChat.component(interaction);
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
         return builderDm ? builderDm.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL } });
       }
@@ -550,7 +555,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     };
     const builderCamelRun = new CamelRun(camelRunConfig);
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl,
+      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
     });
@@ -739,7 +744,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
-      inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms,
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}),
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
@@ -969,7 +974,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), dms,
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1009,6 +1014,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       help?.close();
       await reports?.settled();
       await help?.settled();
+      await dmChat.settled();
       await dms.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();

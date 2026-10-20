@@ -19,7 +19,8 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmRoute, routeMessage, type BotMessageOptions } from "./messages.ts";
+import { BUILDER, dmEvent, dmRoute, routeMessage, type BotMessageOptions } from "./messages.ts";
+import type { DmChat } from "./dm-chat.ts";
 import type { DmCounter } from "./dm-counts.ts";
 import { VoiceStates, routeAudit, routeBoost, routeVoice, type RawAuditLogEntry } from "./server-events.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -578,12 +579,17 @@ export function gatewayHandler(options: {
    * run at least once and once into each bot, a key seen before skipped (src/app/inbox.ts).
    */
   inbox?(key: string, events: BotEvent[]): Promise<unknown>;
-  /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
+  /** A DM for camel-builder (messages.ts `dmRoute`), claimed as a bot's message is; without it such DMs go nowhere. */
   builder?: (message: RawMessage) => void | Promise<void>;
   /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker. */
   bots?: BotMessageOptions;
   /** Where people's DMs are counted (dm-counts.ts): to camel-builder, or to a bot and how, once each. */
   dms?: DmCounter;
+  /**
+   * People's DMs with the app (dm-chat.ts): the note for a reply that isn't sent, and the switch to camel-builder when
+   * the bot they talk to no longer chats in DMs.
+   */
+  dmChat?: Pick<DmChat, "refused" | "switchTo">;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -626,6 +632,37 @@ export function gatewayHandler(options: {
     } catch (error) {
       onError(error);
     }
+  };
+  /**
+   * A person's DM, where `dmRoute` says, once (a bot's event under its message's key; else claimed under it): to a bot,
+   * to camel-builder, or, a reply to a bot that doesn't chat in DMs, nowhere but camelBot's note saying so. When the
+   * bot they talk to no longer chats in DMs, they're switched to camel-builder first. Counted (dm-counts.ts), and when
+   * they last wrote kept.
+   */
+  const personDm = async (message: RawMessage) => {
+    const key = `MESSAGE_CREATE:${message.id}`;
+    const dm = await dmRoute(options.directory, message);
+    const typed = () => options.directory.dmTyped(message.author.id).catch(onError);
+    if (dm.to !== null && dm.to !== BUILDER) {
+      // Another session's copy isn't taken, nor counted again.
+      if (!(await deliver(key, [dmEvent(message, dm.to)]))) return;
+      options.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
+      return typed();
+    }
+    if (dm.to === null ? !options.dmChat : !options.builder) return;
+    if (options.claim && !(await options.claim(key))) return;
+    await typed();
+    if (dm.via === "refused") {
+      options.dms?.add("reply_refused");
+      return void await options.dmChat!.refused(message.channel_id, dm.bot).catch(onError);
+    }
+    if (dm.via === "fallback") {
+      options.dms?.add("fallback");
+      if (options.dmChat) await options.dmChat.switchTo(message.author.id, message.channel_id, BUILDER).catch(onError);
+      else await options.directory.switchDm(message.author.id, BUILDER).catch(onError);
+    }
+    options.dms?.add("to_builder");
+    await Promise.resolve(options.builder!(message)).catch(onError);
   };
   return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);
@@ -691,19 +728,10 @@ export function gatewayHandler(options: {
         case "MESSAGE_CREATE": {
           if (!(await me())) return;
           const message = data as RawMessage;
-          // A person's DM: who it is for, and why (dmTarget).
-          const dm = !message.guild_id && !message.author.bot && !message.webhook_id && (options.builder || options.dms) ? await dmRoute(options.directory, message) : null;
-          if (options.builder && dm?.to === BUILDER) {
-            if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
-            options.dms?.add("to_builder");
-            await Promise.resolve(options.builder(message)).catch(onError);
-            return;
-          }
+          if (!message.guild_id && !message.author.bot && !message.webhook_id) return personDm(message);
           // A boost message is a message too: its events go with the message's, under its key.
           const events = [...await routeMessage(options.directory, appUserId!, message, options.threads, options.bots), ...await routeBoost(options.directory, message)];
-          const taken = await deliver(`MESSAGE_CREATE:${message.id}`, events);
-          // A DM to a bot, counted once (another session's copy isn't taken).
-          if (taken && dm && dm.to !== BUILDER) options.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
+          await deliver(`MESSAGE_CREATE:${message.id}`, events);
           return;
         }
         case "CHANNEL_CREATE":

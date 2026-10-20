@@ -1,8 +1,9 @@
 // Messages reach a bot only when its released code has a message handler (src/discord/messages.ts, src/app/dispatcher.ts):
 // a bot of slash commands costs nothing for the chat in its channels (no inbox row, no database, no sandbox, no Activity
-// row), DMs and replies route as before, and a version made before handlers were kept gets its first message as it always
-// did, which works them out for the next. What became of each DM is counted (src/discord/dm-counts.ts). One node over
-// real Postgres, v8-exec and SQLite; the shared gateway's handler and the inbox as the node wires them, fed by hand.
+// row), DMs reach only a bot that chats in DMs (dmChat), replies route as before, and a version made before handlers
+// were kept gets its first message as it always did, which works them out for the next. What became of each DM is
+// counted (src/discord/dm-counts.ts). One node over real Postgres, v8-exec and SQLite; the shared gateway's handler and
+// the inbox as the node wires them, fed by hand.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -34,10 +35,10 @@ const DICE = `
     async agent(event, ctx) { ctx.log("turn ended", event.text); },
   };`;
 const CHATTER = `
-  export const manifest = {};
+  export const manifest = { dmChat: true };
   export default { async message(event, ctx) { ctx.log("heard", event.message.content); } };`;
 
-test("a bot without a message handler gets no messages; DMs, replies and agent turns are as before; an older version's first message works its handlers out", { skip, timeout: 120_000 }, async () => {
+test("a bot without a message handler gets no messages, DMs neither; replies and agent turns are as before; an older version's first message works its handlers out", { skip, timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
@@ -64,7 +65,7 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   // camel-builder's DMs, as the node hands them to it (src/app/builder-dm.ts).
   const toBuilder: string[] = [];
   const handle = gatewayHandler({
-    directory, dispatch: () => { throw new Error("the inbox takes them"); }, inbox: (key, events) => inbox.submit(`shared:${key}`, events), dms: node.dms,
+    directory, dispatch: () => { throw new Error("the inbox takes them"); }, inbox: (key, events) => inbox.submit(`shared:${key}`, events), dms: node.dms, dmChat: node.dmChat,
     builder: raw => { toBuilder.push(raw.content); },
   });
   await handle("READY", { user: { id: APP_USER } });
@@ -108,36 +109,42 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   await send(message(THREAD, "thanks!", { message_reference: { message_id: chatted } }));
   assert.deepEqual(await ran("chatter"), ["message", "message"]);
 
-  // DMs route as before (the bot the person last used): to dice, written but skipped before its database or code.
-  const dm = (content: string) => message("400000000000000001", content, { guild_id: undefined });
-  await directory.setDmBot(USER.id, "dice");
+  // DMs reach only a bot that chats in DMs (src/discord/messages.ts dmRoute). Talking to dice (from before dmChat),
+  // which can't: nothing is written or run; camel-builder gets it, and they're switched there.
+  const DM = "400000000000000001";
+  const dm = (content: string, extra: Partial<RawMessage> = {}) => message(DM, content, { guild_id: undefined, ...extra });
+  await directory.switchDm(USER.id, "dice");
   const beforeDm = opened;
   const toDice = await send(dm("hi dice"));
-  const row = await inboxed(toDice);
-  assert.deepEqual([row.events.map((event: { bot: string }) => event.bot), row.done_at !== null], [["dice"], true]);
-  assert.deepEqual([opened, await ran("dice"), await owned("dice")], [beforeDm, [], false]);
-  await directory.setDmBot(USER.id, "chatter");
+  assert.equal(await inboxed(toDice), undefined);
+  assert.deepEqual([opened, await ran("dice"), await owned("dice"), toBuilder, (await directory.dmTalk(USER.id))?.to], [beforeDm, [], false, ["hi dice"], "@builder"]);
+  // chatter chats in DMs (its manifest's dmChat): talked to, it gets what they type.
+  await directory.switchDm(USER.id, "chatter");
   await send(dm("hi chatter"));
   assert.deepEqual(await ran("chatter"), ["message", "message", "message"]);
-  // A reply to chatter's DM message is chatter's, wherever the DM target points; a reply to camel-builder's is
-  // camel-builder's, and so is a DM from someone with no DM target.
-  const chatterSaid = snowflake(), builderSaid = snowflake();
-  await directory.recordSent("chatter", "400000000000000001", chatterSaid);
-  await directory.recordSent("@builder", "400000000000000001", builderSaid);
-  await directory.setDmBot(USER.id, "dice");
-  const replied = message("400000000000000001", "you too", { guild_id: undefined, message_reference: { message_id: chatterSaid } });
+  // Back with camel-builder: a reply to chatter's DM message is chatter's, just that once; one to camel-builder's is
+  // camel-builder's, and so is a DM from someone who never switched; one to dice's isn't sent, and camelBot says so.
+  await directory.switchDm(USER.id, "@builder");
+  const chatterSaid = snowflake(), builderSaid = snowflake(), diceSaid = snowflake();
+  await directory.recordSent("chatter", DM, chatterSaid);
+  await directory.recordSent("@builder", DM, builderSaid);
+  await directory.recordSent("dice", DM, diceSaid);
+  const replied = dm("you too", { message_reference: { message_id: chatterSaid } });
   await send(replied);
-  await send(message("400000000000000001", "yes", { guild_id: undefined, message_reference: { message_id: builderSaid } }));
+  await send(dm("yes", { message_reference: { message_id: builderSaid } }));
+  await send(dm("roll again", { message_reference: { message_id: diceSaid } }));
   await send(message("400000000000000002", "make me a bot", { guild_id: undefined, author: { id: "300000000000000002", username: "bo", global_name: "Bo" } }));
-  assert.deepEqual(toBuilder, ["yes", "make me a bot"]);
+  assert.deepEqual(toBuilder, ["hi dice", "yes", "make me a bot"]);
+  assert.ok(rest.find("POST", `/channels/${DM}/messages`).some(request => request.body.content === "-# dice can't read replies."));
+  assert.equal((await directory.dmTalk(USER.id))?.to, "@builder");
   // The same message again (another gateway session's copy) is not taken, nor counted again.
   await send(replied);
   assert.deepEqual(await ran("chatter"), ["message", "message", "message", "message"]);
-  // Counted by kind: where each went, and what became of those to bots: dice's skipped (no message handler), chatter's
-  // heard (it ran and posted nothing). Nothing in a server is.
+  // Counted by kind: where each went (dice's fell back to camel-builder; the reply to it was refused), and what became
+  // of those to bots: chatter's heard (it ran and posted nothing). Nothing in a server is.
   await node.dms.settled();
   const counts = Object.fromEntries((await db.query("select kind, count::int as n from dm_counts")).rows.map(row => [row.kind, row.n]));
-  assert.deepEqual(counts, { to_bot_target: 2, to_bot_reply: 1, to_builder: 2, skipped: 1, heard: 2 });
+  assert.deepEqual(counts, { to_bot_target: 1, to_bot_reply: 1, to_builder: 3, fallback: 1, reply_refused: 1, heard: 2 });
   // How an agent turn ended still reaches dice's agent handler.
   const turn: AgentEvent = {
     kind: "agent", bot: "dice", at: Date.now(), guild: GUILD, channel: SHARED, user: { id: USER.id, name: "Ana" },

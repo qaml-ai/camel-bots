@@ -71,6 +71,8 @@ export const ResponseType = {
   CHANNEL_MESSAGE_WITH_SOURCE: 4,
   DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE: 5,
   DEFERRED_UPDATE_MESSAGE: 6,
+  /** A component's answer that edits its message. */
+  UPDATE_MESSAGE: 7,
   AUTOCOMPLETE_RESULT: 8,
   MODAL: 9,
 } as const;
@@ -218,7 +220,8 @@ export interface RawMessage {
   attachments?: RawAttachment[];
   webhook_id?: Snowflake;
   mentions?: RawUser[];
-  message_reference?: { message_id?: Snowflake; channel_id?: Snowflake };
+  /** What it replies to (type 0, or none), or what it forwards (type 1). */
+  message_reference?: { type?: number; message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;
 }
 
@@ -262,7 +265,8 @@ export interface RawInteraction {
   /** The app's own permissions in the channel, overwrites included (absent in DMs). */
   app_permissions?: string;
   user?: RawUser;
-  message?: { id: Snowflake; author?: RawUser; content?: string };
+  /** A component's message: its components, as Discord has them now (dm-chat.ts takes its button off). */
+  message?: { id: Snowflake; author?: RawUser; content?: string; flags?: number; components?: unknown[] };
   data?: {
     id?: Snowflake;
     name?: string;

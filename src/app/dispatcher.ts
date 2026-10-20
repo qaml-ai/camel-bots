@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmCounter, type DmKind, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
@@ -75,6 +75,8 @@ export interface DispatcherOptions {
    * (skipped, not run, heard, failed), and its bots' messages there (the event's Discord host counts those).
    */
   dms?: DmCounter;
+  /** People's DMs with the shared app (src/discord/dm-chat.ts): its bots' buttons there, and their name line's "can't read replies". */
+  dmChat?: DmChat;
   /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
   forwardWaitMs?: number;
   pool?: CodeExecutor;
@@ -202,8 +204,8 @@ export class Dispatcher {
       await this.countDm(event, "not_run");
       return { ran: false, reason: "the bot has no released version" };
     }
-    // Routing gives a bot without a message handler no messages (src/discord/messages.ts); this catches what it can't
-    // tell: a DM's bot, and a release since. Before its database is opened or its code loaded, and no Activity row.
+    // Routing gives a bot without a message handler no messages, DMs included (src/discord/messages.ts); this catches
+    // a release since. Before its database is opened or its code loaded, and no Activity row.
     if (event.kind === "message" && !hearsMessages(version)) {
       await this.countDm(event, "skipped");
       return { ran: false, reason: "the bot has no message handler", skipped: true };
@@ -342,7 +344,7 @@ export class Dispatcher {
     // starts with the bot's name line, as its own messages there do.
     const profile = await this.options.discord.directory.bot(event.bot).catch(() => null);
     const app = profile?.app;
-    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : profile ? { dmLine: nameLine(profile) } : {}), event }).finalize({ ok: false }).catch(() => {});
+    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : profile ? this.inDms(profile) : {}), event }).finalize({ ok: false }).catch(() => {});
   }
 
   /**
@@ -364,14 +366,19 @@ export class Dispatcher {
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
     if (!app) {
-      // On the shared app, its DM messages start with its name line, and are counted.
-      const inDms = { ...(profile ? { dmLine: nameLine(profile) } : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
+      // On the shared app, its DM messages start with its name line, have its button, and are counted.
+      const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
       return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
     return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, event, capabilities, modals, log, deadline }), shared: false };
+  }
+
+  /** A shared-app bot's host options for DMs: its name line, and its button there (src/discord/dm-chat.ts). */
+  private inDms(profile: { name: string }) {
+    return { dmLine: nameLine(profile), ...(this.options.dmChat ? { dmChat: { chat: this.options.dmChat, name: profile.name } } : {}) };
   }
 
   /**
@@ -662,10 +669,12 @@ export class Dispatcher {
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
-    // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line.
+    // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line, which
+    // says when it can't read replies: the draft's `dmChat`, else as the live bot.
     const profile = await directory.bot(bot).catch(() => null);
+    const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
     const discord = new RecordingDiscordHost(event, {
-      ...(profile && !profile.app ? { dmLine: nameLine(profile) } : {}),
+      ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}),
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),
