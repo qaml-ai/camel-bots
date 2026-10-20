@@ -307,7 +307,7 @@ A new account that built nothing shows where it stopped (src/ops/after-signin.ts
 in its summary and detail, and the `after_signin` tool counts it. Not every account starts in the web app, and the
 create flow's steps (`create_flow_step`) only come from there, so these facts are kept too:
 
-- **How the account was made** (`users.signup_via`, migrations/111): `web`, a sign-in with Discord on the website (to
+- **How the account was made** (`users.signup_via`, migrations/115): `web`, a sign-in with Discord on the website (to
   the web app or an install link); `mcp`, a sign-in for the MCP consent page (`/oauth/authorize`: the ChatGPT app
   connecting); `discord`, a DM to camelBot or `/camel create` (src/api/builder.ts `discordUser`), which makes the
   account before the person agrees to the Terms. Null for accounts from before.
