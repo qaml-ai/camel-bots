@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
-import { routeAppMessage, routeMessage } from "../src/discord/messages.ts";
+import { BUILDER, CAMEL, dmRoute, routeAppMessage, routeMessage } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
@@ -240,10 +240,13 @@ test("a bot whose released code has no message handler gets no messages; one who
   // A version made before handlers were kept: every message, as before.
   d.setHandlers("rex1", null);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hello all", { channel_id: GAMES }))), ["rex1"]);
-  // A DM's bot isn't checked here (its handlers aren't at hand): the dispatcher skips it.
+  // Nor do DMs: one that chats in DMs has a message handler (dmChats), so rex, talked to, gets none, and it goes to
+  // camel-builder.
   d.setHandlers("rex1", ["command"]);
-  await d.setDmBot("300000000000000001", "rex1");
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" }))), ["rex1*"]);
+  await d.setManifest("rex1", { dmChat: true });
+  await d.switchDm("300000000000000001", "rex1");
+  assert.deepEqual(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" })), []);
+  assert.deepEqual(await dmRoute(d, message("hi", { guild_id: undefined, channel_id: "400000000000000001" })), { to: BUILDER, via: "fallback", from: "rex1" });
 });
 
 test("messages from bots and webhooks reach no bot without hearBots (hear-bots.test.ts has the rest)", async () => {
@@ -252,18 +255,58 @@ test("messages from bots and webhooks reach no bot without hearBots (hear-bots.t
   assert.deepEqual(await routeMessage(d, APP_USER, message("mochi", { channel_id: GENERAL, webhook_id: "1" })), []);
 });
 
-test("DMs go to the bot the user last used, or the one they reply to", async () => {
+test("DMs go to who the person talks to (camel-builder unless they switched), or once to the bot they reply to when it chats in DMs", async () => {
   const d = await directory();
-  const dm = (content: string, extra: Partial<RawMessage> = {}) => message(content, { guild_id: undefined, channel_id: "400000000000000001", ...extra });
+  const ANA = "300000000000000001";
+  const DM = "400000000000000001";
+  const dm = (content: string, extra: Partial<RawMessage> = {}) => message(content, { guild_id: undefined, channel_id: DM, ...extra });
+  const replyTo = async (sender: string) => {
+    const sent = snowflake();
+    await d.recordSent(sender, DM, sent);
+    return dm("about that", { message_reference: { message_id: sent } });
+  };
+  // mochi chats in DMs; rex doesn't (no dmChat, not carried over).
+  await d.setManifest("mochi1", { dmChat: true });
+  await d.setManifest("rex1", {});
+  // Nobody's row yet: camel-builder's, no bot's event.
+  assert.deepEqual(await dmRoute(d, dm("hi")), { to: BUILDER, via: "target" });
   assert.deepEqual(await routeMessage(d, APP_USER, dm("hi")), []);
-  await d.setDmBot("300000000000000001", "mochi1");
+  // Switched to mochi: all they type is mochi's, addressed to it.
+  await d.switchDm(ANA, "mochi1");
   const events = await routeMessage(d, APP_USER, dm("hi"));
   assert.deepEqual(bots(events), ["mochi1*"]);
-  assert.equal(events[0]!.guild, null);
-  assert.equal(events[0]!.user.name, "Ana");
-  const sent = snowflake();
-  await d.recordSent("rex1", "400000000000000001", sent);
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, dm("hi", { message_reference: { message_id: sent } }))), ["rex1*"]);
+  assert.deepEqual([events[0]!.guild, events[0]!.user.name], [null, "Ana"]);
+  // A reply to rex isn't sent (rex can't read replies); to camel-builder's message, camel-builder's, once; to one of
+  // camelBot's own notes, as typed: mochi's. Who they talk to stays mochi.
+  assert.deepEqual(await dmRoute(d, await replyTo("rex1")), { to: null, via: "refused", bot: "rex1" });
+  assert.deepEqual(await routeMessage(d, APP_USER, await replyTo("rex1")), []);
+  assert.deepEqual(await dmRoute(d, await replyTo(BUILDER)), { to: BUILDER, via: "reply" });
+  const note = await replyTo(CAMEL);
+  assert.deepEqual([await dmRoute(d, note), bots(await routeMessage(d, APP_USER, note))], [{ to: "mochi1", via: "target" }, ["mochi1*"]]);
+  // Carried over (it answered in a DM before dmChat), rex reads replies, once: still talking to mochi.
+  d.dmChatCarried.add("rex1");
+  const toRex = await replyTo("rex1");
+  assert.deepEqual([await dmRoute(d, toRex), bots(await routeMessage(d, APP_USER, toRex))], [{ to: "rex1", via: "reply" }, ["rex1*"]]);
+  assert.equal((await d.dmTalk(ANA))?.to, "mochi1");
+  // Its manifest's dmChat, when set, wins over the carry-over.
+  await d.setManifest("rex1", { dmChat: false });
+  assert.equal(await d.dmChats("rex1"), false);
+  // mochi stops chatting in DMs: what they type goes to camel-builder, switching them there (the gateway does).
+  const fallback = { to: BUILDER, via: "fallback", from: "mochi1" };
+  for (const [why, stop, again] of [
+    ["paused", () => d.paused.add("mochi1"), () => d.paused.delete("mochi1")],
+    ["turned off", () => d.setManifest("mochi1", {}), () => d.setManifest("mochi1", { dmChat: true })],
+    ["unpublished", () => d.setManifest("mochi1", null), () => d.setManifest("mochi1", { dmChat: true })],
+    ["no message handler", () => d.setHandlers("mochi1", ["command"]), () => d.setHandlers("mochi1", ["message"])],
+    ["moved to its own app", () => d.setApp("mochi1", "600000000000000001"), () => d.setApp("mochi1", null)],
+  ] as const) {
+    await stop();
+    assert.deepEqual([await dmRoute(d, dm("hi")), await routeMessage(d, APP_USER, dm("hi"))], [fallback, []], why);
+    await again();
+  }
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, dm("hi"))), ["mochi1*"]);
+  await d.removeBot("mochi1");
+  assert.deepEqual(await dmRoute(d, dm("hi")), fallback, "deleted");
 });
 
 test("the message ledger is bounded", async () => {

@@ -2,9 +2,10 @@
  * camel-builder in Discord DMs: a person builds their bots by talking to the shared camel app, with the same agent, and
  * so the same conversation, as the web chat (src/api/builder.ts).
  *
- * - A DM for camel-builder (`dmTarget`: no bot's) is sent to the person's agent as them, within the same limits as the
- *   web (Builder.admit). Its files go along by URL (camelRun fetches them, and transcribes a voice message). A plain
- *   reply while camel-builder waits on its question answers the question instead.
+ * - A DM for camel-builder (src/discord/messages.ts `dmRoute`: they talk to it, or reply to its message) is sent to the
+ *   person's agent as them, within the same limits as the web (Builder.admit). Its files go along by URL (camelRun
+ *   fetches them, and transcribes a voice message). A plain reply while camel-builder waits on its question answers the
+ *   question instead.
  * - Someone who hasn't agreed to the Terms of Service and Privacy Policy as they are now (src/api/terms.ts) gets a card
  *   first, with their links and I agree (`cb:t:<version>`), for a DM or /camel create; nothing goes to camelRun
  *   before. What they send meanwhile waits in Postgres (builder_dm_waiting: 20 DMs, 23 hours at most), and goes to
@@ -29,7 +30,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -352,6 +353,8 @@ export interface BuilderDmOptions {
    * a bot's look shows, for set_bot_profile's card.
    */
   bots?: Pick<Bots, "owned" | "get" | "changes" | "release"> & Partial<Pick<Bots, "profiles">>;
+  /** People's DMs with the app (src/discord/dm-chat.ts): /camel create switches them to camel-builder with its box. */
+  dmChat?: Pick<DmChat, "switchTo">;
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
   tickMs?: number;
@@ -763,7 +766,9 @@ export class BuilderDm {
       console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
       return this.unreachable();
     }
-    await this.options.directory.setDmBot(user.id, BUILDER);
+    // They talk to camel-builder from now on (switched from a bot, the switch box says so).
+    if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, dm, BUILDER);
+    else await this.options.directory.switchDm(user.id, BUILDER);
     const elsewhere = `Check your DMs: https://discord.com/channels/@me/${dm}`;
     const given = idea?.trim();
     const waiting: Waiting = { channel: dm, text: given ?? "", attached: [], kind: given ? "idea" : "greet" };

@@ -44,6 +44,7 @@ const USERS = {
   uu: { id: "300000000000000021", username: "uu", global_name: "Uu", avatar: null },
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
   wx: { id: "300000000000000023", username: "wx", global_name: "Wx", avatar: null },
+  ww: { id: "300000000000000024", username: "ww", global_name: "Ww", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -51,7 +52,7 @@ const DMS: Record<Who, string> = {
   ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
-  wx: "700000000000000023",
+  wx: "700000000000000023", ww: "700000000000000024",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx"];
@@ -823,34 +824,51 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   }
 });
 
-test("routing: a DM goes to the bot the person last used, a reply to camel-builder comes back to it, and /camel create takes DMs back", async () => {
+test("routing: a DM goes to who the person talks to, a reply to camel-builder comes back to it once, and /camel create switches them back with the box", async () => {
   await node.directory.upsertBot({ id: "pets", name: "pets", description: "Pets" });
-  await node.directory.setDmBot(USERS.ana.id, "pets");
+  await node.directory.setManifest("pets", { dmChat: true });
+  await node.directory.switchDm(USERS.ana.id, "pets");
   const prompts = agentOf("ana")!.prompts.length;
   dm("ana", "feed the cat");
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(agentOf("ana")!.prompts.length, prompts, "the pets bot's, not camel-builder's");
+  // A reply to camel-builder's message while they talk to pets: camel-builder's, just that once.
   const mine = (await db.query("select message from discord_sent where channel = $1 and bot = $2 limit 1", [DMS.ana, BUILDER])).rows[0].message;
   dm("ana", "about what you said", { message_reference: { message_id: mine, channel_id: DMS.ana } });
   await prompted("ana", "about what you said");
+  assert.equal((await node.directory.dmTalk(USERS.ana.id))?.to, "pets");
 
-  // /camel create, in a server: the DM opens with a greeting, and DMs are camel-builder's again.
+  // Someone who hasn't agreed to the Terms: a bot's chat doesn't need them (no card); camel-builder's gets the card first.
+  const termsCards = (who: Who) => posts(who).filter(request => request.body.components?.[0]?.components?.[0]?.custom_id?.startsWith("cb:t:"));
+  await node.directory.switchDm(USERS.ww.id, "pets");
+  dm("ww", "hello pets");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual([termsCards("ww").length, agentOf("ww")], [0, undefined]);
+  await node.directory.switchDm(USERS.ww.id, BUILDER);
+  dm("ww", "make me a bot");
+  await until(() => termsCards("ww").length === 1, 5000);
+  assert.equal(agentOf("ww"), undefined, "nothing to camelRun before they agree");
+
+  // /camel create, in a server: switched to camel-builder (the box says so), the DM opens with a greeting.
   const greeting = posts("ana").length;
   const inServer = { channel_id: "800000000000000001", guild_id: "810000000000000001", member: { user: USERS.ana, permissions: "0" } };
   const answer = await create(inServer);
   assert.deepEqual(answer, { type: 4, data: { content: `Check your DMs: https://discord.com/channels/@me/${DMS.ana}`, flags: 64, allowed_mentions: { parse: [] } } });
-  assert.equal(await node.directory.dmBot(USERS.ana.id), BUILDER);
-  const hello = posts("ana").slice(greeting)[0];
-  assert.match(hello.body.content, /^What do you want your bot to do\?/);
-  assert.equal(await node.directory.sentBy(DMS.ana, idOf(hello)), BUILDER);
+  assert.equal((await node.directory.dmTalk(USERS.ana.id))?.to, BUILDER);
+  const [box, hello] = posts("ana").slice(greeting);
+  assert.deepEqual(box!.body.embeds, [{ author: { name: "camel-builder", icon_url: `${publicUrl}/apple-touch-icon.png` }, description: "You're talking to camel-builder now." }]);
+  assert.match(hello!.body.content, /^What do you want your bot to do\?/);
+  assert.equal(await node.directory.sentBy(DMS.ana, idOf(hello!)), BUILDER);
   dm("ana", "back to building");
   await prompted("ana", "back to building");
 
-  // In the DM itself; with an idea, which is the first message.
+  // In the DM itself (camel-builder's already: no box); with an idea, which is the first message.
+  const before = posts("ana").length;
   const here = await create({ channel_id: DMS.ana, user: USERS.ana }, "a bot that tells jokes");
   assert.equal(here.data.content, "camel-builder is listening. Just write here.");
   await prompted("ana", "a bot that tells jokes");
   assert.ok(posts("ana").some(request => request.body.content === "On it: “a bot that tells jokes”"));
+  assert.ok(!posts("ana").slice(before).some(request => request.body.embeds));
 
   // With DMs closed: told how to open them.
   closedDms.add("bo");

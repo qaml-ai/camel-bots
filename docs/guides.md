@@ -18,10 +18,12 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   Each is an event on the bot's budget. Preview one with `kind: "message", content: "hello", as: "pip"` (another camel bot; `depth`): outcome
   `not_delivered` when live wouldn't deliver it.
 - A voice message's `content` is "" with one `voice` attachment.
-- In a DM with the camel app, which camel-builder and every camel bot share, each message the bot sends starts with a
-  small grey line with its name (`-# mochi`). Content that fits 2,000 characters but not with the line is shortened to
-  fit, ending with "…" (a warning in its logs says so); a layout there has one component and the line's characters of
-  its 4,000 less. Under its own app, none.
+- **DMs with the camel app** (one chat with camel-builder and every camel bot): people's DMs reach a bot only with
+  `dmChat: true` (needs a message handler). They talk to one at a time, camel-builder until they press **Talk to
+  mochi** on its newest DM message; a reply to its message reaches it once. Set it for one-to-one chat, not reminders.
+  Each DM message starts with `-# mochi` (no dmChat: `· can't read replies`): content cut to fit with "…", a layout has
+  one component less; camel's button takes a row (use 4). Bots that answered DMs before 2026-10-20 have it on until
+  set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and

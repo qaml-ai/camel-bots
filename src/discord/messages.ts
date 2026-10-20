@@ -10,13 +10,15 @@
  * - for a bare @mention of the shared app user (no bot named, no reply), one bot (`mentionedBot`).
  * `mentionsBot` is true for the bot it addresses or a bare mention is for, and only for it: the others that see it (its
  * channel's) get `forOtherBot` instead, so several bots in one channel can each answer only what is theirs.
- * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
- * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks reach
- * only bots whose manifest has `hearBots`, never their author, within hear-bots.ts's limits against loops; in DMs none.
+ * A person's DM goes where `dmRoute` says (docs/discord-ui.md, "DMs with camelBot"): a reply to a bot that chats in DMs
+ * to that bot, just that once; else to who they're talking to (`BotDirectory.dmTalk`), a bot that chats in DMs or
+ * camel-builder. One that goes to camel-builder is no bot's. Messages by bots and webhooks reach only bots whose
+ * manifest has `hearBots`, never their author, within hear-bots.ts's limits against loops; in DMs none.
  *
  * Who a message is for is decided as above whatever their code; then a bot whose released code has no message handler
  * (`hearsMessages`) gets no event, so a channel's chat costs a bot of slash commands nothing: no inbox row, no run, no
- * Activity row. A DM's bot is checked when it runs instead (src/app/dispatcher.ts), as its handlers aren't at hand here.
+ * Activity row. In a DM, a bot that chats there has a message handler (`BotDirectory.dmChats`); the dispatcher checks
+ * again for a release since (src/app/dispatcher.ts).
  */
 
 import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
@@ -117,35 +119,60 @@ async function mentionedBot(directory: BotDirectory, guild: Snowflake, channels:
 
 /**
  * What stands for camel-builder where a bot's id would (src/app/builder-dm.ts): the sender recorded for its messages
- * in DMs, and a user's DM target once `/camel create` points their DMs at it. No bot's id starts with `@`.
+ * in DMs, and who a person talks to there (`BotDirectory.dmTalk`) until they switch to a bot. No bot's id starts with
+ * `@`.
  */
 export const BUILDER = "@builder";
 
 /**
- * Who a DM to the shared app is for: the bot (or camel-builder) whose message it replies to; else the user's DM target,
- * the bot they last used a command or component of, or camel-builder once `/camel create` made it theirs; else
- * camel-builder.
+ * What stands for camelBot itself where a bot's id would: the sender recorded for its notes and switch boxes in DMs
+ * (dm-chat.ts), so a reply to one counts as typed, not as a reply to a bot or to camel-builder.
  */
-export async function dmTarget(directory: BotDirectory, message: RawMessage): Promise<string> {
-  return (await dmRoute(directory, message)).to;
-}
+export const CAMEL = "@camel";
 
 /**
- * `dmTarget`, and why (the DM counts, src/discord/dm-counts.ts): `reply` to its message, the user's DM `target`, or
- * camel-builder by `default`.
+ * Where a person's DM to the shared app goes (docs/discord-ui.md, "DMs with camelBot"), and why (the DM counts,
+ * src/discord/dm-counts.ts):
+ * - `reply`: a reply to the message of a bot that chats in DMs (`BotDirectory.dmChats`) goes to that bot; a reply to
+ *   camel-builder's, to camel-builder. Just that once: who they're talking to doesn't change.
+ * - `refused`: a reply to a bot that doesn't chat in DMs goes nowhere (`to` null). camelBot says so.
+ * - `target`: anything else goes to who they're talking to, a bot or camel-builder. A reply to one of camelBot's own
+ *   notes or switch boxes counts as typed.
+ * - `fallback`: the bot they're talking to no longer chats in DMs (turned off, unpublished, deleted, paused, moved to
+ *   its own app). It goes to camel-builder, and they're switched there (`from`: that bot).
  */
-export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<{ to: string; via: "reply" | "target" | "default" }> {
+export type DmRoute =
+  | { to: string; via: "reply" | "target" }
+  | { to: null; via: "refused"; bot: string }
+  | { to: typeof BUILDER; via: "fallback"; from: string };
+
+/** Where a person's DM goes (`DmRoute`). It changes nothing: the gateway switches them on a fallback. */
+export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<DmRoute> {
   const replyTo = message.message_reference?.message_id;
   const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
-  if (replied) return { to: replied, via: "reply" };
-  const target = await directory.dmBot(message.author.id);
-  return target ? { to: target, via: "target" } : { to: BUILDER, via: "default" };
+  if (replied === BUILDER) return { to: BUILDER, via: "reply" };
+  if (replied && replied !== CAMEL) return (await directory.dmChats(replied)) ? { to: replied, via: "reply" } : { to: null, via: "refused", bot: replied };
+  const to = (await directory.dmTalk(message.author.id))?.to ?? BUILDER;
+  if (to === BUILDER || (await directory.dmChats(to))) return { to, via: "target" };
+  return { to: BUILDER, via: "fallback", from: to };
+}
+
+/** A person's DM as the event of the bot it goes to (`dmRoute`): addressed to it. */
+export function dmEvent(message: RawMessage, bot: string): MessageEvent {
+  return {
+    kind: "message", bot, guild: null, channel: message.channel_id, user: person(message.author, message.member, message.guild_id), at: snowflakeTime(message.id),
+    message: messageOf(message, true, message.message_reference?.message_id),
+  };
 }
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap, options: BotMessageOptions = {}): Promise<MessageEvent[]> {
   const fromBot = byBot(message);
   // Bots don't DM each other's bots.
   if (fromBot && !message.guild_id) return [];
+  if (!message.guild_id) {
+    const route = await dmRoute(directory, message);
+    return route.to && route.to !== BUILDER ? [dmEvent(message, route.to)] : [];
+  }
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
   let author: BotAuthor | null = null;
@@ -158,11 +185,6 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo, forOtherBot, author),
   });
-
-  if (!message.guild_id) {
-    const bot = repliedBot ?? (await directory.dmBot(message.author.id));
-    return bot && bot !== BUILDER ? [event(bot, true)] : [];
-  }
 
   // Not one in every channel by the install (GuildBot.auto, a voice bot): no messages there, addressed or not, until its
   // owner picks channels.

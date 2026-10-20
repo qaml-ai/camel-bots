@@ -8,7 +8,7 @@
 import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
-import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmCounter, type Personas } from "../discord/index.ts";
+import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
 import { creditStopped, refusedAtStart } from "./credits.ts";
@@ -32,6 +32,8 @@ export interface TurnsOptions {
   personas?: Personas;
   /** Where shared-app bots' messages in DMs are counted (src/discord/dm-counts.ts): their answers there too. */
   dms?: DmCounter;
+  /** People's DMs with the shared app (src/discord/dm-chat.ts): a bot's answer there gets its button once it is finished. */
+  dmChat?: DmChat;
   tickMs?: number;
   /** Delivered turns are kept this long for the activity view. */
   keepDays?: number;
@@ -272,8 +274,8 @@ export class Turns {
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
     // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
-    const profile = !preview && inDm(row) ? await this.options.directory.bot(row.bot).catch(() => null) : null;
-    const dm = profile && !profile.app ? { nameLine: nameLine(profile), posted: () => this.options.dms?.add("bot_reply") } : {};
+    const from = !preview ? await this.dmSender(row) : null;
+    const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
     return new TurnStream({
       bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
@@ -282,6 +284,18 @@ export class Turns {
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
       ...dm,
     });
+  }
+
+  /**
+   * Whose DM a shared-app bot's turn streams into (`user` null: not known), and whether the bot chats in DMs
+   * (src/discord/dm-chat.ts); null for a turn elsewhere, or an own app's bot.
+   */
+  private async dmSender(row: TurnRow): Promise<(Omit<DmSender, "user"> & { user: string | null }) | null> {
+    if (row.preview || !inDm(row)) return null;
+    const profile = await this.options.directory.bot(row.bot).catch(() => null);
+    if (!profile || profile.app) return null;
+    const chats = this.options.dmChat ? await this.options.dmChat.chats(row.bot).catch(() => true) : true;
+    return { user: row.user_id, channel: row.stream!.target.channel, bot: { id: row.bot, name: profile.name }, chats };
   }
 
   /** Follow one turn to its end: stream it, if it streams, then end and deliver it. */
@@ -359,6 +373,10 @@ export class Turns {
     if (stream) {
       const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);
+      // In a DM, the bot's button goes on its answer's last message now, once (src/discord/dm-chat.ts).
+      const last = stream.messages.at(-1);
+      const from = last && this.options.dmChat ? await this.dmSender(row) : null;
+      if (from?.user && last) await this.options.dmChat!.place({ ...from, user: from.user }, last);
     }
     const ended = await transaction(db, async sql => {
       const { rows } = await sql.query(`

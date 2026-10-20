@@ -22,9 +22,11 @@ declare module "camel-bots" {
   }
 
   /**
-   * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. Messages by bots
-   * (other camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is set), and
-   * a bot never gets its own.
+   * A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM (`guild` null). On
+   * the camel app a DM reaches a bot only with the manifest's `dmChat`: everything the person types while they talk to
+   * it (after **Talk to**), and a reply to one of its DM messages. Under its own app, every DM to the app. Messages by
+   * bots (other camel bots too) and webhooks arrive only with the manifest's `hearBots` (then `message.fromBot` is
+   * set), and a bot never gets its own.
    */
   export interface MessageEvent extends EventBase {
     kind: "message";
@@ -418,10 +420,12 @@ declare module "camel-bots" {
 
   /**
    * Content (2000 characters), embeds and up to 5 rows. In a DM with the camel app, each of the bot's messages starts
-   * with a small grey line with its name (`-# mochi`), so people can tell it from camel-builder and other bots there.
-   * Content that fits 2000 characters but not with the line and a line break is shortened to fit, ending with "…" (a
-   * warning in the bot's logs says so); a layout there has one component and the line's characters less. Under its own
-   * app, none.
+   * with a small grey line with its name (`-# mochi`; without `dmChat`, `-# mochi · can't read replies`), so people can
+   * tell it from camel-builder and other bots there. Content that fits 2000 characters but not with the line and a line
+   * break is shortened to fit, ending with "…" (a warning in the bot's logs says so); a layout there has one component
+   * and the line's characters less. Its newest DM message also gets camel's button (Talk to mochi, or Back to
+   * camel-builder) in a row of its own after the bot's, when there is room: 4 rows or fewer (a layout: 38 components);
+   * an edit that sets its rows keeps it. Under its own app, none of this.
    */
   export interface ContentMessage {
     content?: string;
@@ -593,8 +597,9 @@ declare module "camel-bots" {
       deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
       /**
        * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
-       * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). Their replies to
-       * it reach the bot's message handler.
+       * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
+       * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
+       * it, the reply isn't sent and the person is told the bot can't read replies).
        */
       dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
       // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's
@@ -1108,6 +1113,17 @@ declare module "camel-bots" {
      * Each one is an event like any other, on the bot's budget.
      */
     hearBots?: boolean | "camel";
+    /**
+     * It chats in DMs with the camel app (needs a message handler). camel-builder and every camel bot share one DM chat
+     * with each person there, who talks to one at a time: camel-builder, unless they switch to this bot with **Talk to
+     * mochi** on its newest DM message (**Back to camel-builder** switches back). While they talk to it, all they type
+     * there reaches its message handler; a reply to one of its DM messages always does, just that once. Without it
+     * people's DMs never reach it: it can still DM them (ctx.discord.dm), its name line there says "can't read
+     * replies", and a reply to it isn't sent. Left out, it is on for a bot that answered someone in a DM before
+     * 2026-10-20 (in the 30 days before), until its manifest sets it. Not the per-command `dms`; on its own app, ignored:
+     * every DM to its own app is its.
+     */
+    dmChat?: boolean;
     /**
      * It gives, takes and makes roles, and (with `channels`) changes who may use the channels it made: its servers are
      * asked for Manage Roles, and its owner sees that when publishing it.

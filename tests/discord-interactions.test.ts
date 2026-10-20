@@ -159,7 +159,7 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
     },
   );
   assert.ok(Math.abs(event.at - Date.now()) < 5000, "at comes from the snowflake");
-  assert.equal(await directory.dmBot(USER.id), "mochi1", "using a command points the user's DMs at the bot");
+  assert.equal(await directory.dmTalk(USER.id), null, "using a bot in a server never changes who they talk to in DMs");
 
   const h = host(event);
   const first = await h.reply(event, "You rolled 7");
@@ -338,6 +338,24 @@ test("spoofing: foreign or unknown namespaces, unbound bots and mismatched sende
   await until(() => dispatched.length === 1);
   assert.equal(dispatched[0]!.bot, "mochi1");
   assert.equal((dispatched[0] as InteractionEvent).customId, "b:rex1:inc");
+});
+
+test("camelBot's own DM buttons (dm:) never reach a bot, and no bot can make one", async () => {
+  // Where the node doesn't catch them first (src/app/node.ts, beside cb:), they're no bot's: refused, nothing dispatched.
+  const dm = { guild_id: undefined, member: undefined, user: USER, channel_id: "400000000000000001" };
+  for (const id of ["dm:b:mochi1", "dm:t:mochi1", "dm:t:rex1"]) {
+    assert.deepEqual((await post(component(id, dm))).body, { type: 4, data: { content: NOT_OURS, flags: 64 } }, id);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(dispatched, []);
+  // A bot that writes one gets its own namespace around it: a click on it is the bot's, never camelBot's.
+  const event = { kind: "interaction", bot: "mochi1", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now(), customId: "x", interaction: { id: "1", token: "tok" } } as InteractionEvent;
+  await host(event).send(CHANNEL, { components: [{ type: "row", components: [{ type: "button", customId: "dm:b:rex1", label: "Back" }] }] });
+  await host(event).send(CHANNEL, { layout: [{ type: "row", components: [{ type: "button", customId: "dm:t:rex1", label: "Talk" }] }] });
+  const [content, layout] = fake.requests.slice(-2).map((r) => r.body.components.at(-1).components[0].custom_id);
+  assert.deepEqual([content, layout], ["b:mochi1:dm:b:rex1", "b:mochi1:dm:t:rex1"]);
+  // The commands, buttons, selects and forms the tests before used in the server switched nobody's DMs.
+  assert.equal(await directory.dmTalk(USER.id), null);
 });
 
 test("the ack never waits for the bot's handler", async () => {

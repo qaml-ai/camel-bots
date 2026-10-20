@@ -5,6 +5,7 @@ import { BindingConflict, MemoryBotDirectory, type BotDirectory } from "../src/d
 import type { HandlerName } from "../src/types.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { testDatabase } from "./discord/pg.ts";
+import { testDatabase as storageDatabase } from "./storage-helpers.ts";
 
 const pg = await testDatabase();
 after(() => pg?.close());
@@ -99,6 +100,51 @@ for (const [label, make, skipped] of implementations) {
     await release(b, 1, ["command"]);
     assert.deepEqual((await d.appBot(app))!.handlers, ["command"]);
     assert.deepEqual(await d.bot(b), { id: b, name: name("pebble"), app });
+  });
+
+  test(`${label}: a bot chats in DMs with its manifest's dmChat, else as carried over: released, on the shared app, with a message handler, not paused`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, name } = ids();
+    const release = async (handlers: HandlerName[] | null) => {
+      if (label === "memory") return (d as MemoryBotDirectory).setHandlers(a, handlers);
+      await pg!.db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ($1, 1, '', '{}', $2) on conflict (bot, version) do update set handlers = excluded.handlers", [a, handlers]);
+      await pg!.db.query("insert into bot_releases (bot, version) values ($1, 1) on conflict (bot) do nothing", [a]);
+    };
+    const carried = async (on: boolean) => {
+      if (label === "memory") return void (on ? (d as MemoryBotDirectory).dmChatCarried.add(a) : (d as MemoryBotDirectory).dmChatCarried.delete(a));
+      await pg!.db.query("update discord_bots set dm_chat_carried = $2 where bot = $1", [a, on]);
+    };
+    const paused = async (on: boolean) => {
+      if (label === "memory") return void (on ? (d as MemoryBotDirectory).paused.add(a) : (d as MemoryBotDirectory).paused.delete(a));
+      await pg!.db.query("insert into users (id, name) values ('300000000000000001', 'Ana') on conflict do nothing");
+      await pg!.db.query("insert into app_bots (bot, owner, paused) values ($1, '300000000000000001', $2) on conflict (bot) do update set paused = excluded.paused", [a, on]);
+    };
+    assert.equal(await d.dmChats(a), false, "no such bot");
+    await d.upsertBot({ id: a, name: name("aria") });
+    await d.setManifest(a, { dmChat: true });
+    await release(["message"]);
+    assert.equal(await d.dmChats(a), true);
+    await release(null);
+    assert.equal(await d.dmChats(a), true, "handlers not known: as it always did");
+    await release(["command"]);
+    assert.equal(await d.dmChats(a), false, "no message handler");
+    await release(["message", "command"]);
+    await paused(true);
+    assert.equal(await d.dmChats(a), false, "paused");
+    await paused(false);
+    // Left out: the carry-over; set, the manifest's.
+    await d.setManifest(a, {});
+    assert.equal(await d.dmChats(a), false);
+    await carried(true);
+    assert.equal(await d.dmChats(a), true, "carried over");
+    await d.setManifest(a, { dmChat: false });
+    assert.equal(await d.dmChats(a), false, "its maker turned it off");
+    await d.setManifest(a, { dmChat: true });
+    await d.setApp(a, await makeApp(label));
+    assert.equal(await d.dmChats(a), false, "its own app's DMs are its own");
+    await d.setApp(a, null);
+    await d.setManifest(a, null);
+    assert.equal(await d.dmChats(a), false, "unpublished");
   });
 
   test(`${label}: names and prefixes can't collide in a guild, renames included`, { skip: skipped }, async () => {
@@ -198,7 +244,7 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.appBot(second), null);
   });
 
-  test(`${label}: the sent-message record, DM affinity and installs`, { skip: skipped }, async () => {
+  test(`${label}: the sent-message record, who people talk to in DMs, and installs`, { skip: skipped }, async () => {
     const d = make();
     const { a, b, guild } = ids();
     const message = `3${guild.slice(1)}`;
@@ -207,10 +253,37 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.sentBy(C1, message), a, "the first record stands");
     assert.equal(await d.sentBy(C2, message), null);
     const user = `4${guild.slice(1)}`;
-    assert.equal(await d.dmBot(user), null);
-    await d.setDmBot(user, a);
-    await d.setDmBot(user, b);
-    assert.equal(await d.dmBot(user), b);
+    // Nobody's row: camel-builder. A switch says who it was; switching to the same one keeps since when.
+    assert.equal(await d.dmTalk(user), null);
+    assert.equal(await d.switchDm(user, a), "@builder");
+    const since = (await d.dmTalk(user))!.since;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(await d.switchDm(user, a), a);
+    assert.equal((await d.dmTalk(user))!.since, since);
+    assert.equal(await d.switchDm(user, b), a);
+    assert.ok((await d.dmTalk(user))!.since > since);
+    assert.equal((await d.dmTalk(user))!.typedAt, null);
+    await d.dmTyped(user);
+    assert.ok(Math.abs((await d.dmTalk(user))!.typedAt! - Date.now()) < 5_000);
+    // Each bot's button message; a clear (or a move) with `was` only while it is that message.
+    const [m1, m2, m3] = [`5${guild.slice(1)}`, `6${guild.slice(1)}`, `7${guild.slice(1)}`];
+    await d.setDmButton(user, a, m1);
+    await d.setDmButton(user, b, m2);
+    await d.setDmButton(user, a, null, m3);
+    await d.setDmButton(user, a, m3, m2);
+    assert.deepEqual((await d.dmTalk(user))!.buttons, { [a]: m1, [b]: m2 });
+    await d.setDmButton(user, a, null, m1);
+    assert.deepEqual((await d.dmTalk(user))!.buttons, { [b]: m2 });
+    // The last message from a bot that chats in DMs, other than the one they talk to (b).
+    await d.dmFromBot(user, b, m2);
+    assert.equal((await d.dmTalk(user))!.lastBot, null);
+    await d.dmFromBot(user, a, m3);
+    const { lastBot } = (await d.dmTalk(user))!;
+    assert.deepEqual([lastBot?.bot, lastBot?.message], [a, m3]);
+    // Rows are made by whatever needs one first.
+    const other = `8${guild.slice(1)}`;
+    await d.setDmButton(other, a, m1);
+    assert.deepEqual([(await d.dmTalk(other))?.to, (await d.dmTalk(other))?.buttons], ["@builder", { [a]: m1 }]);
     await d.guildInstalled(guild, "Cafe");
     await d.guildRemoved(guild);
     if (d instanceof PgBotDirectory) assert.equal(await d.isInstalled(guild), false);
@@ -364,5 +437,36 @@ test("migrations apply once", { skip }, async () => {
   assert.deepEqual(await migrate(pg!.db, MIGRATIONS), []);
   const { rows } = await pg!.db.query("select name from schema_migrations order by name");
   assert.ok(rows.some((r) => r.name === "001_discord.sql"));
+});
+
+test("migrations/109: bots that answered in a DM in 30 days carry dmChat over, and only people talking to one of those keep it", { skip }, async () => {
+  const { pool } = await storageDatabase({ upTo: "108_findings_lifecycle.sql" });
+  const db = pool();
+  await db.query("insert into users (id, name) values ('300000000000000001', 'Ana')");
+  await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ('710000000000000001', '300000000000000001', '710000000000000001', 'app', 'k', 't', 'ready')");
+  await db.query("insert into discord_bots (bot, name, app) values ('talky', 'talky', null), ('quiet', 'quiet', null), ('old', 'old', null), ('own', 'own', '710000000000000001')");
+  const event = (bot: string, guild: string | null, acted: boolean, daysAgo: number) =>
+    db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, guild, acted, at) values ($1, 1, 'message', true, 1, 'n', $2, $3, now() - $4 * interval '1 day')", [bot, guild, acted, daysAgo]);
+  await event("talky", null, true, 2);
+  // In a server; a DM it posted nothing for; a DM 40 days ago: none carries over.
+  await event("quiet", "100000000000000001", true, 1);
+  await event("quiet", null, false, 1);
+  await event("old", null, true, 40);
+  // An own app's DMs (its own): carried, though it means nothing there, and nobody keeps talking to it.
+  await event("own", null, true, 1);
+  await db.query(`insert into discord_dm (user_id, bot, updated_at) values
+    ('400000000000000001', 'talky', now() - interval '3 days'), ('400000000000000002', 'quiet', now()), ('400000000000000003', '@builder', now()),
+    ('400000000000000004', 'own', now()), ('400000000000000005', 'old', now())`);
+  await migrate(db);
+  const carried = (await db.query("select bot from discord_bots where dm_chat_carried order by bot")).rows.map((row) => row.bot);
+  assert.deepEqual(carried, ["own", "talky"]);
+  const { rows } = await db.query("select bot, since < now() - interval '2 days' as kept_since, buttons, typed_at, last_bot from discord_dm order by user_id");
+  assert.deepEqual(rows.map((row) => [row.bot, row.kept_since, row.buttons, row.typed_at, row.last_bot]), [
+    ["talky", true, {}, null, null],
+    ["@builder", false, {}, null, null],
+    ["@builder", false, {}, null, null],
+    ["@builder", false, {}, null, null],
+    ["@builder", false, {}, null, null],
+  ]);
 });
 

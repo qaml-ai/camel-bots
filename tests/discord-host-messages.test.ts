@@ -6,8 +6,9 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, InteractionEvent, MessageEvent } from "../src/types.ts";
-import { ComponentType, MessageFlags } from "../src/discord/api.ts";
+import { ComponentType, MessageFlags, type RawInteraction } from "../src/discord/api.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
+import { DmChat, dmButtonRow } from "../src/discord/dm-chat.ts";
 import { nameLine } from "../src/discord/dm-line.ts";
 import { DESTRUCTIVE, type BreakerLimits } from "../src/discord/breaker.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
@@ -90,9 +91,10 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
 });
 const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
 type Capabilities = Partial<typeof all>;
-const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[] } = {}) =>
+const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[]; dmChat?: DmChat } = {}) =>
   new DiscordBotHost({
     ...(options.dmLine ? { dmLine: options.dmLine } : {}), ...(options.counted ? { dms: { add: (kind: DmKind) => { options.counted!.push(kind); } } } : {}),
+    ...(options.dmChat ? { dmChat: { chat: options.dmChat, name: "mod" } } : {}),
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
     deleteLimiter: options.deletes ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }), dmLimiter: options.dms ?? new SendLimiter({ limit: 1000, windowMs: 60_000 }),
@@ -465,3 +467,186 @@ test("a button on its DM message: the edit of that message and the reply through
   assert.equal(fake.find("POST", `/webhooks/${APP}/tok`)[0]!.body.content, "-# mod\nand again");
   assert.deepEqual(counted, ["bot_reply"]);
 });
+
+// One button per bot on its newest DM message (src/discord/dm-chat.ts): Talk to while the person talks to someone else,
+// Back to camel-builder while they talk to it. Discord's DM here keeps what is posted and edited, so a move is seen.
+const MOD = { id: "mod1", name: "mod" };
+const TALK = dmButtonRow(MOD, false);
+const BACK = dmButtonRow(MOD, true);
+/** The DM's messages as Discord has them, by id. */
+let stored: Map<string, any>;
+const keepDm = () => {
+  stored = new Map();
+  override = (req) => {
+    const path = req.path.split("?")[0]!;
+    if (req.method === "POST" && (path === `/channels/${DM_CHANNEL}/messages` || path.startsWith(`/webhooks/${APP}/`))) {
+      const id = fake.nextId();
+      stored.set(id, req.body);
+      return { body: { id } };
+    }
+    const m = /^\/channels\/\d+\/messages\/(\d+)$/.exec(path);
+    if (m && req.method === "GET") return stored.has(m[1]!) ? { body: { id: m[1], ...stored.get(m[1]!) } } : { status: 404, body: { code: 10008, message: "Unknown Message" } };
+    if (m && req.method === "PATCH") {
+      stored.set(m[1]!, { ...stored.get(m[1]!), ...req.body });
+      return { body: { id: m[1] } };
+    }
+    return undefined;
+  };
+};
+const chatting = (counted: DmKind[] = []) => new DmChat({ rest, directory, dms: { add: (kind) => { counted.push(kind); } } });
+const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "row" as const, components: [{ type: "button" as const, label: `B${i}`, customId: `b${i}` }] }));
+const patches = () => fake.requests.filter((r) => r.method === "PATCH").map((r) => ({ id: r.path.split("/").at(-1), body: r.body }));
+
+test("in a DM, a bot's newest message has its button: Talk to, or Back to camel-builder while they talk to it; it moves when the bot posts again", async () => {
+  keepDm();
+  await directory.setManifest("mod1", { dmChat: true });
+  const user = "300000000000000011";
+  const event = inDm({ user: { id: user, name: "Cy" } });
+  const chat = chatting();
+  const h = host(event, { dmLine: LINE, dmChat: chat });
+  const first = await h.reply(event, "hi");
+  assert.deepEqual(dmPosts()[0].components, [TALK]);
+  assert.equal(dmPosts()[0].content, "-# mod\nhi");
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, { mod1: first.id });
+  // They talk to camel-builder: it's the last message from a bot that chats in DMs other than that one.
+  assert.deepEqual([(await directory.dmTalk(user))!.lastBot?.bot, (await directory.dmTalk(user))!.lastBot?.message], ["mod1", first.id]);
+  // Its next, with rows of its own: the button in a row after them, and gone from the first (fetched and edited).
+  const second = await h.send(DM_CHANNEL, { content: "again?", components: [{ type: "row", components: [button] }] });
+  await chat.settled();
+  assert.deepEqual(dmPosts()[1].components.map((row: any) => row.components[0].label), ["Again", "Talk to mod"]);
+  assert.deepEqual(patches(), [{ id: first.id, body: { components: [] } }]);
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, { mod1: second.id });
+  // Talking to it: Back to camel-builder, and its own row stays where it was on the older one.
+  await directory.switchDm(user, "mod1");
+  const third = await host(event, { dmLine: LINE, dmChat: chat }).send(DM_CHANNEL, "and now?");
+  await chat.settled();
+  assert.deepEqual(dmPosts()[2].components, [BACK]);
+  assert.deepEqual(patches()[1], { id: second.id, body: { components: [{ type: 1, components: [{ type: 2, style: 1, label: "Again", custom_id: "b:mod1:again" }] }] } });
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, { mod1: third.id });
+  // ctx.discord.dm, from a server event, moves it the same way.
+  members.get(GUILD)!.add(user);
+  const fromServer = messageEvent({ user: { id: BO, name: "Bo" } });
+  await host(fromServer, { dmLine: LINE, dmChat: chat }).dm(user, "a DM");
+  await chat.settled();
+  assert.deepEqual(dmPosts()[3].components, [BACK]);
+  assert.equal(patches().length, 3);
+  // A bot that doesn't chat in DMs: its line says so, and its message has no button while they don't talk to it.
+  await directory.setManifest("mod1", {});
+  await directory.switchDm(user, "@builder");
+  await host(event, { dmLine: LINE, dmChat: chat }).send(DM_CHANNEL, "remember the meeting");
+  assert.deepEqual([dmPosts()[4].content, dmPosts()[4].components], ["-# mod · can't read replies\nremember the meeting", undefined]);
+});
+
+test("in a DM, a message with no room for the button (5 rows, a layout near 40 components) leaves it on the older one, counted no_room", async () => {
+  keepDm();
+  await directory.setManifest("mod1", { dmChat: true });
+  const user = "300000000000000012";
+  const event = inDm({ user: { id: user, name: "Di" } });
+  const counted: DmKind[] = [];
+  const chat = chatting(counted);
+  const h = host(event, { dmLine: LINE, dmChat: chat });
+  const first = await h.send(DM_CHANNEL, "first");
+  await h.send(DM_CHANNEL, { content: "pick one", components: rows(5) });
+  await h.send(DM_CHANNEL, { layout: [...Array.from({ length: 38 }, (_, i) => ({ type: "text" as const, content: `${i}` }))] });
+  assert.deepEqual([dmPosts()[1].components.length, dmPosts()[2].components.length], [5, 39]);
+  await chat.settled();
+  assert.deepEqual(patches(), [], "the first keeps it");
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, { mod1: first.id });
+  assert.deepEqual(counted, ["no_room", "no_room"]);
+  // 4 rows, or a layout two components short of 40: room for it.
+  await h.send(DM_CHANNEL, { content: "pick one", components: rows(4) });
+  const laid = await h.send(DM_CHANNEL, { layout: [...Array.from({ length: 37 }, (_, i) => ({ type: "text" as const, content: `${i}` }))] });
+  assert.deepEqual([dmPosts()[3].components.length, dmPosts()[4].components.length, dmPosts()[4].components.at(-1)], [5, 39, TALK]);
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, { mod1: laid.id });
+  assert.deepEqual(counted, ["no_room", "no_room"]);
+  await chat.settled();
+});
+
+test("in a DM, the bot's edit of its message keeps the button where it sets the rows; an ephemeral message gets none", async () => {
+  keepDm();
+  await directory.setManifest("mod1", { dmChat: true });
+  const user = "300000000000000013";
+  const event = inDm({ user: { id: user, name: "Ed" } });
+  const chat = chatting();
+  const h = host(event, { dmLine: LINE, dmChat: chat });
+  const older = await h.send(DM_CHANNEL, "older");
+  const newest = await h.send(DM_CHANNEL, "score: 1");
+  await chat.settled();
+  fake.requests.length = 0;
+  await h.edit(DM_CHANNEL, newest.id, { content: "score: 2", components: [{ type: "row", components: [button] }] });
+  await h.edit(DM_CHANNEL, newest.id, "score: 3");
+  await h.edit(DM_CHANNEL, older.id, { content: "older, edited", components: [{ type: "row", components: [button] }] });
+  const [rowsSet, textOnly, olderSet] = patches();
+  assert.deepEqual(rowsSet!.body.components.map((row: any) => row.components[0].label), ["Again", "Talk to mod"]);
+  assert.ok(!("components" in textOnly!.body), "rows left out: Discord keeps them, the button too");
+  assert.deepEqual(olderSet!.body.components.map((row: any) => row.components[0].label), ["Again"]);
+  // An edit that fills all 5 rows: the button is gone, and the bot's next message gets it.
+  await h.edit(DM_CHANNEL, newest.id, { content: "score: 4", components: rows(5) });
+  assert.deepEqual((await directory.dmTalk(user))!.buttons, {});
+  // A button's ephemeral answer in the DM: no button on it.
+  const clicked: InteractionEvent = {
+    kind: "interaction", bot: "mod1", guild: null, channel: DM_CHANNEL, user: { id: user, name: "Ed" }, at: Date.now(),
+    customId: "again", interaction: { id: snowflake(), token: "eph" }, message: { id: newest.id },
+  };
+  await host(clicked, { dmLine: LINE, dmChat: chat }).reply(clicked, { content: "only you", ephemeral: true });
+  const answer = fake.find("POST", `/webhooks/${APP}/eph`)[0]!.body;
+  assert.deepEqual([answer.flags & MessageFlags.EPHEMERAL, answer.components], [MessageFlags.EPHEMERAL, undefined]);
+  // Its public answer through the interaction gets it.
+  await host(clicked, { dmLine: LINE, dmChat: chat }).reply(clicked, "for all");
+  assert.deepEqual(fake.find("POST", `/webhooks/${APP}/eph`)[1]!.body.components, [TALK]);
+});
+
+test("a click on Talk to switches the person, takes the button off the clicked message and posts the switch box; Back switches back; the bot talked to before is relabelled", async () => {
+  keepDm();
+  await directory.setManifest("mod1", { dmChat: true });
+  await directory.setManifest("rex1", { dmChat: true });
+  const user = "300000000000000014";
+  const counted: DmKind[] = [];
+  const chat = new DmChat({ rest, directory, publicUrl: "https://bots.example", dms: { add: (kind) => { counted.push(kind); } } });
+  const event = inDm({ user: { id: user, name: "Fy" } });
+  const mod = () => host(event, { dmLine: LINE, dmChat: chat });
+  const rex = () => new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: { ...event, bot: "rex1" }, dmLine: "-# rex", dmChat: { chat, name: "rex" } });
+  const click = async (customId: string, message: string, fields: Partial<RawInteraction> = {}) => (await chat.component({
+    id: snowflake(), application_id: APP, type: 3, token: "t", channel_id: DM_CHANNEL, user: { id: user, username: "fy" },
+    message: { id: message, components: stored.get(message)?.components }, data: { custom_id: customId, component_type: 2 }, ...fields,
+  })).json();
+  const talk = async () => (await directory.dmTalk(user))!;
+  const modSaid = await mod().send(DM_CHANNEL, { content: "hi", components: [{ type: "row", components: [button] }] });
+  const rexSaid = await rex().send(DM_CHANNEL, "woof");
+  // Talk to mod: switched before the answer, which edits mod's message without the button (its own row stays).
+  assert.deepEqual(await click("dm:t:mod1", modSaid.id), { type: 7, data: { components: [{ type: 1, components: [{ type: 2, style: 1, label: "Again", custom_id: "b:mod1:again" }] }] } });
+  assert.equal((await talk()).to, "mod1");
+  assert.deepEqual((await talk()).buttons, { rex1: rexSaid.id }, "mod's is off its message");
+  // Then the switch box: the bot's name and picture (the site's icon, as it has none), recorded as camelBot's own.
+  await chat.settled();
+  const box = dmPosts().at(-1);
+  assert.deepEqual(box.embeds, [{ author: { name: "mod", icon_url: "https://bots.example/apple-touch-icon.png" }, description: "You're talking to mod now." }]);
+  assert.equal(await directory.sentBy(DM_CHANNEL, [...stored.keys()].at(-1)!), "@camel", "a reply to it counts as typed");
+  // mod's next message has Back to camel-builder. Talk to rex: mod's Back becomes Talk to mod.
+  const modNow = await mod().send(DM_CHANNEL, "now you're here");
+  assert.deepEqual(stored.get(modNow.id).components, [BACK]);
+  await click("dm:t:rex1", rexSaid.id);
+  await chat.settled();
+  assert.equal((await talk()).to, "rex1");
+  assert.deepEqual(stored.get(modNow.id).components, [TALK]);
+  assert.deepEqual(dmPosts().at(-1).embeds[0].description, "You're talking to rex now.");
+  // Back to camel-builder on rex's newest: camel-builder's box, with the site's icon.
+  const rexNow = await rex().send(DM_CHANNEL, "fetch?");
+  assert.equal(stored.get(rexNow.id).components[0].components[0].label, "Back to camel-builder");
+  await click("dm:b:rex1", rexNow.id);
+  await chat.settled();
+  assert.equal((await talk()).to, "@builder");
+  assert.deepEqual(dmPosts().at(-1).embeds, [{ author: { name: "camel-builder", icon_url: "https://bots.example/apple-touch-icon.png" }, description: "You're talking to camel-builder now." }]);
+  assert.deepEqual(counted, ["switch_button", "switch_button", "switch_button"]);
+  // Talk to a bot that has stopped chatting in DMs since: no switch, the button off, and a note says so.
+  await directory.setManifest("mod1", {});
+  assert.deepEqual(await click("dm:t:mod1", modNow.id), { type: 7, data: { components: [] } });
+  await chat.settled();
+  assert.deepEqual([(await talk()).to, dmPosts().at(-1).content], ["@builder", "-# mod can't read messages now."]);
+  assert.equal(counted.length, 3);
+  // Only in their own DM: elsewhere, refused privately, nothing changed.
+  const elsewhere = await click("dm:t:rex1", rexNow.id, { guild_id: GUILD, channel_id: BOUND });
+  assert.equal(elsewhere.data.flags, MessageFlags.EPHEMERAL);
+  assert.equal((await talk()).to, "@builder");
+});
+
