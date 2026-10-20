@@ -198,7 +198,7 @@ test("a /camel create run is kept with its server and what its About me showed t
   assert.deepEqual((await db.query("select distinct user_id from camel_create_runs")).rows, [{ user_id: null }]);
 });
 
-test("the readout: per arm and per week of the test, servers and members, /camel create's runs and accounts, web sign-ups once signup_servers exists, bots live within 7 days, and the figure only for weeks web sign-ups cover", { timeout: 60_000 }, async () => {
+test("the readout: per arm and per week of the test, servers and members, /camel create's runs and accounts, web sign-ups who share a server (signup_servers), bots live within 7 days, and the figure only for weeks web sign-ups cover", { timeout: 60_000 }, async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const directory = new PgBotDirectory(db);
@@ -282,16 +282,16 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   readout = await read();
   assert.deepEqual({ ...readout.summary, started_at: undefined }, {
     salt: BIO_TEST.salt, one_in: 5, test_line: BIO_TEST_LINE, control_line: CONTROL, state: "on", started_at: undefined, stopped_at: null,
-    servers: { "camel-create": 2, control: 4, outside: 1 }, showing_test_line: 1, web_signups_tracked: false, web_signups_since: null, dm_runs: 1, user_app_runs: 1,
+    servers: { "camel-create": 2, control: 4, outside: 1 }, showing_test_line: 1, web_signups_since: null, dm_runs: 1, user_app_runs: 1,
   });
   const pick = ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers }: Record<string, any>) =>
     ({ week, complete, comparable, arm, servers, members, create_runs, create_people, create_accounts, web_signups, new_builders, live_7d, waiting_7d, live_per_100_servers });
-  const zero = { create_runs: 0, create_people: 0, create_accounts: 0, web_signups: null, new_builders: 0, live_7d: 0, waiting_7d: 0 };
-  // Without web sign-ups' servers, no week is comparable: /camel create's accounts alone favour the test, so no figure.
+  const zero = { create_runs: 0, create_people: 0, create_accounts: 0, web_signups: 0, new_builders: 0, live_7d: 0, waiting_7d: 0 };
+  // With no web sign-ups' servers kept yet, no week is comparable: /camel create's accounts alone favour the test, so no figure.
   assert.deepEqual(readout.rows.map(pick), [
-    { week: 1, complete: true, comparable: false, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: null, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: null },
-    { week: 1, complete: true, comparable: false, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 0, live_per_100_servers: null },
-    { week: 1, complete: true, comparable: false, arm: "outside", servers: 1, members: 900, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: null, new_builders: 1, live_7d: 0, waiting_7d: 1, live_per_100_servers: null },
+    { week: 1, complete: true, comparable: false, arm: "camel-create", servers: 2, members: 150, create_runs: 4, create_people: 3, create_accounts: 2, web_signups: 0, new_builders: 2, live_7d: 1, waiting_7d: 0, live_per_100_servers: null },
+    { week: 1, complete: true, comparable: false, arm: "control", servers: 3, members: 65, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: 0, new_builders: 1, live_7d: 0, waiting_7d: 0, live_per_100_servers: null },
+    { week: 1, complete: true, comparable: false, arm: "outside", servers: 1, members: 900, create_runs: 1, create_people: 1, create_accounts: 1, web_signups: 0, new_builders: 1, live_7d: 0, waiting_7d: 1, live_per_100_servers: null },
     { week: 2, complete: false, comparable: false, arm: "camel-create", servers: 2, members: 150, ...zero, live_per_100_servers: null },
     { week: 2, complete: false, comparable: false, arm: "control", servers: 4, members: 72, ...zero, create_runs: 1, create_people: 1, create_accounts: 1, new_builders: 1, waiting_7d: 1, live_per_100_servers: null },
     { week: 2, complete: false, comparable: false, arm: "outside", servers: 1, members: 900, ...zero, live_per_100_servers: null },
@@ -300,15 +300,13 @@ test("the readout: per arm and per week of the test, servers and members, /camel
   assert.equal(Date.parse(week1!.to) - Date.parse(week1!.from), 7 * 86_400_000);
   assert.equal(week1!.from, readout.summary.started_at);
 
-  // Once part 2's signup_servers exists, web sign-ups who share a server with an arm count there too (in each arm they
-  // share), not /camel create's own accounts.
-  await db.query("create table signup_servers (user_id text not null references users (id) on delete cascade, guild_id text not null, created_at timestamptz not null default now(), primary key (user_id, guild_id))");
+  // Web sign-ups who share a server with an arm count there too (in each arm they share), not /camel create's own
+  // accounts.
   await person("w1", ago(5));
   await db.query("insert into signup_servers (user_id, guild_id, created_at) values ('w1', $1, $4), ('w1', $2, $4), ('u1', $1, $4), ($3, $1, $4)", [T1, C1, TEAM, ago(5)]);
   await live("w1", ago(4.5), ago(4), "event");
   // Kept since 5 days ago, inside week 1: week 1 still isn't comparable (its first days have no web sign-ups); week 2 is.
   readout = await read();
-  assert.equal(readout.summary.web_signups_tracked, true);
   assert.ok(Math.abs(Date.parse(readout.summary.web_signups_since) - ago(5).getTime()) < 60_000, readout.summary.web_signups_since);
   assert.deepEqual(readout.rows.map(row => [row.week, row.arm, row.comparable, row.live_per_100_servers]), [
     [1, "camel-create", false, null], [1, "control", false, null], [1, "outside", false, null],

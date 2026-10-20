@@ -182,7 +182,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, voice, dms, front_door_daily, daily, actives, servers, bot_insights, reports, errors, cohorts, bot_cohorts, spend, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -1127,7 +1127,7 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
-            /** @description health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used */
+            /** @description health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used; bio_test: the About me line test itself (its lines, state, start and stop, servers per arm) */
             summary?: {
                 [key: string]: unknown;
             };

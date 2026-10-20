@@ -8,8 +8,8 @@
 --     in that server then (`app_installed`; false when it ran from someone's own apps, a user install), what that
 --     server's About me ended with then (`shown`: camel-create, the test's line; control, the usual one; null, no bot's
 --     look there, so camelBot's own About me, or not a server), and whether it made their account (`new_account`:
---     users.signup_ref is camel-create then). Web sign-ups' servers are part 2's signup_servers (PR #454), which
---     the readout reads when it exists.
+--     users.signup_ref is camel-create then). Web sign-ups' servers are part 2's signup_servers
+--     (112_signup_context.sql), which the readout reads too.
 
 -- The foreign key takes a share row exclusive lock on users for a moment: waiting 5 s at most, a deploy behind a long
 -- transaction fails fast instead (072_get_help.sql says how).

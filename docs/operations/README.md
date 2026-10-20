@@ -281,7 +281,7 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
 - **What's counted.** An account /camel create makes gets `signup_ref` `camel-create` ("/camel create" in the ops
   dashboard's came-from; before, these showed as direct). Each run is kept in `camel_create_runs`, with its server
   (cleared after 90 days), whether Camel's app was in it, and what that server's About me showed then. Web sign-ups who
-  share a server count once part 2's `signup_servers` table exists (PR #454; the readout checks for it).
+  share a server count from part 2's `signup_servers` (migrations/112), from its first row on.
 - **Reading it.** The ops `bio_test` tool ([observability.md](observability.md)): per week since the start and per arm,
   the servers and members, /camel create's runs and accounts, web sign-ups, how many new builders had a bot live in a
   server within 7 days, and that per 100 servers. `summary.showing_test_line` should reach the camel-create arm's
