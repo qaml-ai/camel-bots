@@ -368,7 +368,10 @@ export class DiscordBotHost implements DiscordHost {
     return channel === this.#event.channel && !this.#event.guild;
   }
 
-  /** Count a message of the bot's in a DM (dm-counts.ts); never fails it. */
+  /**
+   * Count a message of the bot's in a DM (dm-counts.ts); never fails it. A handler run again after its node died mid-run
+   * counts its messages again (its nonce gets the same message back from Discord): rare, and left as it is.
+   */
   #countDm(kind: DmKind): void {
     try { this.#dms?.add(kind); } catch { /* a count is never worth a message */ }
   }

@@ -338,9 +338,11 @@ export class Dispatcher {
 
   /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */
   async giveUp(event: BotEvent): Promise<void> {
-    // Interaction webhooks need no token, only the app the interaction came to.
-    const app = await this.options.discord.directory.bot(event.bot).then(profile => profile?.app, () => undefined);
-    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : {}), event }).finalize({ ok: false }).catch(() => {});
+    // Interaction webhooks need no token, only the app the interaction came to. On the shared app, what it says in a DM
+    // starts with the bot's name line, as its own messages there do.
+    const profile = await this.options.discord.directory.bot(event.bot).catch(() => null);
+    const app = profile?.app;
+    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : profile ? { dmLine: nameLine(profile) } : {}), event }).finalize({ ok: false }).catch(() => {});
   }
 
   /**
@@ -660,7 +662,10 @@ export class Dispatcher {
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
+    // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line.
+    const profile = await directory.bot(bot).catch(() => null);
     const discord = new RecordingDiscordHost(event, {
+      ...(profile && !profile.app ? { dmLine: nameLine(profile) } : {}),
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
       manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),

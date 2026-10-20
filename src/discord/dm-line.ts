@@ -4,8 +4,9 @@
  * small grey text: `-# mochi`. camel-builder's messages have none: no line means camel-builder. Own apps' bots (their
  * DMs show their own name), server channels and webhook personas get none.
  *
- * The line takes room from the message: validate.ts keeps it (`Context.line`), so a bot's message never fails because
- * of it, and says so when one is over.
+ * The line takes room from the message (validate.ts, `Context.line`): content that fits Discord's 2,000 characters but
+ * not with the line is shortened to fit, ending with "…", with a warning in the bot's logs; a layout over its limits less
+ * the line is refused, saying why.
  */
 import { ComponentType } from "./api.ts";
 import { isLayout, type DiscordMessagePayload } from "./validate.ts";

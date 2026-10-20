@@ -1159,13 +1159,15 @@ test("dms: DMs with camelBot by UTC day and kind, with their totals and what eac
     ((now() at time zone 'utc')::date - 3, 'bot_reply', 5), ((now() at time zone 'utc')::date - 20, 'heard', 7)`);
   const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
   const body = await (await ops("dms")).json();
-  // The last 14 UTC days by default, today's included, oldest first; a day or kind with none has no row.
-  assert.equal(body.days, 14);
-  assert.deepEqual(body.rows, [{ day: day(3), kind: "bot_reply", count: 5 }, { day: day(0), kind: "skipped", count: 1 }, { day: day(0), kind: "to_builder", count: 2 }]);
-  assert.deepEqual(body.totals, { bot_reply: 5, skipped: 1, to_builder: 2 });
+  // The last 30 UTC days by default (as the connector's), today's included, oldest first; a day or kind with none has no row.
+  assert.equal(body.days, 30);
+  assert.deepEqual(body.rows, [
+    { day: day(20), kind: "heard", count: 7 }, { day: day(3), kind: "bot_reply", count: 5 }, { day: day(0), kind: "skipped", count: 1 }, { day: day(0), kind: "to_builder", count: 2 },
+  ]);
+  assert.deepEqual(body.totals, { heard: 7, bot_reply: 5, skipped: 1, to_builder: 2 });
   assert.deepEqual(body.kinds, DM_KINDS);
-  assert.equal((await (await ops("dms?days=30")).json()).totals.heard, 7);
-  assert.deepEqual([(await (await ops("dms?days=9999")).json()).days, (await (await ops("dms?days=-3")).json()).days, (await (await ops("dms?days=ten")).json()).days], [365, 1, 14]);
+  assert.deepEqual((await (await ops("dms?days=14")).json()).totals, { bot_reply: 5, skipped: 1, to_builder: 2 });
+  assert.deepEqual([(await (await ops("dms?days=9999")).json()).days, (await (await ops("dms?days=-3")).json()).days, (await (await ops("dms?days=ten")).json()).days], [365, 1, 30]);
 
   // The command, with the operator's token from its file (a home of its own here) against this node.
   const home = tempDir();
@@ -1176,7 +1178,8 @@ test("dms: DMs with camelBot by UTC day and kind, with their totals and what eac
     env: { ...process.env, HOME: home, OPS_URL: node.url },
   })).stdout;
   assert.deepEqual(JSON.parse(await cli("dms", "--json")), body);
-  const printed = (await cli("dms", "--days", "30")).split("\n");
+  assert.equal(JSON.parse(await cli("dms", "--days", "14", "--json")).days, 14);
+  const printed = (await cli("dms")).split("\n");
   assert.match(printed.find(line => line.includes("DMs with camelBot"))!, /the last 30 UTC days/);
   // A row per day with a column per kind, then the totals, then what each kind counts.
   const header = printed.find(line => line.trim().startsWith("day "))!.trim().split(/\s+/);

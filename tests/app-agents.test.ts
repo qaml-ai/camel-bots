@@ -5,6 +5,7 @@
 // once, and deleting a bot.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -12,7 +13,8 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
-import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
+import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { BotAgents, DefinitionLimitError, toolsAudience } from "../src/app/agents.ts";
@@ -29,9 +31,12 @@ const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BOT = "support";
 const PUBLIC_URL = "https://bots.example.test";
 
-async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?: number } = {}) {
+/** `apps`: own Discord apps (Discord's side faked), which its bots may be moved to. */
+async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?: number; apps?: FakeApps } = {}) {
   const rest = await new FakeRest().start();
-  rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
+  // The shared app's own calls (its token) aren't an own app's.
+  rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : req.headers.authorization === "Bot bot-token" ? undefined : options.apps?.handle(req));
+  const vault = new LocalTokenVault(randomBytes(32));
   const camelRun = await fakeAgentRuntime();
   const keys = ed25519();
   const { pool } = await testDatabase();
@@ -44,6 +49,7 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, ...(botModel ? { botModel } : {}) },
       web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
       turnsTickMs: options.turnsTickMs ?? 100, ...(options.voice ? { voice: { webhookSecret: `whsec_${Buffer.from("secret").toString("base64")}` } } : {}),
+      ...(options.apps ? { apps: { vault } } : {}),
     });
     nodes.push(node);
     return node;
@@ -96,7 +102,15 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
     v8.close();
     await Promise.all([rest.stop(), camelRun.close()]);
   };
-  return { rest, camelRun, a, start, message, interact, ask, turnRows, delivered, shown, nodes, cleanup, pool, version, v8 };
+  /** Move `bot` to an own app of Ana's (with `apps`): connected as its owner does, then the bot set on it. */
+  const ownApp = async (bot: string, username: string) => {
+    const own = options.apps!.add({ owner: USER.id, username });
+    await a.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [USER.id]);
+    await new DiscordApps({ db: a.db, vault, publicUrl: a.url, sharedApplicationId: APP, apiBase: rest.url }).connect(USER.id, own.token);
+    await a.directory.setApp(bot, own.id);
+    return own;
+  };
+  return { rest, camelRun, a, start, message, interact, ask, turnRows, delivered, shown, nodes, cleanup, pool, version, v8, ownApp };
 }
 
 test("splitting: at line breaks, under the size, and a code block cut in two is closed and reopened", () => {
@@ -288,6 +302,58 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
   await a.dms.settled();
   const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
   assert.deepEqual(counts, { bot_reply: 2 });
+});
+
+test("dispatched DMs: a shared-app bot's reply has its name line, shortened to fit with a warning, and is counted; an own app's bot's reply and agent answer have neither", { skip, timeout: 120_000 }, async () => {
+  const apps = new FakeApps();
+  apps.pingEndpoint = true;
+  const env = await setup({ apps });
+  after(env.cleanup);
+  const { camelRun, rest, a, v8 } = env;
+  const DM = "200000000000000099";
+  // A bot that clips its answers at Discord's 2,000.
+  const pinger = await bundleBot({ "bot.ts": `
+    export const manifest = {};
+    export default { async message(event, ctx) { await ctx.reply("p".repeat(1995)); } };` }, "bot.ts", { pool: v8 });
+  await a.directory.upsertBot({ id: "pinger", name: "pinger" });
+  await a.release("pinger", (await a.versions.create("pinger", pinger.script, pinger.manifest, { handlers: pinger.handlers })).version);
+  const dm = (bot: string): MessageEvent => ({ ...env.message("ping"), bot, guild: null, channel: DM });
+  const posted = () => rest.find("POST", `/channels/${DM}/messages`).map(post => post.body.content as string);
+
+  // On the shared app: the line first, the rest cut to fit with "…", and the bot's logs say so.
+  const shared = await a.dispatcher.dispatch(dm("pinger"));
+  assert.ok(shared.ran && shared.outcome.ok, JSON.stringify(shared));
+  const [line] = posted();
+  assert.deepEqual([line.length, line.startsWith("-# pinger\npp"), line.endsWith("p…")], [2000, true, true]);
+  assert.ok(shared.outcome.logs.some(log => log.level === "warn" && log.message === 'camel: the DM was shortened to 1990 characters, ending with "…", to fit the line with the bot\'s name ("-# pinger") that starts its messages in DMs'));
+
+  // A form's submit in its DM given up on (it waited too long): "Something went wrong" under its name too.
+  await a.dispatcher.giveUp({
+    kind: "interaction", bot: "pinger", guild: null, channel: DM, user: { id: USER.id, name: "Ana" }, at: Date.now(), customId: "form", interaction: { id: snowflake(), token: "gave-up" },
+  });
+  assert.equal(rest.find("PATCH", `/webhooks/${APP}/gave-up/messages/@original`)[0]!.body.content, "-# pinger\nSomething went wrong running this command.");
+
+  // On its own app (its DMs show its own name): as written, and not counted.
+  await env.ownApp("pinger", "Pinger");
+  const own = await a.dispatcher.dispatch(dm("pinger"));
+  assert.ok(own.ran && own.outcome.ok, JSON.stringify(own));
+  assert.equal(posted()[1], "p".repeat(1995));
+  assert.ok(!own.outcome.logs.some(log => log.message.includes("shortened")));
+  // An own app's bot's agent answering a DM: no line on its messages either.
+  await env.ownApp(BOT, "Support Desk");
+  camelRun.state.script = async turn => {
+    await turn.say("Order A-1001 has shipped.", 2);
+    return { reply: "Order A-1001 has shipped.", costUsd: 0.001 };
+  };
+  const asked = await a.dispatcher.dispatch(dm(BOT));
+  assert.ok(asked.ran && asked.outcome.ok, JSON.stringify(asked));
+  const [row] = await env.delivered(1);
+  const answer = await env.shown(row.id, rest.find("POST", `/channels/${DM}/messages`).slice(2));
+  assert.deepEqual(answer, ["Order A-1001 has shipped."]);
+  // Counted: the shared app's one reply, nothing of the own apps'.
+  await a.dms.settled();
+  const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
+  assert.deepEqual(counts, { bot_reply: 1 });
 });
 
 test("voice is realtime: an agent answering a transcript writes in the voice chat, never spoken; a call's realtime brain asks the bot's first agent, one per server", { skip, timeout: 120_000 }, async () => {

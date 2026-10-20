@@ -87,8 +87,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "health": return json(await Q.health(db));
         case "voice": return json(await Q.voice(db, Q.sinceSeconds(query.get("since"), "24h")));
         case "dms": {
-          // UTC days, today's included: 14 by default, up to a year.
-          const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 14, 1), 365);
+          // UTC days, today's included: 30 by default (as the connector's), up to a year.
+          const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
           return json({ days, kinds: DM_KINDS, ...await Q.dms(db, days) });
         }
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });

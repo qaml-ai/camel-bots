@@ -19,8 +19,8 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
-//   scripts/ops.ts dms [--days 14]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), those to
-//                                              bots that went nowhere, and what bots sent there
+//   scripts/ops.ts dms [--days 30]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
+//                                              became of those sent to bots, and what bots sent there
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, or that Discord refuses its
 //                                              sends for Missing Permissions, by which channel (sends nothing)

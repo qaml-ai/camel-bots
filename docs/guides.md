@@ -19,8 +19,9 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   `not_delivered` when live wouldn't deliver it.
 - A voice message's `content` is "" with one `voice` attachment.
 - In a DM with the camel app, which camel-builder and every camel bot share, each message the bot sends starts with a
-  small grey line with its name (`-# mochi`): a message there has 2,000 characters less that line (a layout one
-  component less). Under its own app, none.
+  small grey line with its name (`-# mochi`). Content that fits 2,000 characters but not with the line is shortened to
+  fit, ending with "…" (a warning in its logs says so); a layout there has one component and the line's characters of
+  its 4,000 less. Under its own app, none.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
   (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and
