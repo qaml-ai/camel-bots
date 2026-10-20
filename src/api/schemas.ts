@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
+import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
 import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
@@ -41,7 +42,7 @@ export const Me = z.object({
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
-  summary: z.record(z.string(), z.unknown()).optional().describe("health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used"),
+  summary: z.record(z.string(), z.unknown()).optional().describe("health: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy; bot_insights: the profiler's month; spend: the month against camelRun's cap, its projection, the window's totals and spend per active builder and bot used; bio_test: the About me line test itself (its lines, state, start and stop, servers per arm)"),
   account: z.record(z.string(), z.unknown()).optional().describe("journey_account: the tracked account and scrubbed attribution snapshots"),
   truncated: z.boolean().optional().describe("journey lists: whether more records matched than the returned limit"),
   people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
@@ -58,6 +59,10 @@ export const AnnouncementEvent = z.object({
   announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (one of the signed-in user's announcements)"),
   action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"),
 }).meta({ id: "AnnouncementEvent" });
+export const FrontDoorEvent = z.object({
+  event: z.enum(FRONT_DOOR_EVENTS).describe("view: bots.camelai.com/ showed signed out (the sign-in page); sign_in: its Sign in with Discord was pressed"),
+  source: z.enum(FRONT_DOOR_SOURCES).describe("How the visit came: ref (with a ?ref= the server keeps), referrer (from another site's page), direct (neither), retry (back from a sign-in that didn't finish)"),
+}).meta({ id: "FrontDoorEvent" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
 }).meta({ id: "CreateFlowStep" });

@@ -11,6 +11,9 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { bioTestReadout } from "./bio-test.ts";
+import { BIO_TEST } from "../discord/bio-test.ts";
+import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { ERROR_SOURCES, THEME_KEY, THEME_LOOKBACK_DAYS, appsOf, triageIssue, triageOccurrences, type TriageReader } from "./triage-view.ts";
 
 /**
@@ -41,7 +44,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "spend", "blockers", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -135,14 +138,14 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; last_event (its latest event of any kind, one it only saw included) and paused.`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included) and paused.`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
 
   define({
     name: "signups_daily", title: "Signups by day",
-    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct): rows of day (YYYY-MM-DD), source and count. Days with none have no rows.",
+    description: "Signups outside the team by UTC day and source (the ref of the link they came from, or direct; discord-page is camelai.com/discord): rows of day (YYYY-MM-DD), source, count, and what their Discord servers said when they signed up: manages_a_server (they owned a server, or had Administrator or Manage Server in one), shares_a_server (they were in a server where one of our apps has a camel bot of someone outside the team) and unknown (not read: Discord didn't answer, the account was made in camel-builder's Discord DMs, or before this was recorded, migrations/112). manages_a_server and shares_a_server count among the known ones (count - unknown). Days with none have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.signupsDaily(db, team, args.days) }; },
   });
@@ -196,6 +199,13 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "to_builder + to_bot_reply + to_bot_target + reply_refused are the people's DMs; skipped, not_run, heard and failed say what became of those sent to bots (a failed handler may have replied first); switch_button and fallback are switches of who they talk to. Beside the rows, totals: each kind's count over the days. Counts only: never who, which bot or what was said; own apps' DMs aren't counted. Days before counting began (migrations/107) have no rows.",
     input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
     async run(args) { return await Q.dms(db, args.days); },
+  });
+
+  define({
+    name: "front_door_daily", title: "Front door by day",
+    description: "The front door (bots.camelai.com/ signed out, which shows the sign-in page) by UTC day, oldest first, today's so far included: rows of day (YYYY-MM-DD); views (the page showed on a visit, once a visit: a returning person whose session expired is one too; landing there after signing out, a reload, or Back are not) and sign_ins (its Sign in with Discord pressed on a counted visit: each starts a sign-in, some of which are cancelled or fail) over direct, ref and referrer visits, and sign_in_rate (sign_ins per view; null with no views); then each source's: direct_views and direct_sign_ins (no ref and no other site: typed, a bookmark, or an app such as Discord that sends no referrer), ref_views and ref_sign_ins (a link with a ?ref= the server keeps, as the sales site's LOG IN), referrer_views and referrer_sign_ins (from another site's page), retry_views and retry_sign_ins (back from a sign-in that didn't finish: not a new visit, and in no total); and direct_signups (accounts made that day outside the team by signing in with Discord with no ref, most of them through this page, though not all; accounts made by DMing camelBot aren't counted). Beside the rows, totals: the same over the days. Only days with a count have a row (none before counting began). A sign-in is counted once a visit, but it can be counted when its view wasn't (refused past the limits, or lost), so under abuse the rate can top 1. Counts only: never who, nor which site or link.",
+    input: z.object({ days: z.number().int().min(1).max(365).default(30).describe("How many UTC days, today's included (1 to 365; 30 by default)") }),
+    async run(args) { return await Q.frontDoorDaily(db, team, args.days); },
   });
 
   define({
@@ -321,6 +331,15 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "used_by_others", title: "New bots used by others",
+    description: "Are new bots used by anyone but their owner? Outside bots by the UTC day they first went live (going live is publishing a first version; deleted ones included, as in bot_cohorts), the last days, oldest first, today the last, a day with none all zeros: " +
+      `rows of day (YYYY-MM-DD), bots_first_live, deleted (of them, deleted since), used_7d (in use in their first 7 UTC days, the go-live day included: a used event, ${USED}, by anyone, the owner too; bot_cohorts' week 0), used_by_others_7d (in those days, a visible use, ${VISIBLE}, by a Discord user other than the bot's owner: the bots tool's people_reached_others_7d rule; a deleted bot's events are gone, so it never counts here) and complete (every bot's 7 days are over). ` +
+      "A bot that went live since the last watcher round (about 5 minutes) is in no row until the next.",
+    input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90, as events say who for 90 days; 30 by default)") }),
+    async run(args) { return { rows: await Q.usedByOthers(db, team, args.days) }; },
+  });
+
+  define({
     name: "spend", title: "Spend",
     description: "What camelBots' AI cost (camelRun's meter: models, audio and images, the whole tenant's, staging's and dev's included; what its monthly cap counts) and what it went to, the last UTC days, today's so far the last. Money in USD and names and ids only. " +
       "rows, one per day: day (YYYY-MM-DD), camelrun_usd (the day's total; null: before camelRun's meter was first read back to), and what it went to, each dollar in one: builder_usd (people's camel-builder turns and its workers', read from their agent's daily spend limit; before builder_read_from, rebuilt from camel-builder's history, which leaves out summaries of long chats and audio), previews_usd (test runs' AI: ctx.ai and preview agents), bots_usd (bots' own AI in production: ctx.ai, audio, images and agents' turns), profiler_usd (the bot profiler), team_usd (the team's accounts' camel-builder, previews and bots, unless team is true: then they are in the others and this is 0), other_usd (camelRun's total less all of those: what we can't attribute, never below 0; null when the total isn't known) and over_usd (what our records counted past camelRun's total that day, almost always 0). " +
@@ -346,6 +365,22 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       parts: z.enum(["all", "days"]).default("all").describe("all (the default): rows, days and bots; days: days alone"),
     }),
     async run(args) { return args.parts === "days" ? await Q.blockerDays(db, team, args.days) : await Q.blockers(db, team, args.days, scrub); },
+  });
+
+  define({
+    name: "bio_test", title: "About me line test",
+    description: `The About me line test (approved 2026-10-20; src/discord/bio-test.ts): in Camel's app's servers where a bot has a look, 1 in ${BIO_TEST.oneIn} (picked by a salted hash of the server's id: arm camel-create) show "${BIO_TEST_LINE}" at the end of their bots' About me, and the rest (arm control) "${MADE_WITH_LINE}", as every server did before. ` +
+      "rows, one per week of the test and arm, oldest week first (the latest 12): week (1 is the first 7 days from summary.started_at, 2 the next 7: not calendar weeks), from and to (ISO; a week not over ends now, or at the stop), complete (the week is over), comparable (web sign-ups' servers were kept from the week's start on, so its new builders include them as well as /camel create's: only then is live_per_100_servers given), " +
+      "arm (camel-create, control, or outside: servers where no bot has a look show camelBot's own About me in both halves, so they're outside the test, there for scale), " +
+      "servers (Camel's app's servers in that arm now that joined before the week ended), members (their approximate member counts, summed), " +
+      "create_runs (/camel create runs in those servers that week; in camel-create and control, only where the server showed a bot's look when it was run; never in a server Camel's app isn't in), create_people (distinct people who ran it), create_accounts (accounts those runs made: signup_ref camel-create), " +
+      "web_signups (web sign-ups that week who share a server in that arm, from signup_servers), new_builders (create_accounts and web_signups, each person once), " +
+      "live_7d (of new_builders, those who had a bot of theirs published and in a server within 7 days of signing up: a week's is final only 14 days after the week starts, once its last sign-ups have had their 7 days), waiting_7d (of new_builders, those with no bot live yet whose 7 days aren't over: live_7d can still grow), " +
+      "live_per_100_servers (live_7d per 100 of the arm's servers: the test's figure; null in a week that isn't comparable, since /camel create's accounts alone favour the test). " +
+      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm. " +
+      "The founder's stop rule: after 7 days, if camel-create's live_per_100_servers is behind control's, switch the test off (BIO_TEST=off, docs/operations/README.md). It applies only to weeks where comparable is true. A week's figure is final 14 days after it starts (waiting_7d is 0 in both arms by then); before that, live_7d can still grow. The counts are small, so look at them too, not the rate alone. A stopped test stays stopped: testing again takes a new salt, a new test. The team's accounts are left out.",
+    input: z.object({}),
+    async run() { return await bioTestReadout(db, team); },
   });
 
   /** The triage agent's tools, or a 404 when they are off here. */

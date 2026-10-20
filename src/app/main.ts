@@ -7,7 +7,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { builderThinking as thinkingLevel, builderWeb } from "../api/builder.ts";
 import { promptMode } from "../api/guides.ts";
 import { mailFromEnv } from "../api/mail.ts";
-import { breakerLimits, vaultFromEnv } from "../discord/index.ts";
+import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { healMode } from "../ops/heal-verdict.ts";
@@ -110,6 +110,10 @@ const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.tr
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
 const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
+// BIO_TEST: the About me line test (src/discord/bio-test.ts), on unless `off` (or false, 0; any case, spaces trimmed;
+// another value stops the node). Off, each node's start sends the test's servers the usual line back, for good
+// (docs/operations/README.md, "The About me line test").
+const bioTest = bioTestFromEnv(env.BIO_TEST);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 // HEAL_MODE: self-healing (docs/operations/self-heal.md). `off` (the default) attempts nothing; `shadow` attempts and
 // verifies fixes of live bots' failures on the watcher's rounds and records them (scripts/ops.ts heal --attempts),
@@ -167,6 +171,7 @@ const node = await createNode({
   ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
+  bioTest,
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
   // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.

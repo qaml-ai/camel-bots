@@ -151,13 +151,15 @@ test("/camel help: immediate, private and deterministic for new users in servers
   assert.match((await answer(staging, interaction(InteractionType.APPLICATION_COMMAND, "help", []))).data.content!, /https:\/\/bots\.test/);
 });
 
-test("/camel create still passes the user, channel and idea to the builder beside help", async () => {
+test("/camel create still passes the user, channel and idea to the builder beside help, and the server it was run in (none in DMs)", async () => {
   const calls: unknown[][] = [];
   const handle = createCamelHandler({ subcommands: [helpCommand("https://bots.test"), createCommand({ create: async (...args) => { calls.push(args); return "Check your DMs."; } })], rest });
   const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "create", [{ name: "idea", value: "A trivia bot" }], { user: BO, permissions: "0" }));
   assert.equal(reply.data.content, "Check your DMs.");
   assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
-  assert.deepEqual(calls, [[BO, CHANNEL, "A trivia bot"]]);
+  assert.deepEqual(calls, [[BO, CHANNEL, "A trivia bot", GUILD]]);
+  await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "create", [], { user: BO, guild: false }));
+  assert.deepEqual(calls.at(-1), [BO, CHANNEL, undefined, null]);
 });
 
 test("/camel add: the invoker's own bots only, in a server, with Manage Server, Manage Channels or Administrator", async () => {

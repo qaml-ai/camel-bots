@@ -1,6 +1,7 @@
-import { Check, ChevronsUpDown, Hash, Layers, Lock } from "lucide-react";
+import { Check, ChevronsUpDown, Hash, Layers, Loader2, Lock, RotateCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Channel, Guild } from "@/api";
+import { chatsInDms, noServerHelp } from "@shared/no-server";
+import type { Bot, Channel, Guild } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -56,6 +57,37 @@ export function GuildIcon({ guild, loading = false, className }: { guild: Pick<G
   }
   const initials = guild.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2);
   return <span aria-hidden className={cn("grid place-items-center bg-[#5865f2] text-[10px] font-semibold text-white", box)}>{initials}</span>;
+}
+
+/**
+ * In place of the server picker when the person manages no server (GET /api/guilds lists only those): who can add a
+ * bot, what to do instead (src/shared/no-server.ts, which camel-builder is told too), and Check again, which asks for
+ * the list anew (`onCheck`, `checking` while it does). Asked again and still none: it says so.
+ */
+export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "app">; checking: boolean; onCheck: () => Promise<unknown> }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <div className="rounded-xl border bg-muted/50 p-4 text-sm">
+      <p>{noServerHelp(bot.name, chatsInDms(bot))}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          disabled={checking}
+          onClick={() => {
+            setChecked(false);
+            // Once answered: with a server now, this is gone, and the picker shows instead.
+            void onCheck().then(() => setChecked(true));
+          }}
+        >
+          {checking ? <Loader2 className="animate-spin" /> : <RotateCw />}
+          Check again
+        </Button>
+        <span aria-live="polite" className="text-xs text-muted-foreground">{checked && !checking ? "Still no server you can add it to." : null}</span>
+      </div>
+    </div>
+  );
 }
 
 export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guild[]; loading: boolean; value: Guild | null; onChange: (guild: Guild) => void }) {

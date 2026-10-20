@@ -38,6 +38,11 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await signups.getByText("Table view").click();
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
   for (const title of ["Bots created", "Bots that went live", "Messages to camel-builder", "People reached"]) await expect(card(page, title)).toBeVisible();
+  // What sign-ups' servers said, by where they came from: the shares are of the known ones (the mock's last 7 days).
+  const places = card(page, "Were they in Discord already?");
+  await expect(places.getByRole("columnheader")).toHaveText(["Came from", "Sign-ups", "Known", "Manage a server", "In a server with a camel bot"]);
+  await expect(places.getByRole("row", { name: /^Direct / }).getByRole("cell").nth(4)).toHaveText(/^\d+ \(\d+%\)$/);
+  await expect(places.getByRole("row", { name: /^Discord page / })).toBeVisible();
 
   // Who is active: that day as columns, the last 7 days and the last 30 as lines over them, how sticky as the figure;
   // beside each, the 7 days' new, back after a gap and returning, and the lost below zero.

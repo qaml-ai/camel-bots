@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OpsBlockerDay, OpsRange } from "@/api";
 import {
   ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup,
-  type CohortRow, type FunnelStep, type SignupDays, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
+  type CohortRow, type FunnelStep, type SignupDays, type SignupServers, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
@@ -259,7 +259,7 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
 
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** A sign-up source in plain words: "discord-page" is the Discord page, "direct" no link tag. */
+/** A sign-up source in plain words: "discord-page" is the Discord page, "camel-create" /camel create, "direct" no link tag. */
 const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom(source));
 /** The day's title in a tooltip: today's says it is still going. */
 const dayTitle = (day: string, last: boolean) => `${dayLabel(day)}${last ? " (today, so far)" : ""}`;
@@ -285,6 +285,37 @@ export function SignupsChart({ data }: { data: SignupDays }) {
           .reverse()}
       />
     </>
+  );
+}
+
+/** Of `part` sign-ups among `known` ones: "21 (35%)", or a dash with none known. */
+const ofKnown = (part: number, known: number) => (known ? `${count(part)} (${Math.round((part / known) * 100)}%)` : "—");
+
+/** Each source's sign-ups, and what their Discord servers said when they signed up (the shares are of those known). */
+export function SignupServersTable({ rows }: { rows: SignupServers[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            {["Came from", "Sign-ups", "Known", "Manage a server", "In a server with a camel bot"].map((cell, index) => (
+              <th key={cell} className={cn("px-2 py-1.5 font-medium", index && "text-right")}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.source} className="border-t">
+              <td className="px-2 py-1.5">{sourceLabel(row.source)}</td>
+              <td className="px-2 py-1.5 text-right">{count(row.signups)}</td>
+              <td className="px-2 py-1.5 text-right">{count(row.known)}</td>
+              <td className="px-2 py-1.5 text-right">{ofKnown(row.manages, row.known)}</td>
+              <td className="px-2 py-1.5 text-right">{ofKnown(row.shares, row.known)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

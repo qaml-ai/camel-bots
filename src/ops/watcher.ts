@@ -6,6 +6,7 @@ import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
 import { pruneHealAttempts, prunePayloads } from "./heal.ts";
+import { forgetCreateRunServers } from "../discord/bio-test.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
@@ -1536,6 +1537,10 @@ export class OpsWatcher {
       await forgetEventMembers(db)
         .then(cleared => console.log(JSON.stringify({ type: "metric", name: "bot_event_members_cleared", cleared })))
         .catch(error => console.error(JSON.stringify({ type: "bot_event_members_clear_failed", error: (error as Error).message })));
+      // And /camel create runs past 90 days lose the server they were run in (src/discord/bio-test.ts).
+      await forgetCreateRunServers(db)
+        .then(cleared => console.log(JSON.stringify({ type: "metric", name: "camel_create_run_servers_cleared", cleared })))
+        .catch(error => console.error(JSON.stringify({ type: "camel_create_run_servers_clear_failed", error: (error as Error).message })));
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };

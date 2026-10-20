@@ -14,6 +14,7 @@ import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
+import { recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -38,6 +39,11 @@ export interface AuthConfig {
   /** Discord's site (the authorize page) and API; tests point both at fakes. */
   oauthBase?: string;
   apiBase?: string;
+  /**
+   * The team's Discord user ids (OPS_MCP_USERS): their bots don't make a server count as one of ours in a new account's
+   * servers (recordSignupContext). Operator-made accounts (`pw_`) never do either.
+   */
+  team?: string[];
 }
 
 export interface User { id: string; name: string; avatarUrl: string | null }
@@ -139,6 +145,8 @@ export class Auth {
   private readonly apiBase: string;
   /** Discord calls as a user under way, by token and path: the same one asked again meanwhile shares its answer. */
   private readonly asking = new Map<string, Promise<unknown>>();
+  /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
+  private readonly signingUp = new Map<string, Promise<void>>();
   readonly redirectUri: string;
 
   constructor(config: AuthConfig) {
@@ -236,9 +244,10 @@ export class Auth {
    * GET /auth/discord/callback: the session cookie for the user who signed in, whether this sign-in made their account
    * (`isNew`), and its ref (the link it came from) and how it went (SigninPath), for operations. A failure is a
    * SigninError with the step it got to. The account's `signup_via` is `mcp` when the sign-in goes to the MCP consent
-   * page, else `web`.
+   * page, else `web`. A new account's servers are read after (`signupContext`, which never fails): the callback doesn't
+   * wait for it.
    */
-  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; path: SigninPath }> {
+  async finish(url: URL, request?: Request): Promise<{ cookie: string; user: User; isNew: boolean; ref: string | null; next: string | null; idea: { prompt: string; ref: string | null } | null; path: SigninPath; signupContext: Promise<void> | null }> {
     let stage: SigninStage = "callback", ref: string | null = null;
     try {
       const state = url.searchParams.get("state"), code = url.searchParams.get("code"), error = url.searchParams.get("error");
@@ -283,9 +292,49 @@ export class Auth {
       return {
         cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, isNew: saved.inserted, ref, next: localPath(rows[0].next),
         idea: rows[0].idea_prompt ? { prompt: rows[0].idea_prompt, ref: rows[0].idea_ref } : null, path,
+        signupContext: saved.inserted ? this.signupContext(user.id, tokens.access) : null,
       };
     } catch (error) {
       throw SigninError.of(error, stage, ref);
+    }
+  }
+
+  /**
+   * What a new account's servers say about where it came from (src/api/signup-context.ts): whether they manage one, and
+   * which of them have a camel bot of someone outside the team. One call to Discord as them (/users/@me/guilds: about
+   * one a second per person; Auth.discord shares it with a GET /api/guilds asked meanwhile), made while the sign-in
+   * redirects, never waited for. Any failure leaves both unknown (users.manages_a_server null), logged as
+   * `signup_context_failed` with the error's code or text, never the token; it never throws. Logged as `signup_context`
+   * with how many servers matched, never which. Kept while under way, for signupContextRead.
+   */
+  signupContext(user: string, accessToken: string): Promise<void> {
+    const reading: Promise<void> = this.readSignupContext(user, accessToken).finally(() => {
+      if (this.signingUp.get(user) === reading) this.signingUp.delete(user);
+    });
+    this.signingUp.set(user, reading);
+    return reading;
+  }
+
+  /**
+   * Once `user`'s servers are read, if a sign-in on this node is reading them now, or after `ms` at most: an idea link's
+   * sign-in can send camel-builder its first message before then (Builder.noServer). Never fails.
+   */
+  async signupContextRead(user: string, ms = 2_000): Promise<void> {
+    const reading = this.signingUp.get(user);
+    if (!reading) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([reading, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
+    clearTimeout(timer);
+  }
+
+  private async readSignupContext(user: string, accessToken: string): Promise<void> {
+    try {
+      const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
+      if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
+      const { managesAServer, servers } = await recordSignupContext(this.config.db, this.config.team ?? [], user, guilds);
+      console.log(JSON.stringify({ type: "signup_context", user, managesAServer, servers }));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "signup_context_failed", user, error: error instanceof ApiError ? error.code : clip(error) }));
     }
   }
 
