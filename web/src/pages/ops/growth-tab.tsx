@@ -294,7 +294,7 @@ export function GrowthTab({ users, bots, view, setView }: {
 
       <Card
         title="Were they in Discord already?"
-        note={`What their Discord servers said when they signed up, in the last ${range} days. "Manage a server" means they own one or are an admin there. "In a server with a camel bot" means one of their servers has someone else's camel bot. The shares are of the known ones. It isn't known for people who signed up in camelBot's DMs or before we began recording it, or when Discord didn't answer.`}
+        note={`Whether the last ${range} days' sign-ups already ran a Discord server, or were in one with someone else's camel bot, when they signed up. "Manage a server" means they own one or are an admin there. The shares are of the known ones. It isn't known for people who signed up in camelBot's DMs or before we began recording it, or when Discord didn't answer.`}
         query={signups}
       >
         {signupPlaces?.some((row) => row.known) ? (
