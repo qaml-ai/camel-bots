@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { liveBar } from "./live-bar";
+import { liveBar, liveBarSettled } from "./live-bar";
 
 const binding = { guildId: "1", guildName: "Dice Goblins", channelId: "2", channelName: "tavern" };
 const bot = (over: Partial<Parameters<typeof liveBar>[0]> = {}) => ({ status: "live" as const, releasedVersion: 2, bindings: [binding], app: null, ...over });
@@ -20,5 +20,19 @@ describe("liveBar", () => {
     expect(liveBar(bot(), { pending: 0, commands: 1 })).toBeNull();
     expect(liveBar(bot({ status: "paused" }), { pending: 2, commands: 1 })).toBeNull();
     expect(liveBar(bot({ app: { status: "needs_token" } as never }), { pending: 2, commands: 1 })).toBeNull();
+  });
+});
+
+describe("liveBarSettled", () => {
+  const loading = { versions: false, check: false };
+  it("waits for a published bot's versions (changes not live), a never-published one's check (its commands)", () => {
+    expect(liveBarSettled(bot(), loading)).toBe(false);
+    expect(liveBarSettled(bot(), { versions: true, check: false })).toBe(true);
+    expect(liveBarSettled(bot({ status: "draft", releasedVersion: null }), { versions: true, check: false })).toBe(false);
+    expect(liveBarSettled(bot({ status: "draft", releasedVersion: null }), { versions: false, check: true })).toBe(true);
+  });
+  it("has nothing to wait for when there's no bar either way: paused, or its own app not ready", () => {
+    expect(liveBarSettled(bot({ status: "paused" }), loading)).toBe(true);
+    expect(liveBarSettled(bot({ app: { status: "needs_token" } as never }), loading)).toBe(true);
   });
 });
