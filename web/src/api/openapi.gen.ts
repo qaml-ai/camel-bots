@@ -18,7 +18,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline */
+        /** Change the signed-in user's settings: notifyOffline, notifyTips (each only when given) */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -1157,6 +1157,8 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
+            /** @description Whether they get tips for getting their bots used ("Tips for getting my bots used", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off */
+            notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
             /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree */
@@ -1204,6 +1206,7 @@ export interface components {
         };
         UpdateMe: {
             notifyOffline?: boolean;
+            notifyTips?: boolean;
         };
         AgreeToTerms: {
             /** @description The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken */

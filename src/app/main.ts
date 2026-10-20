@@ -170,7 +170,8 @@ const node = await createNode({
   // same image, and needs its own smoke): what infra/ecs-deploy.sh asks /healthz/smoke for.
   ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
-  ownerNotices: { send: env.OWNER_NOTICES !== "off" },
+  // OWNER_TIPS=off turns off only the first-real-users tips (src/ops/first-user-notices.ts).
+  ownerNotices: { send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off" },
   bioTest,
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,

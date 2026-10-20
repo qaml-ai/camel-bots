@@ -1114,10 +1114,13 @@ export async function firstUsers(db: Db, team: string[]) {
     bots as (
       select l.bot, l.owner, l.arm, l.deleted, l.hello_via, l.offered_at, l.posted_at, l.copied_at, l.dismissed_at, l.live_at < now() - interval '7 days' as matured,
         exists (select 1 from bot_events e where e.bot = l.bot and e.id between r.lo and r.hi and e.at >= l.live_at and e.at < l.live_at + interval '7 days'
-          and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used') as others
+          and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used') as others,
+        f.sent as follow_up, f.answer as follow_up_answer, f.sent_at as follow_up_at, u.sent as first_user, coalesce(f.answer = 'stopped' or u.answer = 'stopped', false) as stopped
       from lives l cross join lateral (select
         (select id from bot_events where at >= l.live_at - interval '1 minute' order by at limit 1) as lo,
-        (select id from bot_events where at < l.live_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r)
+        (select id from bot_events where at < l.live_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r
+        left join lateral (select bool_or(n.result = 'sent') as sent, max(n.answer) as answer, min(n.at) filter (where n.result = 'sent') as sent_at from first_user_notices n where n.bot = l.bot and n.kind = 'follow_up') f on true
+        left join lateral (select bool_or(n.result = 'sent') as sent, max(n.answer) as answer from first_user_notices n where n.bot = l.bot and n.kind = 'first_user') u on true)
     select a.arm,
       (select count(*)::int from first_users_owners o where o.arm = a.arm and not ${TEAM_SQL("o.user_id")}) as owners,
       count(b.bot)::int as bots,
@@ -1133,7 +1136,11 @@ export async function firstUsers(db: Db, team: string[]) {
       round(100.0 * count(b.bot) filter (where b.matured and b.others) / nullif(count(b.bot) filter (where b.matured), 0), 1)::float as used_by_others_7d_pct,
       count(distinct b.owner) filter (where b.matured)::int as owners_7d,
       count(distinct b.owner) filter (where b.matured and b.others)::int as owners_used_by_others_7d,
-      count(b.bot) filter (where b.others)::int as used_by_others_so_far
+      count(b.bot) filter (where b.others)::int as used_by_others_so_far,
+      count(b.bot) filter (where b.follow_up)::int as follow_ups,
+      count(b.bot) filter (where b.follow_up and (b.follow_up_answer = 'posted' or b.posted_at > b.follow_up_at))::int as follow_up_posted,
+      count(b.bot) filter (where b.first_user)::int as first_user_notices,
+      count(b.bot) filter (where b.stopped)::int as tips_stopped
     from (values ('test'), ('control')) as a (arm) left join bots b on b.arm = a.arm
     group by a.arm order by a.arm desc`, [team]);
   return rows;

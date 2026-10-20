@@ -841,6 +841,19 @@ export class BuilderDm {
   }
 
   /**
+   * A first-user notice's Something else (src/ops/first-user-notices.ts) in the DM `channel`: the person's DMs go to
+   * camel-builder, which asks what to add next. Nothing is sent to it for them, and it isn't /camel create's path (no
+   * create run is kept: those count for the bio test).
+   */
+  async about(user: RawUser, channel: Snowflake, bot: string): Promise<void> {
+    await this.options.builder.discordUser(user);
+    // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
+    if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
+    else await this.options.directory.switchDm(user.id, BUILDER);
+    await this.say(channel, `What should @${bot} do next? Tell me here, and I'll build it.`);
+  }
+
+  /**
    * /camel create's private answer when camel can't DM them: how to let it, as Chat in DMs says it too
    * (src/discord/dm-chat.ts), or build on the website instead.
    */

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, escapeMarkdown, openDm, type DiscordRest, type RawInteraction } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, THREAD_TYPES, containsToken, escapeMarkdown, openDm, type DiscordRest, type RawInteraction, type RawUser } from "../discord/index.ts";
 import type { PostResult } from "../discord/post-as.ts";
 import { opsEvent } from "../ops/events.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -122,6 +122,20 @@ export const askUrl = (publicUrl: string, bot: string, ask: string) => {
   return url.toString();
 };
 
+/** A tip's email's Stop these (src/ops/first-user-notices.ts): a page that turns the owner's tips off, signed. */
+export const TIPS_STOP_PATH = "/auth/tips/stop";
+/** Its link for `user`, signed with `seal` (Auth.seal). */
+export const tipsStopUrl = (publicUrl: string, user: string, seal: (value: string) => string) => {
+  const url = new URL(TIPS_STOP_PATH, publicUrl);
+  url.searchParams.set("t", seal(`tips:${user}`));
+  return url.toString();
+};
+/** The user a Stop these token is for, checked with `unseal` (Auth.unseal); null when it isn't one. */
+export const tipsUserOf = (token: string, unseal: (value: string) => string | null) => {
+  const value = token ? unseal(token) : null;
+  return value?.startsWith("tips:") ? value.slice(5) : null;
+};
+
 export type HelloAction = "shown" | "copied" | "dismissed";
 const HELLO_EVENTS = { shown: "hello_shown", copied: "hello_copied", dismissed: "hello_dismissed" } as const;
 /** Posted (its link); refused (nothing sent, saying why); or no offer open to post (`closed`: the API's and cards' Post it). */
@@ -157,6 +171,12 @@ export interface FirstUsersOptions {
   recordSent?(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
 }
 
+/** camel-builder in DMs (BuilderDm.about), for the first-user notice's Something else: set once it's made. */
+export interface BuilderAsk { about(user: RawUser, channel: Snowflake, bot: string): Promise<void> }
+
+/** What the owner clicked on a tip (src/ops/first-user-notices.ts), as first_user_notices.answer keeps it. */
+type TipAnswer = "posted" | "dismissed" | "stopped" | "idea" | "other";
+
 const NONE = { parse: [] as string[] };
 /** Discord's thread channel types (src/discord/api.ts THREAD_TYPES). */
 const THREADS = THREAD_TYPES;
@@ -170,6 +190,8 @@ const unreachable = (error: unknown) => error instanceof DiscordApiError && (err
 
 export class FirstUsers {
   readonly options: FirstUsersOptions;
+  /** camel-builder in DMs, once made (src/app/node.ts): the first-user notice's buttons ask it. */
+  builder?: BuilderAsk;
 
   constructor(options: FirstUsersOptions) { this.options = options; }
 
@@ -415,14 +437,15 @@ export class FirstUsers {
   /**
    * The offer's Post it (the web's success screen, camelBot's card): its hello as offered, posted once. Posted already
    * (a second click, another tab, another node), its link again; a click while it posts waits for that one. Only an
-   * open offer: a test-arm bot's, offered, not copied or dismissed (`closed` otherwise).
+   * open offer: a test-arm bot's, offered, not copied or dismissed (`closed` otherwise). `tip`: the day-3 follow-up's
+   * Post it, an offer of its own (src/ops/first-user-notices.ts): a test-arm bot's, whatever came of the first.
    */
-  async postOffer(owner: string, bot: string, options: { settle?: boolean } = {}): Promise<HelloPosted> {
+  async postOffer(owner: string, bot: string, options: { settle?: boolean; tip?: boolean } = {}): Promise<HelloPosted> {
     const done = await this.posted(owner, bot);
     if (done) return done;
     const { rowCount } = await this.options.db.query(`
-      select 1 from bot_go_lives where bot = $1 and owner = $2 and arm = 'test' and not prior and hello_via is not null
-        and copied_at is null and dismissed_at is null`, [bot, owner]);
+      select 1 from bot_go_lives where bot = $1 and owner = $2 and arm = 'test' and not prior
+        ${options.tip ? "" : "and hello_via is not null and copied_at is null and dismissed_at is null"}`, [bot, owner]);
     if (!rowCount) return { closed: "There's no hello to post for this bot." };
     return this.post(owner, await this.draft(owner, bot), { ...options, again: false });
   }
@@ -526,9 +549,12 @@ export class FirstUsers {
   }
 
   /**
-   * A click on camelBot's card's button (custom ids `fu:h:<p|c|n>:<bot>`), in a DM or a server channel (`/camel add`'s
-   * private answer): acknowledged at once (Discord gives 3 s), then done as the bot's owner, who must be the one
-   * clicking; the card then says how it went. Problems, and in a server the words to copy, are told privately.
+   * A click on camelBot's card's button, in a DM or a server channel (`/camel add`'s private answer): acknowledged at
+   * once (Discord gives 3 s), then done as the bot's owner, who must be the one clicking; the card then says how it
+   * went. Problems, and in a server the words to copy, are told privately. The custom ids: the hello at go-live
+   * `fu:h:<p|c|n>:<bot>` (Post it, Copy it, Not now); the day-3 follow-up `fu:f:<p|n>:<bot>` (Post it, Not now); the
+   * first user besides the owner `fu:u:<i|o>:<bot>` (its idea, or something else: camel-builder, in this DM); and either
+   * tip's Stop these, `fu:s:<f|u>:<bot>`.
    */
   component(interaction: RawInteraction): Response {
     void this.click(interaction).catch(error => {
@@ -553,7 +579,9 @@ export class FirstUsers {
   private async click(interaction: RawInteraction) {
     const user = interaction.member?.user ?? interaction.user;
     const [, kind, action, bot] = (interaction.data?.custom_id ?? "").split(":");
-    if (!user || kind !== "h" || !bot) return;
+    if (!user || !bot) return;
+    if (kind === "f" || kind === "u" || kind === "s") return this.tipClick(interaction, user, kind, action ?? "", bot);
+    if (kind !== "h") return;
     const { rows: [row] } = await this.options.db.query(`
       select l.posted_at, l.copied_at, l.dismissed_at, l.hello_channel from app_bots b left join bot_go_lives l using (bot) where b.bot = $1 and b.owner = $2`, [bot, user.id]);
     if (!row) return void await this.followUp(interaction, "This isn't yours to answer.", true);
@@ -581,5 +609,56 @@ export class FirstUsers {
     if ("refused" in posted) return void await this.followUp(interaction, posted.refused, true);
     if ("closed" in posted) return void await this.followUp(interaction, posted.closed, true);
     await this.settleCard(interaction, `✅ Posted in <#${posted.posted.channel.id}>.\n${posted.posted.url}`);
+  }
+
+  /**
+   * A tip's button (src/ops/first-user-notices.ts): the day-3 follow-up's Post it (its hello, as offered at go-live) and
+   * Not now, the first user's Something else (camel-builder in this DM, the person's DMs going to it; its idea's button
+   * is a link), and Stop these ("Tips for getting my bots used" off). Each answers the tip once, claimed first: a second
+   * click (a double click, another device) only says it's answered.
+   */
+  private async tipClick(interaction: RawInteraction, user: RawUser, kind: "f" | "u" | "s", action: string, bot: string) {
+    const { db } = this.options;
+    const tip = kind === "f" || (kind === "s" && action === "f") ? "follow_up" : "first_user";
+    const { rows: [row] } = await db.query(`
+      select d.name, n.answer, n.idea from app_bots b join discord_bots d using (bot)
+        left join first_user_notices n on n.bot = b.bot and n.kind = $3 and n.via = 'dm' where b.bot = $1 and b.owner = $2`, [bot, user.id, tip]);
+    if (!row) return void await this.followUp(interaction, "This isn't yours to answer.", true);
+    /** The tip's answer, kept by the click that claims it: whether this one did (it then acts). */
+    const claim = async (answer: TipAnswer) => {
+      const { rowCount } = await db.query("update first_user_notices set answer = $3, answered_at = now() where bot = $1 and kind = $2 and answer is null", [bot, tip, answer]);
+      if (rowCount) void opsEvent(db, "tip_answered", bot, { owner: user.id, kind: tip, answer });
+      return !!rowCount;
+    };
+    const already = () => this.settleCard(interaction, "-# Already answered.");
+    if (row.answer) return void await already();
+    if (kind === "s") {
+      if (!await claim("stopped")) return void await already();
+      await db.query("update users set notify_tips = false where id = $1", [user.id]);
+      return void await this.settleCard(interaction, "-# You won't get these tips anymore. To turn them back on, open camel bots and click your avatar.");
+    }
+    if (kind === "f" && action === "n") {
+      if (!await claim("dismissed")) return void await already();
+      return void await this.settleCard(interaction, "-# Not now");
+    }
+    if (kind === "f" && action === "p") {
+      // Posted once however often it's clicked (its claim on the go-live row); the answer is kept once.
+      let posted: HelloPosted;
+      // The go-live DM card, if still open, says so too.
+      try { posted = await this.postOffer(user.id, bot, { tip: true }); }
+      catch (error) {
+        if (error instanceof ApiError) return void await this.followUp(interaction, error.message, true);
+        throw error;
+      }
+      if ("refused" in posted) return void await this.followUp(interaction, posted.refused, true);
+      if ("closed" in posted) return void await this.followUp(interaction, posted.closed, true);
+      await claim("posted");
+      return void await this.settleCard(interaction, `✅ Posted in <#${posted.posted.channel.id}>.\n${posted.posted.url}`);
+    }
+    if (kind !== "u" || action !== "o" || !interaction.channel_id) return;
+    if (!this.builder) return void await this.followUp(interaction, "camel-builder isn't available here.", true);
+    if (!await claim("other")) return void await already();
+    await this.settleCard(interaction, "-# Asked camel-builder, below.");
+    await this.builder.about(user, interaction.channel_id, row.name);
   }
 }

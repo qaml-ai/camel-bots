@@ -315,7 +315,8 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
   minutes.
 - **Owner notices** (owner-notices.md): a DM and an email to an owner whose own app's bot has been down 10 minutes,
   or whose bot's sends Discord refused for Missing Permissions 3 times in an hour (the first 10 minutes ago).
-  On by default (`OWNER_NOTICES=off` stops them). `scripts/ops.ts notices` shows who would be told now.
+  On by default (`OWNER_NOTICES=off` stops them; `OWNER_TIPS=off` stops only the first-real-users tips). `scripts/ops.ts
+  notices` shows who would be told now.
 
 ## Reading the logs
 

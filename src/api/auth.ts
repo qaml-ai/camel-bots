@@ -568,15 +568,17 @@ export class Auth {
    * now (`termsAgreed`): the web app asks them while not. And the announcements above their chat now (`announcements`,
    * src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; termsAgreed: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
+  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
-    const columns = `email, contact_email, notify_offline, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
-    const { rows } = change.notifyOffline === undefined
+    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
+    // Each switch changes only when given (null: as it is).
+    const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
-      : await this.config.db.query(`update users set notify_offline = $3, updated_at = now() where id = $1 returning ${columns}`, [user, TERMS_VERSION, change.notifyOffline]);
+      : await this.config.db.query(`update users set notify_offline = coalesce($3, notify_offline), notify_tips = coalesce($4, notify_tips), updated_at = now() where id = $1 returning ${columns}`,
+        [user, TERMS_VERSION, change.notifyOffline ?? null, change.notifyTips ?? null]);
     const email = emailOf(rows[0]);
     return {
-      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
       announcements: announcementsOf(rows[0]),
     };

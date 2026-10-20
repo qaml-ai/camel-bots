@@ -38,6 +38,8 @@ export const meSchema = z
     emailSource: z.enum(EMAIL_SOURCES).nullable().optional().catch("added"),
     /** Whether they're told when a bot of theirs has a problem (its own app offline, Missing Permissions); named for going offline only. */
     notifyOffline: z.boolean().optional(),
+    /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
+    notifyTips: z.boolean().optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**

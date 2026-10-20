@@ -2600,7 +2600,7 @@ export class Builder {
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
       }),
       post_hello: tool({
-        description: "Post a bot's hello once, as the bot (its name and picture), after the person says so in a card: Post it, Copy it (they post it themselves) or Not now. Its words are made from the bot's commands; give `text` only when the person asks for other words (in the bot's voice, 1,500 characters at most; it pings no one), and `channel` (a channel's name or id) only when they ask for another channel of a server it's in (by default the one it went live in). When request_install or add_channel says to offer it, call it at once with nothing before it: the card says it's live and shows the words. A reply to the card closes it: call this again with what they asked.",
+        description: "Post a bot's hello once, as the bot (its name and picture), after the person says so in a card: Post it, Copy it (they post it themselves) or Not now. Its words are made from the bot's commands; give `text` only when the person asks for other words (in the bot's voice, 1,500 characters at most; it pings no one), and `channel` (a channel's name or id) only when they ask for another channel of a server it's in (by default the one it went live in). When request_install or add_channel says to offer it, call it at once with nothing before it: the card says it's live and shows the words. Call it too when the person asks a bot to say hi or to change its hello post. A reply to the card closes it: call this again with what they asked.",
         input: schema.Object({
           bot,
           text: schema.Optional(schema.String({ description: "Other words for it, as the bot says them" })),

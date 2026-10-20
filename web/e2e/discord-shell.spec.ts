@@ -105,6 +105,16 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   await expect(notices).toHaveAttribute("aria-checked", "false");
   await notices.click();
   await expect(notices).toHaveAttribute("aria-checked", "true");
+  // Tips for getting bots used: their own switch, under it.
+  const tips = menu.getByRole("menuitemcheckbox", { name: /Tips for getting my bots used/ });
+  await expect(tips).toContainText("When a bot gets its first user, or nobody has used it yet");
+  await expect(tips).toHaveAttribute("aria-checked", "true");
+  await tips.click();
+  await expect(tips).toHaveAttribute("aria-checked", "false");
+  await expect(notices).toHaveAttribute("aria-checked", "true");
+  await tips.click();
+  await expect(tips).toHaveAttribute("aria-checked", "true");
+  if (process.env.HELLO_SHOTS) await page.screenshot({ path: `${process.env.HELLO_SHOTS}/tips-switch.png` });
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(avatar).toBeFocused();
@@ -112,11 +122,13 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  // Opened by keyboard, its first item has the focus (the email); Sign out is three down. Each move lands a moment
+  // Opened by keyboard, its first item has the focus (the email); Sign out is four down. Each move lands a moment
   // after its key (Radix moves the focus in a timeout), so each is waited for.
   await expect(menu.getByRole("menuitem", { name: "Email · rowan@example.com" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(notices).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(tips).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Get help in our Discord" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
