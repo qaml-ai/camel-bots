@@ -12,6 +12,7 @@ test("preview kinds follow an unambiguous command, component or message, without
   }
   // Existing command-to-interaction recovery still supports attachments.
   assert.deepEqual(previewAsked({ kind: "interaction", command: "upload", attachments: ["file"] }), { kind: "command", command: "upload", attachments: ["file"] });
+  assert.deepEqual(previewAsked({ kind: "command", customId: "upload", attachments: ["file"] }), { kind: "interaction", customId: "upload", attachments: ["file"] });
 });
 
 test("preview recovery leaves empty, ambiguous and unrelated events for validation", () => {

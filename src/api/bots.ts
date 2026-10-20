@@ -232,7 +232,7 @@ export function previewAsked(input: PreviewInput): PreviewInput {
     const { command, ...rest } = asked;
     return formValues(asked) ? { ...rest, kind: "interaction", customId: command } : { ...rest, kind: "command", command };
   }
-  if (chat && asked.customId && !asked.command && !message) return { ...asked, kind: "interaction" };
+  if (chat && asked.customId && !asked.command && (asked.kind !== "message" || !message)) return { ...asked, kind: "interaction" };
   if (chat && message && !asked.command && !asked.customId && !asked.fields && !asked.selected && !asked.checked && !asked.modal && !asked.options && !asked.values) {
     return { ...asked, kind: "message" };
   }
