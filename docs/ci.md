@@ -103,6 +103,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-chat-panel.spec.ts, reactions (nightly, 2026-10-17 and 2026-10-20): removing a reaction
+  finishes without a reply. The test looked for its trigger text, which appears only while the run is pending.
+  It now waits for the completed no-reply result and checks that the reaction button is gone. The 2026-10-19
+  account-menu failures were stale Privacy and Terms expectations, already fixed in #426.
+
 - Blacksmith branch trial (2026-10-19): shared-intents' 50 ms fake heartbeat added IDENTIFYs unrelated to
   the 4014 intent test; it now uses an hour's heartbeat. issue-reports' 50 ms retry could run before the first
   attempt was asserted; the test now advances its retry clock explicitly. gateway-leases no longer lets a
