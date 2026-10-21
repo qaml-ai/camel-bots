@@ -23,7 +23,7 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   await page.getByRole("region", { name: "Bot activity" }).getByText("Show events bots saw but didn't act on").click();
   await expect(page.getByRole("table", { name: /^Share of each sign-up week/ })).toBeVisible();
   expect(await noSidewaysScroll(page)).toBe(true);
-  for (const name of [/sign-ups per day/, /use per hour/, /Bots created per day/, /^Daily Active Builders,/, /^New, returning and lost bots,/]) {
+  for (const name of [/sign-ups per day/, /use per hour/, /Bots created per day/, /^Daily Active Builders,/, /^New, returning and lost bots,/, /^Sign-ups by country,/]) {
     const box = (await page.getByRole("img", { name }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
   }

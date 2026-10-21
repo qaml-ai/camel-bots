@@ -21,7 +21,7 @@ const MARGIN = { top: 8, right: 4, bottom: 22, left: 34 };
 export const seriesColor = (source: string, index: number) => (source === "other" ? "var(--chart-other)" : `var(--chart-${(index % 5) + 1})`);
 
 /** The container's width, as it changes. */
-function useWidth() {
+export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -89,7 +89,7 @@ function Key({ color, line, size }: { color: string; line?: boolean; size: "tip"
   return <span aria-hidden className={cn("shrink-0 rounded-[2px]", size === "tip" ? "size-2" : "size-2.5")} style={{ background: color }} />;
 }
 
-function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
+export function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
   if (!tip) return null;
   return (
     <div
@@ -265,7 +265,7 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** A sign-up source in plain words: "discord-page" is the Discord page, "camel-create" /camel create, "direct" no link tag. */
-const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom(source));
+export const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom(source));
 /** The day's title in a tooltip: today's says it is still going. */
 const dayTitle = (day: string, last: boolean) => `${dayLabel(day)}${last ? " (today, so far)" : ""}`;
 

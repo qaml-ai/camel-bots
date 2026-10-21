@@ -154,11 +154,17 @@ function withActivity(user: Omit<OpsUser, BuilderActivity>, index: number, now: 
   };
 }
 
-/** Where each source's sign-ups are from, as [country, Discord locale], most common first. */
+/**
+ * Where each source's sign-ups are from, as [country, Discord locale], most common first; a spread for the map, Singapore
+ * among them (too small for a shape: a dot).
+ */
 const PLACES: Record<string, Array<[string, string]>> = {
-  "discord-page": [["US", "en-US"], ["BR", "pt-BR"], ["US", "en-US"], ["GB", "en-GB"], ["DE", "de"], ["MX", "es-419"], ["US", "en-US"], ["FR", "fr"], ["PL", "pl"]],
-  chatgpt: [["IN", "en-US"], ["US", "en-US"], ["BR", "pt-BR"], ["ID", "id"], ["IN", "en-GB"], ["VN", "vi"]],
-  direct: [["US", "en-US"], ["RU", "ru"], ["TR", "tr"], ["US", "en-US"], ["ES", "es-ES"], ["JP", "ja"]],
+  "discord-page": [
+    ["US", "en-US"], ["BR", "pt-BR"], ["US", "en-US"], ["GB", "en-GB"], ["DE", "de"], ["MX", "es-419"], ["US", "en-US"], ["FR", "fr"], ["PL", "pl"], ["CA", "en-US"], ["NL", "nl"],
+    ["US", "en-US"], ["AU", "en-GB"],
+  ],
+  chatgpt: [["IN", "en-US"], ["US", "en-US"], ["BR", "pt-BR"], ["ID", "id"], ["IN", "en-GB"], ["VN", "vi"], ["SG", "en-US"], ["PH", "en-US"], ["NG", "en-GB"]],
+  direct: [["US", "en-US"], ["RU", "ru"], ["TR", "tr"], ["US", "en-US"], ["ES", "es-ES"], ["JP", "ja"], ["KR", "ko"], ["SE", "sv-SE"]],
 };
 /**
  * A day's sign-ups from `source` by country and language (no draws of `random`, so every other row stays as it was):
