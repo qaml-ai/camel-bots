@@ -353,11 +353,12 @@ const total = <T>(rows: T[], value: (row: T) => number) => rows.reduce((sum, row
  * "camel-create" an account /camel create made in Discord, "discord-dm" one a DM to camelBot made, a link's ref as is.
  * The sales site's tags name where on camelai.com the link sits (camelai-salessite, app/lib/camel-bots.ts
  * CAMEL_BOTS_REFS): "discord-page" is /discord, "bot-page" /bot, "nav" and "nav-login" the menu at the top of every page.
+ * "app-directory" is the link on camelBot's listing in Discord's App Directory.
  */
 const SOURCE_LABELS: Record<string, string> = {
   "discord-page": "Discord page", "camel-create": "/camel create", "discord-dm": "DM to camelBot", direct: "Direct", chatgpt: "ChatGPT", codex: "Codex", mcp: "Other MCP app",
   "bot-page": "camelBot page", home: "Home page", nav: "Top menu", footer: "Footer", pricing: "Pricing page", blog: "Blog",
-  "nav-login": "Top menu's Log in", "footer-login": "Footer's Log in", "login-page": "Log-in page", "app-directory": "App directory",
+  "nav-login": "Top menu's Log in", "footer-login": "Footer's Log in", "login-page": "Log-in page", "app-directory": "Discord App Directory",
 };
 /** Where a person came from, in plain words: their source (or, from an older API, their sign-up link's ref). */
 export const cameFrom = (source: string | null | undefined) => (!source ? "Direct" : SOURCE_LABELS[source] ?? source);

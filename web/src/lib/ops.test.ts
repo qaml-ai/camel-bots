@@ -652,6 +652,7 @@ describe("Top builders", () => {
     expect(cameFrom("discord-dm")).toBe("DM to camelBot");
     // The sales site's tags, by where on camelai.com the link sits.
     expect(["bot-page", "home", "nav", "nav-login", "blog", "pricing"].map(cameFrom)).toEqual(["camelBot page", "Home page", "Top menu", "Top menu's Log in", "Blog", "Pricing page"]);
+    expect(cameFrom("app-directory")).toBe("Discord App Directory");
     const rows = builderRows([user({ id: "a", name: "ana", ref: "discord-page" }), user({ id: "t", name: "Rowan", team: true })], [bot({ id: "1", name: "trivia", owner_id: "a" })]);
     expect(rows[0]).toMatchObject({ came_from: "Discord page", bot_names: "trivia" });
     expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);
