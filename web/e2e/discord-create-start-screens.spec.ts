@@ -84,6 +84,36 @@ test("moderation: a prefill, add-ons in groups, some on from the link; an edited
   await expect(addOn(page, "Log mod actions")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a filled-in box opens at its words' height, Reduce Motion on or off, and an added sentence is in view", async ({ page }) => {
+  /** The box's height, and the height its words take (at least its 4 lines), as fit would make it. */
+  const heights = () =>
+    box(page).evaluate((element: HTMLTextAreaElement) => {
+      const shown = element.getBoundingClientRect().height;
+      const before = element.style.height;
+      element.style.height = "auto";
+      const words = element.scrollHeight;
+      element.style.height = before;
+      return { shown, words, half: window.innerHeight * 0.5 };
+    });
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/new?for=moderation&add=embeds,purge&mock=seeded&fast");
+    await expect(box(page)).toHaveValue(`${MODERATION}\n${EMBEDS}\n${PURGE}`);
+    // Once the page has its width (it can start at 0 px), the box has been fitted to it.
+    await expect.poll(async () => { const { shown, words } = await heights(); return Math.abs(shown - words); }, { message: reducedMotion }).toBeLessThanOrEqual(2);
+    const { shown, half } = await heights();
+    expect(shown, reducedMotion).toBeLessThan(half);
+  }
+
+  // A box taller than half the window scrolls; an add-on's sentence goes at its end and is scrolled into view.
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.goto("/new?for=moderation&mock=seeded&fast");
+  await box(page).fill(`${MODERATION}\n${"More rules.\n".repeat(20)}`);
+  await box(page).evaluate((element: HTMLTextAreaElement) => (element.scrollTop = 0));
+  await addOn(page, "Bulk-delete messages").click();
+  await expect.poll(() => box(page).evaluate((element: HTMLTextAreaElement) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(2);
+});
+
 test("add-ons work from the keyboard, with a focus ring for the keyboard only", async ({ page }) => {
   await page.goto("/new?for=moderation&mock=seeded&fast");
   const first = addOn(page, "Time out at 3 warnings");
