@@ -117,7 +117,7 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 - It needs the app's client secret and camel's redirect, as one-screen Add to Discord does (`request_client_secret`;
   the redirect the card names). Without them `authorizeLink` throws saying which is missing.
 - `const { url } = await ctx.discord.authorizeLink({ data: guild })` gives a link to Discord's screen (30 minutes):
-  send it in a link button (`url`). When they allow it, the bot's `authorized` handler runs with `event.user` and
+  send it in a link button (`url`); a `userInstall` command may send it anywhere. When they allow it, the bot's `authorized` handler runs with `event.user` and
   `event.data`; no `ctx.reply` there: DM them or post in one of its channels.
 - `await ctx.discord.addToServer(guild, userId, { roles })` adds them (`added` false: they were in already), only to a
   server the bot is in, and only someone who authorized this bot. 10 a minute; past 50 in 10 minutes camel stops it

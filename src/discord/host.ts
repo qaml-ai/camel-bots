@@ -197,9 +197,10 @@ const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { 
 /**
  * What a bot may do when its command ran through someone's own install of its app (`context: "user"`, a `userInstall`
  * command in a server the app isn't in, another DM or a group DM): answer it, through the interaction's webhook. Its
- * app isn't there, so nothing else could work (and nothing else should: the user installed it for themselves).
+ * app isn't there, so nothing else could work (and nothing else should: the user installed it for themselves). And
+ * make its authorize link, which asks Discord nothing: a user-installed "join our server" command works anywhere.
  */
-const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted"]);
+const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted", "authorizeLink"]);
 export const USER_CONTEXT_ONLY = "where the bot runs through someone's own install of its app (event.context \"user\": its app isn't in this server or chat), it can only answer: ctx.reply, or edit or delete the message its button is on";
 
 export class DiscordBotHost implements DiscordHost {

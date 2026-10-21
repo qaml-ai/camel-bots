@@ -220,6 +220,13 @@ test("authorizeLink and addToServer: own app only, with joinServers", async () =
   assert.equal(puts().length, 0);
 });
 
+test("through someone's own install (context user) a bot can make its authorize link, but not add anyone", async () => {
+  const event = { ...command(), context: "user" as const };
+  const { host } = await hostFor({ event });
+  assert.equal((await host.authorizeLink({})).url.startsWith("https://discord.com/oauth2/authorize"), true);
+  await assert.rejects(host.addToServer(GUILD, BO.id, {}), refused(/can only answer/));
+});
+
 test("addToServer: only into the bot's servers, only someone who authorized this bot, roles only with roles; the token goes to Discord, never back", async () => {
   fake.requests.length = 0;
   const { host } = await hostFor();
