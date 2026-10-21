@@ -101,6 +101,9 @@ branch dispatches skipped the main-only image job and Deploy; they do not measur
      test's clock (`t.mock.timers.enable({ apis: ["setTimeout"] })`, then `tick`), or take the timer out of the test;
    - an e2e step racing the mock's pretend latency. Hold the mock call with `window.api`
      (e2e/mock-discord.ts, `MockWindow`) until the test is ready;
+   - an e2e test on `page.clock.install()` alone: that clock follows real time, so the time the test's own steps take
+     adds to its `runFor` and `fastForward`. Stop it with `pauseAt` (a time ahead of the page's clock) once the page no
+     longer needs it running. Timers the page sets after that wait for `runFor` too;
    - a time the node worked out (`Date.now()`) checked against the database's `now()`. They are two clocks, a few ms
      apart when Postgres runs on another machine or in Docker on a Mac. Check it on the clock that set it: read
      `Date.now()` before and after the call, and expect the time between the two.
@@ -126,6 +129,21 @@ returned. It now ends the turn while the preview waits, and takes under a second
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
 ## Flaky tests fixed
+
+- web/e2e/discord-create-app.spec.ts, "the preview plays the four scenes once, rests on Commands, and a clicked tab
+  plays its scene" (found on origin/main 822b8f8f, 2026-10-21: 21 of 24 runs at 12 workers beside 160 busy loops):
+  `page.clock.install()` leaves the page's clock following real time, and `runFor` only adds to it. So step 2's preview
+  also played on for as long as the test's own steps took, and on a busy machine that is seconds: the tour had moved
+  past the scene the test expected (DMs where it expected Profile, or past Chatting while it picked the cards). With a
+  real 3 s wait between two `runFor` calls and no load, the page's clock moved 18.0 s for 15 s of `runFor`, and the test
+  failed 3 of 3. The tour's tests now stop the clock (`pauseAt`) on step 1, before Continue starts the preview, so only
+  `runFor` moves the scenes. Until then it runs: the mock's answers and Continue's settling wait on timers. Measured
+  again beside 160 busy loops (load average up to 530), the test failed 23 of 24 before and passed 24 of 24 after, and
+  the whole file passed 192 of 192. The other three clock tests passed 72 of 72 under that load before and after, but
+  two depend on the same drift: with 2.5 s and 6 s of real time forced in, "plays it again from its start" and "pointing
+  at the preview" failed 3 of 3 each before and pass 3 of 3 now. The reduced-motion test keeps a running clock: nothing
+  plays there, and Radix's tabs move focus on an arrow key in a `setTimeout`, which a stopped clock never fires. The
+  product is unchanged.
 
 - web/e2e/discord-create-mobile.spec.ts, "a double tap on Continue goes one step, and never makes the bot" (a
   reviewer's local runs, 2026-10-21, load average about 200: 9 of 20 on main, 5 of 20 with PR #488): the test tapped
