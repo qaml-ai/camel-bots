@@ -352,7 +352,11 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
   a minute at most, then gets a 429 `app_error_limited`; a node records 30 a minute.
 - **The ChatGPT app**: Allow or Deny on its consent page (`mcp_consent`, 30 a minute a node), and a connection that
   finished (a grant in `mcp_grants`, made when the client exchanged its code; one revoked since counts once its
-  messages to camel-builder say so, `builder_daily` source `mcp`).
+  messages to camel-builder say so, `builder_daily` source `mcp`). After that, only the logs have it (since
+  2026-10-21; [README.md](README.md#reading-the-logs)): whether a conversation opened the app (`mcp_session`), each tool
+  call and why one was refused (`mcp_call`), each camel-builder turn's wait and polls and the turns nobody fetched
+  (`mcp_turn_delivered`, `mcp_turn_abandoned`), and its installs (`install_*` with `via` `mcp`). Ids, counts and codes:
+  never what anyone wrote.
 
 The browser's kind is `device` (phone, tablet, desktop, unknown) and `inApp` (the app whose built-in browser it was,
 when its User-Agent names it: discord, instagram, facebook, tiktok, snapchat, twitter, reddit, line, wechat; or

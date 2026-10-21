@@ -159,7 +159,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(init.instructions, /camel-builder/);
   assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) })).status, 202);
   const listed = (await rpc("tools/list")).body.result.tools as any[];
-  assert.deepEqual(listed.map(tool => tool.name).sort(), ["create_bot", "get_bot", "get_builder_reply", "get_install_link", "list_bots", "message_builder", "publish_bot"]);
+  assert.deepEqual(listed.map(tool => tool.name).sort(), ["add_to_channel", "create_bot", "get_bot", "get_builder_reply", "get_install_link", "list_bots", "message_builder", "publish_bot"]);
   for (const tool of listed) for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"]) assert.equal(typeof tool.annotations[hint], "boolean", `${tool.name} ${hint}`);
   // The directory's scan reads the tools and the instructions: no AI platform's name or model id in them.
   const scanned = JSON.stringify([init.instructions, init.serverInfo, listed.map(({ _meta, ...tool }) => tool)]);
@@ -169,6 +169,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual(hints.publish_bot, [false, true, true]);
   assert.deepEqual(hints.list_bots, [true, false, false]);
   assert.deepEqual(hints.create_bot, [false, false, true]);
+  assert.deepEqual(hints.add_to_channel, [false, false, true]);
+  assert.equal(listed.find(tool => tool.name === "add_to_channel")._meta["openai/outputTemplate"], listed.find(tool => tool.name === "get_bot")._meta["openai/outputTemplate"]);
   const widgetUri = listed.find(tool => tool.name === "get_bot")._meta["openai/outputTemplate"];
   assert.equal(listed.find(tool => tool.name === "get_bot")._meta.ui.resourceUri, widgetUri);
   const widget = (await rpc("resources/read", { uri: widgetUri })).body.result.contents[0];

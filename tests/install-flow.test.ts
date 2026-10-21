@@ -23,6 +23,8 @@ const OTHER_GUILD = "100000000000000003";
 const GENERAL = "200000000000000002";
 const PLAYGROUND = "200000000000000003";
 const VOICE = "200000000000000009";
+/** A channel Discord says the app can't view (Missing Access). */
+const HIDDEN = "200000000000000099";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
@@ -76,6 +78,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     if (req.path === `/guilds/${GUILD}/channels`) {
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
+    if (req.path === `/channels/${HIDDEN}`) return { status: 403, body: { code: 50001, message: "Missing Access" } };
     if (req.method === "DELETE" && req.path.startsWith("/webhooks/")) return { status: 204 };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
@@ -191,10 +194,34 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   install = { guild: GUILD, system: GENERAL };
   const pickNext = await page(null, again.searchParams.get("state")!);
   assert.deepEqual([pickNext.status, pickNext.location, pickNext.cache], [200, null, "no-store"]);
-  assert.match(pickNext.text, /Added to Test server: one step left/);
+  assert.match(pickNext.text, /Added to Test server: pick its channel/);
   assert.match(pickNext.text, /<b>Test server<\/b><small>Server<\/small>/);
-  assert.ok(pickNext.text.includes(`href="/bots/${bot.id}?installed=1&amp;guildId=${GUILD}&amp;suggest=${GENERAL}"`), pickNext.text);
+  // It picks the channel itself, with no sign-in: the text channels the app can see, #general picked.
+  assert.ok(pickNext.text.includes(`<select id="pick" name="channel"><option value="${GENERAL}" selected>#general</option><option value="${PLAYGROUND}">#playground</option></select>`), pickNext.text);
   assert.ok(pickNext.text.includes(`href="/bots/${bot.id}/add">Wrong server? Add it to another`), pickNext.text);
+  const pickToken = /name="t" value="([^"]+)"/.exec(pickNext.text)![1]!;
+  const pick = async (channel: string, origin: string | null = publicUrl, token = pickToken) => {
+    const response = await fetch(`${base}/auth/install/channel`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body: new URLSearchParams({ t: token, channel }) });
+    return { status: response.status, text: await response.text() };
+  };
+  // Another site's form is refused; a token that isn't the picker's (an install's state) is an expired page.
+  assert.equal((await pick(GENERAL, "https://evil.example")).status, 403);
+  assert.equal((await pick(GENERAL, null)).status, 403);
+  assert.match((await pick(GENERAL, publicUrl, again.searchParams.get("state")!)).text, /This page expired/);
+  // A channel it can't use: the page again, saying why, with the list as it is now (what can be picked).
+  const notText = await pick(VOICE);
+  assert.equal(notText.status, 200);
+  assert.match(notText.text, /<div class="notice" role="alert">That channel is not a text channel of that server<\/div>/);
+  assert.ok(notText.text.includes(`<option value="${GENERAL}" selected>#general</option>`));
+  const hidden = await pick(HIDDEN);
+  assert.match(hidden.text, /class="notice" role="alert">the camel bots app can&#39;t see that channel: it&#39;s private/);
+  // Picked: in the channel, and the page says where and how to try it.
+  const picked = await pick(PLAYGROUND);
+  assert.equal(picked.status, 200);
+  assert.match(picked.text, /@counter-bot is live in #playground/);
+  assert.match(picked.text, /On Test server\. Type \/ in #playground to use its commands, and ask a friend to try it\./);
+  assert.ok(picked.text.includes(`href="https://discord.com/channels/${GUILD}/${PLAYGROUND}"`));
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
   install = { guild: GUILD, webhook: { id: "700000000000000009", token: "t9", channel_id: PLAYGROUND, guild_id: GUILD } };
   const elsewhere = await page(null, again.searchParams.get("state")!);
   assert.equal(elsewhere.status, 200);

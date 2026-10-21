@@ -59,7 +59,7 @@ type AuthMethod = typeof AUTH_METHODS[number];
 interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string }
 interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string; resource: Resource }
 /** Who an access token acts for. */
-export interface McpPrincipal { owner: string; grantId: string }
+export interface McpPrincipal { owner: string; grantId: string; /** The client's registered name (ChatGPT's, say): for logs. */ client: string }
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64url");
@@ -156,9 +156,9 @@ export class OAuth {
   async authenticate(authorization: string | null, resource: Resource = "bots"): Promise<McpPrincipal | undefined> {
     if (!authorization?.startsWith(`Bearer ${ACCESS}`)) return undefined;
     const { rows: [row] } = await this.config.db.query(`
-      select g.id, g.owner from mcp_tokens t join mcp_grants g on g.id = t.grant_id
+      select g.id, g.owner, g.client_name from mcp_tokens t join mcp_grants g on g.id = t.grant_id
       where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now() and g.resource = $2`, [sha(authorization.slice(7)), resource]);
-    return row ? { owner: row.owner, grantId: row.id } : undefined;
+    return row ? { owner: row.owner, grantId: row.id, client: row.client_name } : undefined;
   }
 
   /** The resource a `resource` parameter names (null: none named; undefined: not one of ours). */

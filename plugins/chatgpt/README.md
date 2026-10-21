@@ -46,6 +46,12 @@ password or a token.
   - `list_bots` and `get_bot`: `get_bot` shows the bot card.
   - `publish_bot`: also shows the card.
   - `get_install_link`: Discord's one-screen install link, valid 30 minutes, which works without a camelBots session.
+    Discord's screen returns to a camelBots page that picks the channel itself, signed in or not.
+  - `add_to_channel`: puts a bot in a channel of a server camelBot is already in with the person's bots, without
+    Discord's screen: it lists those servers, then a server's channels, then adds it (publishing a draft). A private
+    channel or one that isn't text is answered with the channels it can use (`refused`, `picker`). Since 2026-10-21;
+    not in the review cases yet (P6 on the next ZIP: the reviewer account has no Discord server, so it shows the picker
+    and stops at Discord's screen, as P5 does).
 
   Incoming messages are text only. Attaching a file to the calling client's conversation does not upload it to
   camel-builder. A client-local path such as `/mnt/data/picture.gif` is not a path in the builder's workspace.
@@ -57,8 +63,12 @@ password or a token.
   link. Publishing, rolling back, deleting and uninstalling never happen through camel-builder here. When it asks to
   publish, the answer points to `publish_bot`, and the rest point to the bot's page.
 - **Widget.** One bot card (`text/html;profile=mcp-app`, empty CSP domain lists, nothing loaded from elsewhere). It
-  shows the emoji, the name, draft or live, where the bot is installed, **Add to Discord** and **Open in camelBots**
-  buttons, and the last lines of its test channel.
+  shows the emoji, the name, draft or live, and the last lines of its test channel. In a channel, "Live in #channel on
+  Server" with how to try it and **Open in Discord**. Not yet, "Which server is this for?": the servers camelBot is in
+  with the person's bots (member count; 3 or fewer say only they will see it there), then a channel, through
+  `add_to_channel` (`window.openai.callTool`); or **Another server**, Discord's screen with a link made at the click
+  (`get_install_link`), after which the card calls `get_bot` again when it gets focus back. It keeps the latest result
+  in its widget state. Its URI is `ui://widget/bot-card-v2.html` (v1 until 2026-10-21).
 
 ## If SESSION_SECRET changes
 
@@ -194,3 +204,5 @@ If the dashboard asks for a justification per hint, these match the server's val
   test channel where their code may fetch the public web and use AI.
 - **`publish_bot`**: destructive and open-world. It replaces the live version that runs in the person's Discord
   servers.
+- **`add_to_channel`**: a write, not destructive, open-world. It adds a bot to one more channel of a server where the
+  person's bots already are (publishing a draft first, as Add to Discord does); it removes nothing.
