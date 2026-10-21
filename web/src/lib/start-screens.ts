@@ -252,6 +252,23 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       },
     ],
   },
+  // camelai.com/discord/ticket-bot. Filled in with the page's own ticket bot, and the page's six kinds of ticket as
+  // ideas (a button each, its own form and its own role's private channel: createChannel, modals; docs/bot-authoring.md).
+  ticket: {
+    title: "What should your ticket bot do?",
+    subtitle: "Here's a start. Change anything you like, or pick a kind of ticket below.",
+    prefill: "Let members open a support ticket with a button. Ask for the topic and details in a form, then open a private channel for them and our Staff role, with Claim and Close buttons. Have AI answer first from our FAQ, and post a summary in #ticket-logs when a ticket closes.",
+    placeholder: "Let members open a support ticket with a button",
+    ideasLabel: "Or pick a kind of ticket:",
+    ideas: [
+      { emoji: "❓", label: "Question", prompt: "Make a support ticket bot with an Ask a question button. Its form asks for a topic and details. Open a private channel for the member and our Helpers role, and have AI answer first from our FAQ." },
+      { emoji: "🚩", label: "Report a member", prompt: "Make a report ticket bot. A Report a member button opens a form that asks who it's about with a member picker, what happened, and for a screenshot. Open a private channel for the reporter and our Moderators role, with Claim and Close buttons." },
+      { emoji: "👀", label: "Appeal a warning", prompt: "Make an appeals ticket bot. An Appeal a warning button opens a form that asks which warning and why we should remove it. Open a private channel for the member and our Moderators role, with Claim and Close buttons." },
+      { emoji: "🤝", label: "Partnership", prompt: "Make a partnership ticket bot. A Partner with us button opens a form that asks for their server name, an invite link and why they want to team up. Open a private channel for them and our Partner team role." },
+      { emoji: "📦", label: "Order help", prompt: "Make an order help ticket bot for our shop. A Get order help button opens a form that asks for the order number and what went wrong. Open a private channel for the buyer and our Shop staff role, and keep each ticket's status until it's solved." },
+      { emoji: "🐞", label: "Bug report", prompt: "Make a bug report ticket bot for our game. A Report a bug button opens a form that asks what happened, the steps to see it, and for a screenshot or clip. Open a private channel for the player and our Developers role, with Claim and Close buttons." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */

@@ -77,6 +77,14 @@ describe("which start screen /new?for= opens", () => {
     expect(roles.prefill).toMatch(/^Give staff a \/roles command .* Ruby, Amber, Lemon, Mint, Ocean and Grape\./);
     expect(roles.addOnGroups.map((group) => group.label)).toEqual(["More ways to pick", "New members"]);
     expect(allAddOns(roles).map((addOn) => addOn.id)).toEqual(["reactions", "menu", "channels", "auto-role", "swap"]);
+
+    // Filled in, with camelai.com/discord/ticket-bot's six kinds of ticket as ideas.
+    const ticket = startScreen("ticket");
+    expect(ticket.title).toBe("What should your ticket bot do?");
+    expect(ticket.prefill).toMatch(/^Let members open a support ticket with a button\. /);
+    expect(ticket.ideasLabel).toBe("Or pick a kind of ticket:");
+    expect(ticket.ideas.map((idea) => idea.label)).toEqual(["Question", "Report a member", "Appeal a warning", "Partnership", "Order help", "Bug report"]);
+    expect(ticket.addOnGroups).toEqual([]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
