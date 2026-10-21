@@ -498,6 +498,8 @@ export const mockApi: Api = {
     if (rest.picture) mockPicture(rest.picture);
     if (rest.avatarColor && !/^#[0-9a-f]{6}$/i.test(rest.avatarColor)) throw new ApiError(400, "invalid_request", "avatarColor: a colour as #rrggbb");
     if (rest.voice !== undefined && !botVoice(rest.voice)) throw new ApiError(400, "invalid_request", `voice: one of ${VOICE_LIST}`);
+    // River and Daniel are saved as the voices they are (Rachel and George), as the server does.
+    if (rest.voice !== undefined) rest.voice = botVoice(rest.voice)!.id;
     if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
     if (rest.name !== undefined && rest.name !== entry.bot.name) {
