@@ -366,7 +366,7 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
               title={index < at ? `Back to: ${STEP_LABEL[step]}` : undefined}
               onClick={() => onPick(step)}
               className={cn(
-                "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 outline-none zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
+                "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
                 index === at && "w-6 bg-brand",
                 index < at && "bg-[#9096a8] hover:bg-dc-strong hover:shadow-[0_0_0_4px_rgb(255_255_255/0.08)]",
               )}

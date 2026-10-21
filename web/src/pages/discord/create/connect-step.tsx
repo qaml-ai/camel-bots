@@ -125,7 +125,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
               key={candidate.id}
               type="button"
               onClick={() => pick({ app: candidate, before: true, codeGrant: false })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-input bg-muted py-1 pr-3 pl-1.5 text-[13px] text-foreground transition-colors outline-none hover:border-[#46474f] hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="inline-flex items-center gap-1.5 rounded-full border border-input bg-muted py-1 pr-3 pl-1.5 text-[13px] text-foreground transition-colors hover:border-[#46474f] hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <BotPicture picture={candidate.avatarUrl} emoji="🤖" className="size-5 text-[20px]" />
               {candidate.name}
@@ -210,7 +210,7 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
         tabIndex={-1}
         data-slot="found-app"
         className={cn(
-          "flex animate-in items-center gap-3.5 rounded-xl border border-success/45 bg-success/8 px-4 py-3.5 duration-250 outline-none fade-in slide-in-from-bottom-1.5 focus-visible:outline-2 focus-visible:outline-ring max-md:px-3",
+          "flex animate-in items-center gap-3.5 rounded-xl border border-success/45 bg-success/8 px-4 py-3.5 duration-250 outline-none fade-in slide-in-from-bottom-1.5 max-md:px-3",
           codeGrant && "border-warning/50 bg-warning/8",
         )}
       >

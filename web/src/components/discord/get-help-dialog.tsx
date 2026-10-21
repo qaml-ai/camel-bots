@@ -26,7 +26,7 @@ export function ModalClose({ disabled }: { disabled?: boolean }) {
   return (
     <DialogClose
       disabled={disabled}
-      className="absolute top-[18px] right-[18px] grid size-6 place-items-center rounded-sm text-foreground opacity-70 transition-opacity outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none max-sm:top-4 max-sm:right-3"
+      className="absolute top-[18px] right-[18px] grid size-6 place-items-center rounded-sm text-foreground opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none max-sm:top-4 max-sm:right-3"
     >
       <X aria-hidden className="size-4" />
       <span className="sr-only">Close</span>

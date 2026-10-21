@@ -20,11 +20,31 @@ function DropdownMenuPortal({
 }
 
 function DropdownMenuTrigger({
+  className,
+  onPointerDown,
+  onKeyDown,
+  onBlur,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
   return (
     <DropdownMenuPrimitive.Trigger
       data-slot="dropdown-menu-trigger"
+      // A closing menu puts focus back on its button from code, which browsers ring like keyboard focus, even after a
+      // click. data-pointer marks a button pressed with a mouse or finger until a key, or until focus leaves it with the
+      // menu closed, and hides its outline ring meanwhile.
+      onPointerDown={(event) => {
+        event.currentTarget.dataset.pointer = ""
+        onPointerDown?.(event)
+      }}
+      onKeyDown={(event) => {
+        delete event.currentTarget.dataset.pointer
+        onKeyDown?.(event)
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.getAttribute("aria-expanded") !== "true") delete event.currentTarget.dataset.pointer
+        onBlur?.(event)
+      }}
+      className={cn("data-pointer:outline-none", className)}
       {...props}
     />
   )

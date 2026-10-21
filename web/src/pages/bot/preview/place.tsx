@@ -19,7 +19,7 @@ export function PlacePicker({ place, me, channel, hearsBots = false, onChange }:
       <DropdownMenuTrigger
         aria-label={`Talking as ${who} in #${where}. Change who or where`}
         className={cn(
-          "grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white outline-none focus-visible:outline-2 focus-visible:outline-ring",
+          "grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           place.as ? "bg-[#3ba55c]" : "bg-[#5865f2]",
         )}
       >
