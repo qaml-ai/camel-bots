@@ -12,6 +12,7 @@
 import type { Db } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { isSnowflake } from "./api.ts";
+import type { BotDirectory } from "./directory.ts";
 
 /** A server's details as an event or Discord's REST API says them. A field left out (undefined) keeps what was stored. */
 export interface GuildDetails {
@@ -101,6 +102,49 @@ export async function appGuildInstalled(db: Db, app: Snowflake, guild: AppGuild)
  */
 export async function appGuildPlaced(db: Db, app: Snowflake, guild: Snowflake): Promise<void> {
   await db.query("update app_guilds set placed = true where app = $1 and guild = $2", [app, guild]);
+}
+
+/** One own-app bot's place in a server decided (`placeUnplaced`, and the app's GUILD_CREATE in app-gateways.ts). */
+export interface AutoBound {
+  app: Snowflake;
+  bot: string;
+  guild: Snowflake;
+  /** join: its app joined the server; backfill: it was in the server before this existed. */
+  reason: "join" | "backfill";
+}
+
+/** The log line of every bot put in every channel of a server without anyone picking it, so each can be audited. */
+export const logAutoBound = (bound: AutoBound) => console.log(JSON.stringify({ type: "auto_bound", ...bound }));
+
+/**
+ * Every server an own app is in whose bot isn't placed there yet (app_guilds.placed): the servers it was in before a
+ * join placed it (migrations/125), and any join whose GUILD_CREATE handling failed. One with no binding gets every
+ * channel (`bindJoined`, logged `auto_bound`, reason backfill), unless its bot was added there before (an ops
+ * `bot_bound` event, kept 14 days) and has no binding now: its owner took it out, so it stays out (logged
+ * `auto_bound_skipped`). One with a binding keeps it. Each is placed after, so a second run finds nothing to do; runs at
+ * once (two nodes starting, a GUILD_CREATE meanwhile) bind a server once, as `bindJoined` does nothing where a binding
+ * is. Apps with no bot are left: a bot moved onto one later gets every channel at its next GUILD_CREATE.
+ */
+export async function placeUnplaced(db: Db, directory: Pick<BotDirectory, "bindJoined">): Promise<{ bound: number; skipped: number; kept: number }> {
+  const { rows } = await db.query<{ app: string; guild: string; bot: string; bound: boolean; added_before: boolean }>(`
+    select g.app, g.guild, d.bot,
+      exists (select 1 from discord_bindings b where b.bot = d.bot and b.guild = g.guild) as bound,
+      exists (select 1 from ops_events e where e.kind = 'bot_bound' and e.subject = d.bot and e.detail->>'guild' = g.guild) as added_before
+    from app_guilds g join discord_bots d on d.app = g.app
+    where g.installed and not g.placed order by g.app, g.guild`);
+  let bound = 0, skipped = 0, kept = 0;
+  for (const row of rows) {
+    if (row.bound) kept++;
+    else if (row.added_before) {
+      skipped++;
+      console.log(JSON.stringify({ type: "auto_bound_skipped", app: row.app, bot: row.bot, guild: row.guild, reason: "unbound_by_owner" }));
+    } else if (await directory.bindJoined(row.bot, row.guild)) {
+      bound++;
+      logAutoBound({ app: row.app, bot: row.bot, guild: row.guild, reason: "backfill" });
+    } else kept++;
+    await appGuildPlaced(db, row.app, row.guild);
+  }
+  return { bound, skipped, kept };
 }
 
 /**

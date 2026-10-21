@@ -190,8 +190,9 @@ or take the bot out of that server). A bot can be created under its own app (`PO
 `name`): named after the app, it is under the app from the start and never on the shared app. A server its app joins
 (anyone adding the app with its invite link) puts the bot in every channel there its app can view, as most Discord
 bots work, unless it has channels there already (`discord_bindings.all_joined`, once per stay: `app_guilds.placed`);
-channels picked there replace it, and taken out it stays out until the app joins again (migrations/125 did the same for
-the servers own apps were in with no channels).
+channels picked there replace it, and taken out it stays out until the app joins again. The servers own apps were in
+before with no channels get the same as the app gateways start (`placeUnplaced`, each logged `auto_bound`), except
+where an owner had added the bot and taken it out (an ops `bot_bound` event).
 
 Gateway shards are assigned to nodes statically (`DISCORD_SHARDS=all` or `<ids>/<total>`), or leased
 (`DISCORD_SHARDS=leased`): the shared app's shards and the own apps' connections spread over the gateway nodes by lease,

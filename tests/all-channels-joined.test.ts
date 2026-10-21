@@ -1,8 +1,8 @@
 // A bot under its own app goes into every channel of a server its app joins (Binding.joined, src/discord/directory.ts
 // `bindJoined`; the app's GUILD_CREATE in src/discord/app-gateways.ts), as most Discord bots do: the directories keep
 // it apart from an owner's picks, the gateway places it once per stay (app_guilds.placed), routing hears every channel
-// there (ones made later too), its owner's channels and removals are kept, and migrations/125 gives every server an own
-// app is in with no binding the same.
+// there (ones made later too), its owner's channels and removals are kept, and `placeUnplaced` gives every server an
+// own app was in with no binding the same, once, logged.
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -10,10 +10,9 @@ import type { BotEvent } from "../src/types.ts";
 import { ALL_CHANNELS, MemoryBotDirectory, hears, type BotDirectory } from "../src/discord/directory.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { AppGateways, DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
-import { migrate } from "../src/db.ts";
+import { placeUnplaced } from "../src/discord/guilds.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
-import { testDatabase as scratchDatabase } from "./storage-helpers.ts";
 
 const ANA = "300000000000000001";
 const BO = { id: "300000000000000002", username: "bo", global_name: "Bo" };
@@ -214,39 +213,61 @@ test("an outage's GUILD_CREATE places nothing; a channel its app can't view stay
   assert.deepEqual(errors, []);
 });
 
-test("migrations/125: servers an own app is in with no binding get every channel; picked channels, removed apps and apps with no bot are left alone", { skip }, async () => {
-  const { pool } = await scratchDatabase({ upTo: "123_dm_talked_to.sql" });
-  const db = pool();
-  const [own, idle, gone] = ["700000000000000011", "700000000000000012", "700000000000000013"];
-  await db.query("insert into users (id, name) values ($1, 'Ana')", [ANA]);
-  for (const app of [own, idle, gone]) {
+test("placeUnplaced: servers own apps were in with no binding get every channel, each logged; owners' picks and removals stay; twice or at once binds once", { skip }, async () => {
+  const db = pg!.db;
+  const directory = new PgBotDirectory(db);
+  await db.query("delete from ops_events where kind = 'bot_bound'");
+  const [own, idle, other] = ["700000000000000011", "700000000000000012", "700000000000000013"];
+  for (const app of [own, idle, other]) {
     await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1, $2, $1, 'App', 'k', 't', 'ready')", [app, ANA]);
   }
-  await db.query("insert into discord_bots (bot, name, app) values ('tally', 'tally', $1), ('rex', 'rex', $2), ('pip', 'pip', null)", [own, gone]);
-  const [unbound, picked, everyChannel, left, idleServer, shared] = ["100000000000000101", "100000000000000102", "100000000000000103", "100000000000000104", "100000000000000105", "100000000000000106"];
-  for (const [app, guild, installed] of [[own, unbound, true], [own, picked, true], [own, everyChannel, true], [own, left, false], [idle, idleServer, true], [gone, unbound, true]] as const) {
+  await directory.upsertBot({ id: "tally", name: "tally" });
+  await directory.setApp("tally", own);
+  await directory.upsertBot({ id: "rex", name: "rex" });
+  await directory.setApp("rex", other);
+  await directory.upsertBot({ id: "pip", name: "pip" });
+  const [unbound, picked, everyChannel, left, idleServer, removed, racing] =
+    ["100000000000000101", "100000000000000102", "100000000000000103", "100000000000000104", "100000000000000105", "100000000000000106", "100000000000000107"];
+  for (const [app, guild, installed] of [[own, unbound, true], [own, picked, true], [own, everyChannel, true], [own, left, false], [idle, idleServer, true], [own, removed, true], [other, unbound, true], [other, racing, true]] as const) {
     await db.query("insert into app_guilds (app, guild, name, installed) values ($1, $2, 'S', $3)", [app, guild, installed]);
   }
-  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, 'tally', array[$2])", [picked, GAMES]);
-  await db.query("insert into discord_bindings (guild, bot, channels, all_channels) values ($1, 'tally', '{}', true)", [everyChannel]);
-  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, 'pip', array[$2])", [shared, GENERAL]);
-  // rex's app is in the server too, and rex already has a binding there: kept.
-  await db.query("insert into discord_bindings (guild, bot, channels) values ($1, 'rex', array[$2])", [unbound, GENERAL]);
-  await migrate(db);
+  await directory.bind("tally", picked, [GAMES]);
+  await directory.bind("tally", everyChannel, ALL_CHANNELS);
+  await directory.bind("pip", unbound, [GENERAL]);
+  // Added there before (bots.ts records bot_bound), and taken out by its owner since: it stays out.
+  await db.query("insert into ops_events (kind, subject, detail) values ('bot_bound', 'tally', $1)", [JSON.stringify({ owner: ANA, guild: removed })]);
 
-  const { rows } = await db.query("select bot, guild, channels, all_channels, all_joined from discord_bindings order by bot, guild");
+  const logged: string[] = [];
+  const log = console.log;
+  console.log = (line?: unknown) => { if (typeof line === "string" && line.includes('"auto_bound')) logged.push(line); else log(line); };
+  try {
+    // A GUILD_CREATE handled while it runs (the gateway's bindJoined): one binding, logged once.
+    const [first, joined] = await Promise.all([placeUnplaced(db, directory), directory.bindJoined("rex", racing)]);
+    assert.equal(first.bound + (joined ? 1 : 0), 3, JSON.stringify(first));
+    assert.equal(first.skipped, 1);
+    // Again (another node starting): nothing left to do.
+    assert.deepEqual(await placeUnplaced(db, directory), { bound: 0, skipped: 0, kept: 0 });
+  } finally {
+    console.log = log;
+  }
+  const { rows } = await db.query("select bot, guild, channels, all_channels, all_joined from discord_bindings where bot in ('tally', 'rex', 'pip') order by bot, guild");
   assert.deepEqual(rows.map(r => [r.bot, r.guild, r.channels, r.all_channels, r.all_joined]), [
-    ["pip", shared, [GENERAL], false, false],
-    ["rex", unbound, [GENERAL], false, false],
+    ["pip", unbound, [GENERAL], false, false],
+    ["rex", unbound, [], true, true],
+    ["rex", racing, [], true, true],
     ["tally", unbound, [], true, true],
     ["tally", picked, [GAMES], false, false],
     ["tally", everyChannel, [], true, false],
   ]);
-  const placed = (await db.query("select app, guild, placed from app_guilds order by app, guild")).rows.map(r => [r.app, r.guild, r.placed]);
+  const backfilled = logged.map(line => JSON.parse(line)).filter(entry => entry.type === "auto_bound").map(entry => [entry.bot, entry.guild, entry.reason]);
+  for (const pair of [["tally", unbound, "backfill"], ["rex", unbound, "backfill"]]) assert.ok(backfilled.some(entry => JSON.stringify(entry) === JSON.stringify(pair)), JSON.stringify(backfilled));
+  assert.ok(backfilled.filter(([bot, guild]) => bot === "rex" && guild === racing).length <= 1);
+  assert.ok(logged.some(line => line.includes('"auto_bound_skipped"') && line.includes(removed)));
+  const placed = (await db.query("select app, guild, placed from app_guilds where app = any($1) order by app, guild", [[own, idle, other]])).rows.map(r => [r.app, r.guild, r.placed]);
   assert.deepEqual(placed, [
-    [own, unbound, true], [own, picked, true], [own, everyChannel, true], [own, left, false],
+    [own, unbound, true], [own, picked, true], [own, everyChannel, true], [own, left, false], [own, removed, true],
     // No bot on it yet: a bot moved onto it later gets every channel at its next GUILD_CREATE.
     [idle, idleServer, false],
-    [gone, unbound, true],
+    [other, unbound, true], [other, racing, true],
   ]);
 });

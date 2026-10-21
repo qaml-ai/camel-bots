@@ -15,6 +15,7 @@ import { createCommand } from "../discord/camel/create.ts";
 import { helpCommand } from "../discord/camel/help.ts";
 import { deployCheck } from "../ops/deploy-check.ts";
 import { recordUnheard } from "../discord/reach.ts";
+import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
@@ -927,6 +928,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (leased || (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0))))) {
+    // Before any GUILD_CREATE: own-app bots in servers they aren't placed in yet get every channel there (or stay out
+    // where their owner took them out), each logged (auto_bound, reason backfill). A failure leaves them for next start.
+    await placeUnplaced(db, directory)
+      .then(placed => console.log(JSON.stringify({ type: "auto_bound_backfill", ...placed })))
+      .catch(error => console.error(JSON.stringify({ type: "auto_bound_backfill_failed", error: (error as Error).message })));
     appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
       unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages,
       // Leased, a reconcile is also how this node takes apps another drained or gave: every lease tick.

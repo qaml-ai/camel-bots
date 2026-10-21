@@ -61,7 +61,7 @@ import {
 } from "./guild-events.ts";
 import type { GatewayLeases } from "./gateway-leases.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
-import { appGuildEvent, appGuildInstalled, appGuildPlaced, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
+import { appGuildEvent, appGuildInstalled, appGuildPlaced, appGuildRemoved, logAutoBound, type AppGuildEvent } from "./guilds.ts";
 import { hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAppAudit, routeAppBoost, routeAppVoice, type RawAuditLogEntry } from "./server-events.ts";
 import { DiscordTimeoutError } from "./rest.ts";
@@ -471,7 +471,7 @@ export class AppGateways {
       // A server it just joined (or never placed in): every channel, unless its owner picked channels there already.
       const bot = await directory.appBot(app);
       if (!bot) return;
-      if (await directory.bindJoined(bot.id, guild.id)) log("app_guild_all_channels", { app, bot: bot.id, guild: guild.id });
+      if (await directory.bindJoined(bot.id, guild.id)) logAutoBound({ app, bot: bot.id, guild: guild.id, reason: "join" });
       await appGuildPlaced(db, app, guild.id);
     } catch (error) {
       this.#error(error);
