@@ -149,7 +149,8 @@ them, first-user notices sent, and Stop these.
 Two more notices of this round, about getting a bot used (src/ops/first-user-notices.ts, `FirstUserNotices`, called by
 `OwnerNotices`; migrations/119_first_user_notices.sql). They are tips, not problems: the account menu's own switch,
 **Tips for getting my bots used** (`users.notify_tips`, `PATCH /api/me` `notifyTips`), turns them off, not "Tell me when
-a bot has a problem". Each has **Stop these**, which turns it off too. Neither repeats; there is no digest.
+a bot has a problem". Each has **Stop these**, which turns it off too, always (on a card answered already as well).
+Neither repeats; there is no digest.
 
 - **One a day per owner** (`users.tips_at`): one tip by DM or email in 24 hours at most, the hello's DM card at a bot's
   go-live (`first_users_owners.hello_dm_at`) counted too. Claimed on the owner's row, so two bots' tips at once send
@@ -163,8 +164,9 @@ a bot has a problem". Each has **Stop these**, which turns it off too. Neither r
   once (`follow_up_due_at`). A day past that, it's `missed`. "About pip in Dice Goblins. pip's ready whenever your group
   is. Want it to say hi in #general?", its hello quoted under it, with **Post it** (posts the hello once, as the go-live
   offer does, even when that offer was dismissed), **Not now** and **Stop these** (custom ids `fu:f:<p|n>:<bot>`,
-  `fu:s:f:<bot>`). A DM from camelBot, or, when Discord refuses it or it fails, an email, whose Post it opens
-  camel-builder with "@pip say hi in #general" in the box (its post_hello card follows).
+  `fu:s:f:<bot>`). A DM from camelBot, or, when Discord refuses it (50007, 50278: `unreachable`), an email, whose Post
+  it opens camel-builder with "@pip say hi in #general" in the box (its post_hello card follows). A DM that failed
+  otherwise (a timeout, say) may have gone, so it gets no email.
 - **The first user besides you** (`first_user`): everyone (not part of the A/B), for bots that went live after this
   shipped (`bot_go_lives.notices`). Each round reads the last 30 minutes of `bot_events` by time; a bot's first 'used'
   event by someone else since its go-live is kept (`first_other_at`, `first_other_event`; for every go-live row not

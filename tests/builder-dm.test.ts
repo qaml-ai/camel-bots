@@ -668,7 +668,8 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   const card = shown.find(isTry)!;
   assert.equal(card.body.content, "**@parrot** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.");
   assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Try it here", style: 1, custom_id: `cb:try:${bot.id}` }]);
-  assert.equal(await node.directory.sentBy(DMS.xy, idOf(card)), BUILDER, "camel-builder's card: a reply to it is camel-builder's");
+  // Recorded just after it's sent: waited for, as the reply test below does.
+  await eventually(async () => await node.directory.sentBy(DMS.xy, idOf(card)) === BUILDER);
 
   // Someone else's click (a forwarded card, say): not theirs, and nobody is switched.
   const boWas = (await node.directory.dmTalk(USERS.bo.id))?.to;
@@ -974,7 +975,7 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   const [box, hello] = posts("ana").slice(greeting);
   assert.deepEqual(box!.body.embeds, [{ author: { name: "camel-builder", icon_url: `${publicUrl}/apple-touch-icon.png` }, description: "You're talking to camel-builder now." }]);
   assert.match(hello!.body.content, /^What do you want your bot to do\?/);
-  assert.equal(await node.directory.sentBy(DMS.ana, idOf(hello!)), BUILDER);
+  await eventually(async () => await node.directory.sentBy(DMS.ana, idOf(hello!)) === BUILDER);
   dm("ana", "back to building");
   await prompted("ana", "back to building");
 
