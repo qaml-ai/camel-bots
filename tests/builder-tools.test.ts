@@ -380,17 +380,18 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
     const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
     assert.equal(nowhere.channels, 0);
     assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
-    // One that chats in DMs answers there with no server: the result never says it needs one for that. Try it here only
-    // from a camelBot DM's turn (its run, or the one resuming it after the card), where camelBot posts it after this.
+    // One that chats in DMs answers there with no server: the result never says it needs one for that, only that nobody
+    // in a server can use it yet. Try it here only from a camelBot DM's turn (its run, or the one resuming it after the
+    // card), where camelBot posts it after this.
     const chats = await node.versions.create(dice, "export default {}", { commands: [], dmChat: true }, { handlers: ["message"] });
     const web = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm-1", approvedBy: byAna, request: "chat_web1" })).value;
-    assert.match(web.nowhere, /^It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to\. It chats in DMs, which needs no server\. Say both in one line\. .*don't call request_install unless they ask/);
-    assert.doesNotMatch(web.nowhere, /Try it here/);
+    assert.match(web.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\. .*don't call request_install unless they ask/);
+    assert.doesNotMatch(web.nowhere, /Try it here|answers nobody/);
     await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_try1', $1, $2, '700000000000000001', 'dm_try1', 'waiting')", [USERS.ana.id, asAna.agent]);
     try {
       for (const [key, request] of [["pub-dm-2", "dm_try1"], ["pub-dm-3", resumeId("dm_try1")]]) {
         const dm = (await tool("publish_bot", { bot: dice, version: chats.version }, { key, approvedBy: byAna, request })).value;
-        assert.match(dm.nowhere, /It chats in DMs, which needs no server: camelBot's Try it here card after this switches them to it in this DM\. Say both in one line\./, key);
+        assert.match(dm.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot \(camelBot's Try it here card after this switches them to it in this DM\)\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\./, key);
       }
     } finally {
       await db.query("delete from builder_dm_turns where id = 'dm_try1'");

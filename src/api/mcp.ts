@@ -15,6 +15,7 @@ import { ApiError } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { FirstBuild, OAuth } from "./oauth.ts";
 import { WIDGET_HTML } from "./mcp-widget.ts";
+import { chatsInDms } from "../shared/no-server.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { errorLine } from "../ops/queries.ts";
 import { scrub } from "../ops/events.ts";
@@ -166,6 +167,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       serverId: binding.guildId, ...(binding.channelId ? { channelId: binding.channelId } : {}),
     })),
     page: `${origin}/bots/${bot.id}`,
+    // The person can talk to it in their Discord DMs with camelBot (src/shared/no-server.ts), in a server or not.
+    chatsInDms: chatsInDms(bot),
   });
 
   /**
@@ -604,8 +607,14 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const version = await bots.release(bot.id, undefined, owner.id);
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
       const now = await bots.get(owner.id, bot.id);
-      // The top drop-off: published, never added, then silence. Said where the model reads it, as the card says it.
-      const next = now.bindings.length ? {} : { next: `${bot.name} is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to. Tell the person: the card picks a server and channel; or add_to_channel, for a server in servers; or the Add to Discord link (install.url) for another.` };
+      // The top drop-off: published, never added, then silence. Said where the model reads it, as the card says it. One
+      // that chats in DMs answers the person there, but nobody in a server yet.
+      const add = "the card picks a server and channel; or add_to_channel, for a server in servers; or the Add to Discord link (install.url) for another.";
+      const next = now.bindings.length ? {} : {
+        next: chatsInDms(now)
+          ? `${bot.name} chats in DMs, so the person can talk to it in their Discord DMs with camelBot. It is in no channel yet, so nobody in a server can use it. Tell the person both, and how to add it: ${add}`
+          : `${bot.name} is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to. Tell the person: ${add}`,
+      };
       return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...next, ...(await card(owner, now)) } };
     },
   });

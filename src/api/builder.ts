@@ -1829,8 +1829,9 @@ export class Builder {
   /** A version of a bot's, as `versions` shows it; just its number once the bot is gone. */
   /**
    * Where a bot just released can answer, for publish_bot's result: its channels, and when it has nowhere to answer
-   * (in no channel; under its own app, in no server of its channels), what to tell the person. Nothing when it can't
-   * be told (never fails the call). `request`: the run that released it, for whether that was a camelBot DM's.
+   * (in no channel, where one that chats in DMs still answers them in their DMs; under its own app, in no server of its
+   * channels), what to tell the person. Nothing when it can't be told (never fails the call). `request`: the run that
+   * released it, for whether that was a camelBot DM's.
    */
   private async placement(owner: string, bot: string, request?: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
     const listed = await this.config.bots.get(owner, bot).catch(() => null);
@@ -1846,14 +1847,15 @@ export class Builder {
       };
     }
     if (!channels) {
-      // One that chats in DMs answers there with no server: never say it needs one for that. Published in a camelBot DM,
-      // camelBot's Try it here card follows (src/app/builder-dm.ts); from the web chat or ChatGPT, none.
+      // One that chats in DMs answers them there with no server (as the web's chatsInDms): never say it needs one for
+      // that, only that nobody in a server can use it yet. Published in a camelBot DM, camelBot's Try it here card
+      // follows (src/app/builder-dm.ts); from the web chat or ChatGPT, none.
       const chats = await Promise.resolve().then(() => this.config.bots.dmChats(bot)).catch(() => false);
       const here = chats && (await this.fromDm(owner, request).catch(() => false));
       return {
         channels, nowhere: (chats
-          ? "It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to. It chats in DMs, which needs no server" +
-            `${here ? ": camelBot's Try it here card after this switches them to it in this DM" : ""}. Say both in one line. `
+          ? `It chats in DMs, so they can talk to it in their Discord DMs with camelBot${here ? " (camelBot's Try it here card after this switches them to it in this DM)" : ""}. ` +
+            "It is in no channel yet, so nobody in a server can use it. Say both in one line. "
           : "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. ") +
           "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
       };

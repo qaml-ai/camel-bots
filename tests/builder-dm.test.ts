@@ -658,7 +658,7 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body as { id: string };
   const isTry = (request: { body: any }) => request.body.components?.[0]?.components?.[0]?.custom_id === `cb:try:${bot.id}`;
-  const isAdd = (request: { body: any }) => !!request.body.content?.startsWith("**@parrot** is live");
+  const isAdd = (request: { body: any }) => /^\*\*@parrot\*\* is (live|published)\b/.test(request.body.content ?? "");
   /** A turn that publishes parrot as `version`, as publish_bot does; `lead`, the <dm> block before its words. */
   const publish = async (text: string, version: number, lead?: string) => {
     dm("xy", text);
@@ -676,8 +676,8 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   const shown = posts("xy");
   assert.deepEqual([shown.filter(isAdd).length, shown.filter(isTry).length], [1, 1]);
   assert.ok(shown.findIndex(isTry) > shown.findIndex(isAdd));
-  // Chatting in DMs needs no server: the card to add it says only that servers hear it in its channels.
-  assert.equal(shown.find(isAdd)!.body.content, "**@parrot** is live. In a server it answers only in the channels it's added to. Add it to one, or run `/camel add bot:parrot` in your server.");
+  // Chatting in DMs needs no server: the card to add it says what a channel adds, not that it only answers there.
+  assert.equal(shown.find(isAdd)!.body.content, "**@parrot** is published. People in a server can use it once it's in a channel there. Add it to one, or run `/camel add bot:parrot` in your server.");
   const card = shown.find(isTry)!;
   assert.equal(card.body.content, "**@parrot** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.");
   assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Try it here", style: 1, custom_id: `cb:try:${bot.id}` }]);
@@ -708,7 +708,7 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   // Just back from parrot: camel-builder is told so.
   await publish("publish parrot again", 2, ["<dm>", "- They typed this while talking to you.", "- They switched back to you from @parrot (yours) just now.", "</dm>"].join("\n"));
   await until(() => posts("xy").filter(isAdd).length === 2, 8000);
-  assert.match(posts("xy").filter(isAdd)[1]!.body.content, /^\*\*@parrot\*\* is live, but it only answers in the channels it's added to\./);
+  assert.equal(posts("xy").filter(isAdd)[1]!.body.content, "**@parrot** is live, but it only answers in the channels it's added to. Add it to one, or run `/camel add bot:parrot` in your server.");
   const stale = await interact("xy", `cb:try:${bot.id}`);
   await until(() => followUps(stale.token).length === 1);
   assert.equal(followUps(stale.token)[0].body.content, "@parrot doesn't chat in DMs now.");
@@ -746,6 +746,8 @@ test("Try it here after the Publish card's click too; a card Discord refuses the
   await until(() => posts("xy").some(isTry(echo.bot)), 20_000);
   assert.match(published(click.token)[0]!, /✅ Published version 1 by Xy$/);
   assert.equal(posts("xy").find(isTry(echo.bot))!.body.content, "**@echo** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.");
+  assert.equal(posts("xy").find(request => request.body.content?.startsWith("**@echo** is published"))!.body.content,
+    "**@echo** is published. People in a server can use it once it's in a channel there. Add it to one, or run `/camel add bot:echo` in your server.");
 
   // Discord refusing the Try it here card: published all the same, and nothing says it failed.
   const echo2 = await saved("echoes");
