@@ -467,6 +467,8 @@ export const botSchema = z.object({
   /** How many of its events in the last 24 hours were uses (`used`). Absent from older servers: counted from what's loaded. */
   usesLast24h: z.number().optional(),
   app: botAppSchema.nullable().optional().transform((app) => app ?? null),
+  /** People can talk to it in their DMs with camelBot now, with no server (on Camel's app with `dmChat`); absent from older servers: no. */
+  chatsInDms: z.boolean().optional().transform((chats) => chats ?? false),
   /** Its voice in voice calls (@shared/voices); absent from older servers: the default. */
   voice: z.string().optional().transform((voice) => voice ?? DEFAULT_VOICE),
   voiceCharacter: z.object({

@@ -529,7 +529,7 @@ export interface PlacementProblem {
  */
 export async function placementProblems(db: Db, options: { owner?: string; withinDays?: number } = {}): Promise<PlacementProblem[]> {
   const { rows } = await db.query(`
-    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at, ${DM_CHATS_SQL("d", "v")} as dm_chat,
+    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at, ${DM_CHATS_SQL("d", "v", "b")} as dm_chat,
       exists (select 1 from discord_bindings g where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels)) as placed,
       d.app is not null and not exists (
         select 1 from discord_bindings g join app_guilds ag on ag.app = d.app and ag.guild = g.guild and ag.installed

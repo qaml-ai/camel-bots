@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { chatsInDms } from "@shared/no-server";
 import { api, ApiError, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
@@ -272,7 +273,8 @@ function useAddToDiscord(bot: Bot, onPick: () => void) {
 }
 
 /**
- * Published but in no channel: nobody can use it yet, which is where some new people stopped. Says so, with Add to
+ * Published but in no channel: nobody can use it yet, which is where some new people stopped (one that chats in DMs,
+ * only there: src/shared/no-server.ts chatsInDms). Says so, with Add to
  * Discord right there (as the header's). Not while BotProblems has something to say first (its own app's token, the app
  * turned off or not connected, paused): that notice outranks this one.
  */
@@ -283,7 +285,9 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
     <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
       <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
       <p className="min-w-[200px] flex-1">
-        {bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.
+        {chatsInDms(bot)
+          ? `${bot.name} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it. Add it to a server and pick its channel.`
+          : `${bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.`}
       </p>
       <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
         {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}

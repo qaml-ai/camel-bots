@@ -271,7 +271,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, voice: "rachel", updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
@@ -1469,7 +1469,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, voice: "rachel", updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));
@@ -1533,6 +1533,47 @@ test("the web lets a server's owner, an Administrator or Manage Server add bots 
   // A server camel never joined has no row at all (a bot under its own app can be bound there).
   await db.query("delete from discord_guilds where guild = $1", [GUILD]);
   assert.deepEqual(await camelIn(), [false]);
+});
+
+test("a bot's chatsInDms: whether people can talk to it in their DMs with camelBot now, as their DMs are routed (BotDirectory.dmChats)", { timeout: 60_000 }, async t => {
+  const { node, apps, db, call, create, ana } = await appsNode(t);
+  const bot = await create(ana, "aria");
+  const chats = async () => {
+    const one = (await call(ana, "GET", `/api/bots/${bot}`)).body.chatsInDms;
+    const listed = (await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot).chatsInDms;
+    assert.equal(listed, one, "the list says the same");
+    assert.equal(one, await node.directory.dmChats(bot), "as DMs reach it");
+    return one;
+  };
+  const release = async (handlers: string[]) => {
+    await db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ($1, 1, '', '{}', $2) on conflict (bot, version) do update set handlers = excluded.handlers", [bot, handlers]);
+    await db.query("insert into bot_releases (bot, version) values ($1, 1) on conflict (bot) do nothing", [bot]);
+  };
+  // A draft: never released.
+  assert.equal(await chats(), false);
+  await node.directory.setManifest(bot, { dmChat: true });
+  await release(["message"]);
+  assert.equal(await chats(), true);
+  await release(["command"]);
+  assert.equal(await chats(), false, "no message handler");
+  await release(["message", "command"]);
+  // Paused by its owner, and back.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: true })).body.chatsInDms, false);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: false })).body.chatsInDms, true);
+  // Its manifest leaves dmChat out: as migrations/111 carried it over; set, the manifest's wins.
+  await node.directory.setManifest(bot, {});
+  assert.equal(await chats(), false);
+  await db.query("update discord_bots set dm_chat_carried = true where bot = $1", [bot]);
+  assert.equal(await chats(), true, "carried over");
+  await node.directory.setManifest(bot, { dmChat: false });
+  assert.equal(await chats(), false, "its maker turned it off");
+  // Under its own app: never, as its DMs are its own app's.
+  await node.directory.setManifest(bot, { dmChat: true });
+  const app = apps.add({ username: "Aria" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: app.token })).status, 200);
+  const moved = await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: app.id });
+  assert.deepEqual([moved.status, moved.body.app?.id, moved.body.chatsInDms], [200, app.id, false], JSON.stringify(moved.body));
+  assert.equal(await chats(), false);
 });
 
 test("a bot's Last used and uses count real use: not what it ignored, a failed message, or its AI's work; commands and events from before that was recorded do", { timeout: 60_000 }, async t => {

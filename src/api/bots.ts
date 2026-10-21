@@ -28,6 +28,7 @@ import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun,
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
+import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
@@ -457,7 +458,7 @@ export class Bots {
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
-        v.handlers as released_handlers
+        v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -496,6 +497,7 @@ export class Bots {
           commandsProblem: row.app_commands_problem_kind ? { kind: row.app_commands_problem_kind, detail: row.app_commands_problem ?? "" } : null,
         }),
       } : null,
+      chatsInDms: row.chats_in_dms,
       // A voice since dropped from the list is the default's.
       voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
