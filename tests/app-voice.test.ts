@@ -14,6 +14,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { verifyWebhook } from "../src/app/voice.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { realtimeVoiceRefusal } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -64,6 +65,8 @@ async function fakeCamelRun() {
     if (req.method === "POST" && req.url === "/v1/voice/sessions") {
       if (state.refuse) { const refused = state.refuse; state.refuse = null; return send(refused.status, { error: refused.error ?? "refused", code: refused.code }); }
       if (state.listenUnknown && body.brain === "listen") return send(400, { error: "brain: Invalid enum value", code: "INVALID_REQUEST" });
+      const refused = realtimeVoiceRefusal(body);
+      if (refused) return send(400, refused);
       // As camelRun: how the bot should be in the channel (unmuted: a realtime brain speaks).
       return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice }, join: { self_mute: !(body.speak || body.brain === "realtime"), self_deaf: false } });
     }
@@ -413,7 +416,8 @@ test("a call's realtime brain: the owner's voice, who speaks by name, transcript
   const w = await world({ voice: true });
   const { rest, gateway, camelRun, a, b } = w;
   await w.release("mochi", TALKER);
-  // Its owner picked George (Settings → Voice): its session asks for George's OpenAI voice, which the model takes as its nearest.
+  // Its owner picked George (Settings → Voice): its session asks for George's OpenAI realtime voice, ballad, which the
+  // model has (fable, the voice George once fell back to, it refuses: the call fell back to Rachel's alloy).
   await a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
   await a.db.query("insert into app_bots (bot, owner, voice) values ('mochi', 'owner', 'george') on conflict (bot) do update set voice = 'george'");
   // Ana is in the voice channel already (her voice state, with her member, as the gateway gave it).
@@ -424,7 +428,7 @@ test("a call's realtime brain: the owner's voice, who speaks by name, transcript
   assert.equal(created.length, 1);
   const body = created[0]!.body;
   assert.equal(body.brain, "realtime");
-  assert.equal(body.voice, "fable");
+  assert.deepEqual([body.voice, body.realtime.provider, body.realtime.voice], ["ballad", "openai", "ballad"]);
   assert.match(body.realtime.instructions, /^You are mochi, a Discord bot: Listens\./);
   assert.equal(body.deliver, undefined, "no agent declared: the model only talks");
   assert.deepEqual(body.speakers, { [USER.id]: "Ana mod" });

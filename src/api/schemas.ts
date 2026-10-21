@@ -5,7 +5,7 @@ import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-st
 import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
-import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
+import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice as isBotVoice } from "../shared/voices.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
@@ -180,8 +180,8 @@ export const Bot = z.object({
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
-/** A voice of src/shared/voices.ts, by its id. */
-const botVoice = z.string().refine(id => VOICE_IDS.includes(id), `one of ${VOICE_LIST}`);
+/** A voice of src/shared/voices.ts, by its id (River and Daniel, from before, too: they are Rachel and George). */
+const botVoice = z.string().refine(id => isBotVoice(id), `one of ${VOICE_LIST}`);
 
 /** The colour behind a bot's emoji. */
 const avatarColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour as #rrggbb").transform(color => color.toLowerCase());

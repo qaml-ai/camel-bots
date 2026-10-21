@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { DEFAULT_VOICE, VOICE_PREVIEW_LIMITS, botVoice } from "../src/shared/voices.ts";
+import { DEFAULT_VOICE, VOICE_PREVIEW_LIMITS } from "../src/shared/voices.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
@@ -86,24 +86,33 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   // A voice dropped from the list since reads as the default.
   await db.query("update app_bots set voice = 'gone' where bot = $1", [bot]);
   assert.equal((await api(ana, "GET", `/api/bots/${bot}`)).body.voice, DEFAULT_VOICE);
-  await db.query("update app_bots set voice = 'george' where bot = $1", [bot]);
+  // River and Daniel, no longer offered, sounded the same as Rachel and George in calls: a saved one reads as that, and
+  // one picked now (an old page, camel-builder) is saved as that.
+  await db.query("update app_bots set voice = 'river' where bot = $1", [bot]);
+  assert.equal((await api(ana, "GET", `/api/bots/${bot}`)).body.voice, "rachel");
+  assert.equal((await api(ana, "PATCH", `/api/bots/${bot}`, { voice: "daniel" })).body.voice, "george");
+  assert.equal((await db.query("select voice from app_bots where bot = $1", [bot])).rows[0].voice, "george");
 
-  // A preview: WAV as camelRun made it, never cached, from the owner's camel-builder day, in George's voice for each
-  // provider (ElevenLabs first, OpenAI's fable for the fallback), saying a line with the bot's name.
+  // A preview: WAV as camelRun made it, never cached, from the owner's camel-builder day, saying a line with the bot's
+  // name in George's voice in calls (OpenAI's ballad), by OpenAI's text to speech: no ElevenLabs voice, no providers.
   const speeches = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/speech");
   const heard = await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "george" });
   assert.equal(heard.status, 200);
   assert.equal(heard.headers.get("content-type"), "audio/wav");
   assert.equal(heard.headers.get("cache-control"), "no-store");
   assert.equal(Buffer.from(await heard.arrayBuffer()).subarray(0, 4).toString(), "RIFF");
-  const george = botVoice("george")!;
   assert.deepEqual(speeches().at(-1)!.body, {
-    format: "wav", text: "Hi, I'm mochi bot. This is how I sound in a voice call.", voice: "fable",
-    speech: { voices: { elevenlabs: george.elevenlabs, openai: "fable" } }, subject: USERS.ana.id, bucket: "builder", context: { bot, preview: true },
+    format: "wav", text: "Hi, I'm mochi bot. This is how I sound in a voice call.", voice: "ballad",
+    subject: USERS.ana.id, bucket: "builder", context: { bot, preview: true },
   });
   // Its own line, trimmed; any voice of the list, not only the bot's.
   assert.equal((await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "aria", text: "  Roll for initiative!  " })).status, 200);
   assert.deepEqual([speeches().at(-1)!.body.text, speeches().at(-1)!.body.voice], ["Roll for initiative!", "coral"]);
+  // Each voice's preview is the voice its calls speak in (Laura and Brian: marin and cedar, which calls had refused).
+  for (const [voice, openai] of [["laura", "marin"], ["brian", "cedar"], ["river", "alloy"]]) {
+    assert.equal((await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice })).status, 200, voice);
+    assert.equal(speeches().at(-1)!.body.voice, openai, voice);
+  }
 
   // Refused before camelRun is asked: signed out, someone else's bot, a voice not in the list, a line over 120.
   const asked = speeches().length;
@@ -123,7 +132,7 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
 
   // 30 an hour a user (asked ones count, failed ones too), across their bots; then a 429 that says when.
   const used = Number((await db.query("select count(*)::int as n from voice_previews where owner = $1", [USERS.ana.id])).rows[0].n);
-  assert.equal(used, 5);
+  assert.equal(used, 8);
   for (let n = used; n < VOICE_PREVIEW_LIMITS.perHour; n++) assert.equal((await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "lily" })).status, 200);
   const limited = await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "lily" });
   assert.equal(limited.status, 429);

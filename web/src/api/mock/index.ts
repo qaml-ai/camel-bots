@@ -590,7 +590,7 @@ export const mockApi: Api = {
     find(id);
     if (!botVoice(voice)) throw new ApiError(400, "invalid_request", `voice: one of ${VOICE_LIST}`);
     if (text && text.trim().length > 120) throw new ApiError(400, "invalid_request", "text: 120 characters at most");
-    return chime(220 + 40 * BOT_VOICES.findIndex((entry) => entry.id === voice));
+    return chime(220 + 40 * BOT_VOICES.indexOf(botVoice(voice)!));
   },
   async resetPreview(id) {
     await latency();

@@ -380,14 +380,11 @@ export class CamelRun {
 }
 
 /**
- * The voice for each text-to-speech provider of camelRun's chain (its "Speech providers"): ElevenLabs' voice id, and
- * OpenAI's voice for its fallback (src/shared/voices.ts speechVoices).
+ * POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"): no `speech`
+ * (providers and their voices), so OpenAI's text to speech says it, in `voice`.
  */
-export type SpeechVoices = { elevenlabs: string; openai: string };
-
-/** POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"). */
 export interface SpeechRequest {
-  text: string; voice?: string; speech?: { voices: SpeechVoices }; format?: "wav" | "pcm";
+  text: string; voice?: string; format?: "wav" | "pcm";
   subject?: string; bucket?: string; context?: Record<string, unknown>;
 }
 

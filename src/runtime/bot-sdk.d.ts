@@ -259,9 +259,9 @@ declare module "camel-bots" {
   /** How the bot is in a call: ctx.voice.join's options. */
   export interface VoiceJoinOptions {
     /**
-     * The voice it speaks in: rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel or charlie
-     * (OpenAI's names, alloy, coral…, still work); the voice model speaks in its nearest. By default the bot's Voice
-     * setting after the manifest's voiceCharacter. A VoiceCharacter object selects a native provider voice.
+     * The voice it speaks in: rachel, aria, laura, alice, lily, roger, will, brian, george or charlie (OpenAI's names,
+     * alloy, coral, marin…, still work; the voice model speaks in its nearest). By default the bot's Voice setting after
+     * the manifest's voiceCharacter. A VoiceCharacter object selects a native provider voice. For an accent, use `style`.
      */
     voice?: string | VoiceCharacter;
     /** How it speaks in this call: tone, pace, accent, character (1,000 characters), added to its persona. */
