@@ -794,7 +794,7 @@ export function HBars({ items, label, max, format = count, selected, onSelect, u
                 aria-pressed={on}
                 aria-label={`${item.label}: ${format(item.value)}${unit ? ` ${unit}` : ""}.${item.definition ? ` ${item.definition}.` : ""}`}
                 onClick={() => onSelect(item.key)}
-                className={cn(grid, "cursor-pointer outline-none hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
+                className={cn(grid, "cursor-pointer hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-pressed:bg-white/[0.05]")}
               >
                 {inner}
               </button>

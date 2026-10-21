@@ -30,7 +30,7 @@ export function Timers({ schedules, manifest, onFire }: { schedules: readonly Pr
     <Popover>
       <PopoverTrigger
         aria-label={`Schedules and alarms (${rows.length})`}
-        className="relative grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
+        className="relative grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
       >
         <AlarmClock aria-hidden className="size-[18px]" />
         <span aria-hidden className="absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] leading-4 font-semibold text-white">{rows.length}</span>

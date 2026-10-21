@@ -20,10 +20,10 @@ export const OPS_OPTIONS = { staleTime: 60_000 } as const;
 export const toolMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /**
- * Keyboard focus only, with room around it. outline-solid too: outline-none sets Tailwind's outline style to none, and
- * outline-2 alone draws in that style (no ring).
+ * Keyboard focus only, with room around it. No outline-none: it sets Tailwind's outline style to none, and outline-2
+ * draws in that style (no ring).
  */
-export const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring";
+export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** A tab's section: a heading and one line under it. */
 export function SectionHead({ title, children, tools }: { title: string; children?: ReactNode; tools?: ReactNode }) {
