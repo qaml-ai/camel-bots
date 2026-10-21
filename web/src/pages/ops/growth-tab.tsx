@@ -1,15 +1,16 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useMemo, type Dispatch, type SetStateAction } from "react";
 import { api, type OpsBot, type OpsDay, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
-  signupOrigins, signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
+  signupCountries, signupOrigins, signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
-import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupOriginsTable, SignupServersTable, SignupsChart, SourcesTable, Stat, TurnoverChart, type CohortWords } from "./charts";
+import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupOriginsTable, SignupServersTable, SignupsChart, SourcesTable, Stat, TurnoverChart, sourceLabel, type CohortWords } from "./charts";
 import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Toggle, opsKey, toolMissing } from "./parts";
+import { WorldMap } from "./world-map";
 
 /**
  * Growth: are we growing? Outside users' headline figures with their week against the one before, the days' trends
@@ -113,8 +114,10 @@ export interface GrowthView {
   heard: boolean;
   /** The Sources card's window, in days. */
   sources: (typeof SOURCE_RANGES)[number];
+  /** Whose countries the map shows: "all", or a source as signupOrigins folds them. */
+  countries: string;
 }
-export const GROWTH_VIEW: GrowthView = { range: 30, activity: "7d", heard: false, sources: 30 };
+export const GROWTH_VIEW: GrowthView = { range: 30, activity: "7d", heard: false, sources: 30, countries: "all" };
 
 /** A day's average over a series, today (still going) left out when there are other days. */
 const perDay = (values: number[]) => {
@@ -130,6 +133,7 @@ export function GrowthTab({ users, bots, view, setView }: {
   const setActivityRange = (activity: ActivityRangeKey) => setView((prev) => ({ ...prev, activity }));
   const setShowHeard = (heard: boolean) => setView((prev) => ({ ...prev, heard }));
   const setSourceRange = (sources: GrowthView["sources"]) => setView((prev) => ({ ...prev, sources }));
+  const setCountrySource = (countries: string) => setView((prev) => ({ ...prev, countries }));
   const { range: hours } = ACTIVITY_RANGES.find((entry) => entry.key === activityRange)!;
   const daily = useQuery({ queryKey: opsKey("daily", DAILY_DAYS), queryFn: () => api.ops.daily(DAILY_DAYS), ...OPS_OPTIONS });
   const signups = useQuery({ queryKey: opsKey("signups_daily", range), queryFn: () => api.ops.signupsDaily(range), ...OPS_OPTIONS });
@@ -168,6 +172,20 @@ export function GrowthTab({ users, bots, view, setView }: {
   const signupDays = signups.data ? signupsByDay(signups.data, range) : null;
   const signupPlaces = signups.data ? signupServers(signups.data) : null;
   const origins = signups.data ? signupOrigins(signups.data) : null;
+  // The map's countries: every source's (is any recorded at all?), and the picked source's. Kept between renders, so the
+  // map is drawn again only when they change.
+  const everywhere = useMemo(() => (signups.data ? signupCountries(signups.data) : null), [signups.data]);
+  const countries = useMemo(
+    () => (signups.data && view.countries !== "all" ? signupCountries(signups.data, view.countries) : everywhere),
+    [signups.data, view.countries, everywhere],
+  );
+  // A pick with no sign-ups in these days (or folded into "Other") shows all, and stays all: it doesn't come back later.
+  const pickGone = countries?.source === "all" && view.countries !== "all";
+  useEffect(() => {
+    if (pickGone) setView((prev) => ({ ...prev, countries: "all" }));
+  }, [pickGone, setView]);
+  /** The source picked, in quotes as the notes name sources ("ChatGPT"); null for all. */
+  const picked = countries && countries.source !== "all" ? `"${sourceLabel(countries.source)}"` : null;
   const sources = users.data ? sourceStats(users.data, view.sources) : null;
   /** Bots' usage up to this day counted only commands and buttons: said under each chart of it. */
   const untrackedHint = untrackedTill ? (
@@ -324,6 +342,37 @@ export function GrowthTab({ users, bots, view, setView }: {
           <SignupServersTable rows={signupPlaces} />
         ) : (
           <Empty>None known in these {range} days yet. It's recorded for each new sign-up on the website.</Empty>
+        )}
+      </Card>
+
+      <Card
+        title="Sign-ups by country"
+        note={`The countries the last ${range} days' sign-ups came from. Brighter blue means more sign-ups. The country is from their first sign-in on the website. "Not recorded" means we don't know it. That's everyone who signed up before we began recording countries, and people who signed up in Discord and haven't signed in on the website since.`}
+        query={signups}
+        tools={
+          everywhere?.recorded && everywhere.sources.length > 1 ? (
+            <Choice
+              label="Sign-ups from"
+              options={[{ value: "all", label: "All" }, ...everywhere.sources.map((source) => ({ value: source, label: sourceLabel(source) }))]}
+              value={countries?.source ?? "all"}
+              onChange={setCountrySource}
+            />
+          ) : null
+        }
+      >
+        {!everywhere?.recorded || !countries ? (
+          <Empty>None recorded in these {range} days yet. It's recorded at each sign-in on the website.</Empty>
+        ) : countries.recorded ? (
+          <>
+            {/* First, so the map isn't taken for everyone while most aren't recorded. */}
+            <p className="mb-2 text-xs text-muted-foreground">
+              We know the country of {countries.recorded === countries.signups ? "all" : `${count(countries.recorded)} of the`} {count(countries.signups)} sign-ups
+              {picked ? ` from ${picked}` : ""} in these {range} days.
+            </p>
+            <WorldMap data={countries} name={`Sign-ups by country${picked ? ` from ${picked}` : ""}, the last ${range} days`} />
+          </>
+        ) : (
+          <Empty>No sign-ups from {picked} have a known country in these {range} days.</Empty>
         )}
       </Card>
 

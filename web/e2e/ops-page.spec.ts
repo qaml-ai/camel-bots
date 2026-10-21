@@ -48,6 +48,36 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   // "Other" lists the sources it adds up under it.
   await expect(places.getByRole("row", { name: /^Other / })).toBeVisible();
   await expect(places.getByRole("row", { name: /^Pricing page / })).toBeVisible();
+  // Sign-ups by country: a map whose label names the most, the countries by name with how many, and those not recorded;
+  // a source picked, both show only its sign-ups. A country's tooltip on hover; from the keyboard, the arrow keys step
+  // through the countries, most first.
+  const byCountry = card(page, "Sign-ups by country");
+  const map = byCountry.getByRole("img", { name: /^Sign-ups by country/ });
+  await expect(map).toHaveAccessibleName(/^Sign-ups by country, the last 90 days: \D+ \d+, /);
+  const listed = byCountry.getByRole("list", { name: "Countries, most sign-ups first" });
+  await expect(listed).toContainText(/United States \d+/);
+  await expect(listed).toContainText("Russia");
+  await expect(byCountry.getByText("Not recorded", { exact: true })).toBeVisible();
+  await expect(byCountry.getByText(/^We know the country of \d+ of the \d+ sign-ups in these 90 days\.$/)).toBeVisible();
+  await byCountry.getByRole("group", { name: "Sign-ups from" }).getByRole("button", { name: "ChatGPT" }).click();
+  await expect(map).toHaveAccessibleName(/^Sign-ups by country from "ChatGPT", the last 90 days: /);
+  await expect(listed).toContainText(/India \d+/);
+  await expect(listed).not.toContainText("Russia");
+  await expect(byCountry.getByText(/^We know the country of \d+ of the \d+ sign-ups from "ChatGPT" in these 90 days\.$/)).toBeVisible();
+  await map.locator('[data-code="IN"]').hover();
+  await expect(byCountry.getByRole("tooltip")).toHaveText(/^IndiaSign-ups\d+$/);
+  await page.mouse.move(0, 0);
+  await expect(byCountry.getByRole("tooltip")).toHaveCount(0);
+  await byCountry.getByRole("button", { name: "More" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(map).toBeFocused();
+  const [first, second] = (await listed.getByRole("listitem").allTextContents()).map((text) => text.replace(/ [\d,]+$/, ""));
+  await expect(byCountry.getByRole("tooltip")).toContainText(first);
+  await page.keyboard.press("ArrowRight");
+  await expect(byCountry.getByRole("tooltip")).toContainText(second);
+  await byCountry.getByRole("group", { name: "Sign-ups from" }).getByRole("button", { name: "Discord page" }).click();
+  await expect(listed).toContainText(/United States \d+/);
+  await expect(listed).not.toContainText("India");
   // Where they signed in from and their Discord's language, by name, per source and for all; the ones from before these
   // were recorded (the mock's last 5 days have them) say so.
   const where = card(page, "Where sign-ups are from");

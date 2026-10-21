@@ -342,6 +342,68 @@ export function topCounts(counts: Record<string, number>, most = 3): { top: Arra
   return { top: ranked.slice(0, most), rest: total(ranked.slice(most), (entry) => entry.count) };
 }
 
+/** One source's sign-ups by country (signupCountries), for the map. */
+export interface SignupCountries {
+  /** "all" or the source shown. */
+  source: string;
+  /** The sources to pick from, as signupOrigins ranks and folds them: most sign-ups first, "other" last. */
+  sources: string[];
+  /** Country code to how many, most first (then by name), none at 0. */
+  countries: Array<{ code: string; count: number }>;
+  /** How many have a country: the countries added up. */
+  recorded: number;
+  /** How many have none recorded. */
+  unknown: number;
+  signups: number;
+}
+
+/**
+ * The countries the sign-ups from `source` signed in from, most first ("all": every source; "other": the ones
+ * signupOrigins folds into it), and how many have none recorded. A source not among them (none in these days) shows all.
+ */
+export function signupCountries(rows: OpsSignup[], source = "all", most = 6): SignupCountries {
+  const origins = signupOrigins(rows, most);
+  const picked = (source !== "all" && origins.rows.find((row) => row.source === source)) || origins.all;
+  const countries = topCounts(picked.countries, Infinity)
+    .top.map((entry) => ({ code: entry.key, count: entry.count }))
+    .sort((a, b) => b.count - a.count || countryName(a.code).localeCompare(countryName(b.code)));
+  return {
+    source: picked.source, sources: origins.rows.map((row) => row.source), countries, recorded: total(countries, (entry) => entry.count), unknown: picked.noCountry,
+    signups: picked.signups,
+  };
+}
+
+/** 1, 2, 3 or 5 times a power of ten, whichever is nearest `value` on a log scale. */
+function roundNice(value: number): number {
+  const power = 10 ** Math.floor(Math.log10(value));
+  return [1, 2, 3, 5, 10].map((factor) => factor * power).reduce((best, next) => (Math.abs(Math.log(next / value)) < Math.abs(Math.log(best / value)) ? next : best));
+}
+
+/**
+ * A map's shades for counts from 1 to `max`: each one's least count, 1 first, up to `most` of them, evenly spaced on a
+ * log scale and rounded (1, 2, 3, 5, 10, 20…). Counts are skewed (a few countries have most sign-ups), so a country with
+ * 1 or 2 still gets a shade of its own.
+ */
+export function countSteps(max: number, most = 5): number[] {
+  if (max < 1) return [];
+  const steps = [1];
+  for (let index = 1; index < most; index++) {
+    const step = roundNice(max ** (index / most));
+    if (step > steps.at(-1)! && step <= max) steps.push(step);
+  }
+  return steps;
+}
+
+/** Which of countSteps' shades `value` takes: the last step at or under it (-1 for none). */
+export const stepOf = (steps: number[], value: number) => steps.findLastIndex((step) => value >= step);
+
+/** Each shade's counts in words: "1", "2–4", "5–19", the last up to `max` ("20–48"). */
+export const stepLabels = (steps: number[], max: number) =>
+  steps.map((step, index) => {
+    const last = index === steps.length - 1 ? max : steps[index + 1] - 1;
+    return last > step ? `${count(step)}–${count(last)}` : count(step);
+  });
+
 const displayNames = (type: "region" | "language") => {
   try {
     return new Intl.DisplayNames(["en"], { type });

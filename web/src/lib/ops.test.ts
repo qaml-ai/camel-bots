@@ -6,10 +6,10 @@ import {
   type OpsServer, type OpsSignup, type OpsTriage, type OpsUser,
 } from "@/api/types";
 import {
-  ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, countryName, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
+  ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, countryName, countSteps, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
   filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, localeName, nextSort, nextStep,
-  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupOrigins, signupServers, signupsByDay, sizeBuckets, sourceStats, sortRows, spend, stuckPeople,
-  stickiness, takeaway, tokensLine, topCounts, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
+  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupCountries, signupOrigins, signupServers, signupsByDay, sizeBuckets, sourceStats, sortRows, spend, stuckPeople,
+  stepLabels, stepOf, stickiness, takeaway, tokensLine, topCounts, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -194,6 +194,50 @@ describe("signupOrigins", () => {
     expect(origins.rows.map((row) => [row.source, row.signups, row.countries, row.noCountry])).toEqual([["a", 10, { US: 1 }, 9], ["b", 9, { US: 1 }, 8], ["other", 15, { US: 2 }, 13]]);
     expect(origins.rows[2].parts?.map((row) => row.source)).toEqual(["c", "d"]);
     expect(origins.all.signups).toBe(34);
+  });
+});
+
+describe("signupCountries", () => {
+  const rows: OpsSignup[] = [
+    { day: "2026-10-21", source: "discord-page", count: 6, countries: { US: 3, BE: 1, SG: 1 }, country_unknown: 1, locales: {}, locale_unknown: 6 },
+    { day: "2026-10-20", source: "discord-page", count: 4 },
+    { day: "2026-10-21", source: "chatgpt", count: 3, countries: { IN: 2, US: 1 }, country_unknown: 0, locales: {}, locale_unknown: 3 },
+    { day: "2026-10-21", source: "blog", count: 1, countries: { SE: 1 }, country_unknown: 0, locales: {}, locale_unknown: 1 },
+    { day: "2026-10-21", source: "home", count: 1, countries: {}, country_unknown: 1, locales: {}, locale_unknown: 1 },
+  ];
+  it("adds up every source's countries, most first (then by name: Singapore before Sweden), and those not recorded; rows from before them are all not recorded", () => {
+    expect(signupCountries(rows)).toEqual({
+      source: "all", sources: ["discord-page", "chatgpt", "blog", "home"], countries: [{ code: "US", count: 4 }, { code: "IN", count: 2 }, { code: "BE", count: 1 }, { code: "SG", count: 1 }, { code: "SE", count: 1 }],
+      recorded: 9, unknown: 6, signups: 15,
+    });
+  });
+  it("shows one source's, or other's (the sources signupOrigins folds into it); one not in these days shows all", () => {
+    expect(signupCountries(rows, "chatgpt")).toMatchObject({ source: "chatgpt", countries: [{ code: "IN", count: 2 }, { code: "US", count: 1 }], recorded: 3, unknown: 0, signups: 3 });
+    const folded = signupCountries(rows, "other", 3);
+    expect(folded.sources).toEqual(["discord-page", "chatgpt", "other"]);
+    expect(folded).toMatchObject({ source: "other", countries: [{ code: "SE", count: 1 }], recorded: 1, unknown: 1, signups: 2 });
+    expect(signupCountries(rows, "codex").source).toBe("all");
+    expect(signupCountries([], "chatgpt")).toEqual({ source: "all", sources: [], countries: [], recorded: 0, unknown: 0, signups: 0 });
+  });
+});
+
+describe("countSteps, stepOf and stepLabels", () => {
+  it("spaces a map's shades on a log scale from 1, rounded, as many as the counts allow", () => {
+    expect(countSteps(0)).toEqual([]);
+    expect(countSteps(1)).toEqual([1]);
+    expect(countSteps(2)).toEqual([1, 2]);
+    expect(countSteps(4)).toEqual([1, 2, 3]);
+    expect(countSteps(10)).toEqual([1, 2, 3, 5]);
+    expect(countSteps(100)).toEqual([1, 3, 5, 20, 50]);
+    expect(countSteps(1000)).toEqual([1, 5, 20, 50, 300]);
+  });
+  it("gives a count its shade and each shade its counts in words, the last up to the most", () => {
+    const steps = countSteps(48);
+    expect(steps).toEqual([1, 2, 5, 10, 20]);
+    expect([0, 1, 4, 5, 19, 20, 48].map((value) => stepOf(steps, value))).toEqual([-1, 0, 1, 2, 3, 4, 4]);
+    expect(stepLabels(steps, 48)).toEqual(["1", "2–4", "5–9", "10–19", "20–48"]);
+    expect(stepLabels([1], 1)).toEqual(["1"]);
+    expect(stepLabels([1, 2], 2)).toEqual(["1", "2"]);
   });
 });
 
