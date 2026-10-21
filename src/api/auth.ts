@@ -503,10 +503,12 @@ export class Auth {
 
   /**
    * The create flow's step a user with no bots yet reached (POST /api/me/create-flow): an ops event, never waited for,
-   * so a sign-up who leaves before making a bot shows where they stopped. No log line: it is not a failure.
+   * so a sign-up who leaves before making a bot shows where they stopped, with the start screen it opened on
+   * (`/new?for=<slug>`), so sign-ups and their bots can be counted by the camelai.com page they came from. No log line:
+   * it is not a failure.
    */
-  createFlowStep(user: string, step: CreateFlowStep) {
-    void opsEvent(this.config.db, "create_flow_step", user, { step });
+  createFlowStep(user: string, step: CreateFlowStep, startScreen?: string) {
+    void opsEvent(this.config.db, "create_flow_step", user, { step, ...(startScreen ? { startScreen } : {}) });
   }
 
   /** What happened with `user`'s camelAI community card (POST /api/me/community-card): kept the first time only. */

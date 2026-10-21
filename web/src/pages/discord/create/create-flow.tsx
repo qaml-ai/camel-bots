@@ -35,6 +35,7 @@ import {
 import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY } from "@/lib/kickoff";
 import { camelLook, ownLookChanges } from "@/lib/look";
+import { startScreen, startState } from "@/lib/start-screens";
 import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -47,13 +48,18 @@ import { OwnNameStep, type TooSoon } from "./own-name-step";
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
  * progress dots. 3 steps on Camel's app, 4 on your own app. The step is in the address (`/new?step=`), every choice is
- * kept going back and forth, and nothing is built until "Create <name>".
+ * kept going back and forth, and nothing is built until "Create <name>". `/new?for=<slug>` opens it on a start screen
+ * (lib/start-screens.ts), `&add=<id>,<id>` with those add-ons on, and both stay in the address from step to step.
  */
 export function CreateFlow({ me }: { me: Me }) {
   const search = useSearch({ from: "/new" });
   const navigate = useNavigate({ from: "/new" });
   const bots = useBots();
-  const [draft, setDraft] = useState<FlowDraft>({ words: "", app: "camel" });
+  const screen = useMemo(() => startScreen(search.for), [search.for]);
+  const [draft, setDraft] = useState<FlowDraft>(() => {
+    const start = startState(screen, { add: search.add });
+    return { words: start.words, addOns: start.added, app: "camel" };
+  });
   const patch = (change: Partial<FlowDraft>) => setDraft((current) => ({ ...current, ...change }));
 
   // Your own app: your connected apps (once it's picked), and the one found on "Connect your Discord app". It's the
@@ -71,7 +77,7 @@ export function CreateFlow({ me }: { me: Me }) {
   const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
   const at = steps.indexOf(step);
-  const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: { step: to === "describe" ? undefined : to }, replace }), [navigate]);
+  const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: (prev) => ({ for: prev.for, add: prev.add, step: to === "describe" ? undefined : to }), replace }), [navigate]);
   // An address past what's filled in (a reload, an old link) shows the step it reaches, and says so.
   useEffect(() => {
     if ((search.step ?? "describe") !== step) go(step, true);
@@ -201,13 +207,14 @@ export function CreateFlow({ me }: { me: Me }) {
   );
   const brandNew = bots.data?.length === 0;
   // While they have no bots, the server is told each step they reach (once a step a visit), so a sign-up who leaves
-  // before making one shows where they stopped (scripts/ops.ts signups, the watcher's funnel_drop). A failure is ignored.
+  // before making one shows where they stopped (scripts/ops.ts signups, the watcher's funnel_drop), with the start
+  // screen they came with (`/new?for=`), so they can be counted by the page they came from. A failure is ignored.
   const told = useRef(new Set<FlowStep>());
   useEffect(() => {
     if (!brandNew || told.current.has(step)) return;
     told.current.add(step);
-    api.createFlowStep(step).catch(() => {});
-  }, [brandNew, step]);
+    api.createFlowStep(step, screen.slug ?? undefined).catch(() => {});
+  }, [brandNew, step, screen.slug]);
   // Step 2 is two columns from 1100 px: a wider column.
   const wide = step === "app";
 
@@ -243,7 +250,15 @@ export function CreateFlow({ me }: { me: Me }) {
             wide && "min-[1100px]:max-w-[968px]",
           )}
         >
-          {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
+          {step === "describe" ? (
+            <DescribeStep
+              screen={screen}
+              words={draft.words}
+              added={draft.addOns ?? []}
+              onChange={({ words, added }) => patch(added ? { words, addOns: added } : { words })}
+              onNext={primary.go}
+            />
+          ) : null}
           {step === "app" ? (
             <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
           ) : null}

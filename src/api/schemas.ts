@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
-import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
 import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
@@ -82,6 +82,7 @@ export const HelloResult = z.object({
 }).meta({ id: "HelloResult" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
+  startScreen: z.string().regex(START_SCREEN_SLUG).optional().describe("The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows"),
 }).meta({ id: "CreateFlowStep" });
 const AppPageField = z.enum(APP_PAGES).describe("The page it was on: home (/), new (the create flow), bot (a bot's page) or other");
 export const AppBooted = z.object({ page: AppPageField }).meta({ id: "AppBooted" });

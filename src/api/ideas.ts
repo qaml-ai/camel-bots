@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Db } from "../db.ts";
 import { ApiError, notFound } from "./http.ts";
+import { START_ADD_ONS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 
 /**
  * Starting from an idea: a link such as `/new?prompt=<idea>&ref=<source>` (the sales site's, say) opens a new bot with
@@ -30,6 +31,20 @@ export function cleanIdea(value: string | null | undefined): string | null {
 /** Where a link came from (`ref=discord-landing`): letters, digits, `.`, `_` and `-`, at most 64, lowercased; else null. */
 export function cleanRef(value: string | null | undefined): string | null {
   return typeof value === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value.toLowerCase() : null;
+}
+
+/**
+ * The create flow a link without an idea opens (`/new`), with its start screen (`for`) and the add-ons it starts with
+ * (`add`) when they're well formed (src/shared/create-flow-steps.ts), lowercased; anything else is dropped. What they
+ * mean is the web app's (web/src/lib/start-screens.ts): it shows only the screens and add-ons it has.
+ */
+export function startPath(params: URLSearchParams): string {
+  const screen = params.get("for")?.toLowerCase(), add = params.get("add")?.toLowerCase();
+  const query = [
+    ...(screen && START_SCREEN_SLUG.test(screen) ? [`for=${screen}`] : []),
+    ...(add && START_ADD_ONS.test(add) ? [`add=${add}`] : []),
+  ];
+  return query.length ? `/new?${query.join("&")}` : "/new";
 }
 
 /** `made`: its bot was made (`botId`, null once that bot was deleted). */

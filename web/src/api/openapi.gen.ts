@@ -1278,6 +1278,8 @@ export interface components {
              * @enum {string}
              */
             step: "describe" | "app" | "connect" | "name";
+            /** @description The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows */
+            startScreen?: string;
         };
         AppBooted: {
             /**

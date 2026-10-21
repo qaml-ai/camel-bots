@@ -19,6 +19,8 @@ export type AppChoice = "camel" | "own";
 /** What's chosen so far, kept while going back and forth. No bot is made until Create. */
 export interface FlowDraft {
   words: string;
+  /** The start screen's add-ons marked as added (lib/start-screens.ts), by id. */
+  addOns?: string[];
   app: AppChoice;
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;

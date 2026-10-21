@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { cleanIdea, cleanRef, MAX_IDEA } from "../src/api/ideas.ts";
+import { cleanIdea, cleanRef, MAX_IDEA, startPath } from "../src/api/ideas.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -37,6 +37,18 @@ test("an idea from a link is plain text, cut to 2,000 characters; a ref is a sho
   assert.ok(long.endsWith("🎲"), "never half an emoji");
   assert.equal(cleanRef("Discord-Landing_2.0"), "discord-landing_2.0");
   for (const bad of ["", "a b", "x".repeat(65), "<b>", "a/b", null]) assert.equal(cleanRef(bad), null);
+});
+
+test("a link's start screen (for) and add-ons (add) are kept for the create flow when well formed, and nothing else", () => {
+  const path = (query: string) => startPath(new URLSearchParams(query));
+  assert.equal(path(""), "/new");
+  assert.equal(path("ref=seo&prompt=x&step=name"), "/new");
+  assert.equal(path("for=voice"), "/new?for=voice");
+  assert.equal(path("for=Moderation&add=Embeds,purge&ref=seo"), "/new?for=moderation&add=embeds,purge");
+  assert.equal(path("add=embeds"), "/new?add=embeds");
+  assert.equal(path(`add=${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}`), `/new?add=${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}`);
+  for (const bad of ["a b", "<b>", "a/b", "x".repeat(33), "voice&next=//evil.example", "a,b", ""]) assert.equal(path(`for=${encodeURIComponent(bad)}`), "/new", bad);
+  for (const bad of ["a b", "a,,b", ",a", "a,", "<b>", Array.from({ length: 21 }, (_, i) => `a${i}`).join(",")]) assert.equal(path(`for=voice&add=${encodeURIComponent(bad)}`), "/new?for=voice", bad);
 });
 
 test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's source", { skip, timeout: 120_000 }, async () => {
@@ -203,6 +215,20 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   assert.ok(!JSON.stringify((await db.query("select subject, detail from ops_events")).rows).includes("cy@example.com"));
   // Plain /new is the web app's page, not answered here.
   assert.notEqual((await open("/new")).status, 302);
+  assert.notEqual((await open("/new?for=voice", ana)).status, 302);
+  assert.notEqual((await open("/new?for=voice")).status, 302);
+  // A camelai.com page's link (`for`: its start screen, `add`: add-ons to start with) comes back to them after signing
+  // in, and keeps them signed in. Ill-formed ones are dropped.
+  assert.equal((await open("/new?for=moderation&add=embeds,purge&ref=seo-moderation", ana)).headers.get("location"), "/new?for=moderation&add=embeds,purge");
+  assert.equal((await open("/new?for=%3Cb%3E&ref=seo", ana)).headers.get("location"), "/new");
+  const landing = await open("/new?for=Voice&ref=seo-voice");
+  const landingState = new URL(landing.headers.get("location")!).searchParams.get("state");
+  assert.deepEqual((await db.query("select next, idea_prompt, idea_ref from oauth_states where state = $1", [landingState])).rows[0], { next: "/new?for=voice", idea_prompt: null, idea_ref: "seo-voice" });
+  const fromLanding = await back(landing, "bo");
+  assert.equal(fromLanding.location, "/new?for=voice");
+  // With an idea, the idea's bot: the start screen is for the create flow, which an idea skips.
+  const withIdea = await back(await open(`/new?prompt=${encodeURIComponent("A voice bot")}&for=voice&ref=seo-voice`), "bo");
+  assert.match(withIdea.location, /^\/new\?idea=[A-Za-z0-9_-]{32}$/);
 
   // The sign-in page, opened from a link with a source (the sales site's LOG IN: `/?ref=nav-login`): its button
   // (web/src/lib/sign-in.ts) passes the source on, and GET /auth/discord keeps it with the sign-in as /new does,
