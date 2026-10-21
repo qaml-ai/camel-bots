@@ -1394,6 +1394,11 @@ export interface components {
              * @enum {boolean}
              */
             pickChannels?: true;
+            /**
+             * @description With allChannels: its own Discord app joined the server (someone added the app with its invite link) where it had no channels, so it went into every channel there, as most Discord bots do. It hears them as allChannels does; channels picked there replace it
+             * @enum {boolean}
+             */
+            joined?: true;
             /** @description Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead */
             camelInstalled: boolean;
         };

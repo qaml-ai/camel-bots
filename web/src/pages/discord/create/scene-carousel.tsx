@@ -83,7 +83,8 @@ export function SceneCarousel({ app, name, appName, look, camelLook, camel, kind
         ))}
       </TabsList>
       {SCENES.map((item) => (
-        <TabsContent key={item.id} value={item.id} className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        // flex-none: the column beside it is taller, and the panel would stretch, so its ring wouldn't fit the window.
+        <TabsContent key={item.id} value={item.id} className="flex-none rounded-[10px]">
           {item.id === scene.id ? (
             <div
               role="img"

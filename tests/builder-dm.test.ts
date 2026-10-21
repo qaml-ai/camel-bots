@@ -1199,20 +1199,24 @@ test("a DM's <dm> block through the node: once, until camel-builder answers or g
   assert.doesNotMatch(agentOf("za")!.prompts.find(prompt => prompt.text.endsWith("from the web too"))!.text, /<dm>/);
 });
 
-test("/camel create: an account it makes comes from camel-create, one it finds keeps its own; each run is kept with its server and what its About me showed", async () => {
+test("/camel create: an account it makes comes from camel-create in the language of their Discord app, one it finds keeps its own; each run is kept with its server and what its About me showed", async () => {
   const guild = "810000000000000001";
   // The server shows a bot's look with the usual line (it's a control server: src/discord/bio-test.ts).
   await db.query("insert into guild_bot_profiles (guild, applied) values ($1, $2) on conflict (guild) do update set applied = excluded.applied",
     [guild, JSON.stringify({ nick: "Pebble", bio: `I keep score.\n\n${MADE_WITH_LINE}` })]);
   await db.query("insert into users (id, name, signup_ref) values ($1, 'xb', 'reddit')", [USERS.xb.id]);
-  const inServer = (who: Who) => ({ channel_id: "800000000000000001", guild_id: guild, member: { user: USERS[who], permissions: "0" } });
+  const inServer = (who: Who) => ({ channel_id: "800000000000000001", guild_id: guild, member: { user: USERS[who], permissions: "0" }, locale: "pt-BR" });
   // xa never signed in: the first run makes their account; xb had one.
   assert.equal((await create(inServer("xa"), "a dice bot")).data.content, `Check your DMs: https://discord.com/channels/@me/${DMS.xa}`);
   await create(inServer("xa"));
-  await create({ channel_id: DMS.xa, user: USERS.xa });
+  await create({ channel_id: DMS.xa, user: USERS.xa, locale: "fr" });
   await create(inServer("xb"));
   const refs = Object.fromEntries((await db.query("select id, signup_ref from users where id = any ($1)", [[USERS.xa.id, USERS.xb.id]])).rows.map(row => [row.id, row.signup_ref]));
   assert.deepEqual(refs, { [USERS.xa.id]: CAMEL_CREATE_REF, [USERS.xb.id]: "reddit" });
+  // The language of their Discord app, from the run that made the account: a later run, or an account it found, keeps
+  // what it had (a web sign-in keeps it current).
+  const locales = Object.fromEntries((await db.query("select id, locale from users where id = any ($1)", [[USERS.xa.id, USERS.xb.id]])).rows.map(row => [row.id, row.locale]));
+  assert.deepEqual(locales, { [USERS.xa.id]: "pt-BR", [USERS.xb.id]: null });
   assert.equal(CAMEL_CREATE_REF, "camel-create");
   const runs = (await db.query("select user_id, guild, shown, new_account from camel_create_runs where user_id = any ($1) order by id", [[USERS.xa.id, USERS.xb.id]])).rows;
   assert.deepEqual(runs, [
@@ -1526,6 +1530,8 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   // website (which records their handle) leaves its source as it is (SIGNUP_SOURCE_SQL), not direct.
   const source = async () => (await db.query(`select u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source from users u where id = $1`, [USERS.jo.id])).rows[0];
   assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
+  // A gateway message says no language and no country: both wait for their first sign-in on the website.
+  assert.deepEqual((await db.query("select country, locale from users where id = $1", [USERS.jo.id])).rows[0], { country: null, locale: null });
   await db.query("update users set username = 'jo' where id = $1", [USERS.jo.id]);
   assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
   await db.query("update users set username = null where id = $1", [USERS.jo.id]);

@@ -40,3 +40,22 @@ export async function recordSignupContext(db: Db, team: string[], user: string, 
     [team, guilds.map(guild => guild.id), user, managesAServer]);
   return { managesAServer, servers: row?.servers ?? 0 };
 }
+
+/**
+ * The country `request` came from, as Cloudflare says it (CF-IPCountry; production is behind Cloudflare, and the load
+ * balancer takes connections from Cloudflare alone, infra/terraform/alb.tf): an ISO 3166-1 alpha-2 code, uppercase
+ * (users.country, migrations/124_user_country_locale.sql). Null without one, for XX (Cloudflare doesn't know) and for
+ * anything else that isn't two letters (T1, Tor). Only the code is kept, never the address.
+ */
+export function countryOf(request: Request): string | null {
+  const code = request.headers.get("cf-ipcountry")?.trim().toUpperCase() ?? "";
+  return /^[A-Z]{2}$/.test(code) && code !== "XX" ? code : null;
+}
+
+/**
+ * The language of someone's Discord app as Discord says it (`locale` on GET /users/@me and on an interaction: en-US,
+ * en-GB, pt-BR, es-419, zh-CN, fr), for users.locale; null for anything that doesn't look like one.
+ */
+export function discordLocale(value: unknown): string | null {
+  return typeof value === "string" && value.length <= 10 && /^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$/.test(value) ? value : null;
+}

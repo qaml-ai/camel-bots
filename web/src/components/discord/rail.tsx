@@ -19,7 +19,7 @@ const onPage = { includeSearch: false } as const;
 
 // A round icon that rounds off into a square on hover and while its page is open, as in Discord's server list.
 const icon =
-  "grid size-11 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 outline-none group-hover/item:rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "grid size-11 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 group-hover/item:rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /**
  * The one side nav (docs/discord-ui.md): camel-builder at the top, your bots, + for a new bot, and at the bottom Get

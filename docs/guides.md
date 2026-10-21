@@ -26,14 +26,15 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   one component less; camel's button takes a row (use 4). Bots that answered DMs in the 30 days before dmChat came
   have it on until set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
-- **All channels**: a server's staff (Manage Server) can add a bot to every channel of their server instead of some
-  (a moderation bot, a logger): every channel and thread its app can view there, voice channels' text chat too, and
-  channels made later. Private channels its app can't view stay unheard. It reads every message there, and any AI on
-  them counts toward its daily AI budget, so it answers only what it must (`mentionsBot`, `forOtherBot`). Only when the person asks: on its own app, `add_all_channels` (they approve a card);
-  on the camel app, `request_install` with `allChannels` (Discord's screen, where they pick the server);
-  or on the bot's page (Add to Discord, All channels), or `/camel add bot:<name> all_channels:True` in the server. It
-  replaces the bot's channels there; channels added later change nothing. Back to some channels: `uninstall` with
-  `channel` "all" (it leaves the server), then add the channels.
+- **All channels**: every channel and thread its app can view in a server, voice channels' text chat and channels
+  made later too; ones its role can't view stay unheard. It reads every message there (any AI on them counts toward
+  its daily AI budget), so it answers only what it must (`mentionsBot`, `forOtherBot`). **An own-app bot starts in
+  All channels in each server that adds its app** (its invite link) unless it has channels there, so it works there
+  with no setup; channels picked there replace that. Else only when the person asks (a moderation bot, a logger;
+  Manage Server): own app, `add_all_channels` (they approve a card); camel app, `request_install` with `allChannels`;
+  or the bot's page, or `/camel add bot:<name> all_channels:True`. It replaces the bot's channels there; channels
+  added later change nothing. Back to some channels: `uninstall` with `channel` "all" (it leaves the server, an own
+  app's until its app is added again), then add the channels.
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
   `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
 

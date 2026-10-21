@@ -107,7 +107,9 @@ function TabsContent({
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn("flex-1 outline-none", className)}
+      // A panel is a Tab stop (Radix), so it shows the keyboard's ring, 2px out. No outline-none: in Tailwind 4 it
+      // would hide the ring.
+      className={cn("flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", className)}
       {...props}
     />
   )

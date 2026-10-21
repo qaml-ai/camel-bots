@@ -265,6 +265,8 @@ export interface RawInteraction {
   /** The app's own permissions in the channel, overwrites included (absent in DMs). */
   app_permissions?: string;
   user?: RawUser;
+  /** The language of the invoking user's Discord app (en-US, pt-BR): on every interaction but a ping. */
+  locale?: string;
   /** A component's message: its components, as Discord has them now (dm-chat.ts takes its button off). */
   message?: { id: Snowflake; author?: RawUser; content?: string; flags?: number; components?: unknown[] };
   data?: {

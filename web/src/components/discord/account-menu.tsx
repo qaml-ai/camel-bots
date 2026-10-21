@@ -36,7 +36,7 @@ export function AccountMenu({ me }: { me: Me }) {
         <DropdownMenuTrigger
           ref={avatar}
           aria-label={`${me.name}: your account`}
-          className="rounded-full transition-shadow outline-none hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
+          className="rounded-full transition-shadow hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
         >
           <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
         </DropdownMenuTrigger>

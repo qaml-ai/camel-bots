@@ -226,6 +226,13 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   assert.match(String((await call("uninstall", { bot: tally, guild: GUILD, channel: GENERAL }, { key: "un-3", approvedBy: { via: "api", from: USERS.ana.id } })).value), /hears every channel in that server/);
   const out = await call("uninstall", { bot: tally, guild: GUILD, channel: "all" }, { key: "un-4", approvedBy: { via: "api", from: USERS.ana.id } });
   assert.deepEqual([out.value.removed.guildName, out.value.channels], ["Test server", []]);
+  // Every channel by its app's joining the server (someone added the app with its invite link): shown as such, and a
+  // channel picked there replaces it (it isn't the owner's All channels, which add_channel leaves alone).
+  await node.db.query("insert into discord_bindings (guild, bot, channels, all_channels, all_joined) values ($1, $2, '{}', true, true)", [GUILD, tally]);
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${tally}`)).body.bindings.map((binding: { allChannels?: true; joined?: true }) => [binding.allChannels, binding.joined]), [[true, true]]);
+  const replaced = await call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL });
+  assert.equal(replaced.value.note, undefined);
+  assert.deepEqual(replaced.value.channels.map((binding: { channelId: string | null }) => binding.channelId), [GENERAL]);
   for (const channel of [GENERAL, PLAYGROUND]) assert.equal((await call("add_channel", { bot: tally, guild: GUILD, channel })).error, false);
   own.guilds = [];
   const handler = discord.handler;

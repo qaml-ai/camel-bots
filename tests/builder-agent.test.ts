@@ -2,6 +2,7 @@
 // boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Only the last test runs bot
 // code (a preview's AI, on v8-exec); elsewhere check, save and preview are refused before they would (tests/api.test.ts
 // runs them).
+import { MAX_WORKERS } from "../src/api/bot-workers.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -111,7 +112,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   const { systemPrompt, ...fields } = definition.fields;
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-    fileTools: true, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: 3, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
+    fileTools: true, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
     mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }],
     applyOnUpdate: true,
   });

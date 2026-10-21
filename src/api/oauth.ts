@@ -522,6 +522,7 @@ ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}${this.p
 /**
  * The client's address: Cloudflare's CF-Connecting-IP (the load balancer takes connections from Cloudflare's ranges
  * only, infra/terraform/alb.tf), else the address the load balancer appended last to X-Forwarded-For, else "local".
+ * Its country, as Cloudflare says it, is countryOf's (src/api/signup-context.ts).
  */
 export function clientIp(request: Request): string {
   const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
