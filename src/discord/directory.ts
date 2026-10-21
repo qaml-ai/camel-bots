@@ -64,6 +64,8 @@ export interface DmTalk {
   to: string;
   /** Since when, epoch ms. */
   since: number;
+  /** Who they talked to before `to`, until `since`: a bot's id, or camel-builder (BUILDER). */
+  talkedTo: string;
   /** When they last wrote there, epoch ms (null: not since this was kept). */
   typedAt: number | null;
   /** Bot → its newest DM message, which has its button (Talk to, Back to camel-builder). */
@@ -172,7 +174,10 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * row yet, so camel-builder.
    */
   dmTalk(user: Snowflake): Promise<DmTalk | null>;
-  /** They talk to `to` (a bot, or camel-builder: BUILDER) from now on. Returns who they talked to before. */
+  /**
+   * They talk to `to` (a bot, or camel-builder: BUILDER) from now on. Returns who they talked to before, which a change
+   * keeps (`DmTalk.talkedTo`).
+   */
   switchDm(user: Snowflake, to: string): Promise<string>;
   /** They wrote in their DM just now (anything, a reply too). */
   dmTyped(user: Snowflake): Promise<void>;
@@ -189,6 +194,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   dmNoted(user: Snowflake, message: Snowflake): Promise<boolean>;
   /** The bot their held DMs went to just once at a "Who's this for?" (null: none, or anything else). */
   dmPicked(user: Snowflake, bot: string | null): Promise<void>;
+  /**
+   * The newest message a bot (not camel-builder, not camelBot) sent in `channel`, a person's DM, in the last `withinMs`,
+   * as `recordSent` kept it: the bot, and when. Null: none.
+   */
+  lastBotSent(channel: Snowflake, withinMs: number): Promise<{ bot: string; at: number } | null>;
   /**
    * Whether a bot chats in DMs now (`dmChat`, docs/discord-ui.md): on the shared app, released, its manifest's `dmChat`
    * (else what migrations/111 carried over), with a message handler (or handlers not known), and not paused.
@@ -337,6 +347,8 @@ export class MemoryBotDirectory implements BotDirectory {
   /** `${guild}:${bot}` of every-channel bindings the install made (GuildBot.auto). */
   readonly #auto = new Set<string>();
   readonly #sent = new Map<string, string>();
+  /** When each record of `#sent` was made, epoch ms. */
+  readonly #sentAt = new Map<string, number>();
   readonly #depths = new Map<string, number>();
   /** Persona webhooks and own apps' bot users (Postgres reads discord_webhooks and discord_apps); tests add them here. */
   readonly camelSenders = new Set<Snowflake>();
@@ -495,10 +507,12 @@ export class MemoryBotDirectory implements BotDirectory {
   async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
     if (this.#sent.has(`${channel}/${message}`)) return;
     this.#sent.set(`${channel}/${message}`, bot);
+    this.#sentAt.set(`${channel}/${message}`, Date.now());
     if (depth !== 1) this.#depths.set(`${channel}/${message}`, depth);
     if (this.#sent.size > this.#maxSent) {
       const oldest = this.#sent.keys().next().value!;
       this.#sent.delete(oldest);
+      this.#sentAt.delete(oldest);
       this.#depths.delete(oldest);
     }
   }
@@ -526,7 +540,7 @@ export class MemoryBotDirectory implements BotDirectory {
    * recently used kept, within `maxSent`.
    */
   #talk(user: Snowflake): DmTalk {
-    const talk = this.#dm.get(user) ?? { to: "@builder", since: Date.now(), typedAt: null, buttons: {}, lastBot: null, cantRead: null, picked: null };
+    const talk = this.#dm.get(user) ?? { to: "@builder", since: Date.now(), talkedTo: "@builder", typedAt: null, buttons: {}, lastBot: null, cantRead: null, picked: null };
     this.#dm.delete(user);
     this.#dm.set(user, talk);
     if (this.#dm.size > this.#maxSent) this.#dm.delete(this.#dm.keys().next().value!);
@@ -541,7 +555,7 @@ export class MemoryBotDirectory implements BotDirectory {
   async switchDm(user: Snowflake, to: string) {
     const talk = this.#talk(user);
     const was = talk.to;
-    if (was !== to) Object.assign(talk, { to, since: Date.now() });
+    if (was !== to) Object.assign(talk, { to, since: Date.now(), talkedTo: was });
     return was;
   }
 
@@ -574,6 +588,16 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async dmPicked(user: Snowflake, bot: string | null) {
     this.#talk(user).picked = bot;
+  }
+
+  async lastBotSent(channel: Snowflake, withinMs: number) {
+    const from = Date.now() - withinMs;
+    for (const [key, bot] of [...this.#sent].reverse()) {
+      const at = this.#sentAt.get(key) ?? 0;
+      if (at <= from) break;
+      if (key.split("/")[0] === channel && !bot.startsWith("@")) return { bot, at };
+    }
+    return null;
   }
 
   async dmChats(bot: string) {

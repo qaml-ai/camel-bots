@@ -44,6 +44,18 @@ test("lean: camel-builder's prompt is its core and every topic's index line, in 
   assert.doesNotMatch(LEAN_BUILDER_INSTRUCTIONS, /a table without a `PRIMARY KEY`|## ctx|## Settings/);
 });
 
+test("DMs with camelBot: one at a time, camel-builder gets only what's sent to it, its <dm> block, and DM chat needs no server", () => {
+  // 2026-10-20, in Discord: it said a bot that chats in DMs needed a server first, that it saw the whole DM, and took
+  // a message that went on with dm-test's chat for a change to another bot.
+  const line = /camelBot DM: one at a time, you unless they switch with a bot's buttons\. You get only what's sent to you, never what bots send or get; `<dm>` says who they talked to\. DM chat needs `dmChat`, not a server\./;
+  for (const text of [BUILDER_INSTRUCTIONS, readGuide("conversation")]) assert.match(text.replace(/\s+/g, " "), line);
+  assert.doesNotMatch(BUILDER_INSTRUCTIONS, /goes to you unless they switched to a bot or replied to one/);
+  assert.doesNotMatch(WORKER_INSTRUCTIONS, /`<dm>`/);
+  const guide = readGuide("replies").replace(/\s+/g, " ");
+  for (const said of [/Chatting in DMs needs `dmChat`, not a server\./, /Never say it needs a server for that\./, /never what bots send or get/,
+    /point them to \*\*Talk to mochi\*\* on its newest message; you can't switch them or add buttons\./]) assert.match(guide, said);
+});
+
 test("community: both builder prompts and the conversation guide invite gently within budget", () => {
   const invite = "https://discord.gg/7aMc7s9V3h";
   // These are the assembled prompts, including the lean guide index; keep the existing caps.

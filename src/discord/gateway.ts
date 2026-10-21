@@ -19,7 +19,7 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import {
   MEMBER_TYPES, REACTION_TYPES, routeMember, routeMessageChange, routeReaction, type RawMemberEvent, type RawMessageDelete, type RawMessageUpdate, type RawReaction,
 } from "./guild-events.ts";
-import { BUILDER, dmEvent, routeDm, routeMessage, type BotMessageOptions } from "./messages.ts";
+import { BUILDER, dmEvent, routeDm, routeMessage, type BotMessageOptions, type BuilderVia } from "./messages.ts";
 import type { DmAsks } from "./dm-asks.ts";
 import type { DmChat } from "./dm-chat.ts";
 import type { DmCounter } from "./dm-counts.ts";
@@ -583,8 +583,11 @@ export function gatewayHandler(options: {
    * run at least once and once into each bot, a key seen before skipped (src/app/inbox.ts).
    */
   inbox?(key: string, events: BotEvent[]): Promise<unknown>;
-  /** A DM for camel-builder (messages.ts `dmRoute`), claimed as a bot's message is; without it such DMs go nowhere. */
-  builder?: (message: RawMessage) => void | Promise<void>;
+  /**
+   * A DM for camel-builder (messages.ts `dmRoute`), claimed as a bot's message is, with how it came (`BuilderVia`);
+   * without it such DMs go nowhere.
+   */
+  builder?: (message: RawMessage, via: BuilderVia) => void | Promise<void>;
   /** How bots' messages reach bots that hear them (hear-bots.ts): the node's breaker. */
   bots?: BotMessageOptions;
   /** Where people's DMs are counted (dm-counts.ts): to camel-builder, or to a bot and how, once each. */
@@ -682,7 +685,8 @@ export function gatewayHandler(options: {
       else await options.directory.switchDm(message.author.id, BUILDER).catch(onError);
     }
     options.dms?.add("to_builder");
-    await Promise.resolve(options.builder!(message)).catch(onError);
+    const via: BuilderVia = dm.via === "fallback" ? { via: "fallback", from: dm.from } : { via: dm.via === "reply" ? "reply" : "typed" };
+    await Promise.resolve(options.builder!(message, via)).catch(onError);
   };
   return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);

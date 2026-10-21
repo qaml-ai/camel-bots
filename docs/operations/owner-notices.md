@@ -95,9 +95,11 @@ hear nothing. The same round tells the owner (`deliverPlacement`), once per bot 
   (`notifyDays`: older ones were left so on purpose, or forgotten), it isn't paused, and it is in no channel
   (`no_channel`), or under its own app (ready and connected, so `app_guilds` is known) in channels only of servers that
   app isn't in (`app_not_in_server`).
-- **What it says**: that a bot only answers in the channels it's added to, and one link: `/bots/<bot>/add` (Discord's
-  screen to pick a server and channel; an own app's goes to its page's picker, which invites the app), or, for
-  `app_not_in_server`, the bot's page, whose Add to server button invites the app. Text and look: `placementNotice`.
+- **What it says**: that a bot only answers in the channels it's added to (one that chats in DMs, `dmChat`: that people
+  reach it only through its Chat in DMs button on its messages in a server, or when it DMs them), and one link:
+  `/bots/<bot>/add` (Discord's screen to pick a server and channel; an own app's goes to its page's picker, which
+  invites the app), or, for `app_not_in_server`, the bot's page, whose Add to server button invites the app. Text and
+  look: `placementNotice`.
 - **Ledger**: `placement_notices` (migrations/083), one row per bot and channel (dm or email), claimed `pending` first;
   a bot with any row is never told again. Opted-out owners get a `skipped` row.
 

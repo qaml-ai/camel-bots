@@ -537,6 +537,11 @@ export class Bots {
     return (await this.list(user, bot))[0];
   }
 
+  /** Whether a bot chats in DMs now (BotDirectory.dmChats: on the camel app, released with `dmChat`, not paused). */
+  dmChats(bot: string): Promise<boolean> {
+    return this.deps.admin.directory.dmChats(bot);
+  }
+
   /**
    * A bot from the template: on Camel's app with the name its owner picked (free among their bots), or with `appId`
    * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is

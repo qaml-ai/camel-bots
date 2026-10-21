@@ -1840,8 +1840,13 @@ export class Builder {
       };
     }
     if (!channels) {
+      // One that chats in DMs answers there with no server: never say it needs one for that.
+      const chats = await Promise.resolve().then(() => this.config.bots.dmChats(bot)).catch(() => false);
       return {
-        channels, nowhere: "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. " +
+        channels, nowhere: (chats
+          ? "It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to. It chats in DMs, which needs no server: " +
+            "after a publish in the camelBot DM, camelBot's Try it here card switches them to it there. Say both in one line. "
+          : "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. ") +
           "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
       };
     }

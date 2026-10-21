@@ -44,7 +44,7 @@ import { cantReadNow, type DmChat } from "./dm-chat.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
 import type { RawMessageDelete, RawMessageUpdate } from "./guild-events.ts";
-import { BUILDER, CAMEL, dmEvent, isForward, type DmRoute } from "./messages.ts";
+import { BUILDER, CAMEL, dmEvent, isForward, type BuilderVia, type DmRoute } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 
 export const DM_ASK_LIMITS = Object.freeze({
@@ -124,8 +124,8 @@ export interface DmAsksOptions {
   chat: Pick<DmChat, "switchTo" | "note">;
   /** A bot's events under an inbox key: written durably, run once into the bot (src/app/inbox.ts); false, a key seen before. */
   inbox: (key: string, events: BotEvent[]) => Promise<unknown>;
-  /** camel-builder's receive path (src/app/builder-dm.ts): the Terms card first. */
-  builder: (message: RawMessage) => void | Promise<void>;
+  /** camel-builder's receive path (src/app/builder-dm.ts), with how it came: the Terms card first. */
+  builder: (message: RawMessage, via: BuilderVia) => void | Promise<void>;
   /** Claims a key once across nodes (gateway-state.ts): a held message for camel-builder (`held:<id>`). */
   claim?: (key: string) => Promise<boolean>;
   dms?: DmCounter;
@@ -379,18 +379,19 @@ export class DmAsks {
     }
     this.#count("to_builder");
     taken.kept = true;
-    await this.#o.builder(message);
+    await this.#o.builder(message, { via: "cant_read", bot: mute.bot });
   }
 
   /**
    * A held message to `to` (a bot, or camel-builder), once: a bot's event under its own inbox key, camel-builder's
-   * claimed under it and then its receive path. Whether it went (false: it had before).
+   * claimed under it and then its receive path, saying how it came (`via`; else as typed). Whether it went (false: it
+   * had before).
    */
-  async #send(message: HeldMessage, to: string): Promise<boolean> {
+  async #send(message: HeldMessage, to: string, via: BuilderVia = { via: "typed" }): Promise<boolean> {
     const key = `held:${message.id}`;
     if (to !== BUILDER) return (await this.#o.inbox(key, [dmEvent(message as RawMessage, to)])) !== false;
     if (this.#o.claim && !(await this.#o.claim(key))) return false;
-    await this.#o.builder(message as RawMessage);
+    await this.#o.builder(message as RawMessage, via);
     return true;
   }
 
@@ -472,7 +473,8 @@ export class DmAsks {
     const { db } = this.#o;
     try {
       if (row.switches) await this.#o.chat.switchTo(row.user_id, row.channel, to);
-      for (const message of inOrder(row.messages)) if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
+      const via: BuilderVia = { via: "pick", offered: row.candidates, switched: !!row.switches };
+      for (const message of inOrder(row.messages)) if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
       await db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
     } catch (error) {
       this.#error("dm_held_delivery_failed", error);

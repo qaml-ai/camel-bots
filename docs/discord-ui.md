@@ -346,9 +346,14 @@ Every bot on Camel's app shares one Discord app, camelBot. In a DM with it Disco
 - **Bots that can't read.** Someone talking to camel-builder types after a bot without `dmChat` messaged them in the last hour, since they last wrote: camel-builder gets it, after a grey line from camelBot, "remindy can't read messages, so this went to camel-builder." Once per message of that bot (`discord_dm.cant_read_*`). When a question applies too, it asks instead. Someone talking to a bot gets on with it: the bot gets it, with no note.
 - **Counts:** `held`, `asked_bot`, `asked_away`, `picked_once`, `picked_switch`, `picked_same`, `picked_builder`, `to_bot_held`, `ask_expired`, `cant_read`.
 
+**PR 4:** src/app/builder-dm.ts (`dmBlock`), migrations/120_dm_talked_to.sql. After production testing (2026-10-20): camel-builder said a DM-chat bot needed a server first, that it saw the whole DM, and took a message that continued a bot's chat for a change to another bot.
+
+- **The `<dm>` block.** A DM that reaches camel-builder starts with a short block (hidden in the web chat, like the other blocks): how it came (typed while talking to it, a reply to it, a pick at "Who's this for?" and which bots were offered, a fallback from a bot that stopped chatting in DMs, or after a bot that can't read), the bot they talk to when it came just once, the bot they switched back from in the last hour (`discord_dm.talked_to`, kept by each switch, with `since`), and the bot that wrote them last there in the last hour (the ledger) and whether it reads replies. Only when there's something to say: typed or a reply with no bot in the picture gets none, and so do the web and ChatGPT. Bot names only (their characters, `[A-Za-z0-9_-]`), nothing from any message's text. Typed while a bot that reads them wrote last or was just left, it adds one line: if the message plainly continues that chat, say so and point to **Talk to aria** on its newest message (or a reply, when it has no button).
+- **Its instructions.** docs/builder.md: one at a time, it gets only what's sent to it, never what bots send or get; `<dm>` says who they talked to; a bot chats in DMs with `dmChat`, not a server. Details in docs/guides.md, "Chat in DMs".
+- **A bot in no channel.** publish_bot's result, the add card after it and the hourly owner notice no longer say a bot that chats in DMs answers nobody: it needs no server for DMs, but people find it from one (its Chat in DMs button) or when it DMs them.
+
 **Coming:**
 
-- **PR 4.** camel-builder is told who you were talking to and who last messaged you, so it can point to **Talk to aria**.
 - **Later.** The web create flow's DM wording: its DMs scene and the comparison say Chat in DMs and Try it here.
 - Not in the first version: `/camel talk`, talking to a bot that never messaged you, a picture in the name line.
 

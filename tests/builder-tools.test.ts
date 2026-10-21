@@ -378,6 +378,10 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
     const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
     assert.equal(nowhere.channels, 0);
     assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
+    // One that chats in DMs answers there with no server: the result never says it needs one for that.
+    const chats = await node.versions.create(dice, "export default {}", { commands: [], dmChat: true }, { handlers: ["message"] });
+    const dms = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm", approvedBy: byAna })).value;
+    assert.match(dms.nowhere, /^It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to\. It chats in DMs, which needs no server: after a publish in the camelBot DM, camelBot's Try it here card switches them to it there\. .*don't call request_install unless they ask/);
   } finally {
     for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
   }

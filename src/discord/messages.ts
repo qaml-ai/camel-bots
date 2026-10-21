@@ -146,6 +146,18 @@ export type DmRoute =
   | { to: null; via: "refused"; bot: string }
   | { to: typeof BUILDER; via: "fallback"; from: string };
 
+/**
+ * How a person's DM reached camel-builder, which its `<dm>` block says (src/app/builder-dm.ts): typed while they talk
+ * to it (`typed`); a reply to its message (`reply`); picked for it at "Who's this for?" (`pick`: the bots the question
+ * offered, and whether the pick switched them to it; dm-asks.ts); the bot they talked to no longer chats in DMs
+ * (`fallback`, `from` that bot); or typed just after a bot that can't read DMs messaged them (`cant_read`, that bot).
+ */
+export type BuilderVia =
+  | { via: "typed" | "reply" }
+  | { via: "pick"; offered: string[]; switched: boolean }
+  | { via: "fallback"; from: string }
+  | { via: "cant_read"; bot: string };
+
 /** Discord's message reference type for a forward. */
 const FORWARD = 1;
 /** Whether a message forwards another (it routes as typed, but camelBot never asks who one is for: dm-asks.ts). */

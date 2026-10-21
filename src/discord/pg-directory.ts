@@ -47,6 +47,15 @@ const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
 /** `v.handlers`, the released version's, beside `b` (a discord_bots row): primary-key lookups, null without a release. */
 const RELEASED = "left join bot_releases r on r.bot = b.bot left join bot_versions v on v.bot = r.bot and v.version = r.version";
 
+/**
+ * Whether a bot chats in DMs (dmChats) but for its pause, as SQL over `bot`, its discord_bots row, and `version`, its
+ * released bot_versions row: on the shared app, released, its manifest's `dmChat` (else what migrations/111 carried
+ * over), with a message handler (or handlers not known).
+ */
+export const DM_CHATS_SQL = (bot: string, version: string) =>
+  `(${bot}.app is null and ${bot}.manifest is not null and coalesce((${bot}.manifest ->> 'dmChat')::boolean, ${bot}.dm_chat_carried)
+    and (${version}.handlers is null or 'message' = any (${version}.handlers)))`;
+
 interface CreatedRow { guild: string; parent: string | null; kind: CreatedChannel["kind"]; name: string; channel: string | null; created_at: Date }
 const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
 const created = (row: CreatedRow): CreatedChannel => ({ guild: row.guild, parent: row.parent, kind: row.kind, name: row.name, channel: row.channel, at: row.created_at.getTime() });
@@ -267,23 +276,24 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   // People's DMs with the shared app (migrations/111_dm_chat.sql): who they talk to is `talking_to` (null: camel-builder,
-  // '@builder', messages.ts BUILDER). The old `bot` column is never read: nodes running the old code still write it on
+  // '@builder', messages.ts BUILDER), and who they talked to before, `talked_to` (migrations/120_dm_talked_to.sql). The
+  // old `bot` column is never read: nodes running the old code still write it on
   // server use during a deploy, which changes nothing. A row made here has '@builder' there. A row is made by whatever
   // first needs one.
 
   async dmTalk(user: Snowflake): Promise<DmTalk | null> {
     type Row = {
-      to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
+      to: string; since: Date; talked_to: string; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
       last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null; cant_read_bot: string | null; cant_read_message: string | null; cant_read_at: Date | null;
     };
     const { rows: [row] } = await this.#db.query<Row>(`
-      select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
+      select coalesce(talking_to, '@builder') as to, since, coalesce(talked_to, '@builder') as talked_to, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
         exists (select 1 from dm_held h where h.user_id = $1 and h.picked is null) as held
       from discord_dm where user_id = $1`, [user]);
     if (!row) return null;
     const message = (bot: string | null, message: string | null, at: Date | null) => bot && message && at ? { bot, message, at: at.getTime() } : null;
     return {
-      to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
+      to: row.to, since: row.since.getTime(), talkedTo: row.talked_to, typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
       lastBot: message(row.last_bot, row.last_bot_message, row.last_bot_at), cantRead: message(row.cant_read_bot, row.cant_read_message, row.cant_read_at), picked: row.picked_once,
       held: row.held,
     };
@@ -294,7 +304,8 @@ export class PgBotDirectory implements BotDirectory {
       with before as (select talking_to from discord_dm where user_id = $1)
       insert into discord_dm (user_id, bot, talking_to) values ($1, '@builder', $2)
       on conflict (user_id) do update set talking_to = excluded.talking_to, updated_at = now(),
-        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end
+        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end,
+        talked_to = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.talked_to else discord_dm.talking_to end
       returning (select talking_to from before) as was`, [user, to === "@builder" ? null : to]);
     return row?.was ?? "@builder";
   }
@@ -337,10 +348,17 @@ export class PgBotDirectory implements BotDirectory {
     await this.#db.query("insert into discord_dm (user_id, bot, picked_once) values ($1, '@builder', $2) on conflict (user_id) do update set picked_once = excluded.picked_once", [user, bot]);
   }
 
+  async lastBotSent(channel: Snowflake, withinMs: number): Promise<{ bot: string; at: number } | null> {
+    // camel-builder's and camelBot's own records ('@builder', '@camel') are no bot's: no bot's id starts with '@'.
+    const { rows: [row] } = await this.#db.query<{ bot: string; sent_at: Date }>(`
+      select bot, sent_at from discord_sent where channel = $1 and bot not like '@%' and sent_at > now() - $2 * interval '1 millisecond'
+      order by sent_at desc, message desc limit 1`, [channel, withinMs]);
+    return row ? { bot: row.bot, at: row.sent_at.getTime() } : null;
+  }
+
   async dmChats(bot: string): Promise<boolean> {
     const { rows: [row] } = await this.#db.query<{ chats: boolean }>(`
-      select coalesce((b.manifest ->> 'dmChat')::boolean, b.dm_chat_carried) and (v.handlers is null or 'message' = any (v.handlers))
-        and not coalesce(a.paused, false) as chats
+      select ${DM_CHATS_SQL("b", "v")} and not coalesce(a.paused, false) as chats
       from discord_bots b ${RELEASED} left join app_bots a on a.bot = b.bot
       where b.bot = $1 and b.app is null and b.manifest is not null`, [bot]);
     return row?.chats === true;

@@ -4,15 +4,16 @@
  * bots (`<app-news>…</app-news>`, src/ops/owner-notices.ts), what they tried in their bots' test channels since their
  * last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts), their bots whose saved code isn't live
  * (`<unpublished>…</unpublished>`), which hello DM card a reply is to (`<hello-card>…</hello-card>`, src/api/first-users.ts
- * `cardNote`), and that they managed no server when they signed up (`<no-server>…</no-server>`,
- * once). The chat shows the team's messages as the team's, before the person's words, and
- * the news folded away under them; the rest is camel-builder's alone, never shown. After their words, the files they
- * attached (`<attached>…</attached>`, src/shared/attached.ts), which the chat shows as files.
+ * `cardNote`), that they managed no server when they signed up (`<no-server>…</no-server>`, once), and, for a DM
+ * to camelBot, how it came and the bots in the picture (`<dm>…</dm>`, src/app/builder-dm.ts `dmBlock`). The chat
+ * shows the team's messages as the team's, before the person's words, and the news folded away under them; the rest is
+ * camel-builder's alone, never shown. After their words, the files they attached (`<attached>…</attached>`,
+ * src/shared/attached.ts), which the chat shows as files.
  */
 import { splitAttached } from "@shared/attached";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
 /** Blocks for camel-builder alone (the person's own words can't hold one: the server breaks theirs, `ownWords`). */
-const HIDDEN = /^<(app-news|unpublished|no-server|hello-card)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
+const HIDDEN = /^<(app-news|unpublished|no-server|hello-card|dm)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
 

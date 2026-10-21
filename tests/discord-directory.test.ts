@@ -253,16 +253,31 @@ for (const [label, make, skipped] of implementations) {
     await d.recordSent(b, C1, message);
     assert.equal(await d.sentBy(C1, message), a, "the first record stands");
     assert.equal(await d.sentBy(C2, message), null);
+    // The newest bot's message in a channel, recently: never camel-builder's or camelBot's own.
+    const [later, ours, theirs] = [`9${guild.slice(1)}`, `8${guild.slice(2)}1`, `8${guild.slice(2)}2`];
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await d.recordSent(b, C1, later);
+    await d.recordSent("@builder", C1, ours);
+    await d.recordSent("@camel", C1, theirs);
+    assert.equal((await d.lastBotSent(C1, 60_000))?.bot, b);
+    assert.ok(Math.abs((await d.lastBotSent(C1, 60_000))!.at - Date.now()) < 5_000);
+    assert.equal(await d.lastBotSent(C2, 60_000), null);
     const user = `4${guild.slice(1)}`;
     // Nobody's row: camel-builder. A switch says who it was; switching to the same one keeps since when.
     assert.equal(await d.dmTalk(user), null);
     assert.equal(await d.switchDm(user, a), "@builder");
     const since = (await d.dmTalk(user))!.since;
+    assert.equal((await d.dmTalk(user))!.talkedTo, "@builder");
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(await d.switchDm(user, a), a);
-    assert.equal((await d.dmTalk(user))!.since, since);
+    assert.deepEqual([(await d.dmTalk(user))!.since, (await d.dmTalk(user))!.talkedTo], [since, "@builder"], "the same one: nothing changes");
     assert.equal(await d.switchDm(user, b), a);
     assert.ok((await d.dmTalk(user))!.since > since);
+    // Who they talked to before is kept by each change (camel-builder's <dm> block).
+    assert.equal((await d.dmTalk(user))!.talkedTo, a);
+    await d.switchDm(user, "@builder");
+    assert.deepEqual([(await d.dmTalk(user))!.to, (await d.dmTalk(user))!.talkedTo], ["@builder", b]);
+    await d.switchDm(user, b);
     assert.equal((await d.dmTalk(user))!.typedAt, null);
     await d.dmTyped(user);
     assert.ok(Math.abs((await d.dmTalk(user))!.typedAt! - Date.now()) < 5_000);

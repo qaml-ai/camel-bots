@@ -132,6 +132,14 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   (no `messages: true` needed for them; `ctx.reply` answers in the server). No handler needed for the button to work.
   DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
   in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
+- Chatting in DMs needs `dmChat`, not a server. In their DM with camelBot people reach the bot by **Try it here**
+  (camelBot's card after you publish it there), **Talk to mochi** on its newest DM message, or a reply to one of its
+  messages; they find it by its Chat in DMs button on a server message, or when it DMs them. Never say it needs a
+  server for that.
+- You get only what is sent to you in that DM: never what bots send or get, so you can't see their chats. A DM's
+  `<dm>` block says how it came, who they talk to or just left, and which bot wrote last. When a message plainly
+  continues a bot's chat, say so in a sentence and point them to **Talk to mochi** on its newest message; you can't
+  switch them or add buttons.
 
 ## Talking in voice
 
