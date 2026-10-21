@@ -16,6 +16,9 @@
  * - An add-on's `id` is a stable slug: `/new?for=<slug>&add=<id>,<id>` starts with those add-ons on. Unknown ids are
  *   ignored, and nothing else from the address is ever shown as text.
  *
+ * The words: plain, short and upbeat. Say what the bot does; never claim what it can't, and stay silent about limits
+ * (a "not" only to reassure, as in "we don't keep your audio").
+ *
  * A missing or unknown slug is the default screen, as it always was. The slug goes with the create flow's steps (POST
  * /api/me/create-flow), so bots can be counted by the page they came from. What may be promised is what bots really
  * do (docs/bot-authoring.md); start-screens.test.ts checks every entry against START_SCREEN_LIMITS and the rules there.
@@ -117,7 +120,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // camelai.com/discord/voice-bot
   voice: {
     title: "What should your voice bot do?",
-    subtitle: "It joins your voice channel and talks with you. It doesn't play music. Describe it, or pick an idea and change the words.",
+    subtitle: "It joins your voice channel and talks with you as any character you like. Describe it, or pick an idea and make it yours.",
     placeholder: "A voice bot that joins our game nights and answers questions out loud",
     ideas: [
       { emoji: "🎙️", label: "Voice helper", prompt: "A friendly helper that hangs out in our voice channel and answers our questions out loud" },
@@ -163,7 +166,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // camelai.com/discord/roblox-bot
   roblox: {
     title: "What should your Roblox Discord bot do?",
-    subtitle: "It runs in your Discord server, not in the game. Describe it in your own words.",
+    subtitle: "It runs your server's sessions, shifts and staff right from Discord. Describe it in your own words.",
     placeholder: "Post an SSU vote for our police roleplay server",
     ideas: [
       { emoji: "🚓", label: "SSU votes", prompt: "Post an SSU vote for our police and fire roleplay server. When 5 people vote, announce the SSU and mention everyone who voted" },

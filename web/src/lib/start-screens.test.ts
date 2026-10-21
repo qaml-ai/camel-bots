@@ -202,6 +202,17 @@ describe("every start screen", () => {
     }
   });
 
+  it("says what the bot does, upbeat: no limits spelled out (a reassurance goes in REASSURING)", () => {
+    const REASSURING: string[] = [];
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const texts = [screen.title, screen.subtitle, screen.prefill, screen.placeholder, screen.ideasLabel, screen.addOnsLabel, ...screen.ideas.flatMap((idea) => [idea.label, idea.prompt]), ...allAddOns(screen).flatMap((addOn) => [addOn.label, addOn.sentence])];
+      for (const text of texts.filter((text) => !REASSURING.includes(text))) {
+        expect(text, `${slug}: ${text}`).not.toMatch(/\b(not|never|no|cannot|can't|won't|doesn't|don't|isn't|aren't)\b/i);
+      }
+    }
+  });
+
   it("promises nothing a bot can't do in a voice call, and needs no API key", () => {
     for (const [slug] of screens) {
       const screen = startScreen(slug === "default" ? null : slug);

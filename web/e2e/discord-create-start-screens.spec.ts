@@ -31,7 +31,7 @@ test("without a start screen, or with one it doesn't know, the first step is as 
 test("voice: its own title, ideas and add-ons; an add-on adds its sentence and takes it out again", async ({ page }) => {
   await page.goto("/new?for=voice&mock=seeded&fast");
   await expect(heading(page)).toHaveText("What should your voice bot do?");
-  await expect(page.getByText("It joins your voice channel and talks with you. It doesn't play music. Describe it, or pick an idea and change the words.")).toBeVisible();
+  await expect(page.getByText("It joins your voice channel and talks with you as any character you like. Describe it, or pick an idea and make it yours.")).toBeVisible();
   await expect(box(page)).toHaveAccessibleName("What should your voice bot do?");
   await expect(box(page)).toHaveValue("");
   await expect(box(page)).toBeFocused();
