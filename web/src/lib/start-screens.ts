@@ -269,6 +269,20 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🐞", label: "Bug report", prompt: "Make a bug report ticket bot for our game. A Report a bug button opens a form that asks what happened, the steps to see it, and for a screenshot or clip. Open a private channel for the player and our Developers role, with Claim and Close buttons." },
     ],
   },
+  // camelai.com/discord/translator-bot. The placeholder is the page's glossed flag sentence; the ideas are its
+  // flag reactions, linked channels, /translate and voice messages (reactions, ctx.ai, voice attachments with
+  // ctx.transcribe, ephemeral command replies: docs/bot-authoring.md).
+  translator: {
+    title: "What should your translator bot do?",
+    subtitle: "It answers in whatever language your members speak. Describe it, or pick an idea and make it yours.",
+    placeholder: "When someone reacts with a flag, reply to the message in that flag's language.",
+    ideas: [
+      { emoji: "🇬🇧", label: "Flag reactions", prompt: "When someone reacts with a flag, reply to the message in that flag's language." },
+      { emoji: "🔗", label: "Linked channels", prompt: "Link #general and #한국어. When someone posts in one, post it in the other with their name, in English in #general and Korean in #한국어." },
+      { emoji: "🌐", label: "/translate", prompt: "Add a /translate command. People type some text and pick a language, and only they see the translation." },
+      { emoji: "🎙️", label: "Voice messages", prompt: "When someone sends a voice message, reply with what they said, translated into English." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
