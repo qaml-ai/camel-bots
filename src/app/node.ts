@@ -6,7 +6,7 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
-  createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
+  createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
@@ -778,7 +778,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const builderDms = builderDm;
     asks = new DmAsks({
       db, node: config.node, session: () => ownership.sessionId, rest, directory, chat: dmChat, dms,
-      inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: message => builderDms.receive(message),
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: (message, via) => builderDms.receive(message, via),
       claim: key => gatewayState.claim(`shared:${key}`),
     });
   }
@@ -817,7 +817,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
-      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.receive(message) } : {}), ...(asks ? { asks } : {}),
+      ...(builderDm ? { builder: (message: RawMessage, via: BuilderVia) => builderDm!.receive(message, via) } : {}), ...(asks ? { asks } : {}),
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;

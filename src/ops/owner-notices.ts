@@ -503,8 +503,9 @@ export const PLACEMENT_LIMITS = Object.freeze({
 /**
  * A published bot that answers nobody, because it has nowhere to answer: in no channel (`no_channel`), or under its own
  * app, in channels only of servers that app isn't in (`app_not_in_server`: moved to the app, or the app was removed
- * from the server). The top drop-off of new people: they publish, never add it, talk to it and hear nothing. A bot that
- * chats in DMs (`dms`) answers its owner there, but nobody in a server: told so, still with the link to add it.
+ * from the server). The top drop-off of new people: they publish, never add it, talk to it and hear nothing. One that
+ * chats in DMs (`dmChat`) answers its owner there with no server, but nobody in a server (other people reach it only
+ * from its Chat in DMs button in a server it's added to, or when it DMs them): told so, still with the link to add it.
  */
 export interface PlacementProblem {
   bot: string;
@@ -513,12 +514,12 @@ export interface PlacementProblem {
   /** Its own app's name; null on the shared camel app. */
   appName: string | null;
   kind: "no_channel" | "app_not_in_server";
+  /** It chats in DMs with the camel app (BotDirectory.dmChats). */
+  dmChat: boolean;
   /** Its latest release. */
   since: Date;
   /** Its channels' servers, by name (app_not_in_server). */
   servers: string[];
-  /** Whether it chats in DMs with camelBot now (BotDirectory.dmChats), so its owner can talk to it there (no_channel). */
-  dms: boolean;
 }
 
 /**
@@ -528,7 +529,7 @@ export interface PlacementProblem {
  */
 export async function placementProblems(db: Db, options: { owner?: string; withinDays?: number } = {}): Promise<PlacementProblem[]> {
   const { rows } = await db.query(`
-    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at, ${DM_CHATS_SQL("d", "v", "b")} as dms,
+    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at, ${DM_CHATS_SQL("d", "v", "b")} as dm_chat,
       exists (select 1 from discord_bindings g where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels)) as placed,
       d.app is not null and not exists (
         select 1 from discord_bindings g join app_guilds ag on ag.app = d.app and ag.guild = g.guild and ag.installed
@@ -545,8 +546,7 @@ export async function placementProblems(db: Db, options: { owner?: string; withi
     order by r.released_at, d.bot`, [PLACEMENT_LIMITS.liveMin, options.owner ?? null, options.withinDays ?? null]);
   return rows.filter(row => !row.placed || row.app_out).map(row => ({
     bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null,
-    kind: row.placed ? "app_not_in_server" as const : "no_channel" as const, since: row.released_at, servers: row.placed ? row.servers : [],
-    dms: row.dms === true,
+    kind: row.placed ? "app_not_in_server" as const : "no_channel" as const, dmChat: row.dm_chat === true, since: row.released_at, servers: row.placed ? row.servers : [],
   }));
 }
 
@@ -564,7 +564,7 @@ const someServers = (servers: string[]) => {
  * the channels it's added to (one that chats in DMs: that they can talk to it there, but nobody in a server can use
  * it), and the one link that adds it (its page's, for an own app missing from its servers).
  */
-export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName" | "appName" | "kind" | "servers" | "dms">, publicUrl: string): Notice {
+export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName" | "appName" | "kind" | "servers"> & { dmChat?: boolean }, publicUrl: string): Notice {
   const at = `@${problem.botName}`;
   const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   if (problem.kind === "app_not_in_server" && problem.appName) {
@@ -593,24 +593,24 @@ export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName
   }
   const add = addUrl(publicUrl, problem.bot);
   // One that chats in DMs works already, for its owner: not "live, but", which reads as broken.
-  const subject = problem.dms ? `${at} works in your DMs, but not in a server yet` : `${at} is live, but in no channel yet`;
+  const subject = problem.dmChat ? `${at} works in your DMs, but not in a server yet` : `${at} is live, but in no channel yet`;
   return {
     subject,
     text: [
-      problem.dms
+      problem.dmChat
         ? `Your bot ${at} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it.`
         : `Your bot ${at} is published, but it isn't in any Discord channel yet, so nobody can use it. A bot only answers in the channels it's added to.`,
       "",
-      problem.dms ? `To let others use it, add it to a channel in one click: ${add}` : `Add it to a channel in one click: ${add}`,
+      problem.dmChat ? `To let others use it, add it to a channel in one click: ${add}` : `Add it to a channel in one click: ${add}`,
       "",
       footer,
     ].join("\n"),
     html: userEmail({
       title: subject, publicUrl,
-      preheader: problem.dms ? "Add it to a channel so others can use it. One click does it." : "A bot only answers in the channels it’s added to. One click adds it.",
+      preheader: problem.dmChat ? "Add it to a channel so others can use it. One click does it." : "A bot only answers in the channels it’s added to. One click adds it.",
       body: [
         heading(subject),
-        paragraph(problem.dms
+        paragraph(problem.dmChat
           ? "It’s published. You can talk to it in your Discord DMs with camelBot. It isn’t in a server channel yet, so nobody in a server can use it."
           : "It’s published, but nobody can use it yet: a bot only answers in the channels it’s added to."),
         button(add, "Add it to a channel"),
@@ -625,7 +625,7 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
   if (problem.kind === "app_not_in_server" && problem.appName) {
     return `@${problem.botName}: live, but its app, ${name(problem.appName)}, isn't in ${someServers(problem.servers.map(name))}, the server${problem.servers.length > 1 ? "s" : ""} of its channels, so it answers nobody there. Tell them in one line, with its page, where Add to server adds the app in one click: ${new URL(`/bots/${problem.bot}`, publicUrl)}`;
   }
-  if (problem.dms) {
+  if (problem.dmChat) {
     return `@${problem.botName}: published, and it chats in DMs, so they can talk to it in their DMs with camelBot. But it's in no channel, so nobody in a server can use it. Tell them in one line. If they want it in a server, call request_install once their message is answered, last (its card adds it in one click).`;
   }
   return `@${problem.botName}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`;

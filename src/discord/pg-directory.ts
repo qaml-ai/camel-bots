@@ -274,23 +274,24 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   // People's DMs with the shared app (migrations/111_dm_chat.sql): who they talk to is `talking_to` (null: camel-builder,
-  // '@builder', messages.ts BUILDER). The old `bot` column is never read: nodes running the old code still write it on
+  // '@builder', messages.ts BUILDER), and who they talked to before, `talked_to` (migrations/123_dm_talked_to.sql). The
+  // old `bot` column is never read: nodes running the old code still write it on
   // server use during a deploy, which changes nothing. A row made here has '@builder' there. A row is made by whatever
   // first needs one.
 
   async dmTalk(user: Snowflake): Promise<DmTalk | null> {
     type Row = {
-      to: string; since: Date; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
+      to: string; since: Date; talked_to: string; typed_at: Date | null; buttons: Record<string, string>; picked_once: string | null; held: boolean;
       last_bot: string | null; last_bot_message: string | null; last_bot_at: Date | null; cant_read_bot: string | null; cant_read_message: string | null; cant_read_at: Date | null;
     };
     const { rows: [row] } = await this.#db.query<Row>(`
-      select coalesce(talking_to, '@builder') as to, since, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
+      select coalesce(talking_to, '@builder') as to, since, coalesce(talked_to, '@builder') as talked_to, typed_at, buttons, last_bot, last_bot_message, last_bot_at, cant_read_bot, cant_read_message, cant_read_at, picked_once,
         exists (select 1 from dm_held h where h.user_id = $1 and h.picked is null) as held
       from discord_dm where user_id = $1`, [user]);
     if (!row) return null;
     const message = (bot: string | null, message: string | null, at: Date | null) => bot && message && at ? { bot, message, at: at.getTime() } : null;
     return {
-      to: row.to, since: row.since.getTime(), typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
+      to: row.to, since: row.since.getTime(), talkedTo: row.talked_to, typedAt: row.typed_at?.getTime() ?? null, buttons: row.buttons,
       lastBot: message(row.last_bot, row.last_bot_message, row.last_bot_at), cantRead: message(row.cant_read_bot, row.cant_read_message, row.cant_read_at), picked: row.picked_once,
       held: row.held,
     };
@@ -301,7 +302,8 @@ export class PgBotDirectory implements BotDirectory {
       with before as (select talking_to from discord_dm where user_id = $1)
       insert into discord_dm (user_id, bot, talking_to) values ($1, '@builder', $2)
       on conflict (user_id) do update set talking_to = excluded.talking_to, updated_at = now(),
-        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end
+        since = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.since else now() end,
+        talked_to = case when discord_dm.talking_to is not distinct from excluded.talking_to then discord_dm.talked_to else discord_dm.talking_to end
       returning (select talking_to from before) as was`, [user, to === "@builder" ? null : to]);
     return row?.was ?? "@builder";
   }
@@ -342,6 +344,18 @@ export class PgBotDirectory implements BotDirectory {
 
   async dmPicked(user: Snowflake, bot: string | null): Promise<void> {
     await this.#db.query("insert into discord_dm (user_id, bot, picked_once) values ($1, '@builder', $2) on conflict (user_id) do update set picked_once = excluded.picked_once", [user, bot]);
+  }
+
+  async dmLastSent(channel: Snowflake, withinMs: number, before: number) {
+    // camel-builder's and camelBot's own records ('@builder', '@camel') are no bot's: no bot's id starts with '@'.
+    const { rows: [row] } = await this.#db.query<{ bot: string | null; sent_at: Date | null; builder_at: Date | null }>(`
+      select last.bot, last.sent_at, (
+        select max(sent_at) from discord_sent where channel = $1 and bot = '@builder' and sent_at <= to_timestamp($3 / 1000.0)) as builder_at
+      from (select 1) one left join lateral (
+        select bot, sent_at from discord_sent
+        where channel = $1 and bot not like '@%' and sent_at > now() - $2 * interval '1 millisecond' and sent_at <= to_timestamp($3 / 1000.0)
+        order by sent_at desc, message desc limit 1) last on true`, [channel, withinMs, before]);
+    return { bot: row?.bot && row.sent_at ? { bot: row.bot, at: row.sent_at.getTime() } : null, builderAt: row?.builder_at?.getTime() ?? null };
   }
 
   async dmChats(bot: string): Promise<boolean> {

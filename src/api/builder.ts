@@ -10,7 +10,7 @@ import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
-import { chatsInDms, noServerHelp } from "../shared/no-server.ts";
+import { noServerHelp } from "../shared/no-server.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -150,6 +150,9 @@ export const CHAT_PATH = "/api/builder/chat";
 export const DISCORD_DM_REF = "discord-dm";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
+
+/** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
+export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
 
 /** The person's message as camel-builder gets it: what leads it (Builder.lead), then their own words. */
 export const led = (lead: { text: string | null }, text: string) => lead.text ? `${lead.text}\n\n${text}` : text;
@@ -1827,9 +1830,10 @@ export class Builder {
   /**
    * Where a bot just released can answer, for publish_bot's result: its channels, and when it has nowhere to answer
    * (in no channel, where one that chats in DMs still answers them in their DMs; under its own app, in no server of its
-   * channels), what to tell the person. Nothing when it can't be told (never fails the call).
+   * channels), what to tell the person. Nothing when it can't be told (never fails the call). `request`: the run that
+   * released it, for whether that was a camelBot DM's.
    */
-  private async placement(owner: string, bot: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
+  private async placement(owner: string, bot: string, request?: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
     const listed = await this.config.bots.get(owner, bot).catch(() => null);
     if (!listed) return {};
     const channels = listed.bindings.length;
@@ -1843,15 +1847,18 @@ export class Builder {
       };
     }
     if (!channels) {
-      const card = "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.";
-      // One that chats in DMs answers them there (DM_CHATS_SQL, as the web's chatsInDms), but nobody in a server yet.
-      if (chatsInDms(listed)) {
-        return {
-          channels, nowhere: "It chats in DMs, so they can talk to it in their Discord DMs with camelBot (in a DM, a Try it here card comes after this). " +
-            `It is in no channel yet, so nobody in a server can use it. Say both in one line. ${card}`,
-        };
-      }
-      return { channels, nowhere: `It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. ${card}` };
+      // One that chats in DMs answers them there with no server (as the web's chatsInDms): never say it needs one for
+      // that, only that nobody in a server can use it yet. Published in a camelBot DM, camelBot's Try it here card
+      // follows (src/app/builder-dm.ts); from the web chat or ChatGPT, none.
+      const chats = await Promise.resolve().then(() => this.config.bots.dmChats(bot)).catch(() => false);
+      const here = chats && (await this.fromDm(owner, request).catch(() => false));
+      return {
+        channels, nowhere: (chats
+          ? `It chats in DMs, so they can talk to it in their Discord DMs with camelBot${here ? " (camelBot's Try it here card after this switches them to it in this DM)" : ""}. ` +
+            "It is in no channel yet, so nobody in a server can use it. Say both in one line. "
+          : "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. ") +
+          "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
+      };
     }
     if (!listed.app) return { channels };
     const app = listed.app.id;
@@ -1859,6 +1866,17 @@ export class Builder {
     if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
     const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
+  }
+
+  /**
+   * Whether `request` is the run of one of the person's camel-builder turns in a camelBot DM (builder_dm_turns: its run,
+   * or the one resuming it after a card), which builder-dm.ts follows.
+   */
+  private async fromDm(owner: string, request: string | undefined): Promise<boolean> {
+    if (!request) return false;
+    const { rows } = await this.config.db.query<{ request: string }>(
+      "select request from builder_dm_turns where owner = $1 and updated_at > now() - interval '1 day'", [owner]);
+    return rows.some(row => row.request === request || resumeId(row.request) === request);
   }
 
   private async versionOf(bot: string, version: number) {
@@ -2791,7 +2809,7 @@ export class Builder {
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
             async kept => ({
               bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
-              ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id)),
+              ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
             }));
         },
       }),

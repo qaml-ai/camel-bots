@@ -517,7 +517,7 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
   const chatty = await released("bo", 90);
   await db.query(`update discord_bots set manifest = '{"dmChat": true}' where bot = $1`, [chatty.bot]);
 
-  assert.deepEqual((await placementProblems(db)).map(problem => [problem.botName, problem.kind, problem.dms]),
+  assert.deepEqual((await placementProblems(db)).map(problem => [problem.botName, problem.kind, problem.dmChat]),
     [[old.name, "no_channel", false], [lonely.name, "no_channel", false], [outside.name, "app_not_in_server", false], [optedOut.name, "no_channel", false], [chatty.name, "no_channel", true]]);
   // In the server now: it can answer there.
   await db.query("insert into app_guilds (app, guild, name, installed) values ($1, $2, 'Camel HQ', true)", [own.app, GUILD]);
@@ -530,15 +530,15 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
     "released in the last 14 days only");
   assert.equal(sent.length + discord.requests.filter(req => req.method === "POST").length, 0);
 
-  const expected = placementNotice({ bot: lonely.bot, botName: lonely.name, appName: null, kind: "no_channel", servers: [], dms: false }, publicUrl);
+  const expected = placementNotice({ bot: lonely.bot, botName: lonely.name, appName: null, kind: "no_channel", servers: [], dmChat: false }, publicUrl);
   if (process.env.NOTICE_TEXT) console.log(`Subject: ${expected.subject}\n\n${expected.text}`);
   assert.equal(expected.subject, `@${lonely.name} is live, but in no channel yet`);
   assert.match(expected.text, /A bot only answers in the channels it's added to\./);
   assert.ok(expected.text.includes(`Add it to a channel in one click: ${publicUrl}/bots/${lonely.bot}/add`));
-  const away = placementNotice({ bot: outside.bot, botName: outside.name, appName: own.appName, kind: "app_not_in_server", servers: ["Camel HQ"], dms: false }, publicUrl);
+  const away = placementNotice({ bot: outside.bot, botName: outside.name, appName: own.appName, kind: "app_not_in_server", servers: ["Camel HQ"], dmChat: false }, publicUrl);
   assert.equal(away.subject, `@${outside.name} can't answer yet: ${own.appName} isn't in Camel HQ`);
   // One that chats in DMs: not "nobody can use it", as its owner can, in their DMs; still the one link.
-  const chats = placementNotice({ bot: chatty.bot, botName: chatty.name, appName: null, kind: "no_channel", servers: [], dms: true }, publicUrl);
+  const chats = placementNotice({ bot: chatty.bot, botName: chatty.name, appName: null, kind: "no_channel", servers: [], dmChat: true }, publicUrl);
   if (process.env.NOTICE_TEXT) console.log(`Subject: ${chats.subject}\n\n${chats.text}`);
   assert.equal(chats.subject, `@${chatty.name} works in your DMs, but not in a server yet`);
   assert.ok(chats.text.startsWith(`Your bot @${chatty.name} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it.\n`), chats.text);
