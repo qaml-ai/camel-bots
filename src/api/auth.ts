@@ -572,12 +572,14 @@ export class Auth {
    * problem (src/ops/owner-notices.ts: offline, or sends refused for Missing Permissions; `notifyOffline` and
    * users.notify_offline keep the name from when it covered going offline only). `notifyOffline` changes it first. The email stays a plain address, as
    * before its source was sent: a page already open still reads it. And whether they agreed to the Terms as they are
-   * now (`termsAgreed`): the web app asks them while not. And the announcements above their chat now (`announcements`,
-   * src/api/announcements.ts).
+   * now (`termsAgreed`): the web app asks them while not. Whether they agreed to an earlier version only
+   * (`termsChanged`, as src/api/terms.ts termsChanged): the dialog then says what changed. And the announcements above
+   * their chat now (`announcements`, src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
+  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
-    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
+    const earlier = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version <> $2) as terms_earlier";
+    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
     // Each switch changes only when given (null: as it is).
     const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
@@ -586,6 +588,7 @@ export class Auth {
     const email = emailOf(rows[0]);
     return {
       email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      termsChanged: !rows[0]?.terms_agreed && !!rows[0]?.terms_earlier,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
       announcements: announcementsOf(rows[0]),
     };

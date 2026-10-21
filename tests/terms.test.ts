@@ -1,13 +1,14 @@
 // Agreeing to the Terms of Service and Privacy Policy (src/shared/legal.ts), on a real node (Postgres, Discord and
 // camelRun faked): the sign-in page's button (GET /auth/discord?agree=<version>, recorded once the sign-in finishes),
 // the web app's dialog (POST /api/me/terms), Allow on the MCP consent page (src/api/oauth.ts), and /api/me's
-// termsAgreed. One terms_agreements row per person and version: the first stays.
+// termsAgreed and termsChanged (src/api/terms.ts). One terms_agreements row per person and version: the first stays.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { termsChanged } from "../src/api/terms.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -25,6 +26,8 @@ const USERS: Record<string, { id: string; username: string; global_name: string;
   dee: { id: "300000000000000044", username: "dee", global_name: "Dee", avatar: null },
   eve: { id: "300000000000000045", username: "eve", global_name: "Eve", avatar: null },
   fay: { id: "300000000000000046", username: "fay", global_name: "Fay", avatar: null },
+  gus: { id: "300000000000000047", username: "gus", global_name: "Gus", avatar: null },
+  hal: { id: "300000000000000048", username: "hal", global_name: "Hal", avatar: null },
 };
 
 const discord = await new FakeRest().start();
@@ -171,6 +174,30 @@ test("the dialog: POST /api/me/terms records the current version via dialog, onc
   await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS.bo.id, OLD_VERSION]);
   assert.equal((await call(await signIn("bo"), "GET", "/api/me")).body.termsAgreed, false);
   assert.equal((await fetch(`${base}/api/me/terms`, { method: "POST", headers: { "x-requested-with": "fetch", origin: publicUrl, "content-type": "application/json" }, body: JSON.stringify({ version: TERMS_VERSION }) })).status, 401);
+});
+
+test("termsChanged: someone who agreed to an earlier version only, until they agree now; never someone who never agreed", async () => {
+  const terms = (body: { termsAgreed: boolean; termsChanged: boolean }) => ({ termsAgreed: body.termsAgreed, termsChanged: body.termsChanged });
+  // Never agreed (a new account): asked, with no word of a change.
+  const gus = await signIn("gus");
+  assert.equal(await termsChanged(db, USERS.gus.id), false);
+  assert.deepEqual(terms((await call(gus, "GET", "/api/me")).body), { termsAgreed: false, termsChanged: false });
+
+  // Agreed to an earlier version only: asked again, told what changed.
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'dialog')", [USERS.gus.id, OLD_VERSION]);
+  assert.equal(await termsChanged(db, USERS.gus.id), true);
+  assert.deepEqual(terms((await call(gus, "GET", "/api/me")).body), { termsAgreed: false, termsChanged: true });
+  assert.deepEqual(terms((await call(gus, "PATCH", "/api/me", { notifyTips: true })).body), { termsAgreed: false, termsChanged: true });
+
+  // Agreed now as well: no longer.
+  assert.deepEqual(terms((await call(gus, "POST", "/api/me/terms", { version: TERMS_VERSION })).body), { termsAgreed: true, termsChanged: false });
+  assert.equal(await termsChanged(db, USERS.gus.id), false);
+  assert.deepEqual(terms((await call(gus, "GET", "/api/me")).body), { termsAgreed: true, termsChanged: false });
+
+  // Agreed to the current version only.
+  await db.query("insert into users (id, name) values ($1, 'hal')", [USERS.hal.id]);
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, $2, 'discord')", [USERS.hal.id, TERMS_VERSION]);
+  assert.equal(await termsChanged(db, USERS.hal.id), false);
 });
 
 test("the MCP consent page: the line under Allow only for someone who hasn't agreed, and Allow records it via mcp", async () => {

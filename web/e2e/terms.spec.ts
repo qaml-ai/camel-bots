@@ -3,11 +3,14 @@ import type { MockWindow } from "./mock-discord";
 
 /**
  * Agreeing to the Terms and Privacy Policy: the sign-in page's line under its button (signing in agrees), and the
- * dialog that asks someone signed in who hasn't agreed (`?mockTerms=ask`: an account from before them).
+ * dialog that asks someone signed in who hasn't agreed (`?mockTerms=ask`: an account from before them; `again`, one
+ * that agreed to an earlier version).
  */
 
 const TERMS_URL = "https://camelai.com/bot/terms";
 const PRIVACY_URL = "https://camelai.com/bot/privacy";
+const ASKED = "Please read our Terms of Service and Privacy Policy. To use camelBot, you need to agree to them.";
+const CHANGES = "We updated them on October 21. We may now use your chats with camel-builder on the web, and the bot code it writes, to train AI that helps build bots. Never your ChatGPT chats or anything from Discord.";
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const dialog = (page: Page) => page.getByRole("alertdialog", { name: "Our Terms and Privacy Policy" });
 /** The bots the pretend server has, by name. */
@@ -71,6 +74,28 @@ test("the dialog asks over the chat; Escape and a click beside it do nothing; I 
   await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();
   await page.waitForTimeout(300);
   await expect(dialog(page)).toHaveCount(0);
+});
+
+test("someone who agreed to an earlier version is told what changed, in its own paragraph; someone who never agreed isn't", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast&mockTerms=again");
+  await expect(dialog(page)).toBeVisible();
+  const asked = dialog(page).getByText(ASKED);
+  const changes = dialog(page).getByText(CHANGES, { exact: true });
+  await expect(asked).toBeVisible();
+  await expect(changes).toBeVisible();
+  // Under the text, at its size, and said with it when the dialog opens (its description).
+  const [over, under] = [(await asked.boundingBox())!, (await changes.boundingBox())!];
+  expect(under.y).toBeGreaterThanOrEqual(over.y + over.height);
+  await expect(changes).toHaveCSS("font-size", "15px");
+  await expect(dialog(page)).toHaveAccessibleDescription(`${ASKED} ${CHANGES}`);
+
+  await dialog(page).getByRole("button", { name: "I agree" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await page.goto("/?mock=seeded&fast&mockTerms=ask");
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page)).toHaveAccessibleDescription(ASKED);
+  await expect(dialog(page)).not.toContainText("We updated them");
 });
 
 test("the dialog asks over the create flow and a bot's page too", async ({ page }) => {

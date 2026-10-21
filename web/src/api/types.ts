@@ -48,6 +48,11 @@ export const meSchema = z
      */
     termsAgreed: z.boolean().optional(),
     /**
+     * Agreed to an earlier version of the Terms and not to them as they are now: the dialog says what changed
+     * (@shared/legal TERMS_CHANGES). A node from before it sends none: not said, as before.
+     */
+    termsChanged: z.boolean().optional(),
+    /**
      * The camelAI community card (lib/community-card.ts): for a while after their first bot went live, on that bot's
      * page, in the A/B test's shown bucket (holdout: never shown). null: none; absent from a server from before it.
      */
@@ -58,10 +63,11 @@ export const meSchema = z
      */
     announcements: z.array(z.string()).optional().catch([]),
   })
-  .transform(({ email, emailSource, termsAgreed, announcements, ...me }) => ({
+  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, ...me }) => ({
     ...me,
     email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
     termsAgreed: termsAgreed ?? true,
+    termsChanged: termsChanged ?? false,
     announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
   }));
 export type Me = z.infer<typeof meSchema>;
