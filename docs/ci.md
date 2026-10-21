@@ -127,6 +127,16 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-chat-layout.spec.ts, "a button opens the manifest's form" (local runs for PR #488, 2026-10-21: 1 of
+  9): the test channel finds a button's form in the manifest it fetched, which is the saved code's. camel-builder tries
+  /rules on its draft before it saves, so the "Apply to be a mod" button showed about 140 ms before the save and the
+  page's new fetch. A click in that window got "“Apply to be a mod” opens the form "apply", which the manifest doesn't
+  have", and no form. The test now waits for the save. The test channel, when a button's form isn't in its manifest,
+  now waits for the fetch under way (or fetches again) before saying so: in production the check bundles and
+  typechecks, so a person could hit the false error for longer. Under 14 busy loops the old test failed 1 of 60 runs;
+  the fixed one passed 280 of 280. A new test holds the manifest check until after the click: it failed 3 of 3 against
+  the old test channel and passes now.
+
 - tests/builder-dm.test.ts, the DM context block (main run #1279, 2026-10-21): the fixture inserted a bot's
   message at Postgres's sub-millisecond `now()`, then immediately sent a Discord DM with a whole-millisecond
   timestamp. The message could fall after the DM's cutoff, so the expected context was absent and `prompted`

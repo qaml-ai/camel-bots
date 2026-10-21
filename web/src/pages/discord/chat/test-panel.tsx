@@ -131,6 +131,14 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     void preview.sendCommand(command, options, acting, files);
     if (files.length) staged.clear();
   };
+  // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it). The form is the
+  // saved code's, and the manifest here can be from before camel-builder's latest save or still loading: one without
+  // the form is fetched again (or the fetch under way awaited) before the button is said to open nothing.
+  const openForm = async (customId: string, label: string, name: string, messageId?: string) => {
+    const spec = modals[name] ?? (await check.refetch({ cancelRefetch: false })).data?.manifest?.modals?.[name];
+    if (!spec) return void toast.error(`“${label}” opens the form "${name}", which the manifest doesn't have`);
+    setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal: name, ...(messageId ? { messageId } : {}) } });
+  };
   const sendVoice = async (file: File, seconds: number) => {
     try {
       void preview.sendText("", [await api.uploadPreviewFile(bot.id, file, { name: file.name, voiceSeconds: seconds })], place);
@@ -313,10 +321,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 me={me}
                 onClick={(customId, label, values, messageId, modal) => {
                   if (!modal) return void preview.click(customId, label, values, messageId, acting);
-                  // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
-                  const spec = modals[modal];
-                  if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
-                  setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
+                  void openForm(customId, label, modal, messageId);
                 }}
                 onReply={setReplying}
                 {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, acting) } : {})}
