@@ -86,7 +86,10 @@ branch dispatches skipped the main-only image job and Deploy; they do not measur
    - a short real time limit, TTL or heartbeat that a slow machine reaches by itself. Put the code's timers on the
      test's clock (`t.mock.timers.enable({ apis: ["setTimeout"] })`, then `tick`), or take the timer out of the test;
    - an e2e step racing the mock's pretend latency. Hold the mock call with `window.api`
-     (e2e/mock-discord.ts, `MockWindow`) until the test is ready.
+     (e2e/mock-discord.ts, `MockWindow`) until the test is ready;
+   - a time the node worked out (`Date.now()`) checked against the database's `now()`. They are two clocks, a few ms
+     apart when Postgres runs on another machine or in Docker on a Mac. Check it on the clock that set it: read
+     `Date.now()` before and after the call, and expect the time between the two.
 5. If the image job failed but CI is green, Deploy still ships: it builds the image itself. Look at the image job's
    log when you have time.
 6. Deploy failed: `gh run view <id> --log-failed`. If the rollout rolled back (circuit breaker), the new task didn't
@@ -109,6 +112,16 @@ returned. It now ends the turn while the preview waits, and takes under a second
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
 ## Flaky tests fixed
+
+- tests/app-units.test.ts, "#198: a bot whose own app is down" (a full local `npm test`, 2026-10-20: 300.004 s for a
+  300 s schedule): claimDue works a schedule's next time out on the node's clock, and the test measured it against the
+  database's `now()`. Postgres in Docker on a Mac keeps the VM's time, about 1 ms behind the Mac's here, so when the
+  queries ran fast the time looked further off than it was. On CI's Linux runners the container shares the runner's
+  clock. The test now checks `next_at` against `Date.now()` read before and after the claim. With the node's clock
+  moved 4 ms ahead, the old test failed 17 of 20 runs (20 of 20 at 20 ms); the new one passed 80 of 80 at those skews
+  under 8 busy loops, and the whole file 25 of 25. The code is unchanged: a node whose clock is behind the database's
+  can claim a cron time twice, but both claims have the same inbox key (`schedule:<bot>:<name>:<scheduledAt>`), so it
+  runs once.
 
 - tests/community-card.test.ts, "the shown bucket" (main 0ad27fe6, 2026-10-20): the first action on a card writes two
   ops events, community_card_eligible and the action's own, without waiting for either. They race on the pool, so
