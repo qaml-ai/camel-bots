@@ -15,6 +15,7 @@ import { NotAllowed } from "@/pages/ops/not-allowed";
 import { api, type Me } from "@/api";
 import { keys, useBots, useMe } from "@/api/queries";
 import { tellBooted } from "@/lib/app-start";
+import { MAX_START_ADD_LENGTH } from "@shared/create-flow-steps";
 
 // The bot page (its dashboard): it loads when first opened.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
@@ -110,7 +111,7 @@ const create = createRoute({
     step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined),
     idea: z.string().optional(),
     for: z.string().max(64).optional().catch(undefined),
-    add: z.string().max(400).optional().catch(undefined),
+    add: z.string().max(MAX_START_ADD_LENGTH).optional().catch(undefined),
   }),
   component: function Create() {
     const { idea } = create.useSearch();

@@ -10,20 +10,22 @@
  * - `placeholder`: the grey example in the empty box.
  * - `ideasLabel`, `ideas`: the line over the ideas, and the ideas. One click on an idea puts its `prompt` in the box,
  *   in place of what's there. An empty list shows no ideas (and no line).
- * - `addOnsLabel`, `addOns`, `addOnGroups`: the line over the add-ons ("Add a line:"), and the add-ons, in one row or in groups with a
- *   label each (both may be given: the row comes first). One click on an add-on adds its `sentence` to the end of the
- *   box, on a line of its own, and marks it; another click takes the sentence out again while it's unchanged.
+ * - `addOnsLabel`, `addOns`, `addOnGroups`: the line over the add-ons ("Add a line:"), and the add-ons, in one row
+ *   or in groups with a label each (both may be given: the row comes first). An add-on is on (a check) while its
+ *   `sentence` is a line of the box as written; a click on one that's off adds the sentence to the end of the box, on
+ *   a line of its own, and a click on one that's on takes that line out.
  * - An add-on's `id` is a stable slug: `/new?for=<slug>&add=<id>,<id>` starts with those add-ons on. Unknown ids are
  *   ignored, and nothing else from the address is ever shown as text.
  *
  * The words: plain, short and upbeat. Say what the bot does; never claim what it can't, and stay silent about limits
- * (a "not" only to reassure, as in "we don't keep your audio").
+ * (a "not" only to reassure, as in "we don't keep your audio": add such a line to the test's REASSURING list).
  *
  * A missing or unknown slug is the default screen, as it always was. The slug goes with the create flow's steps (POST
  * /api/me/create-flow), so bots can be counted by the page they came from. What may be promised is what bots really
  * do (docs/bot-authoring.md); start-screens.test.ts checks every entry against START_SCREEN_LIMITS and the rules there.
  * Pure, so it's tested without a browser.
  */
+import { startAddOnIds, startScreenSlug } from "@shared/create-flow-steps";
 import { MAX_ASK } from "./kickoff";
 
 /** An idea: one click puts its prompt in the box. `newUntil`: marked New until then. */
@@ -34,7 +36,7 @@ export interface Idea {
   newUntil?: number;
 }
 
-/** An add-on: one click adds its sentence to the end of the box; another takes it out again. */
+/** An add-on: on while its sentence is a line of the box; a click adds the sentence, or takes it out. */
 export interface AddOn {
   id: string;
   emoji?: string;
@@ -181,9 +183,9 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
 export function startScreen(slug: string | null | undefined): StartScreen {
-  const key = typeof slug === "string" ? slug.trim().toLowerCase() : "";
+  const key = startScreenSlug(slug);
   // Its own entries only: never one of every object's ("constructor", "__proto__").
-  const entry = Object.hasOwn(START_SCREENS, key) ? START_SCREENS[key] : undefined;
+  const entry = key && Object.hasOwn(START_SCREENS, key) ? START_SCREENS[key] : undefined;
   const screen = { ...DEFAULT_START_SCREEN, ...entry };
   const flat = entry?.addOns ?? DEFAULT_START_SCREEN.addOns;
   return {
@@ -202,23 +204,28 @@ export function startScreen(slug: string | null | undefined): StartScreen {
 /** Every add-on of a screen, in order. */
 export const allAddOns = (screen: Pick<StartScreen, "addOnGroups">): AddOn[] => screen.addOnGroups.flatMap((group) => group.addOns);
 
-/** What the box starts with: a prompt it was given, else the screen's prefill (nothing for most). */
-export function startWords(screen: Pick<StartScreen, "prefill">, prompt?: string | null): string {
-  return prompt?.trim() ? prompt : screen.prefill;
-}
+/** Whether `sentence` is a line of its own in `text`, as written (spaces around it aside). */
+export const hasSentence = (text: string, sentence: string) => text.split("\n").some((line) => line.trim() === sentence);
+
+/** The add-ons that are on in `words` (their sentence is a line of it), by id: each shows a check. */
+export const addedIds = (screen: Pick<StartScreen, "addOnGroups">, words: string): string[] =>
+  allAddOns(screen)
+    .filter((addOn) => hasSentence(words, addOn.sentence))
+    .map((addOn) => addOn.id);
 
 /**
- * What step 1 starts with: its words (startWords), then the add-ons asked for by id (`add=embeds,purge`), each added
- * once, in that order. Ids the screen doesn't have are ignored.
+ * What step 1 starts with: the screen's prefill (nothing for most), then the add-ons a link asks for by id
+ * (`add=embeds,purge`, read as the server reads it: startAddOnIds), once each, in its order. Ids the screen doesn't
+ * have are ignored.
  */
-export function startState(screen: StartScreen, { prompt, add }: { prompt?: string | null; add?: string | null } = {}): { words: string; added: string[] } {
-  let state = { words: startWords(screen, prompt), added: [] as string[] };
+export function startWords(screen: StartScreen, add?: string | null): string {
   const addOns = allAddOns(screen);
-  for (const id of (add ?? "").split(",")) {
-    const addOn = addOns.find((candidate) => candidate.id === id.trim().toLowerCase());
-    if (addOn && !state.added.includes(addOn.id)) state = toggleAddOn(state, addOn);
+  let words = screen.prefill;
+  for (const id of startAddOnIds(add)) {
+    const addOn = addOns.find((candidate) => candidate.id === id);
+    if (addOn && !hasSentence(words, addOn.sentence)) words = toggleAddOn(words, addOn);
   }
-  return state;
+  return words;
 }
 
 /** `text` with `sentence` on a line of its own at the end; null when that would be longer than the box takes. */
@@ -228,10 +235,7 @@ export function addSentence(text: string, sentence: string, max = MAX_ASK): stri
   return next.length > max ? null : next;
 }
 
-/**
- * `text` without `sentence`, while it's still a line of its own as it was added (the last such line); null when it
- * isn't, because it was changed or deleted: then the text is left as it is.
- */
+/** `text` without `sentence`'s line (the last one, when there are two); null when it has no such line. */
 export function removeSentence(text: string, sentence: string): string | null {
   const lines = text.split("\n");
   for (let at = lines.length - 1; at >= 0; at--) {
@@ -243,13 +247,10 @@ export function removeSentence(text: string, sentence: string): string | null {
 }
 
 /**
- * An add-on clicked: one not added yet adds its sentence and is marked (by its id); one added takes its sentence out
- * again if it's still there unchanged, and is unmarked either way. One that doesn't fit in the box changes nothing.
+ * An add-on clicked, doing what its chip shows: on (its sentence is a line of the box), that line comes out; off
+ * (never added, or its line changed or deleted since), the sentence goes in at the end. One that doesn't fit in the box
+ * changes nothing.
  */
-export function toggleAddOn(state: { words: string; added: readonly string[] }, addOn: AddOn): { words: string; added: string[] } {
-  if (state.added.includes(addOn.id)) {
-    return { words: removeSentence(state.words, addOn.sentence) ?? state.words, added: state.added.filter((id) => id !== addOn.id) };
-  }
-  const words = addSentence(state.words, addOn.sentence);
-  return words === null ? { words: state.words, added: [...state.added] } : { words, added: [...state.added, addOn.id] };
+export function toggleAddOn(words: string, addOn: AddOn): string {
+  return removeSentence(words, addOn.sentence) ?? addSentence(words, addOn.sentence) ?? words;
 }

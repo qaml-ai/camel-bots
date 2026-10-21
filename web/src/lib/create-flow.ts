@@ -19,8 +19,11 @@ export type AppChoice = "camel" | "own";
 /** What's chosen so far, kept while going back and forth. No bot is made until Create. */
 export interface FlowDraft {
   words: string;
-  /** The start screen's add-ons marked as added (lib/start-screens.ts), by id. */
-  addOns?: string[];
+  /**
+   * False until Continue leaves step 1 in this visit: a start screen's prefill (or the words a reload brought back) is
+   * shown on step 1 before anything is built from it. Unset counts as done, as before start screens.
+   */
+  described?: boolean;
   app: AppChoice;
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;
@@ -56,6 +59,44 @@ export interface AppPicture {
   uri: string;
 }
 
+/** Where step 1's words are kept in the tab (sessionStorage) when Continue leaves it: keptWords. */
+const KEPT_WORDS = "camel-bots:new:words";
+
+type WordsStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/**
+ * Keep step 1's words, as Continue leaves it, with the start screen they were written on (`screen`, its slug or null),
+ * so a reload past step 1 brings them back (keptWords) rather than the screen's prefill. Without storage, nothing.
+ */
+export function keepWords(storage: WordsStore | null, screen: string | null, words: string): void {
+  try {
+    storage?.setItem(KEPT_WORDS, JSON.stringify({ screen, words }));
+  } catch {
+    // Storage off or full: a reload starts step 1 afresh.
+  }
+}
+
+/** The words kept for `screen` (keepWords), or null: none, another screen's, or unreadable. */
+export function keptWords(storage: WordsStore | null, screen: string | null): string | null {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(KEPT_WORDS) ?? "null");
+    if (!kept || typeof kept !== "object") return null;
+    const { screen: from, words } = kept as { screen?: unknown; words?: unknown };
+    return from === screen && typeof words === "string" && words.trim() ? words : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forget the kept words: the bot is made. */
+export function forgetWords(storage: WordsStore | null): void {
+  try {
+    storage?.removeItem(KEPT_WORDS);
+  } catch {
+    // Storage off.
+  }
+}
+
 /** Camel's app: 3 steps. Your own app adds "Connect your Discord app": 4. */
 export const flowSteps = (app: AppChoice): FlowStep[] => (app === "own" ? ["describe", "app", "connect", "name"] : ["describe", "app", "name"]);
 
@@ -71,13 +112,13 @@ export const STEP_LABEL: Record<FlowStep, string> = {
  * The step to show for the one in the address (`/new?step=`): the first one whose earlier steps aren't done yet, so a
  * reload or an old link never lands past what's been filled in. `connected`: the own app's connect step is done.
  */
-export function reachableStep(asked: FlowStep | undefined, draft: Pick<FlowDraft, "words" | "app">, connected = false): FlowStep {
+export function reachableStep(asked: FlowStep | undefined, draft: Pick<FlowDraft, "words" | "app" | "described">, connected = false): FlowStep {
   const steps = flowSteps(draft.app);
   const at = asked ? steps.indexOf(asked) : 0;
   // A step this choice doesn't have (connect, on Camel's app): back to the choice.
   if (at < 0) return "app";
   for (const step of steps.slice(0, at)) {
-    if (step === "describe" && !draft.words.trim()) return step;
+    if (step === "describe" && (!draft.words.trim() || draft.described === false)) return step;
     if (step === "connect" && !connected) return step;
   }
   return steps[at];

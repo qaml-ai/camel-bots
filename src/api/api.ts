@@ -7,7 +7,8 @@ import { SigninError, type Auth, type Session, type SignedIn, type SigninStart }
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
-import { cleanIdea, cleanRef, startPath, type Ideas } from "./ideas.ts";
+import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
+import { startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";

@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { cleanIdea, cleanRef, MAX_IDEA, startPath } from "../src/api/ideas.ts";
+import { cleanIdea, cleanRef, MAX_IDEA } from "../src/api/ideas.ts";
+import { MAX_START_ADD_LENGTH, startPath } from "../src/shared/create-flow-steps.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -39,16 +40,24 @@ test("an idea from a link is plain text, cut to 2,000 characters; a ref is a sho
   for (const bad of ["", "a b", "x".repeat(65), "<b>", "a/b", null]) assert.equal(cleanRef(bad), null);
 });
 
-test("a link's start screen (for) and add-ons (add) are kept for the create flow when well formed, and nothing else", () => {
+test("a link's start screen (for) and add-ons (add) are kept for the create flow as the web app reads them, and nothing else", () => {
   const path = (query: string) => startPath(new URLSearchParams(query));
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => `a${i}`).join(",");
   assert.equal(path(""), "/new");
   assert.equal(path("ref=seo&prompt=x&step=name"), "/new");
   assert.equal(path("for=voice"), "/new?for=voice");
   assert.equal(path("for=Moderation&add=Embeds,purge&ref=seo"), "/new?for=moderation&add=embeds,purge");
   assert.equal(path("add=embeds"), "/new?add=embeds");
-  assert.equal(path(`add=${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}`), `/new?add=${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}`);
+  // Trimmed; each add-on id on its own: a trailing comma, spaces, empty or ill-formed items drop only themselves.
+  assert.equal(path("for=%20moderation%20&add=embeds,purge,"), "/new?for=moderation&add=embeds,purge");
+  assert.equal(path("for=moderation&add=embeds,%20purge"), "/new?for=moderation&add=embeds,purge");
+  assert.equal(path("for=voice&add=a,,b,%3Cb%3E,a%20b,a"), "/new?for=voice&add=a,b");
+  // 20 ids at most; an add longer than the web app's router takes is ignored whole, as there.
+  assert.equal(path(`add=${ids(25)}`), `/new?add=${ids(20)}`);
+  assert.equal(path(`for=voice&add=embeds,${"x".repeat(MAX_START_ADD_LENGTH)}`), "/new?for=voice");
+  // Repeated: the last one, as the web app's router reads it.
+  assert.equal(path("for=voice&for=moderation&add=web&add=embeds"), "/new?for=moderation&add=embeds");
   for (const bad of ["a b", "<b>", "a/b", "x".repeat(33), "voice&next=//evil.example", "a,b", ""]) assert.equal(path(`for=${encodeURIComponent(bad)}`), "/new", bad);
-  for (const bad of ["a b", "a,,b", ",a", "a,", "<b>", Array.from({ length: 21 }, (_, i) => `a${i}`).join(",")]) assert.equal(path(`for=voice&add=${encodeURIComponent(bad)}`), "/new?for=voice", bad);
 });
 
 test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's source", { skip, timeout: 120_000 }, async () => {

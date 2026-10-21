@@ -13,8 +13,14 @@ test("phone: moderation's add-on groups wrap as whole chips, with no sideways sc
     const box = (await chip.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(16 - 1);
     expect(box.x + box.width).toBeLessThanOrEqual(390 - 16 + 1);
-    // One line each.
-    expect(box.height).toBeLessThan(40);
+    // One line each: its words (not its invisible tap strip) fit inside the chip, so a label that wrapped would fail.
+    const fits = await chip.evaluate((element) => {
+      const words = document.createRange();
+      words.selectNodeContents(element);
+      const inner = words.getBoundingClientRect(), outer = element.getBoundingClientRect();
+      return inner.top >= outer.top && inner.bottom <= outer.bottom && inner.left >= outer.left && inner.right <= outer.right;
+    });
+    expect(fits).toBe(true);
   }
   expect(
     await page.evaluate(() => {

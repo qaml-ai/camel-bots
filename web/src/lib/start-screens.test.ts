@@ -1,9 +1,9 @@
-import { START_ADD_ONS, START_SCREEN_SLUG } from "@shared/create-flow-steps";
+import { MAX_START_ADD_LENGTH, MAX_START_ADD_ONS, START_SCREEN_SLUG, startAddOnIds, startPath } from "@shared/create-flow-steps";
 import { describe, expect, it } from "vitest";
 import { MAX_ASK } from "./kickoff";
 import { signInUrl } from "./sign-in";
 import {
-  addSentence, allAddOns, DEFAULT_START_SCREEN, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startState, startWords, toggleAddOn, type AddOn,
+  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
 } from "./start-screens";
 
 const purge: AddOn = { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." };
@@ -66,27 +66,44 @@ describe("which start screen /new?for= opens", () => {
 });
 
 describe("what the box starts with", () => {
-  it("is a prompt it was given, else the screen's prefill", () => {
+  it("is the screen's prefill, then the add-ons a link asks for by id, once each, in its order; other ids do nothing", () => {
     const moderation = startScreen("moderation");
     expect(startWords(moderation)).toBe(moderation.prefill);
-    expect(startWords(moderation, "A bot that bans spammers")).toBe("A bot that bans spammers");
-    expect(startWords(moderation, "   ")).toBe(moderation.prefill);
-    expect(startWords(moderation, null)).toBe(moderation.prefill);
+    expect(startWords(moderation, "")).toBe(moderation.prefill);
     expect(startWords(startScreen(null))).toBe("");
-    expect(startWords(startScreen(null), "Roll dice")).toBe("Roll dice");
+    expect(startWords(moderation, "embeds,purge")).toBe(`${moderation.prefill}\n${embeds.sentence}\n${purge.sentence}`);
+    expect(startWords(moderation, "purge, EMBEDS,purge,nope,,<b>hi</b>")).toBe(`${moderation.prefill}\n${purge.sentence}\n${embeds.sentence}`);
+    expect(addedIds(moderation, startWords(moderation, "purge,embeds"))).toEqual(["embeds", "purge"]);
+    // Another screen's ids, or the default screen's (it has none).
+    expect(startWords(startScreen("voice"), "embeds")).toBe("");
+    expect(startWords(startScreen(null), "embeds")).toBe("");
+  });
+});
+
+describe("a link's for and add, read the same by the server's /new and the web app", () => {
+  it("for: trimmed and lowercased, else nothing", () => {
+    expect(startScreen(" Voice ").slug).toBe("voice");
+    expect(startPath(new URLSearchParams("for=%20Voice%20&ref=seo"))).toBe("/new?for=voice");
+    expect(startPath(new URLSearchParams("for=a%20b"))).toBe("/new");
   });
 
-  it("has the add-ons a link asks for by id on, once each, in its order; other ids do nothing", () => {
-    const moderation = startScreen("moderation");
-    expect(startState(moderation, { add: "embeds,purge" })).toEqual({ words: `${moderation.prefill}\n${embeds.sentence}\n${purge.sentence}`, added: ["embeds", "purge"] });
-    expect(startState(moderation, { add: "purge, EMBEDS,purge,nope,,<b>hi</b>" })).toEqual({ words: `${moderation.prefill}\n${purge.sentence}\n${embeds.sentence}`, added: ["purge", "embeds"] });
-    expect(startState(moderation)).toEqual({ words: moderation.prefill, added: [] });
-    expect(startState(moderation, { add: "" })).toEqual({ words: moderation.prefill, added: [] });
-    // Another screen's ids, or the default screen's (it has none).
-    expect(startState(startScreen("voice"), { add: "embeds" })).toEqual({ words: "", added: [] });
-    expect(startState(startScreen(null), { add: "embeds" })).toEqual({ words: "", added: [] });
-    // With a prompt, after it.
-    expect(startState(moderation, { prompt: "Ban spammers", add: "purge" }).words).toBe(`Ban spammers\n${purge.sentence}`);
+  it("add: each id on its own, trimmed and lowercased, once each, 20 at most; a too-long add is ignored whole", () => {
+    expect(startAddOnIds("embeds,purge,")).toEqual(["embeds", "purge"]);
+    expect(startAddOnIds("embeds, PURGE ,,embeds,<b>,a b")).toEqual(["embeds", "purge"]);
+    expect(startAddOnIds(Array.from({ length: 25 }, (_, i) => `a${i}`).join(","))).toHaveLength(MAX_START_ADD_ONS);
+    expect(startAddOnIds(`embeds,${"x".repeat(MAX_START_ADD_LENGTH)}`)).toEqual([]);
+    expect(startAddOnIds(null)).toEqual([]);
+    // What the server keeps through sign-in is what the web app then reads.
+    const path = startPath(new URLSearchParams("for=moderation&add=embeds,%20purge,&ref=seo"));
+    expect(path).toBe("/new?for=moderation&add=embeds,purge");
+    const back = new URL(path, "https://bots.example").searchParams;
+    expect(startWords(startScreen(back.get("for")), back.get("add"))).toBe(startWords(startScreen("moderation"), "embeds, purge,"));
+  });
+
+  it("repeated: the last one, as the web app's router reads it", () => {
+    expect(startPath(new URLSearchParams("for=voice&for=moderation&add=web&add=embeds"))).toBe("/new?for=moderation&add=embeds");
+    const search = Object.fromEntries(new URLSearchParams("for=voice&for=moderation"));
+    expect(search.for).toBe("moderation");
   });
 });
 
@@ -103,33 +120,40 @@ describe("add-ons", () => {
     expect(addSentence("x".repeat(MAX_ASK - 3), "B.")).toBe(`${"x".repeat(MAX_ASK - 3)}\nB.`);
   });
 
-  it("take their sentence out again only while it's unchanged on its own line", () => {
+  it("are on while their sentence is a line of its own, as written", () => {
+    expect(hasSentence("A.\nB.", "B.")).toBe(true);
+    expect(hasSentence("A.\n  B.  ", "B.")).toBe(true);
+    expect(hasSentence("A. B.", "B.")).toBe(false);
+    expect(hasSentence("A.\nB, but nicer.", "B.")).toBe(false);
     expect(removeSentence("A.\nB.", "B.")).toBe("A.");
     expect(removeSentence("B.\nA.", "B.")).toBe("A.");
     expect(removeSentence("B.", "B.")).toBe("");
     expect(removeSentence("A.\nB.  \nC.", "B.")).toBe("A.\nC.");
     // The last copy, when there are two.
     expect(removeSentence("B.\nA.\nB.", "B.")).toBe("B.\nA.");
-    // Changed, joined to other words, or gone: left alone.
     expect(removeSentence("A.\nB, but nicer.", "B.")).toBeNull();
-    expect(removeSentence("A. B.", "B.")).toBeNull();
-    expect(removeSentence("A.", "B.")).toBeNull();
   });
 
-  it("toggle: a click adds and marks, another takes out and unmarks; an edited sentence stays, only unmarked", () => {
-    const start = { words: "Moderate my server.", added: [] };
+  it("toggle as their chip shows: on, the line comes out; off (never added, edited or deleted), it goes in", () => {
+    const moderation = startScreen("moderation");
+    const start = "Moderate my server.";
     const one = toggleAddOn(start, purge);
-    expect(one).toEqual({ words: `Moderate my server.\n${purge.sentence}`, added: ["purge"] });
+    expect(one).toBe(`Moderate my server.\n${purge.sentence}`);
     const two = toggleAddOn(one, embeds);
-    expect(two).toEqual({ words: `Moderate my server.\n${purge.sentence}\n${embeds.sentence}`, added: ["purge", "embeds"] });
-    expect(toggleAddOn(two, purge)).toEqual({ words: `Moderate my server.\n${embeds.sentence}`, added: ["embeds"] });
-    expect(toggleAddOn(toggleAddOn(two, purge), embeds)).toEqual(start);
-    // Edited after it was added: the text is theirs now.
-    const edited = { ...two, words: two.words.replace("up to 100", "up to 50") };
-    expect(toggleAddOn(edited, purge)).toEqual({ words: edited.words, added: ["embeds"] });
-    // Too long to add: nothing changes, and it isn't marked.
-    const full = { words: "x".repeat(MAX_ASK - 10), added: [] };
-    expect(toggleAddOn(full, purge)).toEqual(full);
+    expect(two).toBe(`Moderate my server.\n${purge.sentence}\n${embeds.sentence}`);
+    expect(addedIds(moderation, two)).toEqual(["embeds", "purge"]);
+    expect(toggleAddOn(two, purge)).toBe(`Moderate my server.\n${embeds.sentence}`);
+    expect(toggleAddOn(toggleAddOn(two, purge), embeds)).toBe(start);
+    // Edited after it was added: its chip is off, the words stay theirs, and a click adds the sentence again.
+    const edited = two.replace("up to 100", "up to 50");
+    expect(addedIds(moderation, edited)).toEqual(["embeds"]);
+    expect(toggleAddOn(edited, purge)).toBe(`${edited}\n${purge.sentence}`);
+    // The box cleared: every chip is off, and one click brings its sentence back.
+    expect(addedIds(moderation, "")).toEqual([]);
+    expect(toggleAddOn("", embeds)).toBe(embeds.sentence);
+    // Too long to add: nothing changes.
+    const full = "x".repeat(MAX_ASK - 10);
+    expect(toggleAddOn(full, purge)).toBe(full);
   });
 });
 
@@ -141,7 +165,8 @@ describe("signing in keeps the start screen", () => {
     expect(back.pathname).toBe("/new");
     expect(back.searchParams.get("ref")).toBeNull();
     expect(startScreen(back.searchParams.get("for")).slug).toBe("moderation");
-    expect(startState(startScreen(back.searchParams.get("for")), { add: back.searchParams.get("add") }).added).toEqual(["embeds", "purge"]);
+    const screen = startScreen(back.searchParams.get("for"));
+    expect(addedIds(screen, startWords(screen, back.searchParams.get("add")))).toEqual(["embeds", "purge"]);
   });
 });
 
@@ -188,9 +213,11 @@ describe("every start screen", () => {
         expect(addOn.sentence, at(addOn.label)).toMatch(/^[A-Z/].*\.$/);
         expect(addOn.sentence, at(addOn.label)).not.toMatch(/\n/);
       }
-      if (addOns.length) expect(addOns.map((addOn) => addOn.id).join(","), at("every add-on, in a link")).toMatch(START_ADD_ONS);
-      // Every add-on on at once still fits in the box.
-      expect(startState(screen, { add: addOns.map((addOn) => addOn.id).join(",") }).added, at("all on")).toEqual(addOns.map((addOn) => addOn.id));
+      // Every add-on on at once, from a link: all read, and all still fit in the box.
+      const every = addOns.map((addOn) => addOn.id).join(",");
+      expect(every.length, at("every add-on, in a link")).toBeLessThanOrEqual(MAX_START_ADD_LENGTH);
+      expect(startAddOnIds(every), at("every add-on, in a link")).toEqual(addOns.map((addOn) => addOn.id));
+      expect(addedIds(screen, startWords(screen, every)), at("all on")).toEqual(addOns.map((addOn) => addOn.id));
     }
   });
 
@@ -202,14 +229,21 @@ describe("every start screen", () => {
     }
   });
 
+  /** A limit spelled out: not, never, can't and the like as whole words (curly apostrophes too); "No" as a button's name, or "no-shows", is fine. */
+  const NEGATIVE = /(?<![\w-])(not|never|cannot|can't|won't|doesn't|don't|isn't|aren't|didn't|wouldn't|couldn't)(?![\w-])/i;
+  const negative = (text: string) => NEGATIVE.test(text.replace(/[\u2018\u2019]/g, "'"));
+
+  it("knows a limit spelled out when it sees one", () => {
+    for (const text of ["It doesn't play music.", "It won\u2019t join.", "Never pings.", "Not in the game.", "It can't."]) expect(negative(text), text).toBe(true);
+    for (const text of ["Post a poll with Yes and No buttons", "Track no-shows", "Notes and nothing else", "Knotty puzzles", "Answer only to its name"]) expect(negative(text), text).toBe(false);
+  });
+
   it("says what the bot does, upbeat: no limits spelled out (a reassurance goes in REASSURING)", () => {
     const REASSURING: string[] = [];
     for (const [slug] of screens) {
       const screen = startScreen(slug === "default" ? null : slug);
       const texts = [screen.title, screen.subtitle, screen.prefill, screen.placeholder, screen.ideasLabel, screen.addOnsLabel, ...screen.ideas.flatMap((idea) => [idea.label, idea.prompt]), ...allAddOns(screen).flatMap((addOn) => [addOn.label, addOn.sentence])];
-      for (const text of texts.filter((text) => !REASSURING.includes(text))) {
-        expect(text, `${slug}: ${text}`).not.toMatch(/\b(not|never|no|cannot|can't|won't|doesn't|don't|isn't|aren't)\b/i);
-      }
+      for (const text of texts.filter((text) => !REASSURING.includes(text))) expect(negative(text), `${slug}: ${text}`).toBe(false);
     }
   });
 

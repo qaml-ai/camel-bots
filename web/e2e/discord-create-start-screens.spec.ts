@@ -54,7 +54,7 @@ test("voice: its own title, ideas and add-ons; an add-on adds its sentence and t
   await expect(addOn(page, "Join and leave by itself")).toHaveAttribute("aria-pressed", "false");
 });
 
-test("moderation: a prefill, add-ons in groups, some on from the link; an edited sentence is left alone", async ({ page }) => {
+test("moderation: a prefill, add-ons in groups, some on from the link; a chip's check always says what a click does", async ({ page }) => {
   await page.goto("/new?for=moderation&add=embeds,nope&mock=seeded&fast");
   await expect(heading(page)).toHaveText("What should your moderation bot do?");
   await expect(ideas(page)).toHaveCount(0);
@@ -69,19 +69,55 @@ test("moderation: a prefill, add-ons in groups, some on from the link; an edited
 
   await addOn(page, "Bulk-delete messages").click();
   await expect(box(page)).toHaveValue(`${MODERATION}\n${EMBEDS}\n${PURGE}`);
-  // Changed by hand: clicking again unmarks it, and the words stay as they are.
-  await box(page).fill(`${MODERATION}\n${EMBEDS}\n${PURGE.replace("100", "50")}`);
-  await addOn(page, "Bulk-delete messages").click();
+  // Changed by hand: its chip is off at once, the words stay theirs, and a click adds the sentence again.
+  const edited = `${MODERATION}\n${EMBEDS}\n${PURGE.replace("100", "50")}`;
+  await box(page).fill(edited);
   await expect(addOn(page, "Bulk-delete messages")).toHaveAttribute("aria-pressed", "false");
-  await expect(box(page)).toHaveValue(`${MODERATION}\n${EMBEDS}\n${PURGE.replace("100", "50")}`);
-
-  // Through the steps and back: the screen, the words and what's on are all kept.
-  await button(page, "Continue").click();
-  await expect(page).toHaveURL(/\/new\?for=moderation&add=embeds%2Cnope&step=app$/);
-  await button(page, "Back").click();
-  await expect(heading(page)).toHaveText("What should your moderation bot do?");
-  await expect(box(page)).toHaveValue(`${MODERATION}\n${EMBEDS}\n${PURGE.replace("100", "50")}`);
   await expect(addOn(page, "Log mod actions")).toHaveAttribute("aria-pressed", "true");
+  await addOn(page, "Bulk-delete messages").click();
+  await expect(box(page)).toHaveValue(`${edited}\n${PURGE}`);
+  await addOn(page, "Bulk-delete messages").click();
+  await expect(box(page)).toHaveValue(edited);
+  // The box cleared: every chip is off, and one click brings a sentence back.
+  await box(page).fill("");
+  await expect(addOns(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  await addOn(page, "Log mod actions").click();
+  await expect(box(page)).toHaveValue(EMBEDS);
+  await expect(addOn(page, "Log mod actions")).toHaveAttribute("aria-pressed", "true");
+  await box(page).fill(edited);
+
+  // Through the steps and back: the screen and the words are kept; the link's add-ons leave the address with step 1.
+  await button(page, "Continue").click();
+  await expect(page).toHaveURL(/\/new\?for=moderation&step=app$/);
+  await button(page, "Back").click();
+  await expect(page).toHaveURL(/\/new\?for=moderation$/);
+  await expect(heading(page)).toHaveText("What should your moderation bot do?");
+  await expect(box(page)).toHaveValue(edited);
+  await expect(addOn(page, "Log mod actions")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a reload or a link past step 1 starts on step 1: with the words Continue left it with, else the screen's", async ({ page }) => {
+  // Your own words, then Continue, then a reload on step 2 (or the phone dropping the tab): step 1, with your words.
+  await page.goto("/new?for=moderation&add=embeds&mock=seeded&fast");
+  await box(page).fill("Ban anyone who posts invite links, and log it.");
+  await button(page, "Continue").click();
+  await expect(page).toHaveURL(/\/new\?for=moderation&step=app$/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/new\?for=moderation$/);
+  await expect(heading(page)).toHaveText("What should your moderation bot do?");
+  await expect(box(page)).toHaveValue("Ban anyone who posts invite links, and log it.");
+  await expect(addOns(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  // Continue from there goes on as before.
+  await button(page, "Continue").click();
+  await expect(page).toHaveURL(/step=app$/);
+
+  // A link straight past step 1, in a new tab: step 1, with the screen's own words (and the link's add-ons).
+  const fresh = await page.context().newPage();
+  await fresh.goto("/new?for=moderation&add=purge&step=name&mock=seeded&fast");
+  await expect(fresh).toHaveURL(/\/new\?for=moderation&add=purge$/);
+  await expect(box(fresh)).toHaveValue(`${MODERATION}\n${PURGE}`);
+  await expect(fresh.getByRole("textbox", { name: "Name" })).toHaveCount(0);
+  await fresh.close();
 });
 
 test("a filled-in box opens at its words' height, Reduce Motion on or off, and an added sentence is in view", async ({ page }) => {

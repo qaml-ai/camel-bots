@@ -1,7 +1,7 @@
 import { Check, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MAX_ASK } from "@/lib/kickoff";
-import { toggleAddOn, type StartScreen } from "@/lib/start-screens";
+import { addedIds, toggleAddOn, type StartScreen } from "@/lib/start-screens";
 import { cn } from "@/lib/utils";
 import { FieldLabel, StepHead } from "./step-head";
 
@@ -17,20 +17,7 @@ const CHIP =
  * Step 1, "What should your bot do?": one big box with no resize handle, ideas, and on some start screens add-ons.
  * Enter continues. Every text and list here is the start screen's (`/new?for=`, lib/start-screens.ts).
  */
-export function DescribeStep({
-  screen,
-  words,
-  added,
-  onChange,
-  onNext,
-}: {
-  screen: StartScreen;
-  words: string;
-  /** The add-ons marked as added, by id. */
-  added: readonly string[];
-  onChange: (change: { words: string; added?: string[] }) => void;
-  onNext: () => void;
-}) {
+export function DescribeStep({ screen, words, onWords, onNext }: { screen: StartScreen; words: string; onWords: (words: string) => void; onNext: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
   // How many sentences add-ons have added: each one flashes the box's border.
   const [flashes, setFlashes] = useState(0);
@@ -71,6 +58,8 @@ export function DescribeStep({
     };
   }, [fit]);
   const now = Date.now();
+  // An add-on is on while its sentence is a line of the box, so its check always says what a click will do.
+  const added = addedIds(screen, words);
   const hasAddOns = screen.addOnGroups.length > 0;
   return (
     <>
@@ -90,7 +79,7 @@ export function DescribeStep({
           rows={4}
           placeholder={screen.placeholder}
           aria-label={screen.title}
-          onChange={(event) => onChange({ words: event.target.value })}
+          onChange={(event) => onWords(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
@@ -112,8 +101,8 @@ export function DescribeStep({
                 key={idea.label}
                 type="button"
                 onClick={() => {
-                  // An idea is a new start: the add-ons' sentences went with the words it replaces.
-                  onChange({ words: idea.prompt, added: [] });
+                  // An idea is a new start: the add-ons' sentences go with the words it replaces.
+                  onWords(idea.prompt);
                   box.current?.focus();
                 }}
                 className={cn(CHIP, "border-input bg-muted pl-2.5 text-foreground hover:border-[#3f4048] hover:bg-[#222226] hover:text-dc-strong active:bg-[#2a2a30]")}
@@ -157,9 +146,9 @@ export function DescribeStep({
                         type="button"
                         aria-pressed={on}
                         onClick={() => {
-                          const next = toggleAddOn({ words, added }, addOn);
-                          onChange(next);
-                          if (on || !next.added.includes(addOn.id)) return;
+                          const next = toggleAddOn(words, addOn);
+                          onWords(next);
+                          if (on || next === words) return;
                           // The sentence goes at the end: once the box scrolls, bring the end into view, and flash it.
                           requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
                           setFlashes((count) => count + 1);

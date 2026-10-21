@@ -27,15 +27,18 @@ import {
   suggestPicture,
   pictureColor,
   usedPictures as usedPicturesOf,
+  forgetWords,
+  keepWords,
+  keptWords,
   type EmojiPicture,
   type AppPicture,
   type FlowDraft,
   type FlowStep,
 } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
-import { KICKOFF_KEY } from "@/lib/kickoff";
+import { KICKOFF_KEY, sessionStore } from "@/lib/kickoff";
 import { camelLook, ownLookChanges } from "@/lib/look";
-import { startScreen, startState } from "@/lib/start-screens";
+import { startScreen, startWords } from "@/lib/start-screens";
 import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -49,7 +52,9 @@ import { OwnNameStep, type TooSoon } from "./own-name-step";
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
  * progress dots. 3 steps on Camel's app, 4 on your own app. The step is in the address (`/new?step=`), every choice is
  * kept going back and forth, and nothing is built until "Create <name>". `/new?for=<slug>` opens it on a start screen
- * (lib/start-screens.ts), `&add=<id>,<id>` with those add-ons on, and both stay in the address from step to step.
+ * (lib/start-screens.ts), which stays in the address from step to step; `&add=<id>,<id>` starts it with those add-ons
+ * on, and goes once step 1 is left. A reload, or a link, past step 1 starts on step 1: with the words Continue last
+ * left it with in this tab, else the screen's own.
  */
 export function CreateFlow({ me }: { me: Me }) {
   const search = useSearch({ from: "/new" });
@@ -57,8 +62,8 @@ export function CreateFlow({ me }: { me: Me }) {
   const bots = useBots();
   const screen = useMemo(() => startScreen(search.for), [search.for]);
   const [draft, setDraft] = useState<FlowDraft>(() => {
-    const start = startState(screen, { add: search.add });
-    return { words: start.words, addOns: start.added, app: "camel" };
+    const kept = search.step ? keptWords(sessionStore(), screen.slug) : null;
+    return { words: kept ?? startWords(screen, search.add), described: false, app: "camel" };
   });
   const patch = (change: Partial<FlowDraft>) => setDraft((current) => ({ ...current, ...change }));
 
@@ -77,7 +82,7 @@ export function CreateFlow({ me }: { me: Me }) {
   const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
   const at = steps.indexOf(step);
-  const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: (prev) => ({ for: prev.for, add: prev.add, step: to === "describe" ? undefined : to }), replace }), [navigate]);
+  const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), step: to === "describe" ? undefined : to }), replace }), [navigate]);
   // An address past what's filled in (a reload, an old link) shows the step it reaches, and says so.
   useEffect(() => {
     if ((search.step ?? "describe") !== step) go(step, true);
@@ -141,6 +146,11 @@ export function CreateFlow({ me }: { me: Me }) {
   const next = () => {
     if (at >= steps.length - 1) return;
     arrived.current = { to: steps[at + 1], from: step };
+    // Step 1 is done: its words are the person's now, and a reload past it brings them back.
+    if (step === "describe") {
+      patch({ described: true });
+      keepWords(sessionStore(), screen.slug, draft.words);
+    }
     go(steps[at + 1]);
   };
   const router = useRouter();
@@ -254,8 +264,7 @@ export function CreateFlow({ me }: { me: Me }) {
             <DescribeStep
               screen={screen}
               words={draft.words}
-              added={draft.addOns ?? []}
-              onChange={({ words, added }) => patch(added ? { words, addOns: added } : { words })}
+              onWords={(words) => patch({ words })}
               onNext={primary.go}
             />
           ) : null}
@@ -508,6 +517,7 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       } catch {
         // Without storage camel-builder waits for the first message.
       }
+      forgetWords(sessionStore());
       client.setQueryData(keys.bot(bot.id), bot);
       // The chat, with the new bot's test channel beside it.
       startInChat({ id: bot.id, name: bot.name });
