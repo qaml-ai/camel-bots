@@ -276,7 +276,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   // People's DMs with the shared app (migrations/111_dm_chat.sql): who they talk to is `talking_to` (null: camel-builder,
-  // '@builder', messages.ts BUILDER), and who they talked to before, `talked_to` (migrations/120_dm_talked_to.sql). The
+  // '@builder', messages.ts BUILDER), and who they talked to before, `talked_to` (migrations/123_dm_talked_to.sql). The
   // old `bot` column is never read: nodes running the old code still write it on
   // server use during a deploy, which changes nothing. A row made here has '@builder' there. A row is made by whatever
   // first needs one.
