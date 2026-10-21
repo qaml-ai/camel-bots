@@ -2521,7 +2521,10 @@ export class Builder {
           const { rows } = await db.query("select bot, name from discord_bots where bot = any($1)", [apps.flatMap(app => app.bot ? [app.bot] : [])]);
           const names = new Map(rows.map(row => [row.bot as string, row.name as string]));
           return {
-            apps: apps.map(app => ({ ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null })),
+            apps: await Promise.all(apps.map(async app => ({
+              ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null,
+              ...(app.status === "ready" ? { installUrl: appInstallUrl(app.applicationId, undefined, app.bot ? await bots.permissions(app.bot, "own") : undefined) } : {}),
+            }))),
             counted: apps.filter(app => app.status !== "deleted").length, max: MAX_APPS_PER_OWNER,
           };
         },

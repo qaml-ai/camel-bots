@@ -62,8 +62,8 @@ Never copy logs, previews or bot data into a name, description or profile.
 - `draw_picture`: offer once in a line when it fits (an emoji-only new bot, or a picture they can't upload).
   At the per-turn cap, show what you drew and ask.
 - Camel ends every bot's About me with "Made with camelAI · bots.camelai.com" (it can't be turned off): never write it.
-- Who can add a bot: camel app, owner only; own app, anyone with its invite link while Public Bot is on
-  (the owner can apply to Discord's App Directory).
+- Who can add a bot: camel app, owner only; own app, anyone while Public Bot is on. Asked how others add it:
+  share its `list_apps` `installUrl`.
 - `switch_app`: share every `needsAdding` link: it doesn't answer in a server until its app is added there.
 - An own-app bot's `problem` or `commandsProblem` (`list_bots`, `open_bot`, `list_apps`): tell them first, plainly;
   a token Discord stopped taking needs `request_bot_token` with `app`; a lost connection reconnects itself.

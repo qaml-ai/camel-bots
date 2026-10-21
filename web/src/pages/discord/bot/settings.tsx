@@ -32,6 +32,7 @@ import { RemoveApp, small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
+import { InviteLink } from "./invite-link";
 
 const PORTAL = "https://discord.com/developers/applications";
 const field =
@@ -74,6 +75,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
   return (
     <div className="rounded-xl border bg-card">
       <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />
+      <InviteLink bot={bot} app={app.data} />
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}

@@ -257,6 +257,16 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   const listed = (await tool("list_apps", {})).value.apps;
   assert.deepEqual(listed.map((app: { id: string; name: string; status: string; messageContent: boolean; bot: unknown }) => [app.id, app.name, app.status, app.messageContent, app.bot]).sort(),
     [[pebbleApp.id, "Pebble Rock", "ready", true, { id: pebble, name: "pebble-rock" }], [diceyApp.id, "Dicey Bot", "ready", false, null]].sort());
+  for (const app of listed) {
+    const invite = new URL(app.installUrl);
+    assert.equal(invite.searchParams.get("client_id"), app.id);
+    assert.equal(invite.searchParams.has("guild_id"), false);
+    assert.ok(invite.searchParams.get("scope")?.includes("bot"));
+    if (app.bot) {
+      const response = await api(ana, "GET", `/api/apps/${app.id}`);
+      assert.equal(app.installUrl, response.body.installUrl);
+    }
+  }
   assert.deepEqual((await tool("list_apps", {}, { as: asBo })).value.apps.map((app: { name: string }) => app.name), ["Bo App"]);
 
   // dicey is in a channel of a server its new app isn't in yet.
@@ -499,6 +509,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   assert.deepEqual([entry.status, entry.messages, entry.bot], ["deleted", "not arriving", { id: bot, name: made.body.name }]);
   assert.match(entry.problem, /was deleted on Discord.*remove_app/);
   assert.equal(entry.tokenPage, undefined, "no token to paste");
+  assert.equal(entry.installUrl, undefined, "no invite for an app that is not ready");
   assert.deepEqual([listed.counted, listed.max], [listed.apps.filter((app: { status: string }) => app.status !== "deleted").length, MAX_APPS_PER_OWNER]);
   assert.ok(listed.counted < listed.apps.length);
 

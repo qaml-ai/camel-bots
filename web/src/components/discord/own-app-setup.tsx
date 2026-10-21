@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, Info, Loader2, RotateCw, TriangleAlert } from "lucide-react";
+import { Check, ExternalLink, Info, Loader2, RotateCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type DiscordApp } from "@/api";
 import { errorText, keys, storeApp, useAppGuilds } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { checksDone, PORTAL, portalPage, setupChecks, type CheckState, type SetupCheck } from "@/lib/app-setup";
 import { cn } from "@/lib/utils";
+import { CopyButton } from "./copy-button";
+export { CopyButton } from "./copy-button";
 
 /**
  * The guided setup for your own Discord app (docs/discord-ui.md, "Your own app"): what to click on Discord's developer
@@ -17,33 +19,6 @@ import { cn } from "@/lib/utils";
 const strong = "font-semibold text-dc-strong";
 /** How long Add to server waits for the bot to arrive before it offers the link again (as the bot page's does). */
 const INVITE_WAIT_MS = 5 * 60_000;
-
-/** A small Copy button for something we give them to paste on Discord. */
-export function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-  return (
-    <Button
-      type="button"
-      variant="grey"
-      className="h-6 gap-1 px-2 text-[12px]"
-      aria-label={copied ? `${label} copied` : `Copy ${label}`}
-      onClick={() =>
-        void navigator.clipboard.writeText(text).then(
-          () => {
-            setCopied(true);
-            setFailed(false);
-            window.setTimeout(() => setCopied(false), 2000);
-          },
-          () => setFailed(true),
-        )
-      }
-    >
-      {copied ? <Check aria-hidden className="size-3" strokeWidth={3} /> : <Copy aria-hidden className="size-3" />}
-      {copied ? "Copied" : failed ? "Select it and copy" : "Copy"}
-    </Button>
-  );
-}
 
 /** One step: a number (a check once done) on a line down to the next. */
 export function SetupStep({ n, state, title, last, keepBody, children }: {

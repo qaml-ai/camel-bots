@@ -1,0 +1,58 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { discordAppSchema, type Bot } from "@/api/types";
+import { CopyButton } from "@/components/discord/copy-button";
+import { InviteLink } from "./invite-link";
+
+// Exercise the Copy button's click handler without a DOM; state updates are inert here.
+vi.mock("react", async (original) => ({
+  ...await original<typeof import("react")>(),
+  useState: (initial: unknown) => [initial, vi.fn()],
+}));
+
+const url = "https://discord.com/oauth2/authorize?client_id=123&scope=bot";
+const app = discordAppSchema.parse({
+  id: "123", botUserId: "456", name: "Mochi", avatarUrl: null, bannerUrl: null,
+  description: "", activity: null, status: "ready", statusDetail: null, botId: "mochi",
+  messageContent: true, interactionsUrl: "https://bots.example/interactions", installUrl: url,
+  portalUrl: "https://discord.com/developers/applications/123/bot", clientSecret: false,
+  oauthPortalUrl: "https://discord.com/developers/applications/123/oauth2",
+  installRedirectUri: "https://bots.example/auth/install/callback",
+  createdAt: "2026-10-21T00:00:00Z", updatedAt: "2026-10-21T00:00:00Z",
+});
+const bot: Pick<Bot, "name" | "app"> = { name: "mochi", app: { id: app.id, name: app.name, status: "ready", avatarUrl: null } };
+const render = (currentBot = bot, currentApp: typeof app | undefined = app) => renderToStaticMarkup(createElement(InviteLink, { bot: currentBot, app: currentApp }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Invite link", () => {
+  it("shows the public link and Copy button for a ready own app", () => {
+    const html = render();
+    expect(html).toContain("Invite link");
+    expect(html).toContain("Anyone with this link can add Mochi to a server they manage.");
+    expect(html).toContain(url.replaceAll("&", "&amp;"));
+    expect(html).toContain('aria-label="Copy invite link"');
+  });
+
+  it("hides for the shared app, missing app, or an app that is not ready", () => {
+    expect(render({ ...bot, app: null })).toBe("");
+    expect(renderToStaticMarkup(createElement(InviteLink, { bot, app: undefined }))).toBe("");
+    for (const status of ["needs_token", "disabled", "deleted"] as const) {
+      expect(render(bot, { ...app, status })).toBe("");
+      expect(render({ ...bot, app: { ...bot.app!, status } })).toBe("");
+    }
+    expect(render(bot, { ...app, id: "another-app" })).toBe("");
+    expect(render(bot, { ...app, installUrl: "" })).toBe("");
+  });
+
+  it("copies the exact public invite URL", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal("window", { setTimeout: vi.fn() });
+    const button = CopyButton({ text: url, label: "invite link" });
+    button.props.onClick();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+  });
+});
