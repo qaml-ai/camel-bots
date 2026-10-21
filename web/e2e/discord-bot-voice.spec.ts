@@ -7,7 +7,10 @@ test("Settings → Voice: play a voice, stop it, pick another, and a line of its
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
   const voices = panel.getByRole("radiogroup", { name: /voice$/ });
-  await expect(voices.getByRole("radio")).toHaveCount(12);
+  // One for each of OpenAI's 10 realtime voices, in order; River and Daniel (they sound as Rachel and George) aren't offered.
+  const names = ["Rachel", "Aria", "Laura", "Alice", "Lily", "Roger", "Will", "Brian", "George", "Charlie"];
+  await expect(voices.getByRole("radio")).toHaveCount(names.length);
+  await expect(voices.getByRole("radio")).toContainText(names);
   // The default until one is picked.
   await expect(voices.getByRole("radio", { name: /Rachel/ })).toHaveAttribute("aria-checked", "true");
   await expect(panel.getByText(/How it sounds when it talks in voice calls: Rachel, calm and clear/)).toBeVisible();
