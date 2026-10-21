@@ -53,6 +53,9 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.bindJoined(bot, guild(1)), true);
     assert.deepEqual(await d.binding(bot, guild(1)), { channels: [], all: true, joined: true });
     assert.deepEqual(await d.allChannelGuilds(bot), [guild(1)]);
+    // In the server, so the host lets it manage roles and members there (GateX's /verify failed with "a bot moderates
+    // and manages roles only in servers it is added to" in the servers people added it to).
+    assert.deepEqual(await d.botGuilds(bot), [guild(1)]);
     // It hears every channel there, as an owner's All channels does.
     for (const channel of [GENERAL, LATER]) assert.equal(hears(await d.binding(bot, guild(1)), channel), true);
     // Again: nothing changes (a binding is there).
