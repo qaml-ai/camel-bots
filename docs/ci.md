@@ -5,11 +5,25 @@ the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection
 
 ## The pipeline
 
-CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`
+The five CI checks start together in one matrix. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`
 for ready PRs from this repository and for main. Draft and fork PRs use `ubuntu-latest`, with four
 concurrent test files per shard. Marking a PR ready runs CI again on Blacksmith. Required job names stay the same.
-New pushes cancel older runs of the same PR or branch; each main SHA has its own concurrency group so CI
-can complete and trigger Deploy. Main reruns every check: this repository has no exact-tree PR-result reuse.
+New pushes cancel older runs on the same ref, including main. A failure cancels the other checks on PRs and
+branch dispatches; main keeps all checks running to collect failures. Runner sizes and test parallelism are unchanged.
+
+On main, a short GitHub-hosted lookup checks for `ci-tested-tree-<tree SHA>` artifacts from this repository's
+successful PR or branch CI runs. Test shard 1 records the tree actually checked out (the merge tree on PRs),
+not the PR head commit. The lookup requires the entire source CI run to have completed successfully under
+`ci.yml`, and rejects fork sources, expired markers and main runs. Markers last 14 days. No match, unavailable
+proof or an API failure runs all checks normally. The image build still starts immediately. A reused success
+makes main's CI green, so the existing successful-CI Deploy trigger stays the gate. Manual deployments also
+require a verified tested tree (including a successful main run); dispatch CI first if the proof has expired.
+
+The lookup runs only on main; PR and branch checks have no extra prerequisite runner. A marker upload on shard 1
+records proof without adding a separate certification job. Given main's measured 39% share of Blacksmith spend,
+reusing every main tree would remove about 39% of that spend, plus savings from cancelled failed or superseded
+runs. Actual savings scale with the fraction of main trees that match a recorded successful run.
+
 Each sandbox consumer restores the source-keyed binary directly, building it on a cache miss; no artifact job gates tests.
 The test Postgres containers use tmpfs and disable durability only for disposable test data. Root dependencies
 are cached by lockfile. Local tests still default to four concurrent files; `TEST_DATABASE_PER_FILE` enables
@@ -112,6 +126,13 @@ returned. It now ends the turn while the preview waits, and takes under a second
 `join()` waited 20 s for a voice op that a refused join never sends; it now stops once the command has replied.
 
 ## Flaky tests fixed
+
+- tests/builder-dm.test.ts, the DM context block (main run #1279, 2026-10-21): the fixture inserted a bot's
+  message at Postgres's sub-millisecond `now()`, then immediately sent a Discord DM with a whole-millisecond
+  timestamp. The message could fall after the DM's cutoff, so the expected context was absent and `prompted`
+  timed out. The fixture now dates the prior message one second earlier on the node's clock. Forcing a DB
+  timestamp 20 ms ahead reproduced the timeout; the corrected fixture passed five consecutive targeted runs.
+  No sleeps or retries were added; production behavior is unchanged.
 
 - tests/app-units.test.ts, "#198: a bot whose own app is down" (a full local `npm test`, 2026-10-20: 300.004 s for a
   300 s schedule): claimDue works a schedule's next time out on the node's clock, and the test measured it against the

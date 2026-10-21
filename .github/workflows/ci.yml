@@ -1,4 +1,4 @@
-# Keep every main commit eligible for the completed-CI deploy trigger.
+# A green main run gates Deploy, including when it reuses the exact tested tree.
 name: CI
 on:
   push: { branches: [main] }
@@ -7,106 +7,84 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
-  # Only the newest commit of a PR needs checks; main commits keep their deployment gates.
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  test:
-    # Restore the sandbox directly: no artifact dependency or extra runner pickup.
-    # Two shards; 16 concurrent files on Blacksmith, four on GitHub for drafts and forks.
-    # Every file has an isolated database and role; check names stay the same on both runners.
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      passed: ${{ steps.reuse.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: reuse
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const reuse = require('./scripts/ci-reuse.cjs');
+            await reuse({ github, context, core });
+  checks:
+    # A skipped main-only lookup does not hold up PR or branch checks.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.passed != 'true' }}
+    name: ${{ matrix.name }}
     timeout-minutes: 20
     runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     strategy:
-      fail-fast: false
-      matrix: { shard: [1, 2] }
+      # One matrix makes a failure cancel every other check, including on forks.
+      fail-fast: ${{ github.ref != 'refs/heads/main' }}
+      matrix:
+        include:
+          - { name: 'test (1)', kind: test, shard: 1 }
+          - { name: 'test (2)', kind: test, shard: 2 }
+          - { name: camelrun, kind: camelrun }
+          - { name: web, kind: web }
+          - { name: e2e, kind: e2e }
     env:
       TEST_SHARD: ${{ matrix.shard }}/2
       TEST_CONCURRENCY: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && '16' || '4' }}
       TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/v8-exec
-      - uses: ./.github/actions/test-postgres
-        id: postgres
-      - uses: ./.github/actions/node-dependencies
-      - if: matrix.shard == 1
-        run: npm run typecheck
-      - run: npm test
-        env:
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
-  camelrun:
-    # camel-bots against camelRun's real server (tests/camelrun-real.test.ts): qaml-ai/run at CAMELRUN_REF (a repository
-    # variable: the commit production's camelRun runs; main without it), its own server and Postgres schema, a fake
-    # model. The fakes miss what camelRun does that we didn't know to model (2026-10-15: qaml-ai/run#167).
-    timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: { repository: qaml-ai/run, ref: "${{ vars.CAMELRUN_REF || 'main' }}", path: camelrun }
-      - uses: ./.github/actions/v8-exec
-      - uses: ./.github/actions/test-postgres
-        id: postgres
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: "package-lock.json\ncamelrun/package-lock.json" }
+      - if: matrix.kind == 'test'
+        uses: ./.github/actions/ci-test
+        with: { shard: '${{ matrix.shard }}' }
       - name: Ensure SQLite development headers
-        if: runner.environment == 'github-hosted'
+        if: matrix.kind == 'camelrun' && runner.environment == 'github-hosted'
         timeout-minutes: 2
+        shell: bash
         run: |
           if ! dpkg-query -W -f='${Status}' libsqlite3-dev 2>/dev/null | grep -qx 'install ok installed'; then
             sudo apt-get update -q
             sudo apt-get install -yq libsqlite3-dev
           fi
-      - run: npm ci
-      - run: npm ci
-        working-directory: camelrun
-      - run: npm run build:native
-      - run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/camelrun-real.test.ts
-        env:
-          CAMELRUN_CHECKOUT: ${{ github.workspace }}/camelrun
-          REQUIRE_CAMELRUN: "1"
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
-  web:
-    # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
-    timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    defaults:
-      run: { working-directory: web }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
-      - run: npm ci
-      # openapi.gen.ts must match the server's openapi.json.
-      - run: npm run gen:api && git diff --exit-code src/api/openapi.gen.ts
-      - run: npm test
-      - run: npm run build
-  e2e:
-    # Critical journeys on each commit; the full browser suite runs in browser-regression.yml.
-    timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
-    defaults:
-      run: { working-directory: web }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
-      - run: npm ci
-      # Chromium, keyed by the locked Playwright version; the runner image already has the libraries it needs.
-      - id: playwright
-        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
-      - run: npx playwright install chromium
-      - run: npx playwright test --project=desktop --project=mobile --grep @smoke --workers=2
-      - run: npm run e2e:production -- --workers=2
-      - if: failure()
+      - if: matrix.kind == 'camelrun'
+        uses: ./.github/actions/ci-camelrun
+        with: { ref: "${{ vars.CAMELRUN_REF || 'main' }}" }
+      - if: matrix.kind == 'web'
+        uses: ./.github/actions/ci-web
+      - if: matrix.kind == 'e2e'
+        uses: ./.github/actions/ci-e2e
+      # This marker alone is not a pass: reuse also verifies the entire run succeeded.
+      # HEAD is the checkout's tested merge commit for PRs, not the PR head SHA.
+      - if: matrix.kind == 'test' && matrix.shard == 1
+        id: tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "sha=$tree" >> "$GITHUB_OUTPUT"
+          mkdir -p /tmp/ci-tree
+          printf '%s\n' "$tree" > /tmp/ci-tree/tree
+      - if: matrix.kind == 'test' && matrix.shard == 1
         uses: actions/upload-artifact@v4
-        with: { name: "playwright-smoke-traces", path: web/test-results, retention-days: 7 }
+        with:
+          name: ci-tested-tree-${{ steps.tree.outputs.sha }}
+          path: /tmp/ci-tree/tree
+          overwrite: true
+          retention-days: 14
+          if-no-files-found: error
   image:
     # On main, the production image (Dockerfile) is built and pushed to ECR while the tests run, so Deploy
     # (deploy.yml), which skips the build when the image is already in ECR, only rolls it out. Built natively on ARM64,
