@@ -26,6 +26,7 @@ import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { crowdWarnings, type Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
+import { discordLocale } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
@@ -1081,15 +1082,17 @@ export class Builder {
    * does at sign-in, so they are made a user on first use, and their name and avatar kept up to date. `ref`: where an
    * account made now came from (`signup_ref`, as a sign-in's link gives it: /camel create's is `camel-create`; else
    * DISCORD_DM_REF, a DM to camelBot), so it keeps that source after a later sign-in on the website
-   * (src/ops/queries.ts SIGNUP_SOURCE_SQL); an existing account keeps its own. `created`: this made the account.
+   * (src/ops/queries.ts SIGNUP_SOURCE_SQL); an existing account keeps its own. `locale`: an interaction's (the language
+   * of their Discord app), kept only by an account made now (users.locale, discordLocale): a gateway message has none,
+   * and a web sign-in keeps it current. `created`: this made the account.
    */
-  async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null }: { ref?: string | null } = {}): Promise<{ created: boolean }> {
+  async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null, locale }: { ref?: string | null; locale?: unknown } = {}): Promise<{ created: boolean }> {
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
     const { rows } = await this.config.db.query<{ created: boolean }>(`
-      insert into users (id, name, avatar_url, signup_ref) values ($1, $2, $3, $4)
+      insert into users (id, name, avatar_url, signup_ref, locale) values ($1, $2, $3, $4, $5)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
       where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url
-      returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref ?? DISCORD_DM_REF]);
+      returning (xmax = 0) as created`, [user.id, user.global_name || user.username, avatarUrl, ref ?? DISCORD_DM_REF, discordLocale(locale)]);
     return { created: rows[0]?.created === true };
   }
 

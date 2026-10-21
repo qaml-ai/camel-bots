@@ -939,11 +939,12 @@ export class BuilderDm {
    * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
    * go on, or, when camel can't DM them, how to let it, and the website instead.
    *
-   * An account it makes comes from /camel create (signup_ref `camel-create`), and each run is kept with the server it
-   * was run in (`guild`, null in DMs), for the About me line test's readout (src/discord/bio-test.ts).
+   * An account it makes comes from /camel create (signup_ref `camel-create`), in the language of their Discord app
+   * (`locale`, the interaction's), and each run is kept with the server it was run in (`guild`, null in DMs), for the
+   * About me line test's readout (src/discord/bio-test.ts).
    */
-  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null): Promise<string> {
-    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF });
+  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string): Promise<string> {
+    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF, locale });
     await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
       .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
@@ -986,10 +987,10 @@ export class BuilderDm {
   /**
    * A first-user notice's Something else (src/ops/first-user-notices.ts) in the DM `channel`: the person's DMs go to
    * camel-builder, which asks what to add next. Nothing is sent to it for them, and it isn't /camel create's path (no
-   * create run is kept: those count for the bio test).
+   * create run is kept: those count for the bio test). `locale`: the button's interaction's, for an account made now.
    */
-  async about(user: RawUser, channel: Snowflake, bot: string): Promise<void> {
-    await this.options.builder.discordUser(user);
+  async about(user: RawUser, channel: Snowflake, bot: string, locale?: string): Promise<void> {
+    await this.options.builder.discordUser(user, { locale });
     // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
     else await this.options.directory.switchDm(user.id, BUILDER);
@@ -1779,7 +1780,7 @@ export class BuilderDm {
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (!channel) return;
-    await this.options.builder.discordUser(user);
+    await this.options.builder.discordUser(user, { locale: interaction.locale });
     if (version !== TERMS_VERSION && !await termsAgreed(db, user.id)) {
       // The new card first: should it fail, the old one still has its button.
       const { rows: [waits] } = await db.query("select count(*) filter (where kind = 'message')::int as messages, count(*) filter (where kind = 'idea')::int as ideas from builder_dm_waiting where owner = $1", [user.id]);

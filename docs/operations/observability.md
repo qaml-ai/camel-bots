@@ -450,14 +450,14 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)) |
+| `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)), `country, locale` ([Country and language](#country-and-language)) |
 | `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |
 | `journey_accounts` | `days` (1 to 365, default 30), `limit` (1 to 100, default 25), `include_internal` (default false) | individual account: identity, signup time, consent, capture quality, attribution snapshots, milestone dates and outbox counts; `truncated` says if more matched |
 | `journey_account` | `account`: exact `account_ref` or product `user_id` | confirmed milestone in sequence order: event ID, time, outbox state, event-time consent and scrubbed attribution; `account` contains the account's current snapshots |
-| `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` ([Sign-up source](#sign-up-source); `discord-page` is camelai.com/discord), `count`, and what their servers said at sign-up ([Sign-up context](#sign-up-context)): `manages_a_server, shares_a_server, unknown` |
+| `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` ([Sign-up source](#sign-up-source); `discord-page` is camelai.com/discord), `count`, and what their servers said at sign-up ([Sign-up context](#sign-up-context)): `manages_a_server, shares_a_server, unknown`; where they are from and their language ([Country and language](#country-and-language)): `countries` and `locales` (code to how many, most first), `country_unknown` and `locale_unknown` (how many have none recorded) |
 | `dms` | `days` (1 to 365, default 30) | UTC day and kind of what happened in DMs with camelBot, as `scripts/ops.ts dms` shows it: `day, kind, count` (a day or kind with none has no row); `totals`: each kind's count over the days |
 | `front_door_daily` | `days` (1 to 365, default 30) | UTC day of the front door (bots.camelai.com/ signed out: the sign-in page; `front_door_days`, src/api/front-door.ts; counts only, kept for good): `views` and `sign_ins` (Sign in with Discord pressed) over new visits, `sign_in_rate`, then each source's `direct_`, `ref_`, `referrer_` and `retry_` `views` and `sign_ins` (`retry`: back from a sign-in that didn't finish, in no total), and `direct_signups` (that day's accounts outside the team made by signing in with Discord with no ref; accounts made by DMing camelBot aren't counted). A visit counts once (a reload isn't another; Back is a retry), and a sign-in once a visit. A day with no count has no row; `totals`: the same over the days |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, quiet, ai, heard, untracked` |
@@ -592,6 +592,26 @@ is in: counts only.
 `unknown`. Compare `direct` with `discord-page` to see whether direct sign-ups come from bots' About me line. camel-builder is
 told once when someone managed none (src/api/builder.ts `noServer`; docs/discord-ui.md, "No server to add it to").
 
+### Country and language
+
+Where each account is from and the language of their Discord app (migrations/124), for the team and for showing the app
+in each person's own language later:
+
+- `users.country`: the ISO 3166-1 alpha-2 code (`US`, `BR`) in Cloudflare's `CF-IPCountry` header on a sign-in with
+  Discord on the website (`countryOf`, src/api/signup-context.ts; production is behind Cloudflare, so the load balancer
+  never sees visitors' addresses). Set by the first web sign-in that has one and never changed after, so for a web
+  sign-up it is where they signed up from. `XX` (Cloudflare doesn't know) and `T1` (Tor) are none. The address is never
+  kept.
+- `users.locale`: Discord's `locale` on `GET /users/@me` (the `identify` scope): `en-US`, `pt-BR`, `es-419`, `fr`.
+  Updated at every web sign-in, so it stays current; a value that doesn't look like a locale (`discordLocale`) is
+  dropped and the stored one kept. An account made from a Discord interaction (`/camel create`, a notice's button)
+  starts with that interaction's `locale`. One made by a DM to camelBot has none until its first web sign-in.
+
+Both are null for accounts from before this until they sign in on the website again. `users` answers them as they are;
+`signups_daily` counts them per day and source (`countries`, `locales`, and `country_unknown`, `locale_unknown` for
+the ones without). A sign-up made in Discord gets its country at its first web sign-in, so its day's counts can change
+later.
+
 `actives` is who keeps coming back, by UTC day, for builders (people with a `builder_daily` day: daily's
 `builders_active`) and bots (bots in use, as in `bot_cohorts`: daily's `bots_active`, plus deleted bots on the days
 they were used). For each day: active that day, in the 7 UTC days ending it (`_7d`) and the 30 (`_30d`); of the 7
@@ -717,7 +737,9 @@ needed. It has five tabs, each in the address so it can be linked: Growth (bare 
   (`signups_daily`), bots created, bots that went live for the first time, versions published, active builders,
   messages to camel-builder, bots used and people reached (`daily`). "Were they in Discord already?": per source over
   those days, sign-ups, how many are known, and of those how many manage a server and how many were in one with
-  someone else's camel bot (`signups_daily`, [Sign-up context](#sign-up-context)). The sign-ups chart gives ChatGPT and
+  someone else's camel bot (`signups_daily`, [Sign-up context](#sign-up-context)). "Where sign-ups are from": per
+  source over those days, and for all, the three biggest countries and Discord languages by name, the rest added up, and
+  how many aren't recorded ([Country and language](#country-and-language)). The sign-ups chart gives ChatGPT and
   Codex their own series always. "Sources" (from `users`): per [source](#sign-up-source) over the last 7 or 30 days,
   sign-ups, their share of all, how many got a bot live (`first_live_at`, ever) and the median time to it, and how many
   were active on more than one UTC day (`active_days_30d` > 1), with a row for all of them. Bot activity (used events stacked by what bots

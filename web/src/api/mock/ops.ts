@@ -154,6 +154,33 @@ function withActivity(user: Omit<OpsUser, BuilderActivity>, index: number, now: 
   };
 }
 
+/** Where each source's sign-ups are from, as [country, Discord locale], most common first. */
+const PLACES: Record<string, Array<[string, string]>> = {
+  "discord-page": [["US", "en-US"], ["BR", "pt-BR"], ["US", "en-US"], ["GB", "en-GB"], ["DE", "de"], ["MX", "es-419"], ["US", "en-US"], ["FR", "fr"], ["PL", "pl"]],
+  chatgpt: [["IN", "en-US"], ["US", "en-US"], ["BR", "pt-BR"], ["ID", "id"], ["IN", "en-GB"], ["VN", "vi"]],
+  direct: [["US", "en-US"], ["RU", "ru"], ["TR", "tr"], ["US", "en-US"], ["ES", "es-ES"], ["JP", "ja"]],
+};
+/**
+ * A day's sign-ups from `source` by country and language (no draws of `random`, so every other row stays as it was):
+ * recorded for the last 5 days only, and even then 1 in 6 unknown (Cloudflare didn't know, or never on the website).
+ */
+function placed(source: string, count: number, back: number): Pick<OpsSignup, "countries" | "country_unknown" | "locales" | "locale_unknown"> {
+  if (back >= 5) return { countries: {}, country_unknown: count, locales: {}, locale_unknown: count };
+  const list = PLACES[source] ?? PLACES.direct;
+  const countries: Record<string, number> = {}, locales: Record<string, number> = {};
+  let unknown = 0;
+  for (let index = 0; index < count; index++) {
+    if ((index + back + source.length) % 6 === 5) {
+      unknown++;
+      continue;
+    }
+    const [country, locale] = list[(back * 3 + index * 5) % list.length];
+    countries[country] = (countries[country] ?? 0) + 1;
+    locales[locale] = (locales[locale] ?? 0) + 1;
+  }
+  return { countries, country_unknown: unknown, locales, locale_unknown: unknown };
+}
+
 function build(now: number): OpsData {
   const random = seeded(7);
   const users: OpsUser[] = [];
@@ -220,7 +247,7 @@ function build(now: number): OpsData {
 
   // Sign-ups over 90 days, by source: a slow start, then the Discord page. Their servers are known for the last 7 days
   // (from the website: most of them): direct ones mostly manage no server and were in one with a camel bot; the Discord
-  // page's mostly run one.
+  // page's mostly run one. Their countries and languages are recorded for the last 5 days, a few unknown even then.
   const signups: OpsSignup[] = [];
   const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
   for (let back = 89; back >= 0; back--) {
@@ -231,16 +258,16 @@ function build(now: number): OpsData {
       if (!count) continue;
       const known = back < 7 ? count - Math.floor(count / 4) : 0;
       const [manages, shares] = source === "direct" ? [0.3, 0.6] : [0.7, 0.1];
-      signups.push({ day, source, count, manages_a_server: Math.round(known * manages), shares_a_server: Math.round(known * shares), unknown: count - known });
+      signups.push({ day, source, count, manages_a_server: Math.round(known * manages), shares_a_server: Math.round(known * shares), unknown: count - known, ...placed(source, count, back) });
     }
     // ChatGPT and Codex (accounts made connecting camelBots there: no servers read), from the last 30 days; no draws, so
     // the other rows stay as they were.
     if (back < 30) for (const [source, count] of [["chatgpt", 1 + ((back * 7) % 4)], ["codex", back % 3 === 0 ? 1 : 0]] as const) {
-      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count });
+      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count, ...placed(source, count, back) });
     }
     // A few from the rest of camelai.com and elsewhere, the smallest sources (folded into "other"); no draws either.
     if (back < 30) for (const [source, count] of [["blog", back % 4 === 1 ? 1 : 0], ["home", back % 6 === 2 ? 1 : 0], ["pricing", back % 9 === 4 ? 1 : 0], ["app-directory", back % 7 === 3 ? 1 : 0]] as const) {
-      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count });
+      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count, ...placed(source, count, back) });
     }
   }
 

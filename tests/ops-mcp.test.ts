@@ -336,6 +336,8 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     // grant doesn't count); the web app never said it started for her.
     terms_via: null, app_booted_at: null, builder_sources: [],
     mcp_connected_at: (await db.query("select min(created_at) as at from mcp_grants where owner = $1 and resource = 'bots'", [EVE.id])).rows[0].at.toISOString(),
+    // Her sign-in came with no Cloudflare country (not behind Cloudflare here), and her Discord said no locale.
+    country: null, locale: null,
   });
   // Someone who never published: no first live time, no versions.
   assert.deepEqual([row(users.structuredContent.rows, "id", MIGUEL.id).first_live_at, row(users.structuredContent.rows, "id", MIGUEL.id).versions_published], [null, 0]);
@@ -355,7 +357,9 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
 
   const today = new Date().toISOString().slice(0, 10);
   // Outside the team only: Eve (from reddit), not Miguel nor the reviewer. She managed a server when she signed up.
-  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1, manages_a_server: 1, shares_a_server: 0, unknown: 0 }]);
+  assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{
+    day: today, source: "reddit", count: 1, manages_a_server: 1, shares_a_server: 0, unknown: 0, countries: {}, country_unknown: 1, locales: {}, locale_unknown: 1,
+  }]);
 
   const hourly = (await call(access_token, "events_hourly", { hours: 24 })).structuredContent.rows;
   assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 14);

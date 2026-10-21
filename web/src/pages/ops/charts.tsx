@@ -2,8 +2,9 @@ import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OpsBlockerDay, OpsRange } from "@/api";
 import {
-  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, duration, hourLabel, hourTick, money, spendLabel, type Activity, type ActivityBar, type ActivityGroup,
-  type CohortRow, type FunnelStep, type SignupDays, type SignupServers, type SourceStats, type SpendDays, type SpendKind, type Turnover, type TurnoverPart,
+  ACTIVITY_GROUPS, ACTIVE_DAYS_FROM, BLOCKER_PARTS, TURNOVER_PARTS, cameFrom, count, countryName, duration, hourLabel, hourTick, localeName, money, spendLabel, topCounts, type Activity,
+  type ActivityBar, type ActivityGroup, type CohortRow, type FunnelStep, type SignupDays, type SignupOrigins, type SignupServers, type SourceStats, type SpendDays, type SpendKind, type Turnover,
+  type TurnoverPart,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 import { FOCUS } from "./parts";
@@ -326,6 +327,56 @@ export function SignupServersTable({ rows }: { rows: SignupServers[] }) {
               <td className="px-2 py-1.5 text-right">{count(row.known)}</td>
               <td className="px-2 py-1.5 text-right">{ofKnown(row.manages, row.known)}</td>
               <td className="px-2 py-1.5 text-right">{ofKnown(row.shares, row.known)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * The three biggest of code-to-count in words, then the rest together (`more`: "elsewhere") and the ones not recorded,
+ * muted: "Brazil 8, United States 5, India 2, 3 elsewhere, Not recorded 12". An item never breaks across lines.
+ */
+function TopList({ counts, none, name, more }: { counts: Record<string, number>; none: number; name: (key: string) => string; more: string }) {
+  const { top, rest } = topCounts(counts);
+  const items: Array<{ key: string; text: string; muted?: boolean }> = [
+    ...top.map((entry) => ({ key: entry.key, text: `${name(entry.key)} ${count(entry.count)}` })),
+    ...(rest ? [{ key: "rest", text: `${count(rest)} ${more}` }] : []),
+    ...(none ? [{ key: "none", text: `Not recorded ${count(none)}`, muted: true }] : []),
+  ];
+  return (
+    <ul className="flex flex-wrap gap-x-1">
+      {items.map((item, index) => (
+        <li key={item.key} className={cn("whitespace-nowrap", item.muted && "text-muted-foreground")}>
+          {item.text}
+          {index < items.length - 1 ? "," : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Each source's sign-ups, the countries they signed in from and their Discord languages, biggest first; all of them last. */
+export function SignupOriginsTable({ rows, all, days }: { rows: SignupOrigins[]; all: SignupOrigins; days: number }) {
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label={`Where the last ${days} days' sign-ups are from, by source`} className="w-full text-left text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            {["Came from", "Sign-ups", "Countries", "Languages"].map((cell, index) => (
+              <th key={cell} className={cn("px-2 py-1.5 font-medium whitespace-nowrap", index === 1 && "text-right")}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {sourceRows([...rows, all]).map(({ row, part }) => (
+            <tr key={`${part ? "part:" : ""}${row.source}`} className={cn("border-t align-top", row.source === "all" && "font-medium text-dc-strong", part && "text-muted-foreground")}>
+              <td className={cn("px-2 py-1.5 whitespace-nowrap", part && "pl-6")}>{row.source === "all" ? "All" : sourceLabel(row.source)}</td>
+              <td className="px-2 py-1.5 text-right">{count(row.signups)}</td>
+              <td className="min-w-48 px-2 py-1.5"><TopList counts={row.countries} none={row.noCountry} name={countryName} more="elsewhere" /></td>
+              <td className="min-w-56 px-2 py-1.5"><TopList counts={row.locales} none={row.noLocale} name={localeName} more="in other languages" /></td>
             </tr>
           ))}
         </tbody>

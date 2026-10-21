@@ -172,7 +172,7 @@ export interface FirstUsersOptions {
 }
 
 /** camel-builder in DMs (BuilderDm.about), for the first-user notice's Something else: set once it's made. */
-export interface BuilderAsk { about(user: RawUser, channel: Snowflake, bot: string): Promise<void> }
+export interface BuilderAsk { about(user: RawUser, channel: Snowflake, bot: string, locale?: string): Promise<void> }
 
 /** What the owner clicked on a tip (src/ops/first-user-notices.ts), as first_user_notices.answer keeps it. */
 type TipAnswer = "posted" | "dismissed" | "stopped" | "idea" | "other";
@@ -661,6 +661,6 @@ export class FirstUsers {
     if (!this.builder) return void await this.followUp(interaction, "camel-builder isn't available here.", true);
     if (!await claim("other")) return void await already();
     await this.settleCard(interaction, "-# Asked camel-builder, below.");
-    await this.builder.about(user, interaction.channel_id, row.name);
+    await this.builder.about(user, interaction.channel_id, row.name, interaction.locale);
   }
 }
