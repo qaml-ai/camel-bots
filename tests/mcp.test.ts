@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
+import { STARTERS } from "../src/api/mcp.ts";
 import { hashPassword } from "../src/api/passwords.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -175,7 +176,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(widget.text, /Add to Discord/);
   assert.deepEqual(widget._meta["openai/widgetCSP"], { connect_domains: [], resource_domains: [] });
 
-  assert.deepEqual((await call("list_bots")).structuredContent, { bots: [] });
+  assert.deepEqual((await call("list_bots")).structuredContent, { bots: [], starters: STARTERS });
 
   // create_bot: the bot, then camel-builder's turn, as the reviewer, which camelRun (the fake) answers.
   const agentKey = userAgentKey(publicUrl, REVIEWER.user);
@@ -322,7 +323,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(signedIn.headers.get("location")!, /^\/oauth\/authorize\?response_type=code&/);
   assert.equal((await db.query("select signup_ref from users where id = $1", [ANA.id])).rows[0].signup_ref, "mcp");
   const ana = await connect(sessionOf(signedIn)!);
-  assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
+  assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [], starters: STARTERS });
   assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);
   assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);
   // By id or by name, no tool reaches the reviewer's bot for ana, and nothing reaches camel-builder or Discord for it.

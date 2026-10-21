@@ -52,7 +52,9 @@ export type OpsEventKind =
   | "bot_went_live" | "hello_offered" | "hello_shown" | "hello_posted" | "hello_refused" | "hello_copied" | "hello_dismissed"
   // Its notices (src/ops/first-user-notices.ts): its first user besides its owner found, the day-3 follow-up and the
   // first-user notice sent (by dm or email), and what the owner clicked on one. Each once per bot.
-  | "bot_first_other_user" | "follow_up_sent" | "first_user_sent" | "tip_answered";
+  | "bot_first_other_user" | "follow_up_sent" | "first_user_sent" | "tip_answered"
+  // The win-back to someone who connected an MCP app and left, once their first bot was built (MCP_WIN_BACK=on).
+  | "win_back_sent";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take

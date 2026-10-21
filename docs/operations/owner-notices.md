@@ -183,6 +183,16 @@ Neither repeats; there is no digest.
   The idea's button is a link: the web chat with "@pip add custom welcome messages" in the box, not sent. Something else
   (and Open camel-builder) switch their DMs to camel-builder, which asks what to add next; nothing is sent to it for
   them, and no `/camel create` run is counted. By email, both open the web chat with the words in the box.
+- **The win-back** (`win_back`): **off until Miguel approves its words** (`MCP_WIN_BACK=on` sends it). For someone
+  who connected an MCP app (the ChatGPT app) and said on the consent page what their first bot should do: camel-builder
+  starts on it as they press Allow (`mcp_first_builds`, migrations/120, src/api/mcp.ts `startFirstBuild`; once per
+  account ever). When that bot is built (it has saved code), and since it started no tool call came from the app
+  (`claimed_at` is null) and no message went to camel-builder anywhere (no `builder_send` a minute after), 30 minutes
+  after it started and within 72 hours, once per account: "Your first bot, pip, is built. camel-builder made it from
+  what you wrote when you connected camelBots. Try it, publish it and add it to your server from its page, or go back
+  to the app you connected and pick up there.", with **Open pip** (its page) and **Stop these** (`fu:s:w:<bot>`). By
+  email when the DM doesn't go, which is most of the time: a new account shares no server with camelBot yet.
+  `scripts/ops.ts notices` lists the ones due either way.
 - **Names are words**: a server's and a bot's name in a tip's DM are escaped (`escapeMarkdown`), so a server named
   "[Claim Nitro](https://…)" is never a masked link from camelBot; the email's HTML escapes them too.
 - **The ledger**: `first_user_notices`, one row per bot, kind and channel (dm, email), claimed `pending` before it's

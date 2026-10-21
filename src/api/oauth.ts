@@ -6,6 +6,7 @@ import type { Auth } from "./auth.ts";
 import { localPath } from "./auth.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { opsEvent } from "../ops/events.ts";
+import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -32,6 +33,16 @@ export interface OAuthConfig {
   secret: string;
   /** The users who may connect to /ops/mcp (OPS_MCP_USERS); nobody without it. */
   opsUsers?: ReadonlySet<string>;
+}
+
+/**
+ * The consent page's "What should your first bot do?" for /mcp (src/api/mcp.ts sets it): offered to someone with no
+ * bots who never had one started there; Allow starts camel-builder on their idea, a starter or their own words.
+ */
+export interface FirstBuild {
+  starters: ReadonlyArray<{ label: string; description: string }>;
+  offered(owner: string): Promise<boolean>;
+  start(owner: { id: string; name: string }, idea: string): Promise<void>;
 }
 
 export const SCOPE = "bots";
@@ -64,6 +75,9 @@ export function mcpSignupRef(name: string): "chatgpt" | "codex" | "mcp" {
 }
 /** The consent form's field with the Terms' version it showed (TERMS_VERSION), when it asked them to agree. */
 const TERMS_FIELD = "terms_version";
+/** The consent form's first-bot fields (FirstBuild): the person's words, and the starter picked (its index). */
+const IDEA_FIELD = "idea", STARTER_FIELD = "starter";
+const IDEA_CHARS = 1_000;
 /**
  * The authorization request's parameters (what `authorization()` reads): the consent form carries these, once each,
  * and nothing else of the address. Anything else there (a `decision=allow` someone put in a link, say) would be sent
@@ -102,6 +116,8 @@ export class OAuth {
   private readonly origins: string[];
   private swept = 0;
   readonly issuer: string;
+  /** The first bot the consent page may start (src/api/mcp.ts sets it); without it, the page doesn't ask. */
+  firstBuild?: FirstBuild;
 
   constructor(config: OAuthConfig) {
     this.config = config;
@@ -377,42 +393,33 @@ export class OAuth {
       const here = `/oauth/authorize?${url.searchParams}`;
       if (!session) return this.signInPage(authorization, here);
       if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
-      // Someone who signed in here (ChatGPT, say) may never open the web app, where they'd be asked: Allow is how
-      // they agree, and the page says so. Its form carries the version it showed.
-      const terms = !(await this.config.auth.termsAgreed(session.user.id));
-      const destination = escapeHtml(destinationOf(authorization.redirectUri));
-      const asks = authorization.resource === "ops"
-        ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets). It reads as this account until you revoke it."
-        : "is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.";
-      return this.page(200, "Connect", `<h1>Connect an application?</h1>
-<p class="muted">Signed in to camelBots as <strong>${escapeHtml(session.user.name)}</strong></p>
-<p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
-<p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
-<p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>
-<form method="post" action="/oauth/authorize">${AUTHORIZATION_PARAMS.filter(key => url.searchParams.has(key)).map(key => `<input type="hidden" name="${key}" value="${escapeHtml(url.searchParams.get(key)!)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}
-<button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button>${terms ? `
-<p class="terms">By allowing, you agree to our <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a> and <a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>` : ""}</form>`);
+      return this.consentPage(session.user, authorization, url.searchParams);
     }
     if (path === "/oauth/authorize" && method === "POST") {
       if (!this.sameOrigin(request)) return this.forbidden();
       const params = new URLSearchParams(await request.text());
-      // One button pressed, and the one version the page showed, if any: more is a form someone made up.
-      if (params.getAll("decision").length !== 1 || params.getAll(TERMS_FIELD).length > 1) {
+      // One button pressed, and the one version the page showed, if any (one idea at most): more is a form someone made up.
+      if (params.getAll("decision").length !== 1 || [TERMS_FIELD, IDEA_FIELD, STARTER_FIELD].some(field => params.getAll(field).length > 1)) {
         return this.page(400, "Cannot connect", "<h1>Can't connect this application</h1><p>This form was changed. Start connecting again from the application.</p>");
       }
-      const decision = params.get("decision"), terms = params.get(TERMS_FIELD);
-      params.delete("decision");
-      params.delete(TERMS_FIELD);
+      const decision = params.get("decision"), terms = params.get(TERMS_FIELD), idea = this.ideaOf(params);
+      for (const field of ["decision", TERMS_FIELD, IDEA_FIELD, STARTER_FIELD]) params.delete(field);
       let authorization: AuthorizationRequest;
       try { authorization = this.authorization(params); } catch (error) { return this.shown(error); }
       const session = await this.config.auth.session(request);
       if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
       // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
-      void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource });
+      void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
       if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
       if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
+      // A bot token never goes to camel-builder: the page again, saying so (what they typed isn't shown back).
+      if (idea && containsToken(idea)) return this.consentPage(session.user, authorization, params, TOKEN_IN_MESSAGE, 400);
       // Allowed under "By allowing, you agree to our Terms": their agreement, if those are still the Terms now.
       if (terms === TERMS_VERSION) await this.config.auth.agreeToTerms(session.user.id, "mcp");
+      // Their first bot, started now: it builds while they go back to the application. Connecting never waits on it failing.
+      if (idea && authorization.resource === "bots" && this.firstBuild && await this.firstBuild.offered(session.user.id)) {
+        await this.firstBuild.start(session.user, idea).catch(error => console.error(JSON.stringify({ type: "mcp_first_build_failed", owner: session.user.id, error: (error as Error).message })));
+      }
       console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name, resource: authorization.resource }));
       return this.redirectTo(authorization, { code: await this.code(session.user.id, authorization) });
     }
@@ -438,6 +445,49 @@ export class OAuth {
       return new Response(null, { status: 303, headers: { location: next, "set-cookie": signedIn.cookie, "cache-control": "no-store" } });
     }
     return null;
+  }
+
+  /**
+   * The consent page: who is asking, for what, and where the access goes. For /mcp, someone with no bots is asked what
+   * their first bot should do (FirstBuild): optional, a starter or their own words. `error` says why the last Allow didn't go.
+   */
+  private async consentPage(user: { id: string; name: string }, authorization: AuthorizationRequest, params: URLSearchParams, error?: string, status = 200) {
+    // Someone who signed in here (ChatGPT, say) may never open the web app, where they'd be asked: Allow is how
+    // they agree, and the page says so. Its form carries the version it showed.
+    const [agreed, idea] = await Promise.all([this.config.auth.termsAgreed(user.id), this.ideaBox(user.id, authorization)]);
+    const terms = !agreed;
+    const destination = escapeHtml(destinationOf(authorization.redirectUri));
+    const asks = authorization.resource === "ops"
+      ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets). It reads as this account until you revoke it."
+      : "is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.";
+    return this.page(status, "Connect", `<h1>Connect an application?</h1>
+<p class="muted">Signed in to camelBots as <strong>${escapeHtml(user.name)}</strong></p>
+<p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
+<p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
+<p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>${error ? `
+<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/oauth/authorize">${AUTHORIZATION_PARAMS.filter(key => params.has(key)).map(key => `<input type="hidden" name="${key}" value="${escapeHtml(params.get(key)!)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}${idea}
+<button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button>${terms ? `
+<p class="terms">By allowing, you agree to our <a href="${TERMS_URL}" target="_blank" rel="noreferrer">Terms</a> and <a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Privacy Policy</a>.</p>` : ""}</form>`);
+  }
+
+  /** The consent form's first-bot box, when this person is offered one: starters to pick, or their own words. */
+  private async ideaBox(user: string, authorization: AuthorizationRequest) {
+    const first = this.firstBuild;
+    if (authorization.resource !== "bots" || !first || !await first.offered(user)) return "";
+    const chips = first.starters.map((starter, index) => `<label class="chip"><input type="radio" name="${STARTER_FIELD}" value="${index}"><span>${escapeHtml(starter.label)}</span></label>`).join("");
+    return `<fieldset class="idea"><legend>What should your first bot do?</legend>
+<div class="chips">${chips}</div>
+<textarea name="${IDEA_FIELD}" rows="3" maxlength="${IDEA_CHARS}" aria-label="Your first bot, in your own words" placeholder="Or in your own words, like: rolls dice for our game nights"></textarea>
+<p class="muted hint">Optional. camel-builder starts on it when you press Allow. <button type="reset" class="link">Clear</button></p></fieldset>`;
+  }
+
+  /** The first bot the consent form asks for: a starter, the person's words, or both (the starter, then their words). */
+  private ideaOf(params: URLSearchParams): string | null {
+    const words = (params.get(IDEA_FIELD) ?? "").trim().slice(0, IDEA_CHARS);
+    const picked = params.get(STARTER_FIELD);
+    const starter = picked !== null && /^\d$/.test(picked) ? this.firstBuild?.starters[Number(picked)]?.description : undefined;
+    return starter && words ? `${starter}. ${words}` : starter ?? (words || null);
   }
 
   private passwordForm(next: string, email: string, primary: boolean) {
