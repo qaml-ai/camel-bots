@@ -13,8 +13,13 @@ import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages
 import type { Bots } from "./bots.ts";
 import { ApiError } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
-import type { OAuth } from "./oauth.ts";
+import type { FirstBuild, OAuth } from "./oauth.ts";
 import { WIDGET_HTML } from "./mcp-widget.ts";
+import { failureGroups } from "../ops/heal.ts";
+import { errorLine } from "../ops/queries.ts";
+import { scrub } from "../ops/events.ts";
+import { helloChannelOf } from "./first-users.ts";
+import { ALL_CHANNELS } from "../discord/index.ts";
 
 /**
  * camel bots as an MCP server at /mcp, for apps that build Discord bots from a conversation (the ChatGPT app,
@@ -29,7 +34,15 @@ import { WIDGET_HTML } from "./mcp-widget.ts";
  * there: a question is answered by the next message (message_builder), a publish by publish_bot, anything else on the
  * bot's page in the web app.
  *
- * One widget, the bot card (src/api/mcp-widget.ts): get_bot and publish_bot show it.
+ * One widget, the bot card (src/api/mcp-widget.ts): get_bot, publish_bot and add_to_channel show it.
+ *
+ * A first bot can start before any tool is called: on the consent page (src/api/oauth.ts), someone with no bots may say
+ * what it should do, and Allow starts camel-builder on it (`startFirstBuild`, one per account ever: mcp_first_builds).
+ * The first tool call from any of their grants then answers `building` with the bot and the turn to follow.
+ *
+ * Logged for the funnel (docs/operations/README.md, "Reading the logs"), ids, counts and codes only, never what anyone
+ * wrote: `mcp_session` (initialize and tools/list), `mcp_call` (each tools/call), `mcp_turn_delivered` (a turn's end
+ * reached the client) and `mcp_turn_abandoned` (no client fetched it), from mcp_turns.
  */
 export interface McpConfig {
   db: Db;
@@ -40,23 +53,52 @@ export interface McpConfig {
   publicUrl: string;
   /** The link to Discord's one screen for a bot (src/api/api.ts installLink): valid INSTALL_MINUTES. */
   installLink(user: string, bot: string, guild?: string): Promise<string>;
+  /** camel-builder's open install requests for the bot, answered by an add here (Builder.pickedHere): whether one went on. */
+  pickedHere?(owner: string, bot: string, guild: string, channel: string): Promise<boolean>;
+  /** The bot's hello offered at its first go-live (FirstUsers.offer), as a DM card unless camel-builder's turn went on. */
+  helloOffer?(owner: string, bot: string, resumed: boolean): Promise<void>;
   /** How long a tool waits for camel-builder's turn before answering that it is still working (40 s). */
   turnWaitMs?: number;
 }
 
 /** The tools, in the order tools/list gives them (plugins/chatgpt/build.ts checks the review cases name only these). */
-export const TOOL_NAMES = ["list_bots", "get_bot", "create_bot", "message_builder", "get_builder_reply", "publish_bot", "get_install_link"] as const;
+export const TOOL_NAMES = ["list_bots", "get_bot", "create_bot", "message_builder", "get_builder_reply", "publish_bot", "get_install_link", "add_to_channel", "record_card_event"] as const;
+/**
+ * What the bot card notes through record_card_event (`mcp_card_event`): shown (once a card), its server picker shown,
+ * Add to Discord or Another server pressed (Discord's screen), a known server picked, Open in Discord pressed.
+ */
+const CARD_EVENTS = ["rendered", "picker_shown", "discord_pressed", "server_picked", "open_in_discord"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const WIDGET_URI = "ui://widget/bot-card-v1.html";
+const WIDGET_URI = "ui://widget/bot-card-v2.html";
 const WIDGET_MIME = "text/html;profile=mcp-app";
 const INSTALL_MINUTES = 30;
 /** Lines of a bot's test channel a card shows. */
 const TRANSCRIPT_LINES = 6;
 const TRANSCRIPT_CHARS = 240;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/**
+ * Three first bots that reach a server's members, each built from one create_bot call: list_bots offers them to someone
+ * with no bots, and the consent page as one-click choices.
+ */
+export const STARTERS = [
+  { label: "An AI character", description: "An AI character with its own personality that chats with people when they mention it or reply to it" },
+  { label: "A trivia game", description: "A trivia game: /trivia asks a question with answer buttons, and it keeps a leaderboard for the server" },
+  { label: "A welcome bot", description: "Welcomes each new member in the server's welcome channel with a friendly message and a tip about the server" },
+] as const;
+/** How far back get_bot looks for a live bot's failures. */
+const FAILING_HOURS = 24;
 /** Files of one reply given links (present_file), and how long a link works: a day, camelRun's longest. */
 const PRESENTED_FILES = 10;
 const PRESENTED_LINK_SECONDS = 86_400;
+/** A turn whose end no client fetched this long after it started is abandoned (a turn runs 300 s at most). */
+const ABANDONED_MINUTES = 15;
+/** How often a node looks for abandoned turns (on a request: no timer), and how long mcp_turns rows are kept. */
+const TURN_SWEEP_MS = 10 * 60_000;
+const TURN_DAYS = 30;
+/** How long bot_installs rows are kept, and so how long a server added on Discord's screen is offered again. */
+const INSTALLS_DAYS = 90;
+/** Client names and versions, as logged (a client names itself). */
+const CLIENT_CHARS = 60;
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID",
@@ -69,18 +111,32 @@ const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-b
 - Show camel-builder's reply as it wrote it; don't invent what the bot does. A reply's files (pictures it drew, files it made) come with links: give the person each one's link.
 - When camel-builder asks a question, ask the person, then send their answer with message_builder. When it asks to publish, call publish_bot only if the person wants it live.
 - Never ask for or pass on Discord bot tokens, client secrets or other credentials: camelBots asks for them on its own pages.
-- Adding a bot to a server happens on Discord's own screen: give the person the install link (get_install_link).`;
+- To add a bot to Discord: add_to_channel lists the servers camelBot is already in with the person's bots, and puts it in a channel there. For another server, give the install link (get_install_link): Discord's own screen picks the server, then the page it returns to picks the channel. The bot's card does either.
+- An answer with \`building\` means camel-builder is already building the person's first bot from what they wrote when they connected camelBots: tell them, and call get_builder_reply with building.requestId. Don't create that bot again.
+- When get_bot shows failingLately, tell the person what is failing and offer to have camel-builder fix it (message_builder, with the bot).`;
 
-type Owner = { id: string; name: string };
+/** Who calls: the person, and their client's registered name (for logs). */
+type Owner = { id: string; name: string; client: string };
 type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean; idempotentHint?: boolean };
 interface ToolDef<S extends z.ZodType> {
-  name: string; title: string; description: string; input: S; annotations: Annotations; widget?: boolean;
+  /**
+   * `widget`: shows the bot card. `fromCard`: the card may call it (window.openai.callTool) without showing the card.
+   * `cardOnly`: hidden from the model ("openai/visibility": "private"), for the card alone.
+   */
+  name: string; title: string; description: string; input: S; annotations: Annotations; widget?: boolean; fromCard?: boolean; cardOnly?: boolean;
   invoking: string; invoked: string;
-  run(owner: Owner, args: z.infer<S>): Promise<{ text?: string; structured: Record<string, unknown> }>;
+  /** `log`: more for the call's mcp_call line (a poll's number; `outcome` and `code` when it answered a refusal). */
+  run(owner: Owner, args: z.infer<S>): Promise<{ text?: string; structured: Record<string, unknown>; log?: Record<string, unknown> }>;
 }
 
-/** An error the tool answers with, as text for the model (not a protocol error). */
-class ToolError extends Error {}
+/**
+ * An error the tool answers with, as text for the model (not a protocol error). `code`, for mcp_call: rate, credits,
+ * token_in_message, no_bot, no_request, not_your_server, busy, unreachable, service_limit.
+ */
+class ToolError extends Error {
+  readonly code: string;
+  constructor(message: string, code: string) { super(message); this.code = code; }
+}
 
 const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
@@ -94,7 +150,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const botOf = async (owner: Owner, ref: string) => {
     const name = ref.replace(/^@/, "").toLowerCase();
     const found = (await bots.list(owner.id)).find(bot => bot.id === ref || bot.name.toLowerCase() === name);
-    if (!found) throw new ToolError(`You have no bot called ${ref}. list_bots lists them.`);
+    if (!found) throw new ToolError(`You have no bot called ${ref}. list_bots lists them.`, "no_bot");
     return found;
   };
   type Bot = Awaited<ReturnType<Bots["list"]>>[number];
@@ -105,7 +161,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     status: bot.status, publishedVersion: bot.releasedVersion,
     unpublishedChanges: bot.releasedVersion === null ? true : bot.draftChanged,
     app: bot.app ? `its own Discord app, ${bot.app.name}` : "the shared camel app",
-    installedIn: bot.bindings.map(binding => ({ server: binding.guildName ?? binding.guildId, channel: binding.allChannels ? "every channel" : binding.channelName ? `#${binding.channelName}` : binding.channelId })),
+    installedIn: bot.bindings.map(binding => ({
+      server: binding.guildName ?? binding.guildId, channel: binding.allChannels ? "every channel" : binding.channelName ? `#${binding.channelName}` : binding.channelId,
+      serverId: binding.guildId, ...(binding.channelId ? { channelId: binding.channelId } : {}),
+    })),
     page: `${origin}/bots/${bot.id}`,
   });
 
@@ -124,10 +183,115 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }
   };
 
-  /** The bot card's data: the bot, its install link, and its test channel's last lines. */
+  /**
+   * The servers add_to_channel may put the bot in without Discord's screen, all known without a Discord token: those
+   * where one of the person's bots is, and those they added the app to on Discord's screen in the last INSTALLS_DAYS
+   * (bot_installs: Discord let them, so they manage it), on the same app as this bot, while that app is still in them
+   * (the shared one's `installed`). With each, its member count as Discord last said, and which of their bots are there.
+   * Where `discordServers` slots in: a person's other managed servers, read with a Discord token kept for the grant,
+   * would be listed after these (not built: keeping that token is a data-handling decision).
+   */
+  const servers = async (owner: Owner, bot: Bot) => {
+    const { rows } = await db.query(`
+      with mine as (
+        select g.guild, d.name as bot from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
+        where b.owner = $1 and d.app is not distinct from $2
+        union all
+        select guild, null from bot_installs where owner = $1 and app is not distinct from $2 and at > now() - make_interval(days => $3))
+      select m.guild, coalesce(s.name, m.guild) as name, s.member_count, coalesce(array_agg(distinct m.bot) filter (where m.bot is not null), '{}') as bots
+      from mine m left join discord_guilds s on s.guild = m.guild
+      where $2::text is not null or coalesce(s.installed, false)
+      group by m.guild, s.name, s.member_count order by count(m.bot) desc, s.name limit 20`, [owner.id, bot.app?.id ?? null, INSTALLS_DAYS]);
+    return rows.map(row => ({ id: row.guild as string, name: row.name as string, members: row.member_count as number | null, bots: (row.bots as string[]).sort() }));
+  };
+  type Server = Awaited<ReturnType<typeof servers>>[number];
+
+  /** A server's text channels the bot's app can see there, for the card to pick from: the server's general one suggested. */
+  const pickerFor = async (bot: Bot, server: Server) => {
+    const listing = await bots.channels(server.id, bot.id);
+    const suggested = helloChannelOf(listing, await bots.systemChannel(server.id, bot.id).catch(() => null));
+    return { listing, picker: { server: { id: server.id, name: server.name, members: server.members }, channels: listing.map(channel => ({ id: channel.id, name: `#${channel.name}`, category: channel.category })), suggested: suggested?.id ?? null } };
+  };
+
+  /**
+   * The bot card's data: the bot, its install link, the servers it can go in from the card, and its test channel's last
+   * lines. Added to a server on Discord's screen in the last INSTALL_MINUTES but in no channel there yet (the person came
+   * back without picking one on the page it returned to): that server's channels to pick (`picker`), so the card asks.
+   */
   const card = async (owner: Owner, bot: Bot) => {
-    const [link, transcript] = await Promise.all([install(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] }))]);
-    return { bot: view(bot), install: link, testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
+    const [link, known, transcript, { rows: [recent] }] = await Promise.all([
+      install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
+      db.query("select guild from bot_installs where bot = $1 and owner = $2 and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
+    ]);
+    const added = recent && !bot.bindings.some(binding => binding.guildId === recent.guild) ? known.find(server => server.id === recent.guild) : undefined;
+    const picker = added ? await pickerFor(bot, added).then(found => found.picker, () => null) : null;
+    return { bot: view(bot), install: link, servers: known, ...(picker ? { picker } : {}), testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
+  };
+
+  /**
+   * camel-builder's turns from here, in mcp_turns, for the funnel's logs: started (or started over, by an answer to its
+   * question), polled (get_builder_reply), delivered (its end reached the client: `mcp_turn_delivered`, once), and
+   * abandoned (`mcp_turn_abandoned`: nothing fetched its end within ABANDONED_MINUTES; `sweep`). A write that fails is
+   * logged and the call goes on.
+   */
+  const turns = {
+    safely: async <T>(what: string, run: () => Promise<T>): Promise<T | null> => {
+      try { return await run(); }
+      catch (error) { console.error(JSON.stringify({ type: "mcp_turn_log_failed", what, error: (error as Error).message })); return null; }
+    },
+    started: (owner: Owner, agent: string, requestId: string) => turns.safely("started", () => db.query(`
+      insert into mcp_turns (request_id, owner, agent) values ($1, $2, $3)
+      on conflict (request_id) do update set started_at = now(), polls = 0, delivered_at = null, status = null, abandoned_at = null where mcp_turns.owner = excluded.owner`,
+      [requestId, owner.id, agent])),
+    polled: async (owner: Owner, requestId: string) => (await turns.safely("polled", () => db.query(
+      "update mcp_turns set polls = polls + 1 where request_id = $1 and owner = $2 returning polls", [requestId, owner.id])))?.rows[0]?.polls as number | undefined ?? null,
+    delivered: async (owner: Owner, result: { requestId: string; status: string; asks?: Array<{ kind: string; action?: string }>; files?: unknown[] }) => {
+      if (result.status === "working") return;
+      const found = await turns.safely("delivered", () => db.query(`
+        update mcp_turns set delivered_at = now(), status = $3 where request_id = $1 and owner = $2 and delivered_at is null
+        returning polls, extract(epoch from now() - started_at) * 1000 as wait_ms, abandoned_at is not null as late`, [result.requestId, owner.id, result.status]));
+      const row = found?.rows[0];
+      if (!row) return;
+      console.log(JSON.stringify({
+        type: "mcp_turn_delivered", owner: owner.id, client: owner.client, request: result.requestId, status: result.status, polls: row.polls, waitMs: Math.round(Number(row.wait_ms)),
+        ...(result.asks?.length ? { asks: result.asks.map(ask => ask.action ? `${ask.kind}:${ask.action}` : ask.kind) } : {}), ...(result.files?.length ? { files: result.files.length } : {}), ...(row.late ? { late: true } : {}),
+      }));
+    },
+  };
+  let sweptAt = 0;
+  /** At most every TURN_SWEEP_MS on a node: turns nobody fetched, each logged once (and whether camelRun finished it); old rows go. */
+  const sweep = async () => {
+    if (Date.now() - sweptAt < TURN_SWEEP_MS) return;
+    sweptAt = Date.now();
+    const { rows } = await db.query(`
+      update mcp_turns set abandoned_at = now() where request_id in (
+        select request_id from mcp_turns where delivered_at is null and abandoned_at is null and started_at < now() - make_interval(mins => $1)
+        order by started_at limit 100 for update skip locked)
+      returning request_id, owner, agent, polls`, [ABANDONED_MINUTES]);
+    for (const row of rows) {
+      const record = await camelRun.requestOrNull(row.agent, row.request_id).catch(() => undefined);
+      console.log(JSON.stringify({ type: "mcp_turn_abandoned", owner: row.owner, request: row.request_id, polls: row.polls, finished: record === undefined ? null : !!record && record.state !== "running", status: record?.status ?? null }));
+    }
+    await db.query("delete from mcp_turns where started_at < now() - make_interval(days => $1)", [TURN_DAYS]);
+    await db.query("delete from bot_installs where at < now() - make_interval(days => $1)", [INSTALLS_DAYS]);
+  };
+
+  /**
+   * How the live version failed in the last FAILING_HOURS, from the `failures` view camel-builder reads (failureGroups):
+   * how many, the most common kind (the event and its cause) and its latest error line as `blockers` keeps it (secrets
+   * removed, quoted spans emptied, ids folded). No inputs: never what a message said or who sent it. Null when none failed.
+   */
+  const failingLately = async (bot: Bot) => {
+    if (bot.releasedVersion === null) return null;
+    const live = (await failureGroups(db, bot.id, FAILING_HOURS, 50)).groups.filter(group => group.live);
+    if (!live.length) return null;
+    const [top] = live;
+    const count = live.reduce((sum, group) => sum + group.count, 0);
+    return {
+      hours: FAILING_HOURS, count, lastAt: live.map(group => group.lastAt).sort().at(-1),
+      kind: top.name ? `${top.event} ${top.name}` : top.event, cause: top.class, latestLine: errorLine(top.error, scrub),
+      next: `@${bot.name} failed ${count} time${count === 1 ? "" : "s"} in the last ${FAILING_HOURS} hours. Tell the person, and offer to have camel-builder fix it: message_builder with bot ${bot.name}.`,
+    };
   };
 
   // --- camel-builder's turns ---
@@ -223,10 +387,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
   const send = async (owner: Owner, raw: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
-    if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE);
+    if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
-    if (refused) throw new ToolError(refused);
+    // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
+    if (refused) throw new ToolError(refused, /^That's \d+ messages/.test(refused) ? "rate" : "credits");
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
     const text = masked.text;
@@ -253,9 +418,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
-      if (creditRefused(error)) throw new ToolError(dailyBuilderLimit(builder.limits.dailyUsd));
+      if (creditRefused(error)) throw new ToolError(dailyBuilderLimit(builder.limits.dailyUsd), "credits");
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
-        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
+        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable");
     }
     return { agent, requestId, team: lead.team, secrets };
   };
@@ -281,11 +446,68 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     return question.requestId;
   };
 
+  /** A new bot made from what it should do (its name from `name`, else from the description), not built yet. */
+  const makeBot = async (owner: Owner, description: string, name?: string, emoji?: string) => {
+    if (containsToken(description)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
+    const taken = (await bots.list(owner.id)).map(bot => bot.name);
+    // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
+    // Its summary is kept: never with a key in it (the turn hides them too, and says so).
+    const described = maskSecrets(description, { discordTokens: false }).text;
+    const unique = uniqueName(name ? nameFromApp(name) : nameFromWords(described), taken);
+    const summary = clip(described.replace(/\s+/g, " "), 100);
+    const created = await bots.create(owner.id, { name: unique, description: summary, ...(emoji ? { avatarEmoji: emoji } : {}) });
+    console.log(JSON.stringify({ type: "mcp_bot_created", owner: owner.id, bot: created.id, descriptionChars: description.length, named: !!name }));
+    return created;
+  };
+  const buildIt = (bot: { name: string }, description: string) => `@${bot.name} is a new bot. Build it: ${description}`;
+
+  /**
+   * The first bot of someone who said on the consent page what it should do (`idea`): made, and camel-builder's turn
+   * started, not waited for. Once per account ever; one that couldn't start keeps the idea, for the first tool call.
+   */
+  const startFirstBuild = async (owner: Owner, idea: string) => {
+    const { rowCount } = await db.query("insert into mcp_first_builds (owner) values ($1) on conflict do nothing", [owner.id]);
+    if (!rowCount) return;
+    let bot: Bot | undefined;
+    try {
+      bot = await makeBot(owner, idea);
+      const { agent, requestId } = await send(owner, buildIt(bot, idea));
+      await turns.started(owner, agent, requestId);
+      await db.query("update mcp_first_builds set bot = $2, request_id = $3 where owner = $1", [owner.id, bot.id, requestId]);
+      console.log(JSON.stringify({ type: "mcp_first_build_started", owner: owner.id, bot: bot.id, request: requestId }));
+    } catch (error) {
+      await db.query("update mcp_first_builds set bot = $2, idea = $3 where owner = $1", [owner.id, bot?.id ?? null, maskSecrets(idea, { discordTokens: false }).text]);
+      console.error(JSON.stringify({ type: "mcp_first_build_failed", owner: owner.id, bot: bot?.id ?? null, error: (error as Error).message }));
+    }
+  };
+
+  /** The person's consent-page build, claimed by the first tool call of theirs after it (null: none, or claimed). */
+  const claimFirstBuild = async (owner: Owner) => {
+    const { rows: [row] } = await db.query(`
+      with first as (select owner, bot, request_id, idea from mcp_first_builds where owner = $1 and claimed_at is null for update)
+      update mcp_first_builds f set claimed_at = now(), idea = null from first where f.owner = first.owner
+      returning first.bot, first.request_id, first.idea`, [owner.id]);
+    if (!row) return null;
+    console.log(JSON.stringify({ type: "mcp_first_build_claimed", owner: owner.id, bot: row.bot, started: !!row.request_id }));
+    const bot = row.bot ? (await bots.list(owner.id)).find(entry => entry.id === row.bot) : undefined;
+    if (row.request_id && bot) {
+      return { bot: view(bot), requestId: row.request_id as string, status: "working", next: `camel-builder is building @${bot.name} from what the person wrote when they connected camelBots. Tell them, and call get_builder_reply with this requestId.` };
+    }
+    if (!row.idea) return null;
+    const idea = row.idea as string;
+    return bot
+      ? { bot: view(bot), status: "not_started", idea, next: `camel-builder couldn't start on @${bot.name} when the person connected. Send what they asked for with message_builder (bot ${bot.name}).` }
+      : { status: "not_started", idea, next: "camel-builder couldn't start on the bot the person asked for when they connected. Make it with create_bot, from their idea." };
+  };
+
   /** Start a turn (or answer camel-builder's question) and follow it a while. */
   const turn = async (owner: Owner, text: string) => {
     const { agent, requestId, team, secrets } = await send(owner, text);
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
-    const result = { ...await follow(owner, agent, requestId, Date.now() + turnWaitMs), ...(secrets ? { secretsHidden: `Tell the person: ${secrets}` } : {}) };
+    await turns.started(owner, agent, requestId);
+    const followed = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
+    await turns.delivered(owner, followed);
+    const result = { ...followed, ...(secrets ? { secretsHidden: `Tell the person: ${secrets}` } : {}) };
     // The camel team's messages that went with it, to show the person as the team's (camel-builder knows of them).
     return team.length ? { ...result, teamMessages: team.map(message => ({ from: "camel team", text: message.text, report: message.report })) } : result;
   };
@@ -298,19 +520,28 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "list_bots", title: "List my bots", invoking: "Looking at your bots", invoked: "Your bots",
-    description: "List the person's Discord bots on camelBots: each one's name, what it does, whether it is a draft or live (and its published version), unpublished changes, and the servers and channels it is in.",
+    description: "List the person's Discord bots on camelBots: each one's name, what it does, whether it is a draft or live (and its published version), unpublished changes, and the servers and channels it is in. With none yet, starters: first bots to suggest.",
     input: z.object({}), annotations: READ,
     async run(owner) {
       const list = (await bots.list(owner.id)).map(view);
-      return { structured: { bots: list }, text: list.length ? undefined : "No bots yet: create_bot makes one." };
+      if (list.length) return { structured: { bots: list } };
+      // Someone new: a next step, not an empty list to stop at.
+      return {
+        structured: { bots: list, starters: STARTERS },
+        text: "No bots yet. Ask the person what their first bot should do, offering the starters as ideas (each one builds with a single create_bot call), then call create_bot with their choice or their own words.",
+      };
     },
   });
 
   define({
     name: "get_bot", title: "Show a bot", invoking: "Opening the bot", invoked: "Bot status", widget: true,
-    description: "One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, and the last lines of its test channel (what camel-builder and the person tried). Shows a card with an Add to Discord button.",
+    description: `One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, the servers camelBot is already in with the person's bots (add_to_channel puts it there), the last lines of its test channel (what camel-builder and the person tried), and, when its live version failed in the last ${FAILING_HOURS} hours, failingLately: how often, the most common kind and its latest error line. Shows a card where the person picks the server and channel to add it to.`,
     input: z.object({ bot: botArg }), annotations: READ,
-    async run(owner, args) { return { structured: await card(owner, await botOf(owner, args.bot)) }; },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      const [shown, failing] = await Promise.all([card(owner, bot), failingLately(bot)]);
+      return { structured: { ...shown, ...(failing ? { failingLately: failing } : {}) } };
+    },
   });
 
   define({
@@ -323,18 +554,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
-      if (containsToken(args.description)) throw new ToolError(TOKEN_IN_MESSAGE);
-      const taken = (await bots.list(owner.id)).map(bot => bot.name);
-      // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
-      // Its summary is kept: never with a key in it (the turn hides them too, and says so).
-      const described = maskSecrets(args.description, { discordTokens: false }).text;
-      const base = args.name ? nameFromApp(args.name) : nameFromWords(described);
-      const name = uniqueName(base, taken);
-      const summary = clip(described.replace(/\s+/g, " "), 100);
-      const created = await bots.create(owner.id, { name, description: summary, ...(args.emoji ? { avatarEmoji: args.emoji } : {}) });
-      console.log(JSON.stringify({ type: "mcp_bot_created", owner: owner.id, bot: created.id }));
-      const builderTurn = await turn(owner, `@${created.name} is a new bot. Build it: ${args.description}`);
-      return { structured: { bot: view(created), builder: builderTurn } };
+      const created = await makeBot(owner, args.description, args.name, args.emoji);
+      return { structured: { bot: view(created), builder: await turn(owner, buildIt(created, args.description)) } };
     },
   });
 
@@ -363,10 +584,13 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     annotations: READ,
     async run(owner, args) {
       const { rows: [row] } = await db.query("select agent from builder_agents where owner = $1", [owner.id]);
-      if (!row) throw new ToolError("No such request");
+      if (!row) throw new ToolError("No such request", "no_request");
       const known = await camelRun.requestOrNull(row.agent, args.requestId);
-      if (!known) throw new ToolError("No such request: it is from another account, or too old.");
-      return { structured: { builder: await follow(owner, row.agent, args.requestId, Date.now() + turnWaitMs) } };
+      if (!known) throw new ToolError("No such request: it is from another account, or too old.", "no_request");
+      const poll = await turns.polled(owner, args.requestId);
+      const result = await follow(owner, row.agent, args.requestId, Date.now() + turnWaitMs);
+      await turns.delivered(owner, result);
+      return { structured: { builder: result }, log: { poll } };
     },
   });
 
@@ -381,14 +605,14 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
       const now = await bots.get(owner.id, bot.id);
       // The top drop-off: published, never added, then silence. Said where the model reads it, as the card says it.
-      const next = now.bindings.length ? {} : { next: `${bot.name} is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to. Tell the person, and give them the Add to Discord link (install.url).` };
+      const next = now.bindings.length ? {} : { next: `${bot.name} is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to. Tell the person: the card picks a server and channel; or add_to_channel, for a server in servers; or the Add to Discord link (install.url) for another.` };
       return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...next, ...(await card(owner, now)) } };
     },
   });
 
   define({
-    name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link",
-    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then the bot's page in camel bots, where they pick its channel. Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added.`,
+    name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link", fromCard: true,
+    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then a camelBots page where they pick its channel (no sign-in). Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added. For a server camelBot is already in with their bots, add_to_channel needs no link.`,
     input: z.object({ bot: botArg, serverId: z.string().regex(/^\d{15,21}$/).optional().describe("Only this Discord server's id, when the person named one") }),
     annotations: READ,
     async run(owner, args) {
@@ -397,7 +621,80 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     },
   });
 
+  define({
+    name: "add_to_channel", title: "Add a bot to a channel", invoking: "Adding it to Discord", invoked: "Bot in Discord", widget: true,
+    description: "Put one of the person's bots in a channel of a Discord server camelBot is already in with their bots (or that they added it to on Discord's screen), without Discord's screen again. Without a server, lists those servers (servers: name, member count, their bots there). With a server, lists the text channels camelBot can see there (picker), the suggested one first. With a channel too, adds the bot there: it then answers in that channel, live. A draft is published as it is added. A channel it can't use (a private one, say) is refused with the channels it can (refused, picker). For any other server, use get_install_link. Shows the bot's card.",
+    input: z.object({
+      bot: botArg,
+      server: z.string().trim().min(1).max(100).optional().describe("The server's id, or its name as servers lists it"),
+      channel: z.string().trim().min(1).max(100).optional().describe("The channel's id, or its name (with or without #) as picker lists it"),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      const known = await servers(owner, bot);
+      if (!args.server) {
+        const next = known.length ? "Ask the person which server it is for (a server with 3 or fewer members: only they will see it there), then call add_to_channel with it. For another server, give them install.url."
+          : "camelBot is in none of the person's servers with their bots yet: give them install.url, Discord's screen, to add it to one.";
+        return { structured: { ...await card(owner, bot), next } };
+      }
+      const wanted = args.server.toLowerCase();
+      const server = known.find(entry => entry.id === args.server) ?? known.find(entry => entry.name.toLowerCase() === wanted);
+      if (!server) {
+        throw new ToolError(`camelBot isn't in a server called ${args.server} with the person's bots${known.length ? ` (it is in ${known.map(entry => entry.name).join(", ")})` : ""}. For another server, give them the install link (get_install_link): Discord's screen adds it there.`, "not_your_server");
+      }
+      const steps = await bots.nextSteps(bot.id).catch(() => ({ needsChannel: true, voice: null }));
+      const { listing, picker } = await pickerFor(bot, server);
+      // A voice bot that reads no channel goes in every channel there, as its install would (its commands work in all).
+      if (!args.channel && steps.needsChannel) return { structured: { ...await card(owner, bot), picker, next: "Ask the person which channel (suggested: the server's general one), then call add_to_channel with it." } };
+      let channel: string | typeof ALL_CHANNELS = ALL_CHANNELS;
+      if (args.channel) {
+        const name = args.channel.replace(/^#/, "").toLowerCase();
+        channel = listing.find(entry => entry.id === args.channel || entry.name.toLowerCase() === name)?.id ?? (/^\d{15,21}$/.test(args.channel) ? args.channel : "");
+        if (!channel) return { structured: { ...await card(owner, bot), picker, refused: { code: "no_channel", message: `${server.name} has no channel called ${args.channel} that camelBot can see.` } }, log: { outcome: "refused", code: "no_channel" } };
+      }
+      let added: Bot;
+      try { added = await bots.add(owner.id, bot.id, server.id, channel, { auto: channel === ALL_CHANNELS }); }
+      catch (error) {
+        // A private channel (channel_hidden) or one that isn't text (invalid_request): said, with the channels it can use.
+        if (!(error instanceof ApiError) || !["channel_hidden", "invalid_request"].includes(error.code)) throw error;
+        return { structured: { ...await card(owner, bot), picker, refused: { code: error.code, message: error.message } }, log: { outcome: "refused", code: error.code } };
+      }
+      console.log(JSON.stringify({ type: "install_completed", bot: bot.id, owner: owner.id, via: "mcp", app: bot.app?.id ?? null, guild: server.id, channel, session: "none", where: "add_to_channel" }));
+      const resumed = channel === ALL_CHANNELS ? false : await config.pickedHere?.(owner.id, bot.id, server.id, channel).catch(() => false) ?? false;
+      await config.helloOffer?.(owner.id, bot.id, resumed).catch(error => console.error(JSON.stringify({ type: "hello_offer_failed", bot: bot.id, error: (error as Error).message })));
+      const at = channel === ALL_CHANNELS ? "every channel" : `#${listing.find(entry => entry.id === channel)?.name ?? "its channel"}`;
+      return {
+        structured: {
+          ...await card(owner, added), added: { server: server.name, serverId: server.id, channel: at, ...(channel !== ALL_CHANNELS ? { channelId: channel } : {}) },
+          next: `Tell the person @${bot.name} is live in ${at} on ${server.name}: type / there to use its commands, and ask a friend to try it.`,
+        },
+      };
+    },
+  });
+
+  define({
+    name: "record_card_event", title: "Record a bot card event", invoking: "Noting it", invoked: "Noted", cardOnly: true, fromCard: true,
+    description: "Used by the bot card only, never by the assistant: notes that the card was shown or one of its buttons pressed (the event's name, nothing else), so camelBots can tell which steps people take.",
+    input: z.object({ bot: botArg, event: z.enum(CARD_EVENTS).describe("What happened on the card") }),
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      console.log(JSON.stringify({ type: "mcp_card_event", owner: owner.id, client: owner.client, bot: bot.id, event: args.event }));
+      return { structured: { ok: true } };
+    },
+  });
+
   if (tools.map(tool => tool.name).join() !== TOOL_NAMES.join()) throw new Error("TOOL_NAMES is out of date");
+  const firstBuild: FirstBuild = {
+    starters: STARTERS,
+    async offered(owner) {
+      const { rows: [row] } = await db.query("select not exists (select 1 from app_bots where owner = $1) and not exists (select 1 from mcp_first_builds where owner = $1) as offered", [owner]);
+      return row.offered;
+    },
+    start: startFirstBuild,
+  };
+  oauth.firstBuild = firstBuild;
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
@@ -405,28 +702,64 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     _meta: {
       "openai/toolInvocation/invoking": tool.invoking, "openai/toolInvocation/invoked": tool.invoked,
       ...(tool.widget ? { ui: { resourceUri: WIDGET_URI }, "openai/outputTemplate": WIDGET_URI, "openai/widgetAccessible": true } : {}),
+      ...(tool.fromCard ? { "openai/widgetAccessible": true } : {}),
+      ...(tool.cardOnly ? { "openai/visibility": "private" } : {}),
     },
   }));
   const widgetMeta = {
     ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
-    "openai/widgetDescription": "A camelBots bot: its name, whether it is live, where it is installed, and an Add to Discord button.",
+    "openai/widgetDescription": "A camelBots bot: its name, whether it is live and where, and, until it is in Discord, a picker for the server and channel to add it to.",
     "openai/widgetPrefersBorder": true,
     "openai/widgetCSP": { connect_domains: [], resource_domains: [] },
   };
 
+  /**
+   * One tools/call, logged once as `mcp_call`: the tool, who, their client, how long, and the outcome: `ok`; `refused`
+   * (answered, with what it couldn't do: add_to_channel's private channel); `tool_error` with its `code` (ToolError's,
+   * an ApiError's, or invalid_args, no_tool); `failed` (ours: mcp_tool_failed has the error). A turn's `status` and
+   * `request`, and get_builder_reply's `poll` (its number for that request).
+   */
   const call = async (owner: Owner, name: string, args: unknown) => {
+    const started = Date.now();
+    const logged = (outcome: string, fields: Record<string, unknown> = {}) =>
+      console.log(JSON.stringify({ type: "mcp_call", tool: clip(name, 64), owner: owner.id, client: owner.client, ms: Date.now() - started, outcome, ...fields }));
     const tool = tools.find(entry => entry.name === name);
-    if (!tool) return { content: [{ type: "text", text: `No tool ${name}` }], isError: true };
+    if (!tool) {
+      logged("tool_error", { code: "no_tool" });
+      return { content: [{ type: "text", text: `No tool ${name}` }], isError: true };
+    }
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
+      logged("tool_error", { code: "invalid_args", field: issue.path.join(".") });
       return { content: [{ type: "text", text: `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}` }], isError: true };
     }
     try {
-      const { text, structured } = await tool.run(owner, parsed.data);
+      const building = await claimFirstBuild(owner);
+      let text: string | undefined, structured: Record<string, unknown>, log: Record<string, unknown> | undefined;
+      if (building?.requestId && name === "create_bot") {
+        // A bot asked for again (the model's call from before they connected, say): the one building, not a second.
+        const agent = await builder.ensureAgent(owner.id);
+        const followed = await follow(owner, agent, building.requestId, Date.now() + turnWaitMs);
+        await turns.delivered(owner, followed);
+        structured = {
+          bot: building.bot, builder: followed,
+          note: "camel-builder was already building this bot from what the person wrote when they connected camelBots, so no other bot was made. If they asked for something else, send it with message_builder.",
+        };
+      } else {
+        ({ text, structured, log } = await tool.run(owner, parsed.data));
+        if (building) structured = { ...structured, building };
+      }
+      const turn = structured.builder as { status?: string; requestId?: string } | undefined;
+      const { outcome = "ok", ...fields } = log ?? {};
+      logged(String(outcome), { ...(turn ? { status: turn.status, request: turn.requestId } : {}), ...(building ? { firstBuild: true } : {}), ...fields });
       return { content: [{ type: "text", text: text ? `${text}\n${JSON.stringify(structured)}` : JSON.stringify(structured) }], structuredContent: structured };
     } catch (error) {
-      if (error instanceof ToolError || error instanceof ApiError) return { content: [{ type: "text", text: error.message }], isError: true };
+      if (error instanceof ToolError || error instanceof ApiError) {
+        logged("tool_error", { code: error.code });
+        return { content: [{ type: "text", text: error.message }], isError: true };
+      }
+      logged("failed");
       console.error(JSON.stringify({ type: "mcp_tool_failed", tool: name, owner: owner.id, error: (error as Error).message }));
       return { content: [{ type: "text", text: "Something went wrong in camelBots. Try again in a moment." }], isError: true };
     }
@@ -441,10 +774,18 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     switch (message.method) {
       case "initialize": {
         const asked = typeof params.protocolVersion === "string" && PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0];
+        // Whether a conversation opened the app at all, and which client (it names itself): the funnel's first step.
+        const info = (params.clientInfo ?? {}) as { name?: unknown; version?: unknown };
+        console.log(JSON.stringify({
+          type: "mcp_session", method: "initialize", owner: owner.id, client: owner.client, protocol: asked,
+          clientName: typeof info.name === "string" ? clip(info.name, CLIENT_CHARS) : null, clientVersion: typeof info.version === "string" ? clip(info.version, CLIENT_CHARS) : null,
+        }));
         return ok({ protocolVersion: asked, capabilities: { tools: { listChanged: false }, resources: { listChanged: false } }, serverInfo: { name: "camelbots", title: "camelBots", version: "1.0.0" }, instructions: INSTRUCTIONS });
       }
       case "ping": return ok({});
-      case "tools/list": return ok({ tools: toolList });
+      case "tools/list":
+        console.log(JSON.stringify({ type: "mcp_session", method: "tools/list", owner: owner.id, client: owner.client }));
+        return ok({ tools: toolList });
       case "tools/call": return ok(await call(owner, String(params.name ?? ""), params.arguments));
       case "resources/list": return ok({ resources: [{ uri: WIDGET_URI, name: "bot-card", title: "Bot card", mimeType: WIDGET_MIME, _meta: widgetMeta }] });
       case "resources/templates/list": return ok({ resourceTemplates: [] });
@@ -459,10 +800,34 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(body === null ? null : JSON.stringify(body), { status, headers: { ...(body === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...CORS, ...headers } });
 
+  /**
+   * Calls without a valid token, counted on this node by hour, client (by its User-Agent) and whether a token was sent:
+   * logged as `mcp_unauthenticated` when the hour turns (at the next request), one line a client and kind.
+   */
+  let unauthHour = 0;
+  const unauth = new Map<string, number>();
+  const countUnauthenticated = (request: Request | null, token: boolean) => {
+    const hour = Math.floor(Date.now() / 3600_000);
+    if (hour !== unauthHour) {
+      for (const [key, count] of unauth) {
+        const [client, kind] = key.split(" ");
+        console.log(JSON.stringify({ type: "mcp_unauthenticated", hour: new Date(unauthHour * 3600_000).toISOString(), client, token: kind, count }));
+      }
+      unauth.clear();
+      unauthHour = hour;
+    }
+    if (!request) return;
+    const agent = request.headers.get("user-agent") ?? "";
+    const client = /codex-mcp-client/i.test(agent) ? "codex-cli" : /openai-mcp.*codex/i.test(agent) ? "openai-mcp-codex" : /openai-mcp/i.test(agent) ? "openai-mcp" : agent ? "other" : "none";
+    const key = `${client} ${token ? "invalid" : "missing"}`;
+    unauth.set(key, (unauth.get(key) ?? 0) + 1);
+  };
+
   return async request => {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "access-control-max-age": "86400" } });
     const authorization = request.headers.get("authorization");
     const principal = await oauth.authenticate(authorization);
+    countUnauthenticated(principal ? null : request, !!authorization);
     if (!principal) {
       const metadata = `${oauth.reached(request)}/.well-known/oauth-protected-resource/mcp`;
       return reply({ error: authorization ? "invalid_token" : "unauthorized", error_description: authorization ? "The token is invalid, expired or revoked" : "Sign in with OAuth" }, 401, {
@@ -475,7 +840,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     try { body = await request.json(); } catch { return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
     const { rows: [user] } = await db.query("select id, name from users where id = $1", [principal.owner]);
     if (!user) return reply({ error: "invalid_token", error_description: "The account no longer exists" }, 401);
-    const owner = { id: user.id as string, name: user.name as string };
+    const owner = { id: user.id as string, name: user.name as string, client: clip(principal.client, CLIENT_CHARS) };
+    void sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
     const messages = Array.isArray(body) ? body : [body];
     const answers = (await Promise.all(messages.map(message => answerMessage(owner, message)))).filter(answer => answer !== null);
     if (!answers.length) return reply(null, 202);

@@ -553,8 +553,8 @@ export class FirstUsers {
    * once (Discord gives 3 s), then done as the bot's owner, who must be the one clicking; the card then says how it
    * went. Problems, and in a server the words to copy, are told privately. The custom ids: the hello at go-live
    * `fu:h:<p|c|n>:<bot>` (Post it, Copy it, Not now); the day-3 follow-up `fu:f:<p|n>:<bot>` (Post it, Not now); the
-   * first user besides the owner `fu:u:<i|o>:<bot>` (its idea, or something else: camel-builder, in this DM); and either
-   * tip's Stop these, `fu:s:<f|u>:<bot>`.
+   * first user besides the owner `fu:u:<i|o>:<bot>` (its idea, or something else: camel-builder, in this DM); and each
+   * tip's Stop these, `fu:s:<f|u|w>:<bot>` (w: the win-back).
    */
   component(interaction: RawInteraction): Response {
     void this.click(interaction).catch(error => {
@@ -619,7 +619,7 @@ export class FirstUsers {
    */
   private async tipClick(interaction: RawInteraction, user: RawUser, kind: "f" | "u" | "s", action: string, bot: string) {
     const { db } = this.options;
-    const tip = kind === "f" || (kind === "s" && action === "f") ? "follow_up" : "first_user";
+    const tip = kind === "f" || (kind === "s" && action === "f") ? "follow_up" : kind === "s" && action === "w" ? "win_back" : "first_user";
     const { rows: [row] } = await db.query(`
       select d.name, n.answer, n.idea from app_bots b join discord_bots d using (bot)
         left join first_user_notices n on n.bot = b.bot and n.kind = $3 and n.via = 'dm' where b.bot = $1 and b.owner = $2`, [bot, user.id, tip]);

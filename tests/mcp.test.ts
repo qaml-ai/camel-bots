@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { TURN_LIMIT_REPLY, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
+import { STARTERS } from "../src/api/mcp.ts";
 import { hashPassword } from "../src/api/passwords.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -158,7 +159,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(init.instructions, /camel-builder/);
   assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) })).status, 202);
   const listed = (await rpc("tools/list")).body.result.tools as any[];
-  assert.deepEqual(listed.map(tool => tool.name).sort(), ["create_bot", "get_bot", "get_builder_reply", "get_install_link", "list_bots", "message_builder", "publish_bot"]);
+  assert.deepEqual(listed.map(tool => tool.name).sort(), ["add_to_channel", "create_bot", "get_bot", "get_builder_reply", "get_install_link", "list_bots", "message_builder", "publish_bot", "record_card_event"]);
   for (const tool of listed) for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"]) assert.equal(typeof tool.annotations[hint], "boolean", `${tool.name} ${hint}`);
   // The directory's scan reads the tools and the instructions: no AI platform's name or model id in them.
   const scanned = JSON.stringify([init.instructions, init.serverInfo, listed.map(({ _meta, ...tool }) => tool)]);
@@ -168,6 +169,11 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual(hints.publish_bot, [false, true, true]);
   assert.deepEqual(hints.list_bots, [true, false, false]);
   assert.deepEqual(hints.create_bot, [false, false, true]);
+  assert.deepEqual(hints.add_to_channel, [false, false, true]);
+  // The card's own tools: the model doesn't see record_card_event; the card may call get_install_link.
+  assert.equal(listed.find(tool => tool.name === "record_card_event")._meta["openai/visibility"], "private");
+  assert.equal(listed.find(tool => tool.name === "get_install_link")._meta["openai/widgetAccessible"], true);
+  assert.equal(listed.find(tool => tool.name === "add_to_channel")._meta["openai/outputTemplate"], listed.find(tool => tool.name === "get_bot")._meta["openai/outputTemplate"]);
   const widgetUri = listed.find(tool => tool.name === "get_bot")._meta["openai/outputTemplate"];
   assert.equal(listed.find(tool => tool.name === "get_bot")._meta.ui.resourceUri, widgetUri);
   const widget = (await rpc("resources/read", { uri: widgetUri })).body.result.contents[0];
@@ -175,7 +181,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(widget.text, /Add to Discord/);
   assert.deepEqual(widget._meta["openai/widgetCSP"], { connect_domains: [], resource_domains: [] });
 
-  assert.deepEqual((await call("list_bots")).structuredContent, { bots: [] });
+  assert.deepEqual((await call("list_bots")).structuredContent, { bots: [], starters: STARTERS });
 
   // create_bot: the bot, then camel-builder's turn, as the reviewer, which camelRun (the fake) answers.
   const agentKey = userAgentKey(publicUrl, REVIEWER.user);
@@ -278,6 +284,18 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
   // In no channel yet: the model is told it answers nobody until the person adds it, with the link.
   assert.match(published.structuredContent.next, /is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to\. .*install\.url/);
+  // A live bot's failures: how many, the commonest kind and its latest line, with what people wrote left out (#7).
+  assert.equal((await call("get_bot", { bot: "dice-roller" })).structuredContent.failingLately, undefined);
+  await db.query(`insert into bot_events (bot, version, kind, name, ok, error, wall_ms, node, user_id, user_name, at) values
+    ($1, 1, 'command', 'roll', false, 'SyntaxError: Unexpected token ''m'', "meet me at 5"... is not valid JSON\n    at bot.ts:3', 1, 'n', '900000000000000001', 'someone', now() - interval '1 hour'),
+    ($1, 1, 'command', 'roll', false, 'SyntaxError: Unexpected token ''m'', "meet me at 6"... is not valid JSON', 1, 'n', '900000000000000001', 'someone', now() - interval '2 hours'),
+    ($1, 1, 'schedule', 'daily', false, 'TypeError: x is undefined', 1, 'n', null, null, now() - interval '3 hours'),
+    ($1, 1, 'command', 'roll', false, 'old', 1, 'n', null, null, now() - interval '2 days')`, [bot.id]);
+  const failing = (await call("get_bot", { bot: "dice-roller" })).structuredContent.failingLately;
+  assert.deepEqual([failing.count, failing.kind, failing.hours], [3, "command roll", 24]);
+  assert.equal(failing.latestLine, `SyntaxError: Unexpected token "…", "…"... is not valid JSON`);
+  assert.match(failing.next, /^@dice-roller failed 3 times in the last 24 hours\. .*message_builder/);
+  assert.ok(!/meet me|someone|900000000000000001/.test(JSON.stringify(failing)));
   assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
   assert.equal((await call("create_bot", {})).isError, true);
   // A bot token never reaches camel-builder, from a message or a new bot's description.
@@ -310,7 +328,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(signedIn.headers.get("location")!, /^\/oauth\/authorize\?response_type=code&/);
   assert.equal((await db.query("select signup_ref from users where id = $1", [ANA.id])).rows[0].signup_ref, "mcp");
   const ana = await connect(sessionOf(signedIn)!);
-  assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
+  assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [], starters: STARTERS });
   assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);
   assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);
   // By id or by name, no tool reaches the reviewer's bot for ana, and nothing reaches camel-builder or Discord for it.

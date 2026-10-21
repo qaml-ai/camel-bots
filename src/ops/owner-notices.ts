@@ -26,9 +26,10 @@ export const NOTICES_ACTOR = "ops:owner-notices";
 
 /**
  * Owner notices' settings from the environment (src/app/main.ts): OWNER_NOTICES=off sends none; OWNER_TIPS=off sends
- * no first-real-users tips (src/ops/first-user-notices.ts), and the problem notices go on.
+ * no first-real-users tips (src/ops/first-user-notices.ts), and the problem notices go on. MCP_WIN_BACK=on sends the
+ * win-back to people who connected an MCP app and left (off until its words are approved).
  */
-export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => ({ send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off" });
+export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => ({ send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off", winBack: env.MCP_WIN_BACK === "on" });
 
 export const NOTICE_LIMITS = Object.freeze({
   /** How long an app is down before its owner is told. */
@@ -1141,7 +1142,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; sendingTips: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
+  async plan(): Promise<{ sending: boolean; sendingTips: boolean; sendingWinBack: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -1199,7 +1200,8 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
-    return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
+    return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false,
+      sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
   }
 }
 

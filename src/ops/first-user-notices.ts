@@ -30,6 +30,12 @@ import { clip, opsEvent } from "./events.ts";
  *   bot's description and commands (`ideaOf`; without one, "Want to add something next?"). Its idea's button opens
  *   camel-builder on the web with the idea typed in; Something else has camel-builder ask, in the DM.
  *
+ * - **win_back**, for someone who connected an MCP app (the ChatGPT app) and left: their first bot, started on the
+ *   consent page (mcp_first_builds, src/api/mcp.ts), is built (it has saved code), and since then no tool call came from
+ *   the app and no message went to camel-builder anywhere. `winBackMinutes` after it started, once per account ever:
+ *   "Your first bot, dice-roller, is built", with Open dice-roller (its page) and Stop these. Off unless `winBack`
+ *   (MCP_WIN_BACK=on): `plan` lists them either way.
+ *
  * One tip a day per owner at most (users.tips_at), the hello's DM card at go-live counted too: a follow-up then moves a
  * day, a first-user notice waits. Server and bot names are words in a DM, never Discord markdown. Both honor "Tips for
  * getting my bots used" (users.notify_tips; their Stop these turns it off), never "Tell me when a bot has a problem";
@@ -62,6 +68,9 @@ export const FIRST_USER_LIMITS = Object.freeze({
   ideasPerRound: 5,
   /** The idea's model call. */
   idea: { usd: 0.01, seconds: 20, outputTokens: 400 },
+  /** How long after a consent-page build started its win-back may go, and until when (then it's left). */
+  winBackMinutes: 30,
+  winBackHours: 72,
 });
 
 const HOUR = 3_600_000;
@@ -249,6 +258,32 @@ export function firstUserNotice(bot: { id: string; name: string }, line: string,
   };
 }
 
+/**
+ * The win-back, by DM and by email: their first bot is built, and where to find it. Its name is a word in the DM, never
+ * markdown.
+ */
+export function winBackNotice(bot: { id: string; name: string }, publicUrl: string, stop: string | null): TipNotice {
+  const built = `Your first bot, ${bot.name}, is built.`;
+  const said = "camel-builder made it from what you wrote when you connected camelBots. Try it, publish it and add it to your server from its page, or go back to the app you connected and pick up there.";
+  const page = `${publicUrl}/bots/${bot.id}`;
+  const label = `Open ${bot.name}`;
+  return {
+    dm: {
+      content: `**${escapeMarkdown(built)}** ${escapeMarkdown(said)}`,
+      components: [row([linkButton(label, page), custom("Stop these", ButtonStyle.secondary, `fu:s:w:${bot.id}`)])],
+    },
+    email: {
+      subject: built,
+      text: [built, said, "", `${label}: ${page}`, "", `You get this because you made @${bot.name} on camel bots. ${stop ? `Stop these tips: ${stop}` : `To stop these, open ${publicUrl}, click your avatar, and turn off "${TIPS_OPT_OUT}".`}`].join("\n"),
+      html: userEmail({
+        title: built, preheader: said, publicUrl,
+        body: [heading(built), paragraph(said), button(page, label)],
+        footer: tipsFooter(bot.name, publicUrl, stop),
+      }),
+    },
+  };
+}
+
 export interface FirstUserNoticesOptions {
   db: Db;
   /** The shared camel app's REST client: its DMs. */
@@ -263,9 +298,11 @@ export interface FirstUserNoticesOptions {
   stopUrl?: (user: string) => string;
   /** Records a DM as camel-builder's (BotDirectory.recordSent), so a reply to it goes there. */
   recordSent?: (bot: string, channel: Snowflake, message: Snowflake) => Promise<void>;
+  /** Whether to send the win-back (MCP_WIN_BACK=on); off by default, until its words are approved. */
+  winBack?: boolean;
 }
 
-export type TipKind = "follow_up" | "first_user";
+export type TipKind = "follow_up" | "first_user" | "win_back";
 
 /** A notice as `plan` says it would go (nothing is sent or written). */
 export interface PlannedTip {
@@ -282,6 +319,9 @@ export interface PlannedTip {
 /** An owner's due notice, with what sending it needs. */
 interface Due { bot: string; botName: string; owner: string; ownerName: string | null; email: string | null; optedOut: boolean; due: Date }
 
+/** The ops event a sent notice of each kind records. */
+const SENT_EVENT = { follow_up: "follow_up_sent", first_user: "first_user_sent", win_back: "win_back_sent" } as const;
+
 /** What sending a notice came to: sent (by DM or email), not sent (failed, or claimed elsewhere), skipped (tips off), capped. */
 type Sent = "sent" | "not_sent" | "skipped" | "capped";
 
@@ -297,7 +337,7 @@ export class FirstUserNotices {
   async deliver(now = new Date()): Promise<number> {
     await this.findFirstUsers(now);
     await this.scheduleFollowUps(now);
-    return await this.deliverFollowUps(now) + await this.deliverFirstUsers(now);
+    return await this.deliverFollowUps(now) + await this.deliverFirstUsers(now) + await this.deliverWinBacks(now);
   }
 
   /**
@@ -461,6 +501,41 @@ export class FirstUserNotices {
     return sent;
   }
 
+  /**
+   * The win-backs due by `until`: a consent-page build (mcp_first_builds) that is built (saved code), never claimed by a
+   * tool call, with no message to camel-builder since it started (ops_events builder_send, kept 14 days), and started
+   * `winBackMinutes` before, within `winBackHours`.
+   */
+  private async dueWinBacks(until: Date, now: Date): Promise<Due[]> {
+    const { rows } = await this.options.db.query(`
+      select f.bot, d.name as bot_name, f.owner, f.started_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips
+      from mcp_first_builds f join app_bots b on b.bot = f.bot and b.owner = f.owner join discord_bots d on d.bot = f.bot join users u on u.id = f.owner
+      where f.claimed_at is null and f.request_id is not null and b.saved_snapshot is not null
+        and f.started_at <= $1::timestamptz - make_interval(mins => $3) and f.started_at > $2::timestamptz - make_interval(hours => $4)
+        and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = f.owner and e.at > f.started_at + interval '1 minute')
+        and not exists (select 1 from first_user_notices n where n.bot = f.bot and n.kind = 'win_back')
+      order by f.started_at`, [until, now, FIRST_USER_LIMITS.winBackMinutes, FIRST_USER_LIMITS.winBackHours]);
+    return rows.map(row => ({
+      bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,
+      due: new Date((row.started_at as Date).getTime() + FIRST_USER_LIMITS.winBackMinutes * 60_000),
+    }));
+  }
+
+  /** Send the win-backs due now, when `winBack` is on. One whose owner had a tip in the last day waits. How many went. */
+  async deliverWinBacks(now = new Date()): Promise<number> {
+    if (!this.options.winBack) return 0;
+    let sent = 0;
+    for (const due of await this.dueWinBacks(now, now)) {
+      if (due.optedOut) {
+        await this.mark(due, "win_back", "skipped", "tips off");
+        continue;
+      }
+      if (await this.capped(due.owner, now)) continue;
+      if (await this.send(due, "win_back", winBackNotice({ id: due.bot, name: due.botName }, this.options.publicUrl, this.options.stopUrl?.(due.owner) ?? null), null, now) === "sent") sent++;
+    }
+    return sent;
+  }
+
   /** The idea for a bot's next feature, from its description and live commands; null without one. */
   private async ideaFor(bot: string): Promise<string | null> {
     if (!this.options.idea) return null;
@@ -528,7 +603,7 @@ export class FirstUserNotices {
       [due.bot, kind, "dm", result, detail, channel, message]);
     if (result === "sent") {
       console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind, channel: "dm" }));
-      void opsEvent(db, kind === "follow_up" ? "follow_up_sent" : "first_user_sent", due.bot, { owner: due.owner, via: "dm", ...(kind === "first_user" ? { idea: !!idea } : {}) });
+      void opsEvent(db, SENT_EVENT[kind], due.bot, { owner: due.owner, via: "dm", ...(kind === "first_user" ? { idea: !!idea } : {}) });
       return "sent";
     }
     // By email only when Discord refused the DM: one that failed otherwise (a timeout) may have gone, and two would be one too many.
@@ -544,7 +619,7 @@ export class FirstUserNotices {
         ...(stop ? { headers: { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } } : {}),
       }, AbortSignal.timeout(15_000));
       console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind, channel: "email" }));
-      void opsEvent(db, kind === "follow_up" ? "follow_up_sent" : "first_user_sent", due.bot, { owner: due.owner, via: "email" });
+      void opsEvent(db, SENT_EVENT[kind], due.bot, { owner: due.owner, via: "email" });
     } catch (error) {
       mailed = "failed";
       why = clip(error, 200);
@@ -568,6 +643,11 @@ export class FirstUserNotices {
     for (const due of await this.dueFirstUsers(until, now)) {
       const { email } = firstUserNotice({ id: due.bot, name: due.botName }, due.line, null, publicUrl, stopUrl?.(due.owner) ?? null);
       planned.push({ kind: "first_user", user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, due: due.due.toISOString(), quiet: due.due > now, email: due.email ? maskEmail(due.email) : null, message: { subject: email.subject, text: email.text } });
+    }
+    // Listed whether or not they're sent (winBack), so the team sees who they'd reach first.
+    for (const due of await this.dueWinBacks(until, now)) {
+      const { email } = winBackNotice({ id: due.bot, name: due.botName }, publicUrl, stopUrl?.(due.owner) ?? null);
+      planned.push({ kind: "win_back", user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName }, due: due.due.toISOString(), email: due.email ? maskEmail(due.email) : null, message: { subject: email.subject, text: email.text } });
     }
     return planned;
   }

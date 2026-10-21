@@ -1,13 +1,14 @@
 // The first real users' tips' guarantees (src/ops/first-user-notices.ts, src/api/first-users.ts; docs/operations/
 // owner-notices.md, "Its tips"), on Postgres with Discord and the mailer faked: Stop these always turns tips off; an
 // email only when Discord refused the DM; a follow-up moved two days at most; at most 5 idea calls a round; two rounds
-// at once send each tip once; OWNER_TIPS=off sends none, and the problem notices go on.
+// at once send each tip once; OWNER_TIPS=off sends none, and the problem notices go on; the win-back goes only when
+// MCP_WIN_BACK=on, once, to people whose consent-page bot is built and who never came back.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { DiscordRest, type RawInteraction } from "../src/discord/index.ts";
 import { FirstUsers, type HelloDraft } from "../src/api/first-users.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
-import { FIRST_USER_LIMITS, FirstUserNotices, type IdeaBot } from "../src/ops/first-user-notices.ts";
+import { FIRST_USER_LIMITS, FirstUserNotices, type FirstUserNoticesOptions, type IdeaBot } from "../src/ops/first-user-notices.ts";
 import { OwnerNotices, ownerNoticesFromEnv } from "../src/ops/owner-notices.ts";
 import { FakeRest, until } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -39,10 +40,11 @@ async function setup() {
     bot: { id: bot, name: bot }, appName: null, text: `Hi, I'm ${bot}.`, guild: { id: GUILD, name: "Dice Goblins" }, channel: { id: GENERAL, name: "general" },
   });
   /** A node's tips: two of them share the database as two nodes would. */
-  const tips = () => new FirstUserNotices({
+  const tips = (options: Partial<FirstUserNoticesOptions> = {}) => new FirstUserNotices({
     db, rest, publicUrl, hellos: { draft } as never, mail: { mailer: { async send(message) { mail.push(message); } }, from: "camel-bots@mail.example.com" },
     idea: async (_bot: IdeaBot) => { ideaCalls++; return "custom welcome messages"; },
     recordSent: async () => {},
+    ...options,
   });
   let users = 0;
   /** An owner (with an email address). */
@@ -157,9 +159,10 @@ test("two rounds at once (two nodes) send each tip once", async () => {
 });
 
 test("OWNER_TIPS=off sends no tips, and the problem notices' round goes on", async () => {
-  assert.deepEqual(ownerNoticesFromEnv({}), { send: true, tips: true });
-  assert.deepEqual(ownerNoticesFromEnv({ OWNER_TIPS: "off" }), { send: true, tips: false });
-  assert.deepEqual(ownerNoticesFromEnv({ OWNER_NOTICES: "off" }), { send: false, tips: true });
+  assert.deepEqual(ownerNoticesFromEnv({}), { send: true, tips: true, winBack: false });
+  assert.deepEqual(ownerNoticesFromEnv({ OWNER_TIPS: "off" }), { send: true, tips: false, winBack: false });
+  assert.deepEqual(ownerNoticesFromEnv({ OWNER_NOTICES: "off" }), { send: false, tips: true, winBack: false });
+  assert.deepEqual(ownerNoticesFromEnv({ MCP_WIN_BACK: "on" }), { send: true, tips: true, winBack: true });
   const { db } = await setup();
   let delivered = 0;
   const fake = { deliver: async () => { delivered++; return 0; }, plan: async () => [] } as never;
@@ -172,4 +175,45 @@ test("OWNER_TIPS=off sends no tips, and the problem notices' round goes on", asy
   await on.run();
   assert.equal(delivered, 1);
   assert.equal((await on.plan()).sendingTips, true);
+});
+
+test("the win-back: off unless MCP_WIN_BACK=on; then once, to whoever's consent-page bot is built and who never came back", async () => {
+  const { db, tips, owner, bot, rows, dmsTo } = await setup();
+  const now = new Date();
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+  /** A first bot started on the consent page `minutes` ago, built (saved code) unless `built` is false. */
+  const started = async (minutes: number, { built = true, claimed = false } = {}) => {
+    const user = await owner();
+    const id = await bot(user, ago(minutes));
+    if (built) await db.query("update app_bots set saved_snapshot = 'snap' where bot = $1", [id]);
+    await db.query("insert into mcp_first_builds (owner, bot, request_id, started_at, claimed_at) values ($1, $2, 'mcp_1', $3, $4)", [user, id, ago(minutes), claimed ? ago(minutes - 1) : null]);
+    return { user, id };
+  };
+  const left = await started(40);
+  const claimed = await started(40, { claimed: true });
+  const wrote = await started(40);
+  await db.query("insert into ops_events (kind, subject, at) values ('builder_send', $1, $2)", [wrote.user, ago(10)]);
+  const tooSoon = await started(10);
+  const unbuilt = await started(40, { built: false });
+  const tooLate = await started(FIRST_USER_LIMITS.winBackHours * 60 + 5);
+
+  assert.equal(await tips().deliverWinBacks(now), 0, "off by default");
+  assert.equal(dmsTo(left.user).length, 0);
+  // Listed either way: only the one who left, built, in time.
+  const planned = (await tips().plan(now)).filter(tip => tip.kind === "win_back");
+  assert.deepEqual(planned.map(tip => tip.user.id), [left.user, tooSoon.user]);
+  assert.equal(planned[0]!.message.subject, `Your first bot, ${left.id}, is built.`);
+
+  const on = tips({ winBack: true });
+  assert.equal(await on.deliverWinBacks(now), 1);
+  const [dm] = dmsTo(left.user);
+  assert.match(dm!.body.content, /^\*\*Your first bot, \S+, is built\.\*\* camel-builder made it from what you wrote when you connected camelBots\./);
+  assert.deepEqual(dm!.body.components[0].components.map((button: { url?: string; custom_id?: string }) => button.url ?? button.custom_id), [`${publicUrl}/bots/${left.id}`, `fu:s:w:${left.id}`]);
+  assert.deepEqual(await rows(left.id), [{ kind: "win_back", via: "dm", result: "sent", answer: null }]);
+  for (const other of [claimed, wrote, tooSoon, unbuilt, tooLate]) assert.equal(dmsTo(other.user).length, 0);
+  // Once.
+  await db.query("update users set tips_at = null where id = $1", [left.user]);
+  await on.deliverWinBacks(new Date(now.getTime() + 60 * 60_000));
+  assert.equal(dmsTo(left.user).length, 1);
+  assert.equal(dmsTo(tooSoon.user).length, 1, "due once its 30 minutes passed");
 });
