@@ -10,3 +10,9 @@
 export const TERMS_URL = "https://camelai.com/bot/terms";
 export const PRIVACY_URL = "https://camelai.com/bot/privacy";
 export const TERMS_VERSION = "2026-10-21";
+/**
+ * What changed in this version, told to those asked again because they agreed to an earlier one (src/api/terms.ts
+ * termsChanged): under the web app's dialog's text (/api/me's termsChanged) and on the card in camelBot's DMs. Someone
+ * who never agreed doesn't see it. Rewrite it with each new TERMS_VERSION.
+ */
+export const TERMS_CHANGES = "We updated them on October 21. We may now use your chats with camel-builder on the web, and the bot code it writes, to train AI that helps build bots. Never your ChatGPT chats or anything from Discord.";

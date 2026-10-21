@@ -28,7 +28,7 @@ export function RequireMe({ children, notice, front, termsNext }: { children: (m
     return (
       <>
         {children(me.data)}
-        {me.data.termsAgreed ? null : <TermsDialog next={termsNext} />}
+        {me.data.termsAgreed ? null : <TermsDialog next={termsNext} changed={me.data.termsChanged} />}
       </>
     );
   return <SignedOut notice={notice} front={front} />;

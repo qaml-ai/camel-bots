@@ -20,8 +20,8 @@ const PRODUCTION_NODE = {
 };
 
 describe("this node, production's page", () => {
-  it("drops termsAgreed, as it does emailSource", () => {
-    expect(productionMeSchema.parse({ ...THIS_NODE.discord, termsAgreed: false })).toEqual({ ...person, email: "ana@example.com" });
+  it("drops termsAgreed and termsChanged, as it does emailSource", () => {
+    expect(productionMeSchema.parse({ ...THIS_NODE.discord, termsAgreed: false, termsChanged: true })).toEqual({ ...person, email: "ana@example.com" });
   });
 
   it("reads every answer: the address as before, emailSource dropped", () => {
@@ -41,9 +41,10 @@ describe("this node, production's page", () => {
   });
 });
 
-// termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed. announcements: none
-// sent (a node from before them) is none.
-const agreed = { termsAgreed: true, announcements: [] };
+// termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed. termsChanged: a node
+// from before it (2026-10-21) sends none, and nothing is said of a change. announcements: none sent (a node from before
+// them) is none.
+const agreed = { termsAgreed: true, termsChanged: false, announcements: [] };
 
 describe("this node, this page", () => {
   it("reads the address and where it came from as one email", () => {
@@ -56,6 +57,12 @@ describe("this node, this page", () => {
     expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false }).termsAgreed).toBe(false);
     expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: true }).termsAgreed).toBe(true);
     expect(meSchema.parse(THIS_NODE.discord).termsAgreed).toBe(true);
+  });
+
+  it("reads whether they agreed to an earlier version only; none sent (an older node) says nothing changed", () => {
+    expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false, termsChanged: true })).toMatchObject({ termsAgreed: false, termsChanged: true });
+    expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false, termsChanged: false })).toMatchObject({ termsAgreed: false, termsChanged: false });
+    expect(meSchema.parse({ ...THIS_NODE.discord, termsAgreed: false })).toMatchObject({ termsAgreed: false, termsChanged: false });
   });
 
   it("reads a source it doesn't know (a later node's) without failing, and doesn't call it Discord's", () => {

@@ -48,6 +48,8 @@ const USERS = {
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
   wx: { id: "300000000000000023", username: "wx", global_name: "Wx", avatar: null },
   ww: { id: "300000000000000024", username: "ww", global_name: "Ww", avatar: null },
+  // Who agreed to earlier Terms (the card says what changed).
+  zh: { id: "300000000000000037", username: "zh", global_name: "Zh", avatar: null },
   // /camel create's accounts.
   xa: { id: "300000000000000025", username: "xa", global_name: "Xa", avatar: null },
   xb: { id: "300000000000000026", username: "xb", global_name: "Xb", avatar: null },
@@ -74,7 +76,7 @@ const DMS: Record<Who, string> = {
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
-  zf: "700000000000000035", zg: "700000000000000036",
+  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg"];
@@ -1488,10 +1490,12 @@ test("DMs sent close together are one message: a long paste Discord split, then 
 
 // --- The Terms first ---
 
-/** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button. */
-const termsCard = (kind: "message" | "idea" | "greet", version = TERMS_VERSION) => ({
-  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n-# "
-    + { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind],
+/** The card's line saying what changed in the Terms (TERMS_CHANGES), for someone who agreed to earlier ones. */
+const CHANGES_LINE = "-# We updated them on October 21. We may now use your chats with camel-builder on the web, and the bot code it writes, to train AI that helps build bots. Never your ChatGPT chats or anything from Discord.\n";
+/** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button; `changed`, with CHANGES_LINE. */
+const termsCard = (kind: "message" | "idea" | "greet", version = TERMS_VERSION, changed = false) => ({
+  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n"
+    + (changed ? CHANGES_LINE : "") + "-# " + { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind],
   flags: 4,
   components: [{ type: 1, components: [{ type: 2, label: "I agree", style: 3, custom_id: `cb:t:${version}${kind === "greet" ? ":g" : ""}` }] }],
   allowed_mentions: { parse: [] },
@@ -1559,6 +1563,18 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   dm("jo", "and a /stats command");
   await prompted("jo", "and a /stats command");
   assert.equal(cards("jo").length, 1);
+});
+
+test("someone who agreed to earlier Terms gets the card with a line saying what changed; I agree records these and sends what waited", async () => {
+  await db.query("insert into users (id, name) values ($1, 'zh') on conflict do nothing", [USERS.zh.id]);
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, '2026-10-19', 'discord')", [USERS.zh.id]);
+  dm("zh", "a birthday bot");
+  await until(() => cards("zh").length === 1, 5000);
+  assert.deepEqual(cards("zh")[0].body, termsCard("message", TERMS_VERSION, true));
+  assert.equal(agentOf("zh"), undefined);
+  assert.deepEqual(await agree("zh"), agreedCard);
+  assert.deepEqual((await agreements("zh")).map(row => row.version).sort(), ["2026-10-19", TERMS_VERSION]);
+  await prompted("zh", "a birthday bot");
 });
 
 test("someone who agreed elsewhere gets no card; one who agreed after their card was posted: clicking it records nothing new and sends what waited", async () => {

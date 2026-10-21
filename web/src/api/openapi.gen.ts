@@ -1163,6 +1163,8 @@ export interface components {
             ops: boolean;
             /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree */
             termsAgreed: boolean;
+            /** @description Whether they agreed to an earlier version of the Terms and not to them as they are now (src/api/terms.ts termsChanged): the web app's dialog then says what changed (src/shared/legal.ts TERMS_CHANGES). False for someone who never agreed */
+            termsChanged: boolean;
             /** @description The camelAI community card (src/api/community-card.ts): for 7 days after their first bot went live (its first version), until they join or dismiss it; null: none */
             communityCard: {
                 /** @description Their first live bot: the card is on its page */
@@ -1209,7 +1211,7 @@ export interface components {
             notifyTips?: boolean;
         };
         AgreeToTerms: {
-            /** @description The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken */
+            /** @description The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken */
             version: string;
         };
         CommunityCardEvent: {

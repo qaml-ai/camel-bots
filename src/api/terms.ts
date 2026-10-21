@@ -19,6 +19,15 @@ export async function termsAgreed(db: Pick<pg.ClientBase, "query">, user: string
 }
 
 /**
+ * Whether `user` agreed to an earlier version of the Terms and not to them as they are now: asked again, they're told
+ * what changed (TERMS_CHANGES, src/shared/legal.ts). False for someone who never agreed, and for someone who agreed now.
+ */
+export async function termsChanged(db: Pick<pg.ClientBase, "query">, user: string): Promise<boolean> {
+  const { rows } = await db.query("select coalesce(bool_or(version <> $2) and not bool_or(version = $2), false) as changed from terms_agreements where user_id = $1", [user, TERMS_VERSION]);
+  return rows[0].changed;
+}
+
+/**
  * Record that `user` agreed to the Terms and Privacy Policy as they are now, and where (`via`). Again changes nothing: the
  * first agreement stays. A new one is an ops event (terms_agreed), written after, never waited for. Whether it was new.
  * `within`: a transaction's client to write it in (the event still goes through `db`).

@@ -4,7 +4,7 @@ import { ApiError, emailCodeSentSchema, helpSentSchema, type HelpRequest } from 
 // The mock reads the page's address and keeps what's sent in `window.mockHelp`; it saves to sessionStorage (off here).
 vi.stubGlobal("window", { location: { search: "" } });
 const { mockEmailOf, mockHelp, mockMe, mockMeResponse } = await import("./help");
-const { seedState } = await import("./db");
+const { load, seedState } = await import("./db");
 
 const instant = async () => {};
 function setup(search = "") {
@@ -45,6 +45,36 @@ describe("the email on file", () => {
     state.email = null;
     expect(mockMeResponse(state)).toMatchObject({ email: null, emailSource: null });
     expect(mockMe(state).email).toBeNull();
+  });
+});
+
+describe("the Terms", () => {
+  /** The mock's state as the page's address seeds it. */
+  const at = (search: string) => {
+    window.location.search = search;
+    try {
+      return load();
+    } finally {
+      window.location.search = "";
+    }
+  };
+
+  it("?mockTerms=ask asks someone who never agreed: no word of what changed", () => {
+    const state = at("?mock=seeded&mockTerms=ask");
+    expect(mockMeResponse(state)).toMatchObject({ termsAgreed: false, termsChanged: false });
+    expect(mockMe(state)).toMatchObject({ termsAgreed: false, termsChanged: false });
+  });
+
+  it("?mockTerms=again asks someone who agreed to an earlier version, and says what changed until they agree", () => {
+    const state = at("?mock=seeded&mockTerms=again");
+    expect(mockMeResponse(state)).toMatchObject({ termsAgreed: false, termsChanged: true });
+    expect(mockMe(state)).toMatchObject({ termsAgreed: false, termsChanged: true });
+    state.termsAgreed = true;
+    expect(mockMe(state)).toMatchObject({ termsAgreed: true, termsChanged: false });
+  });
+
+  it("agreed by default", () => {
+    expect(mockMe(seedState("seeded"))).toMatchObject({ termsAgreed: true, termsChanged: false });
   });
 });
 
