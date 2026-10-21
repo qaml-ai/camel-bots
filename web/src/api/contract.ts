@@ -49,8 +49,11 @@ export interface Api {
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
   updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean }): Promise<Me>;
-  /** Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), for operations. */
-  createFlowStep(step: CreateFlowStep): Promise<void>;
+  /**
+   * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
+   * it opened on (`/new?for=<slug>`, a known one), for operations.
+   */
+  createFlowStep(step: CreateFlowStep, startScreen?: string): Promise<void>;
   /** Tell the server the app started for the signed-in person, on `page` (it keeps the first time), for operations. */
   booted(page: AppPage): Promise<void>;
   /** Tell the server the app couldn't start or a page showed its error, signed in or not, for operations. */

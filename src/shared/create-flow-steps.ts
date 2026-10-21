@@ -8,3 +8,38 @@
  */
 export const CREATE_FLOW_STEPS = ["describe", "app", "connect", "name"] as const;
 export type CreateFlowStep = (typeof CREATE_FLOW_STEPS)[number];
+
+/**
+ * A start screen's slug (`/new?for=voice`: the first step made for a camelai.com page, web/src/lib/start-screens.ts),
+ * and the add-on ids a link can start it with (`&add=embeds,purge`). The server's /new keeps them through sign-in and
+ * the web app reads them, both with startScreenSlug and startAddOnIds, so a link means the same either way; the web app
+ * then shows only the screens and add-ons it has. The server records the slug with the steps.
+ */
+export const START_SCREEN_SLUG = /^[a-z0-9-]{1,32}$/;
+/** The most add-on ids a link carries; more are left out. */
+export const MAX_START_ADD_ONS = 20;
+/** The longest `add` read (20 ids of 32 characters, commas and spaces); a longer one is ignored whole. */
+export const MAX_START_ADD_LENGTH = 1_000;
+
+/** `for`'s slug: trimmed and lowercased, or null when it isn't one. */
+export function startScreenSlug(value: string | null | undefined): string | null {
+  const slug = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return START_SCREEN_SLUG.test(slug) ? slug : null;
+}
+
+/** `add`'s ids, each one checked on its own: trimmed, lowercased, the well-formed ones once each, at most 20. */
+export function startAddOnIds(value: string | null | undefined): string[] {
+  if (typeof value !== "string" || value.length > MAX_START_ADD_LENGTH) return [];
+  const ids = value.split(",").map((id) => id.trim().toLowerCase()).filter((id) => START_SCREEN_SLUG.test(id));
+  return [...new Set(ids)].slice(0, MAX_START_ADD_ONS);
+}
+
+/**
+ * The create flow's address for a link's `for` and `add` (the last of each, as the web app's router reads them), with
+ * only what startScreenSlug and startAddOnIds keep: `/new`, `/new?for=voice`, `/new?for=moderation&add=embeds,purge`.
+ */
+export function startPath(params: URLSearchParams): string {
+  const screen = startScreenSlug(params.getAll("for").at(-1)), ids = startAddOnIds(params.getAll("add").at(-1));
+  const query = [...(screen ? [`for=${screen}`] : []), ...(ids.length ? [`add=${ids.join(",")}`] : [])];
+  return query.length ? `/new?${query.join("&")}` : "/new";
+}

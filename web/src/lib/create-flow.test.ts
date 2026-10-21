@@ -1,7 +1,7 @@
 import { KNOWN_NAMES } from "@shared/known-names";
 import { describe, expect, it } from "vitest";
 import {
-  appNameProblem, flowSteps, freeColor, freePictures, isKnownName, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURE_PALETTE, pictureColor, pictureKey, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture, usedPictures,
+  appNameProblem, flowSteps, forgetWords, freeColor, keepWords, keptWords, freePictures, isKnownName, KINDS, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURE_PALETTE, pictureColor, pictureKey, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture, usedPictures,
 } from "./create-flow";
 
 describe("the steps", () => {
@@ -24,6 +24,37 @@ describe("the steps", () => {
     expect(reachableStep("connect", { ...described, app: "own" })).toBe("connect");
     expect(reachableStep("name", { ...described, app: "own" })).toBe("connect");
     expect(reachableStep("name", { ...described, app: "own" }, true)).toBe("name");
+  });
+
+  it("start on step 1 until Continue leaves it, however filled in the box is (a start screen's prefill, kept words)", () => {
+    const prefilled = { words: "Give moderators /warn and /ban commands.", app: "camel", described: false } as const;
+    expect(reachableStep("app", prefilled)).toBe("describe");
+    expect(reachableStep("name", prefilled)).toBe("describe");
+    expect(reachableStep("name", { ...prefilled, described: true })).toBe("name");
+  });
+
+  it("keep step 1's words in the tab for a reload, for the screen they were written on, until the bot is made", () => {
+    const items = new Map<string, string>();
+    const storage = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) };
+    expect(keptWords(storage, "moderation")).toBeNull();
+    keepWords(storage, "moderation", "Ban spammers, and log it.");
+    expect(keptWords(storage, "moderation")).toBe("Ban spammers, and log it.");
+    expect(keptWords(storage, null)).toBeNull();
+    expect(keptWords(storage, "voice")).toBeNull();
+    keepWords(storage, null, "Roll dice");
+    expect(keptWords(storage, null)).toBe("Roll dice");
+    forgetWords(storage);
+    expect(keptWords(storage, null)).toBeNull();
+    // Unreadable, blank, or no storage at all: nothing.
+    items.set("camel-bots:new:words", "{");
+    expect(keptWords(storage, null)).toBeNull();
+    keepWords(storage, null, "   ");
+    expect(keptWords(storage, null)).toBeNull();
+    const broken = { getItem: () => { throw new Error("off"); }, setItem: () => { throw new Error("off"); }, removeItem: () => { throw new Error("off"); } };
+    expect(() => keepWords(broken, null, "x")).not.toThrow();
+    expect(keptWords(broken, null)).toBeNull();
+    expect(() => forgetWords(broken)).not.toThrow();
+    expect(keptWords(null, null)).toBeNull();
   });
 });
 

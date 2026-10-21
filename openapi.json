@@ -3698,6 +3698,11 @@
               "name"
             ],
             "description": "The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"
+          },
+          "startScreen": {
+            "description": "The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows",
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,32}$"
           }
         },
         "required": [

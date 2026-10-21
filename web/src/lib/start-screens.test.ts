@@ -1,0 +1,260 @@
+import { MAX_START_ADD_LENGTH, MAX_START_ADD_ONS, START_SCREEN_SLUG, startAddOnIds, startPath } from "@shared/create-flow-steps";
+import { describe, expect, it } from "vitest";
+import { MAX_ASK } from "./kickoff";
+import { signInUrl } from "./sign-in";
+import {
+  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
+} from "./start-screens";
+
+const purge: AddOn = { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." };
+const embeds: AddOn = { id: "embeds", label: "Log mod actions", sentence: "Post each warning, timeout, kick and ban in a #mod-log channel as a red embed with the member's picture." };
+
+describe("which start screen /new?for= opens", () => {
+  it("is the default one, exactly as before, for a missing or unknown slug", () => {
+    for (const slug of [undefined, null, "", "  ", "nope", "constructor", "__proto__", "toString", "<b>voice</b>", "voice-bot"]) {
+      const screen = startScreen(slug);
+      expect(screen, String(slug)).toEqual({
+        slug: null,
+        title: "What should your bot do?",
+        subtitle: "Describe it in your own words. You can change anything later.",
+        prefill: "",
+        placeholder: "Roll dice for our D&D group, with a button to roll again",
+        ideasLabel: "Or start from an idea:",
+        ideas: DEFAULT_START_SCREEN.ideas,
+        addOnsLabel: "Add a line:",
+        addOnGroups: [],
+      });
+    }
+    expect(DEFAULT_START_SCREEN.ideas.map((idea) => `${idea.emoji} ${idea.label}`)).toEqual([
+      "🎙️ Voice chat bot", "🎲 Dice roller", "🧠 Trivia night", "👋 Welcome people", "💡 Fun facts", "💬 AI chat buddy", "🎫 Support tickets", "🛡️ Moderation", "✅ Verify and roles",
+    ]);
+  });
+
+  it("is the slug's entry, with the default's for what it leaves out", () => {
+    const voice = startScreen("voice");
+    expect(voice.slug).toBe("voice");
+    expect(voice.title).toBe("What should your voice bot do?");
+    expect(voice.ideasLabel).toBe(DEFAULT_START_SCREEN.ideasLabel);
+    expect(voice.addOnsLabel).toBe(DEFAULT_START_SCREEN.addOnsLabel);
+    expect(voice.prefill).toBe("");
+    expect(voice.addOnGroups).toEqual([{ label: null, addOns: START_SCREENS.voice.addOns }]);
+    // As typed in a link, any case.
+    expect(startScreen(" Voice ").slug).toBe("voice");
+
+    const roblox = startScreen("roblox");
+    expect(roblox.ideasLabel).toBe(DEFAULT_START_SCREEN.ideasLabel);
+    expect(roblox.prefill).toBe("");
+    expect(roblox.ideas.map((idea) => idea.label)).toEqual(["SSU votes", "Shift logs", "Applications", "Infraction logs", "Server updates", "Tournaments"]);
+    expect(roblox.addOnGroups).toEqual([]);
+
+    // No ideas, a prefill, and add-ons in labelled groups.
+    const moderation = startScreen("moderation");
+    expect(moderation.ideas).toEqual([]);
+    expect(moderation.prefill).toMatch(/^Give moderators \/warn/);
+    expect(moderation.addOnGroups.map((group) => group.label)).toEqual(["Rules", "Logs and commands"]);
+    expect(allAddOns(moderation).map((addOn) => addOn.id)).toEqual(["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"]);
+  });
+
+  it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
+    START_SCREENS["test-mixed"] = { addOns: [purge], addOnGroups: [{ label: "Style", addOns: [embeds] }, { label: "Empty", addOns: [] }] };
+    try {
+      expect(startScreen("test-mixed").addOnGroups).toEqual([{ label: null, addOns: [purge] }, { label: "Style", addOns: [embeds] }]);
+    } finally {
+      delete START_SCREENS["test-mixed"];
+    }
+  });
+});
+
+describe("what the box starts with", () => {
+  it("is the screen's prefill, then the add-ons a link asks for by id, once each, in its order; other ids do nothing", () => {
+    const moderation = startScreen("moderation");
+    expect(startWords(moderation)).toBe(moderation.prefill);
+    expect(startWords(moderation, "")).toBe(moderation.prefill);
+    expect(startWords(startScreen(null))).toBe("");
+    expect(startWords(moderation, "embeds,purge")).toBe(`${moderation.prefill}\n${embeds.sentence}\n${purge.sentence}`);
+    expect(startWords(moderation, "purge, EMBEDS,purge,nope,,<b>hi</b>")).toBe(`${moderation.prefill}\n${purge.sentence}\n${embeds.sentence}`);
+    expect(addedIds(moderation, startWords(moderation, "purge,embeds"))).toEqual(["embeds", "purge"]);
+    // Another screen's ids, or the default screen's (it has none).
+    expect(startWords(startScreen("voice"), "embeds")).toBe("");
+    expect(startWords(startScreen(null), "embeds")).toBe("");
+  });
+});
+
+describe("a link's for and add, read the same by the server's /new and the web app", () => {
+  it("for: trimmed and lowercased, else nothing", () => {
+    expect(startScreen(" Voice ").slug).toBe("voice");
+    expect(startPath(new URLSearchParams("for=%20Voice%20&ref=seo"))).toBe("/new?for=voice");
+    expect(startPath(new URLSearchParams("for=a%20b"))).toBe("/new");
+  });
+
+  it("add: each id on its own, trimmed and lowercased, once each, 20 at most; a too-long add is ignored whole", () => {
+    expect(startAddOnIds("embeds,purge,")).toEqual(["embeds", "purge"]);
+    expect(startAddOnIds("embeds, PURGE ,,embeds,<b>,a b")).toEqual(["embeds", "purge"]);
+    expect(startAddOnIds(Array.from({ length: 25 }, (_, i) => `a${i}`).join(","))).toHaveLength(MAX_START_ADD_ONS);
+    expect(startAddOnIds(`embeds,${"x".repeat(MAX_START_ADD_LENGTH)}`)).toEqual([]);
+    expect(startAddOnIds(null)).toEqual([]);
+    // What the server keeps through sign-in is what the web app then reads.
+    const path = startPath(new URLSearchParams("for=moderation&add=embeds,%20purge,&ref=seo"));
+    expect(path).toBe("/new?for=moderation&add=embeds,purge");
+    const back = new URL(path, "https://bots.example").searchParams;
+    expect(startWords(startScreen(back.get("for")), back.get("add"))).toBe(startWords(startScreen("moderation"), "embeds, purge,"));
+  });
+
+  it("repeated: the last one, as the web app's router reads it", () => {
+    expect(startPath(new URLSearchParams("for=voice&for=moderation&add=web&add=embeds"))).toBe("/new?for=moderation&add=embeds");
+    const search = Object.fromEntries(new URLSearchParams("for=voice&for=moderation"));
+    expect(search.for).toBe("moderation");
+  });
+});
+
+describe("add-ons", () => {
+  it("add their sentence on a line of its own at the end", () => {
+    expect(addSentence("", "B.")).toBe("B.");
+    expect(addSentence("  \n", "B.")).toBe("B.");
+    expect(addSentence("A.", "B.")).toBe("A.\nB.");
+    expect(addSentence("A.  ", "B.")).toBe("A.\nB.");
+    expect(addSentence("A.\n", "B.")).toBe("A.\nB.");
+    expect(addSentence("A.\n\n", "B.")).toBe("A.\n\nB.");
+    // Never longer than the box takes.
+    expect(addSentence("x".repeat(MAX_ASK - 2), "B.")).toBeNull();
+    expect(addSentence("x".repeat(MAX_ASK - 3), "B.")).toBe(`${"x".repeat(MAX_ASK - 3)}\nB.`);
+  });
+
+  it("are on while their sentence is a line of its own, as written", () => {
+    expect(hasSentence("A.\nB.", "B.")).toBe(true);
+    expect(hasSentence("A.\n  B.  ", "B.")).toBe(true);
+    expect(hasSentence("A. B.", "B.")).toBe(false);
+    expect(hasSentence("A.\nB, but nicer.", "B.")).toBe(false);
+    expect(removeSentence("A.\nB.", "B.")).toBe("A.");
+    expect(removeSentence("B.\nA.", "B.")).toBe("A.");
+    expect(removeSentence("B.", "B.")).toBe("");
+    expect(removeSentence("A.\nB.  \nC.", "B.")).toBe("A.\nC.");
+    // The last copy, when there are two.
+    expect(removeSentence("B.\nA.\nB.", "B.")).toBe("B.\nA.");
+    expect(removeSentence("A.\nB, but nicer.", "B.")).toBeNull();
+  });
+
+  it("toggle as their chip shows: on, the line comes out; off (never added, edited or deleted), it goes in", () => {
+    const moderation = startScreen("moderation");
+    const start = "Moderate my server.";
+    const one = toggleAddOn(start, purge);
+    expect(one).toBe(`Moderate my server.\n${purge.sentence}`);
+    const two = toggleAddOn(one, embeds);
+    expect(two).toBe(`Moderate my server.\n${purge.sentence}\n${embeds.sentence}`);
+    expect(addedIds(moderation, two)).toEqual(["embeds", "purge"]);
+    expect(toggleAddOn(two, purge)).toBe(`Moderate my server.\n${embeds.sentence}`);
+    expect(toggleAddOn(toggleAddOn(two, purge), embeds)).toBe(start);
+    // Edited after it was added: its chip is off, the words stay theirs, and a click adds the sentence again.
+    const edited = two.replace("up to 100", "up to 50");
+    expect(addedIds(moderation, edited)).toEqual(["embeds"]);
+    expect(toggleAddOn(edited, purge)).toBe(`${edited}\n${purge.sentence}`);
+    // The box cleared: every chip is off, and one click brings its sentence back.
+    expect(addedIds(moderation, "")).toEqual([]);
+    expect(toggleAddOn("", embeds)).toBe(embeds.sentence);
+    // Too long to add: nothing changes.
+    const full = "x".repeat(MAX_ASK - 10);
+    expect(toggleAddOn(full, purge)).toBe(full);
+  });
+});
+
+describe("signing in keeps the start screen", () => {
+  it("comes back to /new with for and add, the source going with the sign-in", () => {
+    const url = new URL(signInUrl({ pathname: "/new", search: "?for=moderation&add=embeds,purge&ref=seo-moderation" }), "https://bots.example");
+    expect(url.searchParams.get("ref")).toBe("seo-moderation");
+    const back = new URL(url.searchParams.get("next")!, "https://bots.example");
+    expect(back.pathname).toBe("/new");
+    expect(back.searchParams.get("ref")).toBeNull();
+    expect(startScreen(back.searchParams.get("for")).slug).toBe("moderation");
+    const screen = startScreen(back.searchParams.get("for"));
+    expect(addedIds(screen, startWords(screen, back.searchParams.get("add")))).toEqual(["embeds", "purge"]);
+  });
+});
+
+describe("every start screen", () => {
+  const screens = Object.entries({ default: DEFAULT_START_SCREEN, ...START_SCREENS });
+  const L = START_SCREEN_LIMITS;
+  /** A ping bots can't send (their messages never ping roles, @everyone or @here), or promising one. */
+  const PING = /@everyone|@here|<@|\bping(s|ed|ing)?\b/i;
+
+  it("has a slug a link can carry, kept by the server's /new through sign-in", () => {
+    for (const slug of Object.keys(START_SCREENS)) {
+      expect(slug).toMatch(START_SCREEN_SLUG);
+      expect(slug.length).toBeLessThanOrEqual(L.slug);
+      expect(startScreen(slug).slug).toBe(slug);
+    }
+  });
+
+  it("is within the limits, with labels and ids unique on it", () => {
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const at = (what: string) => `${slug}: ${what}`;
+      expect(screen.title.length, at("title")).toBeLessThanOrEqual(L.title);
+      expect(screen.subtitle.length, at("subtitle")).toBeLessThanOrEqual(L.subtitle);
+      expect(screen.placeholder.length, at("placeholder")).toBeLessThanOrEqual(L.placeholder);
+      expect(screen.prefill.length, at("prefill")).toBeLessThanOrEqual(L.prefill);
+      for (const label of [screen.ideasLabel, screen.addOnsLabel, ...screen.addOnGroups.map((group) => group.label ?? "")]) expect(label.length, at(label)).toBeLessThanOrEqual(L.label);
+      for (const text of [screen.title, screen.subtitle, screen.placeholder, screen.ideasLabel, screen.addOnsLabel]) expect(text.trim(), at("text")).not.toBe("");
+      expect(new Set(screen.ideas.map((idea) => idea.label)).size, at("idea labels")).toBe(screen.ideas.length);
+      for (const idea of screen.ideas) {
+        expect(idea.label.length, at(idea.label)).toBeLessThanOrEqual(L.label);
+        expect(idea.prompt.length, at(idea.label)).toBeLessThanOrEqual(L.prompt);
+        expect(idea.emoji, at(idea.label)).not.toBe("");
+      }
+      const addOns = allAddOns(screen);
+      expect(new Set(addOns.map((addOn) => addOn.id)).size, at("add-on ids")).toBe(addOns.length);
+      expect(new Set(addOns.map((addOn) => addOn.label)).size, at("add-on labels")).toBe(addOns.length);
+      expect(addOns.length, at("all add-ons, in a link")).toBeLessThanOrEqual(20);
+      for (const addOn of addOns) {
+        expect(addOn.id, at(addOn.label)).toMatch(START_SCREEN_SLUG);
+        expect(addOn.id.length, at(addOn.label)).toBeLessThanOrEqual(L.id);
+        expect(addOn.label.length, at(addOn.label)).toBeLessThanOrEqual(L.label);
+        expect(addOn.sentence.length, at(addOn.label)).toBeLessThanOrEqual(L.sentence);
+        // A sentence of its own, on a line of its own.
+        expect(addOn.sentence, at(addOn.label)).toMatch(/^[A-Z/].*\.$/);
+        expect(addOn.sentence, at(addOn.label)).not.toMatch(/\n/);
+      }
+      // Every add-on on at once, from a link: all read, and all still fit in the box.
+      const every = addOns.map((addOn) => addOn.id).join(",");
+      expect(every.length, at("every add-on, in a link")).toBeLessThanOrEqual(MAX_START_ADD_LENGTH);
+      expect(startAddOnIds(every), at("every add-on, in a link")).toEqual(addOns.map((addOn) => addOn.id));
+      expect(addedIds(screen, startWords(screen, every)), at("all on")).toEqual(addOns.map((addOn) => addOn.id));
+    }
+  });
+
+  it("promises no pings of roles, @everyone or @here", () => {
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const texts = [screen.title, screen.subtitle, screen.prefill, screen.placeholder, ...screen.ideas.flatMap((idea) => [idea.label, idea.prompt]), ...allAddOns(screen).flatMap((addOn) => [addOn.label, addOn.sentence])];
+      for (const text of texts) expect(text, `${slug}: ${text}`).not.toMatch(PING);
+    }
+  });
+
+  /** A limit spelled out: not, never, can't and the like as whole words (curly apostrophes too); "No" as a button's name, or "no-shows", is fine. */
+  const NEGATIVE = /(?<![\w-])(not|never|cannot|can't|won't|doesn't|don't|isn't|aren't|didn't|wouldn't|couldn't)(?![\w-])/i;
+  const negative = (text: string) => NEGATIVE.test(text.replace(/[\u2018\u2019]/g, "'"));
+
+  it("knows a limit spelled out when it sees one", () => {
+    for (const text of ["It doesn't play music.", "It won\u2019t join.", "Never pings.", "Not in the game.", "It can't."]) expect(negative(text), text).toBe(true);
+    for (const text of ["Post a poll with Yes and No buttons", "Track no-shows", "Notes and nothing else", "Knotty puzzles", "Answer only to its name"]) expect(negative(text), text).toBe(false);
+  });
+
+  it("says what the bot does, upbeat: no limits spelled out (a reassurance goes in REASSURING)", () => {
+    const REASSURING: string[] = [];
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const texts = [screen.title, screen.subtitle, screen.prefill, screen.placeholder, screen.ideasLabel, screen.addOnsLabel, ...screen.ideas.flatMap((idea) => [idea.label, idea.prompt]), ...allAddOns(screen).flatMap((addOn) => [addOn.label, addOn.sentence])];
+      for (const text of texts.filter((text) => !REASSURING.includes(text))) expect(negative(text), `${slug}: ${text}`).toBe(false);
+    }
+  });
+
+  it("promises nothing a bot can't do in a voice call, and needs no API key", () => {
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const texts = [screen.prefill, ...screen.ideas.map((idea) => idea.prompt), ...allAddOns(screen).map((addOn) => addOn.sentence)];
+      for (const text of texts) {
+        expect(text, `${slug}: ${text}`).not.toMatch(/\b(mute|move|disconnect|kick)s?\b[^.]*\b(call|voice)\b|\b(play|plays|playing)\b[^.]*\b(music|songs?)\b/i);
+        expect(text, `${slug}: ${text}`).not.toMatch(/\b(api key|server key|open cloud|er:lc)\b/i);
+      }
+    }
+  });
+});
