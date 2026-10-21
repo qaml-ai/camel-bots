@@ -85,6 +85,14 @@ describe("which start screen /new?for= opens", () => {
     expect(ticket.ideasLabel).toBe("Or pick a kind of ticket:");
     expect(ticket.ideas.map((idea) => idea.label)).toEqual(["Question", "Report a member", "Appeal a warning", "Partnership", "Order help", "Bug report"]);
     expect(ticket.addOnGroups).toEqual([]);
+
+    // Filled in, three groups whose ids camelai.com/discord/logging-bot's tapes use.
+    const logging = startScreen("logging");
+    expect(logging.title).toBe("What should your logging bot do?");
+    expect(logging.ideas).toEqual([]);
+    expect(logging.prefill).toMatch(/^Keep a copy of each message\. /);
+    expect(logging.addOnGroups.map((group) => group.label)).toEqual(["Members", "Server", "Read it back"]);
+    expect(allAddOns(logging).map((addOn) => addOn.id)).toEqual(["members", "invites", "nicknames", "roles", "server", "staff", "voice", "history", "recap", "export"]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {

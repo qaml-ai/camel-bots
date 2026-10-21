@@ -179,6 +179,43 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🏆", label: "Tournaments", prompt: "Run tournaments with sign-ups and brackets, and post each round's results" },
     ],
   },
+  // camelai.com/discord/logging-bot. The add-on ids are the page's tape ids (its cassettes are tape-<id>). A bot gets
+  // edits and deletes in its channels and keeps its own copy of each message to show the before and after; roles,
+  // channels, bans, kicks and timeouts come from the audit log, and which invite a member used from the server's invites.
+  logging: {
+    title: "What should your logging bot do?",
+    subtitle: "Here's a start. Change anything you like, or add more below.",
+    prefill: "Keep a copy of each message. Post edits with the before and after, and deleted messages with what they said, in a #message-log channel.",
+    placeholder: "Log edits and deleted messages in #message-log",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "Members",
+        addOns: [
+          { id: "members", label: "Joins and leaves", sentence: "Post a card in #member-log when someone joins or leaves, with their picture and how old their account is." },
+          { id: "invites", label: "Which invite they used", sentence: "Say which invite each new member used and who made it." },
+          { id: "nicknames", label: "Nickname changes", sentence: "Log nickname changes in #member-log." },
+        ],
+      },
+      {
+        label: "Server",
+        addOns: [
+          { id: "roles", label: "Roles given and taken", sentence: "Read the audit log and post in #server-log when someone gives or takes a role, saying who did it." },
+          { id: "server", label: "Channel changes", sentence: "Post channel, permission, thread, emoji and webhook changes in #server-log, with who did it and the before and after." },
+          { id: "staff", label: "Bans, kicks and timeouts", sentence: "Post every ban, unban, kick and timeout in #staff-log, with who did it and the reason they gave." },
+          { id: "voice", label: "Voice joins and moves", sentence: "Post in #voice-log when people join or leave a voice channel, or hop to another one." },
+        ],
+      },
+      {
+        label: "Read it back",
+        addOns: [
+          { id: "history", label: "/history for staff", sentence: "Give staff a /history command that shows anyone's joins, edits and role changes in a private reply." },
+          { id: "recap", label: "Morning recap", sentence: "Post a short recap of yesterday in #server-log every morning at 9." },
+          { id: "export", label: "/export a day's log", sentence: "Give staff an /export command that sends a day's log as a spreadsheet file." },
+        ],
+      },
+    ],
+  },
   // camelai.com/discord/event-bot. The post is a panel with Going and Maybe buttons whose counts and names update in
   // place; the reminder is a one-time alarm that mentions each person going (users only); the poster is
   // images.generate; the weekly post is a schedule (docs/bot-authoring.md).
