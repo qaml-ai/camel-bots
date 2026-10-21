@@ -811,7 +811,7 @@ export class Bots {
    */
   private async installLink(record: AppRecord): Promise<void> {
     const manifest = record.bot ? await this.deps.admin.directory.manifest(record.bot) : null;
-    await this.apps().syncInstallLink(record.applicationId, botPermissions(manifest));
+    await this.apps().syncInstallLink(record.applicationId, botPermissions(manifest), { userInstall: manifest?.commands?.some(command => command.userInstall === true) === true });
   }
 
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */

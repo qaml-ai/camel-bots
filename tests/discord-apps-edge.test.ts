@@ -452,6 +452,31 @@ test("a bot under its own app: its app's install link adds it with its permissio
   assert.equal(installPatches(), left);
 });
 
+test("a release with a userInstall command turns the app's user install on before its commands go, which then reach people's accounts", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  // Guild install only, as an app whose owner switched its user install off.
+  app.installConfig = { "0": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } } };
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await moveBot(admin, "mochi", app.id);
+  await releaseBot(admin, "mochi", manifest);
+  assert.equal(app.installConfig["1"], undefined, "no user install without a userInstall command");
+  rest.requests.length = 0;
+  await releaseBot(admin, "mochi", { commands: [...manifest.commands, { name: "card", description: "Your card", userInstall: true }] });
+  assert.deepEqual(app.installConfig["1"], { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } });
+  assert.deepEqual(app.commands.find(c => c.name === "card")?.integration_types, [0, 1]);
+  assert.deepEqual(app.commands.find(c => c.name === "roll")?.integration_types, [0]);
+  const order = rest.requests.filter(req => (req.method === "PATCH" && req.path === "/applications/@me") || (req.method === "PUT" && /\/commands$/.test(req.path))).map(req => req.method);
+  assert.deepEqual(order, ["PATCH", "PUT"], "the user install first, then the commands");
+  // A later release without one leaves the user install as it is (never taken away).
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(app.installConfig["1"], { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } });
+});
+
 test("a move whose app sync fails stands, its servers drop it all the same, and moving it there again repairs it", { skip }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });

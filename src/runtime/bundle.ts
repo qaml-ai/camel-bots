@@ -49,9 +49,11 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     group: name.optional(),
     ephemeral: z.boolean().optional(),
     dms: z.boolean().optional(),
+    userInstall: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
-  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options"))
+  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")
+    .refine(command => !(command.userInstall && command.requires), "a command with requires can't be user-installed (userInstall)"))
     .refine(unique, "command names must be unique, in groups too").superRefine((commands, ctx) => {
       for (const message of [...commandLayoutProblems(commands), ...commandSizeProblems(commands)]) ctx.addIssue({ code: "custom", message });
     }).optional(),

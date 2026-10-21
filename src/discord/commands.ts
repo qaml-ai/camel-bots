@@ -226,6 +226,9 @@ export function manifestProblems(manifest: BotManifest): string[] {
     if (command?.dms !== undefined && typeof command.dms !== "boolean") problems.push(`${at}: dms must be a boolean`);
     // In a DM there are no permissions to check: a command for some members only stays in servers.
     if (command?.dms === true && command.requires !== undefined) problems.push(`${at}: a command with requires can't be used in DMs (dms)`);
+    if (command?.userInstall !== undefined && typeof command.userInstall !== "boolean") problems.push(`${at}: userInstall must be a boolean`);
+    // Where it is user-installed there are no member permissions to check either.
+    if (command?.userInstall === true && command.requires !== undefined) problems.push(`${at}: a command with requires can't be user-installed (userInstall)`);
     if (command?.requires !== undefined) {
       const known = Object.keys(COMMAND_PERMISSION_BITS);
       if (!Array.isArray(command.requires) || !command.requires.length || command.requires.some((name) => !known.includes(name))) {
@@ -374,17 +377,21 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
 export function appCommands(profile: BotProfile, manifest: BotManifest): AppCommandDef[] {
   // The same checks as the shared app's single command, so a bot that moves between them fits both.
   botCommand(profile, manifest);
-  const contexts = (members: ManifestCommand[]) => members.every((command) => command.dms === true) ? [0, 1] : [0];
+  // User-installed (a group: when all of its are): installed to people too, and usable in servers, the bot's DM and
+  // other DMs and group DMs; else in DMs with the bot too with `dms`.
+  const user = (members: ManifestCommand[]) => members.every((command) => command.userInstall === true);
+  const contexts = (members: ManifestCommand[]) => user(members) ? [0, 1, 2] : members.every((command) => command.dms === true) ? [0, 1] : [0];
+  const installs = (members: ManifestCommand[]) => user(members) ? [0, 1] : [0];
   return grouped(manifest.commands ?? []).map(([group, members]) => group === null
-    ? { type: 1, name: members[0]!.name, description: members[0]!.description, options: subcommandDef(members[0]!).options!, default_member_permissions: requiredPermissions(members[0]!), contexts: contexts(members), integration_types: [0] }
+    ? { type: 1, name: members[0]!.name, description: members[0]!.description, options: subcommandDef(members[0]!).options!, default_member_permissions: requiredPermissions(members[0]!), contexts: contexts(members), integration_types: installs(members) }
     // A group is a command of its own, its commands its subcommands (`/mod ban`), hidden as the shared app's is.
-    : { type: 1, name: group, description: groupDescription(group, members), options: members.map(subcommandDef), default_member_permissions: sharedPermissions(members), contexts: contexts(members), integration_types: [0] });
+    : { type: 1, name: group, description: groupDescription(group, members), options: members.map(subcommandDef), default_member_permissions: sharedPermissions(members), contexts: contexts(members), integration_types: installs(members) });
 }
 
 export interface AppCommandDef extends CommandDef {
-  /** Where it can be used: 0, servers; 1, DMs with the app's bot. */
+  /** Where it can be used: 0, servers; 1, DMs with the app's bot; 2, other DMs and group DMs (user-installed). */
   contexts: number[];
-  /** How it is installed: 0, to a server. */
+  /** How it is installed: 0, to a server; 1, to a person (userInstall). */
   integration_types: number[];
 }
 
@@ -464,8 +471,9 @@ export interface SettledCommands {
 const SETTLED = new Map<Snowflake, SettledCommands>();
 
 /** A set of commands, compared in any order. */
-function commandsKey(defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }>): string {
-  return JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
+function commandsKey(defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; integration_types?: number[] | null; default_member_permissions?: string | null }>): string {
+  // Installed to servers only, when Discord leaves integration_types out.
+  return JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), JSON.stringify(d.integration_types ?? [0]), canonical(d)]).sort());
 }
 
 /**

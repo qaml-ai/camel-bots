@@ -69,7 +69,7 @@ camel-bots' own limits (Discord allows these):
   (`listen`: transcripts, a note taker), talk with people through a realtime voice model as its persona (`speak`: a
   voice character, a companion, a game host), and transcribe voice messages (`ctx.transcribe`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
-  `update_app_profile`'s: no rotating status). No user installs (a bot in people's own DMs and other servers), no web
+  `update_app_profile`'s: no rotating status). User installs only on own apps (`userInstall`, answering only), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
 - `listMembers` and member joins need `members: true`, which the camel app has only while Discord allows: count with
   `getServer` instead.
@@ -133,6 +133,18 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   (no `messages: true` needed for them; `ctx.reply` answers in the server). No handler needed for the button to work.
   DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
   in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
+
+## User installs
+
+- On its own app, a command with `userInstall: true` can be added to people's own accounts ("Add to my apps" on the
+  app's profile or its install link): they use it in any server, even one the app isn't in, and in DMs and group DMs.
+  camel turns the app's user install on when a release has one (a Custom URL install link stays the owner's).
+- Run that way, `event.context` is "user" (and on a click of a button on its answer): the bot can only answer it,
+  with `ctx.reply`, or edit or delete the message its button is on. Every other `ctx.discord` call is refused: its app
+  isn't there. Make such commands self-contained (a lookup, a game, a card, an AI answer); `event.guild` may be a
+  server the bot isn't in. Where the app is installed, the same command runs as any other, with no `context`.
+- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed:
+  someone who wants it needs the bot on its own app (`request_bot_token`). Previews run it as an ordinary command.
 
 ## DMs with camelBot
 

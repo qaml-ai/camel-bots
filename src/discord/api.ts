@@ -267,6 +267,13 @@ export interface RawInteraction {
   user?: RawUser;
   /** The language of the invoking user's Discord app (en-US, pt-BR): on every interaction but a ping. */
   locale?: string;
+  /** Where it was run: 0, a server; 1, a DM with the app's bot; 2, another DM or a group DM. */
+  context?: number;
+  /**
+   * The installs that let it run, by integration type: "0" (the server's id, or "0" in a DM with the bot) when the app
+   * is installed where it ran; "1" (the user's id) when through their own install of the app.
+   */
+  authorizing_integration_owners?: Record<string, string>;
   /** A component's message: its components, as Discord has them now (dm-chat.ts takes its button off). */
   message?: { id: Snowflake; author?: RawUser; content?: string; flags?: number; components?: unknown[] };
   data?: {
@@ -308,6 +315,7 @@ export interface RawApplicationCommand {
   options?: RawCommandOptionDef[];
   default_member_permissions?: string | null;
   contexts?: number[] | null;
+  integration_types?: number[] | null;
 }
 
 export interface RawCommandOptionDef {
