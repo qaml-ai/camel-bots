@@ -224,6 +224,34 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       },
     ],
   },
+  // camelai.com/discord/reaction-roles. The six colors are Discord's own role swatches, as on the page. Roles are
+  // made with a name and color (createRole), given and taken with addRole/removeRole, one color at a time by reading
+  // the member's roles; reactions are `react` and the reaction handler, the menu a Select with `max`, private channels
+  // createChannel with `roles`, and joins `members: true` (docs/bot-authoring.md).
+  "reaction-roles": {
+    title: "What should your role bot do?",
+    subtitle: "Here's a start. Change anything you like, or add more below.",
+    prefill: "Give staff a /roles command that posts a panel with a button for each color role: Ruby, Amber, Lemon, Mint, Ocean and Grape. Make those roles for me in their colors. Members wear one color at a time, and tapping theirs again takes it off. Tell them privately what changed.",
+    placeholder: "Post a panel where members tap a button to get a color role",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "More ways to pick",
+        addOns: [
+          { id: "reactions", label: "Emoji reactions", sentence: "Also post an interests message for 🎮 Games, 🎨 Art, 📅 Events and 🎵 Music, add those reactions yourself, and give or take the role when someone reacts or un-reacts." },
+          { id: "menu", label: "A dropdown menu", sentence: "Add a menu of interests where members pick as many as they like, and set their roles to match." },
+          { id: "channels", label: "Roles open channels", sentence: "Make a private channel for each interest that only people with that role can see." },
+        ],
+      },
+      {
+        label: "New members",
+        addOns: [
+          { id: "auto-role", label: "Role on join", sentence: "Give every new member the Newcomer role the moment they join." },
+          { id: "swap", label: "Swap for Member", sentence: "When a member picks their first color, swap Newcomer for Member." },
+        ],
+      },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */

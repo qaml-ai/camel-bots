@@ -69,6 +69,14 @@ describe("which start screen /new?for= opens", () => {
     expect(giveaway.prefill).toMatch(/^Give organizers a \/giveaway command/);
     expect(giveaway.addOnGroups.map((group) => group.label)).toEqual(["Who can enter", "After the draw"]);
     expect(allAddOns(giveaway).map((addOn) => addOn.id)).toEqual(["role", "age", "boost", "once", "claim", "reroll", "dm"]);
+
+    // Filled in with camelai.com/discord/reaction-roles' six colors, two groups of add-ons.
+    const roles = startScreen("reaction-roles");
+    expect(roles.title).toBe("What should your role bot do?");
+    expect(roles.ideas).toEqual([]);
+    expect(roles.prefill).toMatch(/^Give staff a \/roles command .* Ruby, Amber, Lemon, Mint, Ocean and Grape\./);
+    expect(roles.addOnGroups.map((group) => group.label)).toEqual(["More ways to pick", "New members"]);
+    expect(allAddOns(roles).map((addOn) => addOn.id)).toEqual(["reactions", "menu", "channels", "auto-role", "swap"]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
