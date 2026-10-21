@@ -159,9 +159,15 @@ describe("signupServers", () => {
       { source: "discord-page", signups: 6, known: 5, manages: 4, shares: 0 },
     ]);
   });
-  it("folds sources past the most into other", () => {
+  it("folds sources past the most into other, which lists them", () => {
     const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-20", source, count: 10 - index, manages_a_server: 1, shares_a_server: 1, unknown: 0 }));
-    expect(signupServers(rows, 3).map((row) => [row.source, row.signups, row.known, row.manages])).toEqual([["a", 10, 10, 1], ["b", 9, 9, 1], ["other", 15, 15, 2]]);
+    const servers = signupServers(rows, 3);
+    expect(servers.map((row) => [row.source, row.signups, row.known, row.manages])).toEqual([["a", 10, 10, 1], ["b", 9, 9, 1], ["other", 15, 15, 2]]);
+    expect(servers[2].parts).toEqual([
+      { source: "c", signups: 8, known: 8, manages: 1, shares: 1 },
+      { source: "d", signups: 7, known: 7, manages: 1, shares: 1 },
+    ]);
+    expect(servers[0].parts).toBeUndefined();
   });
 });
 
@@ -172,21 +178,25 @@ describe("signupsByDay", () => {
     expect(days.days).toEqual(["2026-10-09", "2026-10-10", "2026-10-11"]);
     // x is ranked (it is in the rows) but its day is out of the range.
     expect(days.sources).toEqual(["x", "direct", "reddit"]);
+    expect(days.folded).toEqual([]);
     expect(days.counts).toEqual([{ x: 0, direct: 3, reddit: 0 }, { x: 0, direct: 0, reddit: 0 }, { x: 0, direct: 0, reddit: 1 }]);
     expect(days.total).toBe(4);
   });
-  it("folds sources past the most into other", () => {
+  it("folds sources past the most into other, keeping each one's count for its breakdown", () => {
     const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-11", source, count: 10 - index }));
     const days = signupsByDay(rows, 1, now, 3);
     expect(days.sources).toEqual(["a", "b", "other"]);
-    expect(days.counts).toEqual([{ a: 10, b: 9, other: 15 }]);
+    expect(days.folded).toEqual(["c", "d"]);
+    expect(days.counts).toEqual([{ a: 10, b: 9, c: 8, d: 7, other: 15 }]);
+    expect(days.total).toBe(34);
   });
   it("keeps ChatGPT and Codex as their own series however few, in their rank", () => {
     const rows = [["direct", 30], ["chatgpt", 25], ["discord-page", 20], ["reddit", 6], ["x", 5], ["codex", 2], ["producthunt", 1]]
       .map(([source, count]) => ({ day: "2026-10-11", source: source as string, count: count as number }));
     const days = signupsByDay(rows, 1, now, 5);
     expect(days.sources).toEqual(["direct", "chatgpt", "discord-page", "codex", "other"]);
-    expect(days.counts).toEqual([{ direct: 30, chatgpt: 25, "discord-page": 20, codex: 2, other: 12 }]);
+    expect(days.folded).toEqual(["reddit", "x", "producthunt"]);
+    expect(days.counts).toEqual([{ direct: 30, chatgpt: 25, "discord-page": 20, codex: 2, reddit: 6, x: 5, producthunt: 1, other: 12 }]);
     // The servers' table folds the same way.
     expect(signupServers(rows.map((row) => ({ ...row, unknown: row.count })), 5).map((row) => [row.source, row.signups]))
       .toEqual([["direct", 30], ["chatgpt", 25], ["discord-page", 20], ["codex", 2], ["other", 12]]);
@@ -221,6 +231,16 @@ describe("Sources", () => {
     const month = sourceStats(users, 30, now);
     expect(month.rows.map((row) => [row.source, row.signups, row.multiDay])).toEqual([["chatgpt", 3, 2], ["codex", 1, 0], ["direct", 1, 1], ["reddit", 1, 0]]);
     expect(month.all.signups).toBe(6);
+  });
+  it("folds sources past the most into other, with each one's own figures under it", () => {
+    const many = ["chatgpt", "chatgpt", "chatgpt", "direct", "direct", "nav", "nav", "blog"].map((source, index) => user({ id: `m${index}`, source, joined: ago(1), first_live_at: index === 5 ? ago(1, 30) : null }));
+    const stats = sourceStats(many, 7, now, 3);
+    expect(stats.rows.map((row) => [row.source, row.signups])).toEqual([["chatgpt", 3], ["direct", 2], ["other", 3]]);
+    expect(stats.rows[2].parts).toEqual([
+      { source: "nav", signups: 2, share: 0.25, live: 1, medianToLive: 30 * 60_000, multiDay: 0 },
+      { source: "blog", signups: 1, share: 0.125, live: 0, medianToLive: null, multiDay: 0 },
+    ]);
+    expect(stats.rows[0].parts).toBeUndefined();
   });
   it("from an API before the source: link refs only, and says so", () => {
     const stats = sourceStats([user({ id: "a", joined: ago(1) }), user({ id: "b", ref: "x", joined: ago(1) })], 7, now);
@@ -627,11 +647,16 @@ describe("Top builders", () => {
       .toEqual(["Discord page", "Direct", "Direct", "reddit", "ChatGPT", "Codex", "Other MCP app"]);
     // The derived source wins over the ref; an older API's row has only its ref.
     expect(builderRows([user({ id: "g", ref: null, source: "chatgpt" }), user({ id: "h", ref: "reddit" })], []).map((row) => row.came_from)).toEqual(["ChatGPT", "reddit"]);
-    // An account /camel create made in Discord (src/app/builder-dm.ts).
+    // An account /camel create made in Discord (src/app/builder-dm.ts), and one a DM to camelBot made.
     expect(cameFrom("camel-create")).toBe("/camel create");
+    expect(cameFrom("discord-dm")).toBe("DM to camelBot");
+    // The sales site's tags, by where on camelai.com the link sits.
+    expect(["bot-page", "home", "nav", "nav-login", "blog", "pricing"].map(cameFrom)).toEqual(["camelBot page", "Home page", "Top menu", "Top menu's Log in", "Blog", "Pricing page"]);
     const rows = builderRows([user({ id: "a", name: "ana", ref: "discord-page" }), user({ id: "t", name: "Rowan", team: true })], [bot({ id: "1", name: "trivia", owner_id: "a" })]);
     expect(rows[0]).toMatchObject({ came_from: "Discord page", bot_names: "trivia" });
     expect(filterBuilders(rows, "TRIVIA", false).map((row) => row.id)).toEqual(["a"]);
+    // By the tag too, not only its words.
+    expect(filterBuilders(rows, "discord-page", false).map((row) => row.id)).toEqual(["a"]);
     expect(filterBuilders(rows, "", true)).toHaveLength(2);
     // Words sort A to Z on the first click, as names do.
     expect(["came_from", "kind", "tags", "language", "apps"].map((key) => nextSort({ key: "bots", dir: -1 }, key).dir)).toEqual([1, 1, 1, 1, 1]);

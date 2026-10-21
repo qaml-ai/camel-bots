@@ -37,12 +37,17 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   await expect(signups.getByRole("tooltip")).toContainText("Discord page");
   await signups.getByText("Table view").click();
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
+  // The table view has a column for each source folded into "Other" in the chart, by where on camelai.com it was.
+  await expect(signups.getByRole("columnheader", { name: "Pricing page" })).toBeVisible();
   for (const title of ["Bots created", "Bots that went live", "Messages to camel-builder", "People reached"]) await expect(card(page, title)).toBeVisible();
   // What sign-ups' servers said, by where they came from: the shares are of the known ones (the mock's last 7 days).
   const places = card(page, "Were they in Discord already?");
   await expect(places.getByRole("columnheader")).toHaveText(["Came from", "Sign-ups", "Known", "Manage a server", "In a server with a camel bot"]);
   await expect(places.getByRole("row", { name: /^Direct / }).getByRole("cell").nth(4)).toHaveText(/^\d+ \(\d+%\)$/);
   await expect(places.getByRole("row", { name: /^Discord page / })).toBeVisible();
+  // "Other" lists the sources it adds up under it.
+  await expect(places.getByRole("row", { name: /^Other / })).toBeVisible();
+  await expect(places.getByRole("row", { name: /^Pricing page / })).toBeVisible();
   // ChatGPT and Codex are their own series in the chart, and each source's 7 or 30 days in the Sources card.
   for (const name of ["ChatGPT", "Codex"]) await expect(signups.getByRole("list", { name: "Legend" })).toContainText(name);
   const sources = card(page, "Sources");

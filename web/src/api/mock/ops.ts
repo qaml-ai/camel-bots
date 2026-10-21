@@ -36,7 +36,8 @@ function seeded(seed: number) {
 }
 
 const NAMES = ["juno", "pixelfox", "marlowe", "ozzie", "kit", "sable", "tamsin", "quill", "bramble", "nico", "wren", "fable", "ivo", "lark", "mira", "rook", "sol", "tove"];
-const REFS = ["discord-page", "discord-page", "reddit", null, "discord-page", "x", null, "reddit", "discord-page", null, "discord-page", "producthunt", null, "discord-page", "reddit", null, "x", "discord-page"];
+/** Their sign-up links' tags: the sales site's (camelai-salessite CAMEL_BOTS_REFS: where on camelai.com the link sits). */
+const REFS = ["discord-page", "discord-page", "bot-page", null, "discord-page", "nav", null, "bot-page", "discord-page", null, "discord-page", "blog", null, "discord-page", "bot-page", null, "nav", "discord-page"];
 /** Where each person came from (SIGNUP_SOURCE_SQL): their ref, else ChatGPT, Codex or direct. */
 const NO_REF_SOURCES = ["chatgpt", "direct", "chatgpt", "codex", "chatgpt", "direct"];
 const BOT_NAMES = ["dice", "quotes", "mod-helper", "trivia", "welcome", "pomodoro", "lfg", "polls", "reminders", "karma", "weather", "music-queue", "birthday", "starboard"];
@@ -225,7 +226,7 @@ function build(now: number): OpsData {
   for (let back = 89; back >= 0; back--) {
     const day = new Date(today - back * DAY).toISOString().slice(0, 10);
     const lift = back < 30 ? 1 : 0.3;
-    for (const [source, rate] of [["discord-page", 2.2], ["direct", 1.1], ["reddit", 0.6], ["x", 0.3]] as const) {
+    for (const [source, rate] of [["discord-page", 2.2], ["direct", 1.1], ["bot-page", 0.6], ["nav", 0.3]] as const) {
       const count = Math.floor(random() * rate * lift * 1.6);
       if (!count) continue;
       const known = back < 7 ? count - Math.floor(count / 4) : 0;
@@ -235,6 +236,10 @@ function build(now: number): OpsData {
     // ChatGPT and Codex (accounts made connecting camelBots there: no servers read), from the last 30 days; no draws, so
     // the other rows stay as they were.
     if (back < 30) for (const [source, count] of [["chatgpt", 1 + ((back * 7) % 4)], ["codex", back % 3 === 0 ? 1 : 0]] as const) {
+      if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count });
+    }
+    // A few from the rest of camelai.com and elsewhere, the smallest sources (folded into "other"); no draws either.
+    if (back < 30) for (const [source, count] of [["blog", back % 4 === 1 ? 1 : 0], ["home", back % 6 === 2 ? 1 : 0], ["pricing", back % 9 === 4 ? 1 : 0], ["app-directory", back % 7 === 3 ? 1 : 0]] as const) {
       if (count) signups.push({ day, source, count, manages_a_server: 0, shares_a_server: 0, unknown: count });
     }
   }

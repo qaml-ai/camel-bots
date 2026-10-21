@@ -189,7 +189,9 @@ export interface SignupDays {
   days: string[];
   /** Sources, most sign-ups first; past `most`, the rest fold into "other". */
   sources: string[];
-  /** counts[day][source] */
+  /** The sources folded into "other", most sign-ups first (none when nothing folds). */
+  folded: string[];
+  /** counts[day][source], for each of `sources` and each folded source. */
   counts: Array<Record<string, number>>;
   total: number;
 }
@@ -216,18 +218,20 @@ export function signupsByDay(rows: OpsSignup[], days: number, now = Date.now(), 
   for (const row of rows) totals.set(row.source, (totals.get(row.source) ?? 0) + row.count);
   const ranked = [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([source]) => source);
   const { kept, sources } = keptSources(ranked, most);
+  const folded = ranked.filter((source) => !kept.includes(source));
   const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
   const list = Array.from({ length: days }, (_, index) => new Date(today - (days - 1 - index) * DAY).toISOString().slice(0, 10));
   const at = new Map(list.map((day, index) => [day, index]));
-  const counts = list.map(() => Object.fromEntries(sources.map((source) => [source, 0])) as Record<string, number>);
+  const counts = list.map(() => Object.fromEntries([...sources, ...folded].map((source) => [source, 0])) as Record<string, number>);
   let total = 0;
   for (const row of rows) {
     const index = at.get(row.day);
     if (index === undefined) continue;
-    counts[index][kept.includes(row.source) ? row.source : "other"] += row.count;
+    counts[index][row.source] += row.count;
+    if (!kept.includes(row.source)) counts[index].other += row.count;
     total += row.count;
   }
-  return { days: list, sources, counts, total };
+  return { days: list, sources, folded, counts, total };
 }
 
 /**
@@ -241,10 +245,13 @@ export interface SignupServers {
   known: number;
   manages: number;
   shares: number;
+  /** On "other", the sources folded into it, most sign-ups first. */
+  parts?: SignupServers[];
 }
 
 /**
- * Outside sign-ups by source (most first; past `most`, the rest fold into "other"), each with what their servers said.
+ * Outside sign-ups by source (most first; past `most`, the rest fold into "other", which lists them), each with what
+ * their servers said.
  * A row from a server before that was recorded has no counts: all unknown.
  */
 export function signupServers(rows: OpsSignup[], most = 6): SignupServers[] {
@@ -260,8 +267,9 @@ export function signupServers(rows: OpsSignup[], most = 6): SignupServers[] {
   const ranked = [...by.values()].sort((a, b) => b.signups - a.signups || a.source.localeCompare(b.source));
   const { kept } = keptSources(ranked.map((entry) => entry.source), most);
   if (kept.length === ranked.length) return ranked;
-  const other = { source: "other", signups: 0, known: 0, manages: 0, shares: 0 };
-  for (const entry of ranked.filter((entry) => !kept.includes(entry.source))) {
+  const parts = ranked.filter((entry) => !kept.includes(entry.source));
+  const other = { source: "other", signups: 0, known: 0, manages: 0, shares: 0, parts };
+  for (const entry of parts) {
     other.signups += entry.signups;
     other.known += entry.known;
     other.manages += entry.manages;
@@ -342,10 +350,14 @@ const total = <T>(rows: T[], value: (row: T) => number) => rows.reduce((sum, row
 
 /**
  * A sign-up source in plain words, as SIGNUP_SOURCE_SQL gives it: "chatgpt" ChatGPT, "mcp" another MCP app,
- * "camel-create" an account /camel create made in Discord, a link's ref as is.
+ * "camel-create" an account /camel create made in Discord, "discord-dm" one a DM to camelBot made, a link's ref as is.
+ * The sales site's tags name where on camelai.com the link sits (camelai-salessite, app/lib/camel-bots.ts
+ * CAMEL_BOTS_REFS): "discord-page" is /discord, "bot-page" /bot, "nav" and "nav-login" the menu at the top of every page.
  */
 const SOURCE_LABELS: Record<string, string> = {
-  "discord-page": "Discord page", "camel-create": "/camel create", direct: "Direct", chatgpt: "ChatGPT", codex: "Codex", mcp: "Other MCP app",
+  "discord-page": "Discord page", "camel-create": "/camel create", "discord-dm": "DM to camelBot", direct: "Direct", chatgpt: "ChatGPT", codex: "Codex", mcp: "Other MCP app",
+  "bot-page": "camelBot page", home: "Home page", nav: "Top menu", footer: "Footer", pricing: "Pricing page", blog: "Blog",
+  "nav-login": "Top menu's Log in", "footer-login": "Footer's Log in", "login-page": "Log-in page", "app-directory": "App directory",
 };
 /** Where a person came from, in plain words: their source (or, from an older API, their sign-up link's ref). */
 export const cameFrom = (source: string | null | undefined) => (!source ? "Direct" : SOURCE_LABELS[source] ?? source);
@@ -455,11 +467,13 @@ export interface SourceStats {
   live: number;
   medianToLive: number | null;
   multiDay: number;
+  /** On "other", the sources folded into it, most sign-ups first. */
+  parts?: SourceStats[];
 }
 
 /**
  * Outside sign-ups of the last `days` (by when they joined) by source, most first, ChatGPT and Codex always their own,
- * the rest past `most` folded into "other"; and `all`, every source together. `known` is false on an API from before
+ * the rest past `most` folded into "other" (which lists them); and `all`, every source together. `known` is false on an API from before
  * the derived source (the rows then say only the link's ref).
  */
 export function sourceStats(users: OpsUser[], days: number, now = Date.now(), most = 6): { rows: SourceStats[]; all: SourceStats; known: boolean } {
@@ -479,7 +493,10 @@ export function sourceStats(users: OpsUser[], days: number, now = Date.now(), mo
   for (const user of people) by.set(sourceOf(user), [...(by.get(sourceOf(user)) ?? []), user]);
   const ranked = [...by].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([source]) => source);
   const { kept, sources } = keptSources(ranked, most);
-  const rows = sources.map((source) => stats(source, source === "other" ? people.filter((user) => !kept.includes(sourceOf(user))) : by.get(source)!));
+  const rows = sources.map((source) =>
+    source === "other"
+      ? { ...stats(source, people.filter((user) => !kept.includes(sourceOf(user)))), parts: ranked.filter((entry) => !kept.includes(entry)).map((entry) => stats(entry, by.get(entry)!)) }
+      : stats(source, by.get(source)!));
   return { rows, all: stats("all", people), known: users.some((user) => user.source !== undefined) };
 }
 
@@ -839,7 +856,7 @@ export function builderRows(users: OpsUser[], bots: OpsBot[]): BuilderRow[] {
 const hasWords = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
 /** By name, bot names, own apps and their status, or where they came from; the team's only when asked. */
 export const filterBuilders = (rows: BuilderRow[], query: string, team: boolean) =>
-  rows.filter((row) => (team || !row.team) && (!query.trim() || hasWords(`${row.name} ${row.bot_names} ${row.apps} ${row.came_from}`, query)));
+  rows.filter((row) => (team || !row.team) && (!query.trim() || hasWords(`${row.name} ${row.bot_names} ${row.apps} ${row.came_from} ${sourceOf(row)}`, query)));
 
 /** A bot in the bots table: what the profiler says it does (nothing for a draft, or one it hasn't looked at yet). */
 export type BotRow = OpsBot & { category: string | null; kind: string; tags: string; summary: string | null };

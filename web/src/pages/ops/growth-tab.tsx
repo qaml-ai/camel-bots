@@ -286,7 +286,7 @@ export function GrowthTab({ users, bots, view, setView }: {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title="Sign-ups, by where they came from"
-          note={`"Discord page" is camelai.com/discord. ChatGPT and Codex are people whose account was made connecting camelBots there ("Other MCP app" for any other). "Direct" means none of those.`}
+          note={`"Discord page" is camelai.com/discord, and names like "Top menu", "Blog" or "Home page" are other places on camelai.com. ChatGPT and Codex are people whose account was made connecting camelBots there ("Other MCP app" for any other). "Direct" means none of those. "Other" adds up the smallest sources. Hover a day to see which.`}
           query={signups}
           figure={signupDays ? <Figure value={count(signupDays.total)}>in {range} days</Figure> : null}
         >
@@ -300,7 +300,7 @@ export function GrowthTab({ users, bots, view, setView }: {
 
       <Card
         title="Sources"
-        note={`Outside people who signed up in the last ${view.sources} days, by where they came from: a link's tag, or ChatGPT or Codex when connecting camelBots there made their account. "Got a bot live" counts anyone whose bot ever went live. "Active 2+ days" means they signed in or messaged camel-builder on more than one UTC day.`}
+        note={`Outside people who signed up in the last ${view.sources} days, by where they came from: a link's tag, or ChatGPT or Codex when connecting camelBots there made their account. "Other" adds up the smallest sources, each listed under it. "Got a bot live" counts anyone whose bot ever went live. "Active 2+ days" means they signed in or messaged camel-builder on more than one UTC day.`}
         query={users}
         tools={<Choice label="Sources window" options={SOURCE_RANGES.map((days) => ({ value: days, label: `${days} days` }))} value={view.sources} onChange={setSourceRange} />}
       >

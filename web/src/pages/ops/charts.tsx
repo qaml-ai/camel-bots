@@ -78,8 +78,8 @@ interface Tip {
   x: number;
   y: number;
   title: string;
-  /** `line`: keyed with a short stroke (a line's series), not a square. */
-  lines: Array<{ label: string; value: string; color?: string; line?: boolean }>;
+  /** `line`: keyed with a short stroke (a line's series), not a square. `sub`: part of the line above, indented under it. */
+  lines: Array<{ label: string; value: string; color?: string; line?: boolean; sub?: boolean }>;
 }
 
 /** A series' key beside its name: a square for columns, a short stroke for a line. */
@@ -98,7 +98,8 @@ function Tooltip({ tip, width }: { tip: Tip | null; width: number }) {
     >
       <div className="mb-0.5 text-muted-foreground">{tip.title}</div>
       {tip.lines.map((line) => (
-        <div key={line.label} className="flex items-center gap-1.5 text-popover-foreground">
+        // A part of the line above lines up with its name, under the key's width (size-2 and the gap: 14px).
+        <div key={line.label} className={cn("flex items-center gap-1.5", line.sub ? "pl-3.5 text-muted-foreground" : "text-popover-foreground")}>
           {line.color ? <Key color={line.color} line={line.line} size="tip" /> : null}
           <span className="flex-1 whitespace-nowrap">{line.label}</span>
           <span className="pl-3 tabular-nums">{line.value}</span>
@@ -162,8 +163,8 @@ interface Column {
   /** The x axis's label under it, if any. */
   tick?: string;
   title: string;
-  /** Bottom to top. */
-  parts: Array<{ label: string; value: number; color: string }>;
+  /** Bottom to top. A part's own `parts` (what it adds up) are listed under it in the tooltip, those above 0. */
+  parts: Array<{ label: string; value: number; color: string; parts?: Array<{ label: string; value: number }> }>;
   /** Below zero, from zero down (people lost): drawn downwards, their values given as positive numbers. */
   below?: Array<{ label: string; value: number; color: string }>;
   /** More lines for its tooltip, after the parts (a day's total). */
@@ -239,7 +240,10 @@ function Columns({ columns, label, maxWidth = 24, format = count, axis = compact
                     setTip({
                       x: event.clientX - box.left, y: event.clientY - box.top, title: entry.title,
                       lines: [
-                        ...[...entry.parts, ...(entry.below ?? [])].filter((part) => zeros || part.value > 0).map((part) => ({ label: part.label, value: format(part.value), color: part.color })),
+                        ...([...entry.parts, ...(entry.below ?? [])] as Column["parts"]).filter((part) => zeros || part.value > 0).flatMap((part) => [
+                          { label: part.label, value: format(part.value), color: part.color },
+                          ...(part.parts ?? []).filter((sub) => sub.value > 0).map((sub) => ({ label: sub.label, value: format(sub.value), sub: true })),
+                        ]),
                         ...(entry.more ?? []),
                       ],
                     });
@@ -264,29 +268,40 @@ const sourceLabel = (source: string) => (source === "other" ? "Other" : cameFrom
 /** The day's title in a tooltip: today's says it is still going. */
 const dayTitle = (day: string, last: boolean) => `${dayLabel(day)}${last ? " (today, so far)" : ""}`;
 
-/** Sign-ups per day, stacked by source. */
+/**
+ * Sign-ups per day, stacked by source; "other"'s tooltip lists the day's sources folded into it, most first. The table
+ * view has every source's own column, the folded ones in place of "other".
+ */
 export function SignupsChart({ data }: { data: SignupDays }) {
   const every = Math.max(1, Math.ceil(data.days.length / 5));
   const columns: Column[] = data.days.map((day, index) => ({
     key: day, title: dayTitle(day, index === data.days.length - 1),
     // Ticks from the right (today), so the last day is always labelled.
     tick: (data.days.length - 1 - index) % every === 0 ? dayLabel(day) : undefined,
-    parts: data.sources.map((source, slot) => ({ label: sourceLabel(source), value: data.counts[index][source], color: seriesColor(source, slot) })),
+    parts: data.sources.map((source, slot) => ({
+      label: sourceLabel(source), value: data.counts[index][source], color: seriesColor(source, slot),
+      parts: source === "other" ? [...data.folded].sort((a, b) => data.counts[index][b] - data.counts[index][a]).map((entry) => ({ label: sourceLabel(entry), value: data.counts[index][entry] })) : undefined,
+    })),
   }));
+  const each = [...data.sources.filter((source) => source !== "other"), ...data.folded];
   return (
     <>
       {data.sources.length > 1 ? <Legend items={data.sources.map((source, slot) => ({ label: sourceLabel(source), color: seriesColor(source, slot) }))} /> : null}
       <Columns columns={columns} label={`Outside sign-ups per day: ${count(data.total)} in ${data.days.length} days`} maxWidth={dayColumn(data.days.length)} />
       <TableView
-        head={["Day", ...data.sources.map(sourceLabel), "Total"]}
+        head={["Day", ...each.map(sourceLabel), "Total"]}
         rows={data.days
-          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...data.sources.map((source) => data.counts[index][source]), data.sources.reduce((sum, source) => sum + data.counts[index][source], 0)] }))
+          .map((day, index) => ({ key: day, cells: [dayLabel(day), ...each.map((source) => data.counts[index][source]), each.reduce((sum, source) => sum + data.counts[index][source], 0)] }))
           .filter((row) => row.cells.at(-1) !== 0)
           .reverse()}
       />
     </>
   );
 }
+
+/** A row of a sources table: "other"'s parts follow it, indented under its name and muted. */
+const sourceRows = <T extends { source: string; parts?: T[] }>(rows: T[]) =>
+  rows.flatMap((row) => [{ row, part: false }, ...(row.parts ?? []).map((part) => ({ row: part, part: true }))]);
 
 /** Of `part` sign-ups among `known` ones: "21 (35%)", or a dash with none known. */
 const ofKnown = (part: number, known: number) => (known ? `${count(part)} (${Math.round((part / known) * 100)}%)` : "—");
@@ -304,9 +319,9 @@ export function SignupServersTable({ rows }: { rows: SignupServers[] }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr key={row.source} className="border-t">
-              <td className="px-2 py-1.5">{sourceLabel(row.source)}</td>
+          {sourceRows(rows).map(({ row, part }) => (
+            <tr key={`${part ? "part:" : ""}${row.source}`} className={cn("border-t", part && "text-muted-foreground")}>
+              <td className={cn("px-2 py-1.5", part && "pl-6")}>{sourceLabel(row.source)}</td>
               <td className="px-2 py-1.5 text-right">{count(row.signups)}</td>
               <td className="px-2 py-1.5 text-right">{count(row.known)}</td>
               <td className="px-2 py-1.5 text-right">{ofKnown(row.manages, row.known)}</td>
@@ -330,7 +345,7 @@ export function SourcesTable({ rows, all, days }: { rows: SourceStats[]; all: So
   const head = ["Source", "Sign-ups", "Share", "Got a bot live", "Median to first live bot", "Active 2+ days"];
   const cells = (row: SourceStats) => {
     const wait = row.medianToLive === null ? null : duration(row.medianToLive);
-    return [count(row.signups), row.source === "all" ? "100%" : `${Math.round(row.share * 100)}%`, ofAll(row.live, row.signups), wait ? `${wait.value} ${wait.unit}` : "—", ofAll(row.multiDay, row.signups)];
+    return [count(row.signups), row.source === "all" ? "100%" : row.share && row.share < 0.005 ? "<1%" : `${Math.round(row.share * 100)}%`, ofAll(row.live, row.signups), wait ? `${wait.value} ${wait.unit}` : "—", ofAll(row.multiDay, row.signups)];
   };
   return (
     <div className="overflow-x-auto">
@@ -343,9 +358,9 @@ export function SourcesTable({ rows, all, days }: { rows: SourceStats[]; all: So
           </tr>
         </thead>
         <tbody>
-          {[...rows, all].map((row) => (
-            <tr key={row.source} className={cn("border-t", row.source === "all" && "font-medium text-dc-strong")}>
-              <td className="px-2 py-1.5 whitespace-nowrap">{row.source === "all" ? "All" : sourceLabel(row.source)}</td>
+          {sourceRows([...rows, all]).map(({ row, part }) => (
+            <tr key={`${part ? "part:" : ""}${row.source}`} className={cn("border-t", row.source === "all" && "font-medium text-dc-strong", part && "text-muted-foreground")}>
+              <td className={cn("px-2 py-1.5 whitespace-nowrap", part && "pl-6")}>{row.source === "all" ? "All" : sourceLabel(row.source)}</td>
               {cells(row).map((cell, index) => (
                 <td key={head[index + 1]} className="px-2 py-1.5 text-right whitespace-nowrap">{cell}</td>
               ))}
