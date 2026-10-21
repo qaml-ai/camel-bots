@@ -18,12 +18,11 @@ export function chatsInDms(bot: { app: object | null; chatsInDms: boolean }): bo
 }
 
 /**
- * The help, with the bot's name. `dms` (chatsInDms): first that it needs no server, as it chats in their DMs with
- * camelBot, and the buttons that start it there; else that they can try it in its test channel until they have one.
+ * The help, with the bot's name, in paragraphs. `dms` (chatsInDms): first that it needs no server, as it chats in their
+ * DMs with camelBot, then who can add it; else who can add it, and that they can try it in its test channel until then.
  */
-export function noServerHelp(name: string, dms: boolean): string {
+export function noServerHelp(name: string, dms: boolean): string[] {
   const add = `Only a server's owner or admins can add bots. Ask whoever runs your server to add ${name}, or make your own server in Discord. It's free.`;
-  if (!dms) return `${add} Until then, you can try it in its test channel here.`;
-  return `You don't need a server to use ${name}. ${name} chats in your Discord DMs with camelBot. ` +
-    `There, press Try it here after camel-builder publishes ${name}, or Talk to ${name} under one of ${name}'s messages. ${add}`;
+  if (!dms) return [`${add} Until then, you can try it in its test channel here.`];
+  return [`You don't need a server to use ${name}. You can use ${name} in Discord by DMing camelBot.`, add];
 }

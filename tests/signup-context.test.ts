@@ -348,10 +348,12 @@ test("the help for someone with no server: a bot that chats in DMs needs none, a
   assert.equal(chatsInDms({ app: null, chatsInDms: false }), false);
   // An own app's bot: its DMs are its own app's, never camelBot's.
   assert.equal(chatsInDms({ app: { id: "1300000000000000077" }, chatsInDms: true }), false);
-  assert.equal(noServerHelp("mochi", false),
-    "Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.");
-  // Not "until then": it is of use without a server, which it says first, with the buttons that start it in DMs.
-  assert.equal(noServerHelp("mochi", true),
-    "You don't need a server to use mochi. mochi chats in your Discord DMs with camelBot. There, press Try it here after camel-builder publishes mochi, or Talk to mochi under one of mochi's messages. " +
-    "Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free.");
+  assert.deepEqual(noServerHelp("mochi", false), [
+    "Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.",
+  ]);
+  // Not "until then": it is of use without a server, which it says first, in a paragraph of its own.
+  assert.deepEqual(noServerHelp("mochi", true), [
+    "You don't need a server to use mochi. You can use mochi in Discord by DMing camelBot.",
+    "Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free.",
+  ]);
 });

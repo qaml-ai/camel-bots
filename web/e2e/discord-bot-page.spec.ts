@@ -166,12 +166,12 @@ test("a bot that chats in DMs needs no server: the add dialog, the page's note a
   await expect(panel).toContainText(
     "penny isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.",
   );
-  // Managing no server: first that it needs none, with the buttons that start it in DMs, then who can add it; no "until then".
+  // Managing no server: first that it needs none, then, in a paragraph of its own, who can add it; no "until then".
   await panel.getByRole("button", { name: "Add to a channel" }).click();
   const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
   await expect(dialog).toContainText("You don't manage a Discord server yet.");
-  await expect(dialog).toContainText(
-    "You don't need a server to use penny. penny chats in your Discord DMs with camelBot. There, press Try it here after camel-builder publishes penny, or Talk to penny under one of penny's messages. " +
+  await expect(dialog.locator("p").filter({ hasText: "You don't need a server" })).toHaveText("You don't need a server to use penny. You can use penny in Discord by DMing camelBot.");
+  await expect(dialog.locator("p").filter({ hasText: "Only a server's owner" })).toHaveText(
     "Only a server's owner or admins can add bots. Ask whoever runs your server to add penny, or make your own server in Discord. It's free.",
   );
   await expect(dialog).not.toContainText("Until then");

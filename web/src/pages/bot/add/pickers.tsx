@@ -69,7 +69,9 @@ export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "
   const [checked, setChecked] = useState(false);
   return (
     <div className="rounded-xl border bg-muted/50 p-4 text-sm">
-      <p>{noServerHelp(bot.name, chatsInDms(bot))}</p>
+      <div className="space-y-2">
+        {noServerHelp(bot.name, chatsInDms(bot)).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+      </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button
           variant="outline"
