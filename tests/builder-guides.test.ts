@@ -51,9 +51,13 @@ test("DMs with camelBot: one at a time, camel-builder gets only what's sent to i
   for (const text of [BUILDER_INSTRUCTIONS, readGuide("conversation")]) assert.match(text.replace(/\s+/g, " "), line);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /goes to you unless they switched to a bot or replied to one/);
   assert.doesNotMatch(WORKER_INSTRUCTIONS, /`<dm>`/);
-  const guide = readGuide("replies").replace(/\s+/g, " ");
-  for (const said of [/Chatting in DMs needs `dmChat`, not a server\./, /Never say it needs a server for that\./, /never what bots send or get/,
-    /point them to \*\*Talk to mochi\*\* on its newest message; you can't switch them or add buttons\./]) assert.match(guide, said);
+  // The details are in the guide camel-builder reads about the conversation, not in the one about reply code, which
+  // workers read too.
+  const guide = readGuide("conversation").replace(/\s+/g, " ");
+  for (const said of [/## DMs with camelBot/, /Chatting in DMs needs a bot's `dmChat`, not a server\./, /Never say it needs a server for that\./, /never what bots send or get/,
+    /whose each bot is \(names are unique only per person\)/, /point them to \*\*Talk to mochi\*\* on its message; you can't switch them or add buttons\./]) assert.match(guide, said);
+  assert.doesNotMatch(readGuide("replies"), /`<dm>`|never what bots send or get/);
+  assert.ok(readGuide("conversation").length < 4_000);
 });
 
 test("community: both builder prompts and the conversation guide invite gently within budget", () => {

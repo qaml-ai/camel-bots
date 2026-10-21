@@ -195,10 +195,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** The bot their held DMs went to just once at a "Who's this for?" (null: none, or anything else). */
   dmPicked(user: Snowflake, bot: string | null): Promise<void>;
   /**
-   * The newest message a bot (not camel-builder, not camelBot) sent in `channel`, a person's DM, in the last `withinMs`,
-   * as `recordSent` kept it: the bot, and when. Null: none.
+   * In `channel`, a person's DM, as `recordSent` kept it, up to `before` (epoch ms): the newest message a bot (not
+   * camel-builder, not camelBot) sent there in the last `withinMs`, its bot and when (null: none), and when camel-builder
+   * last sent one there (`builderAt`; null: never, as far as the record goes).
    */
-  lastBotSent(channel: Snowflake, withinMs: number): Promise<{ bot: string; at: number } | null>;
+  dmLastSent(channel: Snowflake, withinMs: number, before: number): Promise<{ bot: { bot: string; at: number } | null; builderAt: number | null }>;
   /**
    * Whether a bot chats in DMs now (`dmChat`, docs/discord-ui.md): on the shared app, released, its manifest's `dmChat`
    * (else what migrations/111 carried over), with a message handler (or handlers not known), and not paused.
@@ -590,14 +591,17 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#talk(user).picked = bot;
   }
 
-  async lastBotSent(channel: Snowflake, withinMs: number) {
+  async dmLastSent(channel: Snowflake, withinMs: number, before: number) {
     const from = Date.now() - withinMs;
+    let last: { bot: string; at: number } | null = null, builderAt: number | null = null;
     for (const [key, bot] of [...this.#sent].reverse()) {
       const at = this.#sentAt.get(key) ?? 0;
-      if (at <= from) break;
-      if (key.split("/")[0] === channel && !bot.startsWith("@")) return { bot, at };
+      if (key.split("/")[0] !== channel || at > before) continue;
+      if (!last && at > from && !bot.startsWith("@")) last = { bot, at };
+      if (builderAt === null && bot === "@builder") builderAt = at;
+      if (last && builderAt !== null) break;
     }
-    return null;
+    return { bot: last, builderAt };
   }
 
   async dmChats(bot: string) {

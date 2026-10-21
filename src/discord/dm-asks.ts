@@ -228,12 +228,13 @@ export class DmAsks {
         await this.#o.chat.switchTo(user, message.channel_id, BUILDER);
       }
       if (pending) await this.#join(message, why.bot ? [other!] : [], taken);
-      else if (cantRead) await this.#cantRead(message, cantRead, taken);
+      else if (cantRead) await this.#cantRead(message, cantRead, taken, route.via === "fallback" ? route.from : undefined);
       else await this.#hold(message, offered, to, why, taken);
     } catch (error) {
       this.#error("dm_ask_failed", error);
       // Not kept anywhere: it goes to who they talk to.
-      if (!taken.kept) await this.#direct(kept(message)).catch((failed) => this.#error("dm_ask_direct_failed", failed));
+      const via: BuilderVia | undefined = route.via === "fallback" ? { via: "fallback", from: route.from } : undefined;
+      if (!taken.kept) await this.#direct(kept(message), via).catch((failed) => this.#error("dm_ask_direct_failed", failed));
     }
     return true;
   }
@@ -368,8 +369,11 @@ export class DmAsks {
       .catch((error) => this.#error("dm_ask_edit_failed", error));
   }
 
-  /** Typed after a bot that can't read DMs messaged them: camel-builder's, after the note (once per that bot's message). */
-  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>, taken: { kept: boolean }) {
+  /**
+   * Typed after a bot that can't read DMs messaged them: camel-builder's, after the note (once per that bot's message).
+   * `moved`: the bot they talked to, when it had just stopped chatting in DMs (they were switched to camel-builder).
+   */
+  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>, taken: { kept: boolean }, moved?: string) {
     const { directory } = this.#o;
     await directory.dmTyped(message.author.id);
     if (await directory.dmNoted(message.author.id, mute.message)) {
@@ -379,7 +383,7 @@ export class DmAsks {
     }
     this.#count("to_builder");
     taken.kept = true;
-    await this.#o.builder(message, { via: "cant_read", bot: mute.bot });
+    await this.#o.builder(message, { via: "cant_read", bot: mute.bot, ...(moved ? { moved } : {}) });
   }
 
   /**
@@ -395,11 +399,14 @@ export class DmAsks {
     return true;
   }
 
-  /** A message no question took (it couldn't be held or posted, or was answered just now): to who they talk to now. */
-  async #direct(message: HeldMessage) {
+  /**
+   * A message no question took (it couldn't be held or posted, or was answered just now): to who they talk to now.
+   * `via`: how it came to camel-builder, when not as typed (the bot they talked to had just stopped chatting).
+   */
+  async #direct(message: HeldMessage, via?: BuilderVia) {
     const talk = await this.#o.directory.dmTalk(message.author.id);
     const to = talk?.to && talk.to !== BUILDER && (await this.#o.directory.dmChats(talk.to)) ? talk.to : BUILDER;
-    if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_target");
+    if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_target");
   }
 
   /**

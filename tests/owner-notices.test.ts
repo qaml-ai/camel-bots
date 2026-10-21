@@ -573,11 +573,13 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
   const told = placementNotice(problem, publicUrl);
   if (process.env.NOTICE_TEXT) console.log(`Subject: ${told.subject}\n\n${told.text}`);
   assert.equal(told.subject, `@${chatty.name} is live, but in no channel yet`);
-  assert.equal(told.text.split("\n")[0], `Your bot @${chatty.name} is published and chats in DMs, but it isn't in any Discord channel yet. So people can reach it only through its Chat in DMs button on its messages in a server, or when it DMs them.`);
+  assert.equal(told.text.split("\n")[0], `Your bot @${chatty.name} is published and chats in DMs, but it isn't in any Discord channel yet. So people can reach it only through a Chat in DMs button on its messages in a server, or when it DMs them.`);
   assert.ok(told.text.includes(`Add it to a channel in one click: ${publicUrl}/bots/${chatty.bot}/add`));
-  assert.doesNotMatch(`${told.text}\n${told.html}`, /nobody can use it/);
+  // Not "its" button: a bot shows one only where its maker put it.
+  assert.doesNotMatch(`${told.text}\n${told.html}`, /nobody can use it|its Chat in DMs button/);
+  assert.match(told.html, /a Chat in DMs button on its messages in a server/);
   assert.deepEqual((await appNews(db, USERS.ana.id, publicUrl))!.split("\n").slice(2, -1), [
-    `- @${chatty.name}: published and chats in DMs, but in no channel, so people reach it only through its Chat in DMs button on its server messages, or when it DMs them. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`,
+    `- @${chatty.name}: published and chats in DMs, but in no channel, so people reach it only through a Chat in DMs button on its server messages, or when it DMs them. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`,
   ]);
   assert.ok(fresh && paused);
   await me(cookies.cy, { notifyOffline: true });

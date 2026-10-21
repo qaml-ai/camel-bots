@@ -96,7 +96,7 @@ hear nothing. The same round tells the owner (`deliverPlacement`), once per bot 
   (`no_channel`), or under its own app (ready and connected, so `app_guilds` is known) in channels only of servers that
   app isn't in (`app_not_in_server`).
 - **What it says**: that a bot only answers in the channels it's added to (one that chats in DMs, `dmChat`: that people
-  reach it only through its Chat in DMs button on its messages in a server, or when it DMs them), and one link:
+  reach it only through a Chat in DMs button on its messages in a server, or when it DMs them), and one link:
   `/bots/<bot>/add` (Discord's screen to pick a server and channel; an own app's goes to its page's picker, which
   invites the app), or, for `app_not_in_server`, the bot's page, whose Add to server button invites the app. Text and
   look: `placementNotice`.

@@ -150,13 +150,14 @@ export type DmRoute =
  * How a person's DM reached camel-builder, which its `<dm>` block says (src/app/builder-dm.ts): typed while they talk
  * to it (`typed`); a reply to its message (`reply`); picked for it at "Who's this for?" (`pick`: the bots the question
  * offered, and whether the pick switched them to it; dm-asks.ts); the bot they talked to no longer chats in DMs
- * (`fallback`, `from` that bot); or typed just after a bot that can't read DMs messaged them (`cant_read`, that bot).
+ * (`fallback`, `from` that bot); or typed just after a bot that can't read DMs messaged them (`cant_read`, that bot; and
+ * `moved`, the bot they talked to, when it had just stopped chatting in DMs too).
  */
 export type BuilderVia =
   | { via: "typed" | "reply" }
   | { via: "pick"; offered: string[]; switched: boolean }
   | { via: "fallback"; from: string }
-  | { via: "cant_read"; bot: string };
+  | { via: "cant_read"; bot: string; moved?: string };
 
 /** Discord's message reference type for a forward. */
 const FORWARD = 1;

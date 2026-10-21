@@ -593,7 +593,7 @@ export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName
   const add = addUrl(publicUrl, problem.bot);
   const subject = `${at} is live, but in no channel yet`;
   // One that chats in DMs needs no server there, but people find it from one.
-  const dms = "people can reach it only through its Chat in DMs button on its messages in a server, or when it DMs them";
+  const dms = "people can reach it only through a Chat in DMs button on its messages in a server, or when it DMs them";
   return {
     subject,
     text: [
@@ -623,7 +623,7 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
     return `@${problem.botName}: live, but its app, ${name(problem.appName)}, isn't in ${someServers(problem.servers.map(name))}, the server${problem.servers.length > 1 ? "s" : ""} of its channels, so it answers nobody there. Tell them in one line, with its page, where Add to server adds the app in one click: ${new URL(`/bots/${problem.bot}`, publicUrl)}`;
   }
   const why = problem.dmChat
-    ? "published and chats in DMs, but in no channel, so people reach it only through its Chat in DMs button on its server messages, or when it DMs them"
+    ? "published and chats in DMs, but in no channel, so people reach it only through a Chat in DMs button on its server messages, or when it DMs them"
     : "published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to";
   return `@${problem.botName}: ${why}. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`;
 }

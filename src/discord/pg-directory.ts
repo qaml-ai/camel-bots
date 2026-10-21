@@ -348,12 +348,16 @@ export class PgBotDirectory implements BotDirectory {
     await this.#db.query("insert into discord_dm (user_id, bot, picked_once) values ($1, '@builder', $2) on conflict (user_id) do update set picked_once = excluded.picked_once", [user, bot]);
   }
 
-  async lastBotSent(channel: Snowflake, withinMs: number): Promise<{ bot: string; at: number } | null> {
+  async dmLastSent(channel: Snowflake, withinMs: number, before: number) {
     // camel-builder's and camelBot's own records ('@builder', '@camel') are no bot's: no bot's id starts with '@'.
-    const { rows: [row] } = await this.#db.query<{ bot: string; sent_at: Date }>(`
-      select bot, sent_at from discord_sent where channel = $1 and bot not like '@%' and sent_at > now() - $2 * interval '1 millisecond'
-      order by sent_at desc, message desc limit 1`, [channel, withinMs]);
-    return row ? { bot: row.bot, at: row.sent_at.getTime() } : null;
+    const { rows: [row] } = await this.#db.query<{ bot: string | null; sent_at: Date | null; builder_at: Date | null }>(`
+      select last.bot, last.sent_at, (
+        select max(sent_at) from discord_sent where channel = $1 and bot = '@builder' and sent_at <= to_timestamp($3 / 1000.0)) as builder_at
+      from (select 1) one left join lateral (
+        select bot, sent_at from discord_sent
+        where channel = $1 and bot not like '@%' and sent_at > now() - $2 * interval '1 millisecond' and sent_at <= to_timestamp($3 / 1000.0)
+        order by sent_at desc, message desc limit 1) last on true`, [channel, withinMs, before]);
+    return { bot: row?.bot && row.sent_at ? { bot: row.bot, at: row.sent_at.getTime() } : null, builderAt: row?.builder_at?.getTime() ?? null };
   }
 
   async dmChats(bot: string): Promise<boolean> {

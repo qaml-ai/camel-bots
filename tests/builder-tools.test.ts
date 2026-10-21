@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { resumeId } from "../src/api/builder.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -94,8 +95,9 @@ const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identi
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
 const asBo = await agentOf(bo, "bo");
-// `approvedBy`: the person camelRun says approved the call, as the approval claim in its identity token.
-const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown> } = {}) => {
+// `approvedBy`: the person camelRun says approved the call, as the approval claim in its identity token; `request`, the
+// run it was made in.
+const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
   const as = options.as ?? asAna;
@@ -104,7 +106,7 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
       method: "POST", body: JSON.stringify(message),
       headers: {
         "content-type": "application/json", accept: "application/json, text/event-stream",
-        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() }, ...(options.request ? { req: options.request } : {}) } })}`,
       },
     })
     : await camelRun.runtime.request(tools, message, as);
@@ -378,10 +380,21 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
     const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
     assert.equal(nowhere.channels, 0);
     assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
-    // One that chats in DMs answers there with no server: the result never says it needs one for that.
+    // One that chats in DMs answers there with no server: the result never says it needs one for that. Try it here only
+    // from a camelBot DM's turn (its run, or the one resuming it after the card), where camelBot posts it after this.
     const chats = await node.versions.create(dice, "export default {}", { commands: [], dmChat: true }, { handlers: ["message"] });
-    const dms = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm", approvedBy: byAna })).value;
-    assert.match(dms.nowhere, /^It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to\. It chats in DMs, which needs no server: after a publish in the camelBot DM, camelBot's Try it here card switches them to it there\. .*don't call request_install unless they ask/);
+    const web = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm-1", approvedBy: byAna, request: "chat_web1" })).value;
+    assert.match(web.nowhere, /^It is in no channel, so no server hears it yet: there a bot only answers in the channels it's added to\. It chats in DMs, which needs no server\. Say both in one line\. .*don't call request_install unless they ask/);
+    assert.doesNotMatch(web.nowhere, /Try it here/);
+    await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_try1', $1, $2, '700000000000000001', 'dm_try1', 'waiting')", [USERS.ana.id, asAna.agent]);
+    try {
+      for (const [key, request] of [["pub-dm-2", "dm_try1"], ["pub-dm-3", resumeId("dm_try1")]]) {
+        const dm = (await tool("publish_bot", { bot: dice, version: chats.version }, { key, approvedBy: byAna, request })).value;
+        assert.match(dm.nowhere, /It chats in DMs, which needs no server: camelBot's Try it here card after this switches them to it in this DM\. Say both in one line\./, key);
+      }
+    } finally {
+      await db.query("delete from builder_dm_turns where id = 'dm_try1'");
+    }
   } finally {
     for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
   }
