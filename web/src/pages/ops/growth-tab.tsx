@@ -5,10 +5,10 @@ import { api, type OpsBot, type OpsDay, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
-  signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
+  signupOrigins, signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
-import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupServersTable, SignupsChart, SourcesTable, Stat, TurnoverChart, type CohortWords } from "./charts";
+import { ActivityChart, CohortTable, DailyChart, FunnelChart, LinesChart, SignupOriginsTable, SignupServersTable, SignupsChart, SourcesTable, Stat, TurnoverChart, type CohortWords } from "./charts";
 import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Toggle, opsKey, toolMissing } from "./parts";
 
 /**
@@ -167,6 +167,7 @@ export function GrowthTab({ users, bots, view, setView }: {
   ];
   const signupDays = signups.data ? signupsByDay(signups.data, range) : null;
   const signupPlaces = signups.data ? signupServers(signups.data) : null;
+  const origins = signups.data ? signupOrigins(signups.data) : null;
   const sources = users.data ? sourceStats(users.data, view.sources) : null;
   /** Bots' usage up to this day counted only commands and buttons: said under each chart of it. */
   const untrackedHint = untrackedTill ? (
@@ -323,6 +324,18 @@ export function GrowthTab({ users, bots, view, setView }: {
           <SignupServersTable rows={signupPlaces} />
         ) : (
           <Empty>None known in these {range} days yet. It's recorded for each new sign-up on the website.</Empty>
+        )}
+      </Card>
+
+      <Card
+        title="Where sign-ups are from"
+        note={`The countries the last ${range} days' sign-ups signed in from, and the language their Discord app is set to, by where they came from. The country is from their first sign-in on the website. The language is from their latest. "Not recorded" means we don't know yet. That's everyone who signed up before we began recording these, and people who signed up in Discord and haven't signed in on the website since.`}
+        query={signups}
+      >
+        {origins?.recorded ? (
+          <SignupOriginsTable rows={origins.rows} all={origins.all} days={range} />
+        ) : (
+          <Empty>None recorded in these {range} days yet. It's recorded at each sign-in on the website.</Empty>
         )}
       </Card>
 

@@ -3,13 +3,13 @@ import { z } from "zod";
 import {
   opsBotSchema, opsDaySchema, opsHourSchema, opsServerSchema, opsUserSchema, type OpsActiveDay, type OpsBlocker, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsCohort, type OpsDay,
   type OpsFailingBot, type OpsHour,
-  type OpsServer, type OpsTriage, type OpsUser,
+  type OpsServer, type OpsSignup, type OpsTriage, type OpsUser,
 } from "@/api/types";
 import {
-  ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
-  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, nextSort, nextStep,
-  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupServers, signupsByDay, sizeBuckets, sourceStats, sortRows, spend, stuckPeople,
-  stickiness, takeaway, tokensLine, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
+  ACTIVITY_RANGES, FAILING, activeLines, activity, appStatus, blockerTiles, botCohortGrid, botRows, builderRows, cameFrom, chatty, cohortGrid, countryName, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
+  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, issueState, kpis, languages, lastUntrackedDay, localeName, nextSort, nextStep,
+  outsideReports, percent, problemLabel, reportKind, runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupOrigins, signupServers, signupsByDay, sizeBuckets, sourceStats, sortRows, spend, stuckPeople,
+  stickiness, takeaway, tokensLine, topCounts, triageLists, triageMode, turnover, uniqueServers, untracked7d, usedIn, userRows, weekChange, windowStart,
 } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
@@ -168,6 +168,47 @@ describe("signupServers", () => {
       { source: "d", signups: 7, known: 7, manages: 1, shares: 1 },
     ]);
     expect(servers[0].parts).toBeUndefined();
+  });
+});
+
+describe("signupOrigins", () => {
+  it("adds up each source's countries and languages, and those not recorded; rows from before them are all not recorded", () => {
+    const rows: OpsSignup[] = [
+      { day: "2026-10-21", source: "direct", count: 5, countries: { BR: 2, US: 1 }, country_unknown: 2, locales: { "pt-BR": 2, "en-US": 2 }, locale_unknown: 1 },
+      { day: "2026-10-20", source: "direct", count: 4 },
+      { day: "2026-10-21", source: "chatgpt", count: 2, countries: { IN: 1, BR: 1 }, country_unknown: 0, locales: { "en-US": 2 }, locale_unknown: 0 },
+    ];
+    const origins = signupOrigins(rows);
+    expect(origins.rows).toEqual([
+      { source: "direct", signups: 9, countries: { BR: 2, US: 1 }, noCountry: 6, locales: { "pt-BR": 2, "en-US": 2 }, noLocale: 5 },
+      { source: "chatgpt", signups: 2, countries: { IN: 1, BR: 1 }, noCountry: 0, locales: { "en-US": 2 }, noLocale: 0 },
+    ]);
+    expect(origins.all).toEqual({ source: "all", signups: 11, countries: { BR: 3, US: 1, IN: 1 }, noCountry: 6, locales: { "pt-BR": 2, "en-US": 4 }, noLocale: 5 });
+    expect(origins.recorded).toBe(true);
+    // None recorded at all (a server before these, or before anyone signed in since).
+    expect(signupOrigins([{ day: "2026-10-20", source: "direct", count: 4 }]).recorded).toBe(false);
+  });
+  it("folds sources past the most into other, which lists them, as signupServers does", () => {
+    const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-21", source, count: 10 - index, countries: { US: 1 }, country_unknown: 9 - index, locales: {}, locale_unknown: 10 - index }));
+    const origins = signupOrigins(rows, 3);
+    expect(origins.rows.map((row) => [row.source, row.signups, row.countries, row.noCountry])).toEqual([["a", 10, { US: 1 }, 9], ["b", 9, { US: 1 }, 8], ["other", 15, { US: 2 }, 13]]);
+    expect(origins.rows[2].parts?.map((row) => row.source)).toEqual(["c", "d"]);
+    expect(origins.all.signups).toBe(34);
+  });
+});
+
+describe("topCounts, countryName and localeName", () => {
+  it("keeps the biggest, ties by code, and adds up the rest", () => {
+    expect(topCounts({ US: 2, BR: 5, DE: 2, FR: 1, JP: 1, XX: 0 })).toEqual({ top: [{ key: "BR", count: 5 }, { key: "DE", count: 2 }, { key: "US", count: 2 }], rest: 2 });
+    expect(topCounts({})).toEqual({ top: [], rest: 0 });
+  });
+  it("names countries and Discord's languages in English, region kept; a code it doesn't know stays as it is", () => {
+    expect(countryName("BR")).toBe("Brazil");
+    expect(countryName("US")).toBe("United States");
+    expect(localeName("pt-BR")).toBe("Brazilian Portuguese");
+    expect(localeName("es-419")).toBe("Latin American Spanish");
+    expect(localeName("fr")).toBe("French");
+    expect(localeName("not a locale")).toBe("not a locale");
   });
 });
 
