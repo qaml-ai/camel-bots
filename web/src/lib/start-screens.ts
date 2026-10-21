@@ -337,6 +337,23 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🎙️", label: "Voice messages", prompt: "When someone sends a voice message, reply with what they said, translated into English." },
     ],
   },
+  // camelai.com/discord/trivia-bot. The add-on ids are the page's round ids and its own-list tile. Questions by ctx.ai
+  // with json, the answers as buttons edited at the reveal, scores in ctx.sql, schedules and addRole
+  // (docs/bot-authoring.md).
+  trivia: {
+    title: "What should your trivia bot do?",
+    subtitle: "Here's a start. Change the topic, the timer or the points, or add more below.",
+    prefill: "Make a trivia bot. /trivia asks a new AI-written question on the topic you pick, with four answer buttons and a 10-second countdown. When time is up, show the answer, give 100 points to the fastest right answer and 50 to everyone else who got it, and keep a /leaderboard.",
+    placeholder: "A trivia bot for our anime server's quiz nights",
+    ideas: [],
+    addOns: [
+      { id: "typed", emoji: "⌨️", label: "Typed answers", sentence: "Add a round where people type their answers in the chat. The first right answer wins, and small typos still count." },
+      { id: "picture", emoji: "🖼️", label: "Picture round", sentence: "Add a picture round: make a picture with AI for each question and ask what it shows." },
+      { id: "daily", emoji: "☀️", label: "Question of the day", sentence: "Post a question of the day every morning at 9 with answer buttons, and keep each member's daily streak." },
+      { id: "champion", emoji: "👑", label: "Weekly champion", sentence: "Every Sunday evening, post the week's top players, give the winner the Trivia Champ role, and take it from last week's champion." },
+      { id: "own-list", emoji: "📝", label: "Members send questions", sentence: "Add a Send a question button that opens a form, and let staff approve each question before it joins the list." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */

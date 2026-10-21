@@ -93,6 +93,13 @@ describe("which start screen /new?for= opens", () => {
     expect(logging.prefill).toMatch(/^Keep a copy of each message\. /);
     expect(logging.addOnGroups.map((group) => group.label)).toEqual(["Members", "Server", "Read it back"]);
     expect(allAddOns(logging).map((addOn) => addOn.id)).toEqual(["members", "invites", "nicknames", "roles", "server", "staff", "voice", "history", "recap", "export"]);
+
+    // Filled in, one row of add-ons whose ids are camelai.com/discord/trivia-bot's rounds and its own-list tile.
+    const trivia = startScreen("trivia");
+    expect(trivia.title).toBe("What should your trivia bot do?");
+    expect(trivia.ideas).toEqual([]);
+    expect(trivia.prefill).toMatch(/^Make a trivia bot\. \/trivia asks/);
+    expect(allAddOns(trivia).map((addOn) => addOn.id)).toEqual(["typed", "picture", "daily", "champion", "own-list"]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
