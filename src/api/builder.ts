@@ -2410,7 +2410,7 @@ export class Builder {
           emoji: schema.Optional(schema.String()),
           description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
           paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again" })),
-          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.accent} ${voice.gender})`).join(", ")}. ctx.voice.join's voice wins over it` })),
+          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);

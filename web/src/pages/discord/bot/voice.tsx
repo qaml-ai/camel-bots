@@ -14,8 +14,8 @@ type Playing = { voice: string; state: "loading" | "playing" } | null;
 
 /**
  * Its voice in voice calls (Settings → Voice): the voices of @shared/voices, each with Play, which says a line (the one
- * typed, else one with its name) in that voice through camelRun. Picking one saves it, as the picture does. Its code's
- * ctx.voice.join({ voice }) still wins.
+ * typed, else one with its name) through camelRun in the same OpenAI voice a call speaks in. Picking one saves it, as
+ * the picture does. Its code's ctx.voice.join({ voice }) still wins.
  */
 export function VoiceRow({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
@@ -111,10 +111,7 @@ export function VoiceRow({ bot }: { bot: Bot }) {
                 </span>
                 <span className="grid min-w-0">
                   <span className="truncate text-sm font-semibold text-dc-strong">{voice.name}</span>
-                  <span className="truncate text-[13px] text-muted-foreground">
-                    {voice.description} · {voice.accent}
-                    {voice.gender === "neutral" ? ", neutral" : ""}
-                  </span>
+                  <span className="truncate text-[13px] text-muted-foreground">{voice.description}</span>
                 </span>
               </button>
               <Button

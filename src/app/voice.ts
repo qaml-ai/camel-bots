@@ -44,17 +44,17 @@ import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
-import { botVoice, DEFAULT_VOICE, speechVoices, type VoiceCharacter } from "../shared/voices.ts";
+import { botVoice, callVoice, DEFAULT_VOICE, type VoiceCharacter } from "../shared/voices.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
   const { rows: [row] } = await db.query<{ voice: string | null }>("select voice from app_bots where bot = $1", [bot]);
-  return row?.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE;
+  return (row?.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE;
 }
 
-/** Native realtime provider/voice, or the existing saved voice mapped to OpenAI. */
+/** A character's own provider and voice, or one of ours (or an OpenAI name) as the OpenAI realtime voice it is. */
 const sessionVoice = (name: string | VoiceCharacter) => typeof name === "string"
-  ? { voice: speechVoices(name).openai, provider: "openai" as const }
+  ? { voice: callVoice(name), provider: "openai" as const }
   : { voice: name.id, provider: name.provider ?? "openai", ...(name.publicOwnerId ? { publicOwnerId: name.publicOwnerId } : {}) };
 
 /** The REST calls voice makes with an app's client. */
@@ -402,14 +402,14 @@ export class VoiceCalls {
 
   /**
    * A voice's preview (Settings → Voice): `text` said in `voice` by camelRun's POST /v1/speech, streamed back as WAV
-   * as it is made and kept nowhere. Paid from the owner's camel-builder day, as previews are. Throws HostError saying
-   * why when camelRun can't make it.
+   * as it is made and kept nowhere. It names no provider, so OpenAI's text to speech says it, in the OpenAI voice a call
+   * speaks in (`callVoice`): the same voice as the call. Paid from the owner's camel-builder day, as previews are.
+   * Throws HostError saying why when camelRun can't make it.
    */
   async previewVoice(input: { bot: string; owner: string; voice: string; text: string; signal?: AbortSignal }): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
-    const voices = speechVoices(input.voice);
     try {
       return await this.#camelRun.speech({
-        text: input.text, voice: voices.openai, speech: { voices }, subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
+        text: input.text, voice: callVoice(input.voice), subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
       }, input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined);
     } catch (error) {
       const { status, code } = error as CamelRunError;
@@ -589,8 +589,8 @@ export class VoiceCalls {
       let error = firstError;
       if (speak && request.realtime && !options.voiceFallback && voiceFailure(firstError)) {
         options.voiceFallback = true;
-        options.voice = { provider: "openai", id: speechVoices(DEFAULT_VOICE).openai };
-        body.realtime = { ...body.realtime, provider: "openai", voice: speechVoices(DEFAULT_VOICE).openai };
+        options.voice = { provider: "openai", id: callVoice(DEFAULT_VOICE) };
+        body.realtime = { ...body.realtime, provider: "openai", voice: callVoice(DEFAULT_VOICE) };
         delete body.realtime.publicOwnerId;
         delete body.voice;
         await this.#fallbackNotice(link, bot, channel, options.voiceName);
@@ -652,7 +652,7 @@ export class VoiceCalls {
       if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(() => {});
       await this.#fallbackNotice(link, call.bot, call.channel, call.options.voiceName);
       try {
-        await this.join(call.bot, call.channel, { speak: true, wakeWords: (await this.#options.released?.(call.bot))?.manifest.wakeWords, options: { ...call.options, voiceFallback: true, voice: { provider: "openai", id: speechVoices(DEFAULT_VOICE).openai } } });
+        await this.join(call.bot, call.channel, { speak: true, wakeWords: (await this.#options.released?.(call.bot))?.manifest.wakeWords, options: { ...call.options, voiceFallback: true, voice: { provider: "openai", id: callVoice(DEFAULT_VOICE) } } });
         return { left: false };
       } catch (error) {
         await this.#botLog(call.bot, "warn", `camel: default voice retry failed: ${(error as Error).message}`);

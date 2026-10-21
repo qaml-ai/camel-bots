@@ -148,6 +148,21 @@ export interface FakeEndUser {
 
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
+/**
+ * The voices OpenAI's realtime models speak in, as camelRun lists them (its src/voice/realtime/openai.ts): a voice
+ * session's `realtime.voice` for provider openai must be one of them (its voice-sessions.ts refuses others with a 400).
+ */
+export const OPENAI_REALTIME_VOICES: readonly string[] = ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"];
+/** The voices OpenAI's text to speech (gpt-4o-mini-tts, camelRun's POST /v1/speech without providers) speaks in. */
+export const OPENAI_SPEECH_VOICES: readonly string[] = [...OPENAI_REALTIME_VOICES, "fable", "nova", "onyx"];
+
+/** camelRun's 400 for a realtime voice its OpenAI model doesn't have, or null (any other provider's is its own). */
+export function realtimeVoiceRefusal(body: any): { error: string } | null {
+  const realtime = body?.realtime;
+  if (body?.brain === "listen" || !realtime || realtime.voice === undefined || (realtime.provider ?? "openai") !== "openai") return null;
+  return OPENAI_REALTIME_VOICES.includes(realtime.voice) ? null : { error: `realtime.voice must be one of openai's: ${OPENAI_REALTIME_VOICES.join(", ")}` };
+}
+
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
@@ -607,12 +622,16 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (method === "POST" && path === "/v1/speech") {
       if (typeof body?.text !== "string" || !body.text.trim() || body.text.length > 4_000) refuse(400, "invalid_request", "text must be 1 to 4,000 characters");
       if (body.format !== undefined && !["pcm", "wav"].includes(body.format)) refuse(400, "invalid_request", "format must be one of: pcm, wav");
+      // Without providers, OpenAI says it, and OpenAI refuses a voice it doesn't have.
+      if (body.speech === undefined && !OPENAI_SPEECH_VOICES.includes(body.voice ?? "alloy")) refuse(400, "invalid_request", "OpenAI would not make this speech (HTTP 400)");
       const wav = Buffer.alloc(44 + 480);
       wav.write("RIFF", 0); wav.write("WAVE", 8);
       return { content: wav, contentType: body.format === "pcm" ? "audio/pcm" : "audio/wav", version: 0 };
     }
     // Voice sessions a browser is the call of (provider "browser"): made, spoken in, ended. Discord's are app-voice's fake.
     if (method === "POST" && path === "/v1/voice/sessions" && body?.provider === "browser") {
+      const refused = realtimeVoiceRefusal(body);
+      if (refused) refuse(400, "invalid_request", refused.error);
       const id = `vs_${randomBytes(12).toString("hex")}`;
       voiceSessions.set(id, { body, said: [], ended: false });
       return [201, { id, state: "connecting", browser: { url: `wss://camelrun.test/v1/voice/sessions/${id}/socket`, token: `vt_${id}`, expiresAt: Date.now() + 600_000 } }];

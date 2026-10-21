@@ -1460,7 +1460,7 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app */
             chatsInDms: boolean;
-            /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
+            /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
             /** @description The released manifest voice character, overriding the saved Voice setting */
             voiceCharacter?: {

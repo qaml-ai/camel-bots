@@ -5,7 +5,8 @@ import { addressNames, joinOptions, names, transcriptionPrompt } from "../src/ap
 import { joinsByItself, realtimePersona } from "../src/app/voice.ts";
 import { voiceAgentConfig } from "../src/app/agents.ts";
 import { removedVoiceCalls } from "../src/runtime/voice-removed.ts";
-import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, botVoice, isVoiceName, speechVoices } from "../src/shared/voices.ts";
+import { BOT_VOICES, DEFAULT_VOICE, OPENAI_VOICES, SAME_AS, VOICE_IDS, botVoice, callVoice, isVoiceName } from "../src/shared/voices.ts";
+import { OPENAI_REALTIME_VOICES, OPENAI_SPEECH_VOICES } from "./camelrun.ts";
 
 test("join options: each checked, saying what it takes; wake words are the manifest's", () => {
   assert.deepEqual(joinOptions(undefined), {});
@@ -91,24 +92,39 @@ test("the transcription expects the bot's names and words", () => {
   assert.equal(transcriptionPrompt("x", [], ["y".repeat(2_000)]).length, 1_000);
 });
 
-test("voices: one list, each an ElevenLabs voice with an OpenAI fallback; OpenAI's names still work", () => {
-  assert.ok(BOT_VOICES.length >= 8 && BOT_VOICES.length <= 12);
+test("voices: one list, each its own OpenAI realtime voice, which calls and previews speak in; old names still work", () => {
+  assert.equal(BOT_VOICES.length, OPENAI_REALTIME_VOICES.length, "one for each voice the realtime model has");
   assert.equal(new Set(BOT_VOICES.map(voice => voice.id)).size, BOT_VOICES.length, "ids are unique");
-  assert.equal(new Set(BOT_VOICES.map(voice => voice.elevenlabs)).size, BOT_VOICES.length, "each its own ElevenLabs voice");
+  assert.equal(new Set(BOT_VOICES.map(voice => voice.openai)).size, BOT_VOICES.length, "no two sound the same in a call");
   assert.ok(botVoice(DEFAULT_VOICE), "the default is one of them");
   for (const voice of BOT_VOICES) {
-    assert.match(voice.elevenlabs, /^[A-Za-z0-9]{20}$/, voice.id);
-    assert.ok(Object.hasOwn(OPENAI_VOICES, voice.openai), `${voice.id} falls back to an OpenAI voice`);
+    // camelRun refuses any other realtime voice (Laura's nova, Brian's onyx and George's fable were, so their calls fell back to alloy).
+    assert.ok(OPENAI_REALTIME_VOICES.includes(voice.openai), `${voice.id} speaks in one of the realtime model's voices`);
+    assert.ok(OPENAI_SPEECH_VOICES.includes(voice.openai), `${voice.id}'s preview is said in that voice`);
+    assert.equal(callVoice(voice.id), voice.openai);
     assert.ok(!Object.hasOwn(OPENAI_VOICES, voice.id), `${voice.id} is not an OpenAI voice's name`);
-    assert.ok(voice.description && voice.accent, voice.id);
+    assert.ok(voice.description, voice.id);
+    assert.deepEqual(Object.keys(voice).sort(), ["description", "gender", "id", "name", "openai"], "no ElevenLabs voice: its premade ones end on 2026-12-31");
   }
-  // Each OpenAI voice is the fallback of the voice it stands for.
-  for (const [openai, id] of Object.entries(OPENAI_VOICES)) assert.equal(botVoice(id)?.openai, openai, openai);
-  assert.deepEqual(speechVoices("george"), { elevenlabs: "JBFqnCBsd6RMkjVDRZzb", openai: "fable" });
-  assert.deepEqual(speechVoices("onyx"), { elevenlabs: botVoice("brian")!.elevenlabs, openai: "onyx" });
-  // The default is how bots spoke before the setting: camelRun's ElevenLabs default (Rachel), OpenAI's alloy.
-  assert.deepEqual(speechVoices(DEFAULT_VOICE), { elevenlabs: "21m00Tcm4TlvDq8ikWAM", openai: "alloy" });
-  assert.ok(isVoiceName("aria") && isVoiceName("coral") && !isVoiceName("darth") && !isVoiceName(7));
+  // OpenAI's names: each the voice that speaks in it, or in its nearest, as camelRun maps them.
+  for (const [openai, id] of Object.entries(OPENAI_VOICES)) {
+    assert.ok(botVoice(id), openai);
+    assert.equal(callVoice(openai), OPENAI_REALTIME_VOICES.includes(openai) ? openai : { nova: "marin", onyx: "cedar", fable: "ballad" }[openai], openai);
+  }
+  assert.ok(OPENAI_REALTIME_VOICES.every(openai => Object.hasOwn(OPENAI_VOICES, openai)), "every realtime voice may be named");
+  assert.deepEqual([callVoice("laura"), callVoice("brian"), callVoice("george"), callVoice("nova"), callVoice("onyx"), callVoice("fable")], ["marin", "cedar", "ballad", "marin", "cedar", "ballad"]);
+  // River and Daniel, offered before, spoke in Rachel's and George's voices: they are those now, and still accepted.
+  assert.deepEqual(SAME_AS, { river: "rachel", daniel: "george" });
+  for (const [old, now] of Object.entries(SAME_AS)) {
+    assert.ok(!VOICE_IDS.includes(old), `${old} isn't offered`);
+    assert.equal(botVoice(old)?.id, now);
+    assert.equal(callVoice(old), callVoice(now));
+    assert.ok(isVoiceName(old));
+  }
+  // The default is how bots spoke before the setting: OpenAI's alloy. Anything else unknown speaks in it.
+  assert.equal(callVoice(DEFAULT_VOICE), "alloy");
+  assert.equal(callVoice("darth"), "alloy");
+  assert.ok(isVoiceName("aria") && isVoiceName("coral") && isVoiceName("marin") && !isVoiceName("darth") && !isVoiceName(7));
 });
 
 

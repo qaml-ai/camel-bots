@@ -500,8 +500,8 @@ export class Bots {
         }),
       } : null,
       chatsInDms: row.chats_in_dms,
-      // A voice since dropped from the list is the default's.
-      voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
+      // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
+      voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       updatedAt: iso(row.updated_at),
     }));
@@ -600,7 +600,8 @@ export class Bots {
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string }) {
     await this.owned(user, bot);
-    if (input.voice !== undefined && !botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
+    const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
+    if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     if (input.picture !== undefined && (await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
@@ -624,7 +625,7 @@ export class Bots {
         picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, input.voice ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
     return this.get(user, bot);
   }
 
