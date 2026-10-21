@@ -284,6 +284,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
   // In no channel yet: the model is told it answers nobody until the person adds it, with the link.
   assert.match(published.structuredContent.next, /is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to\. .*install\.url/);
+  assert.equal(published.structuredContent.bot.chatsInDms, false);
   // A live bot's failures: how many, the commonest kind and its latest line, with what people wrote left out (#7).
   assert.equal((await call("get_bot", { bot: "dice-roller" })).structuredContent.failingLately, undefined);
   await db.query(`insert into bot_events (bot, version, kind, name, ok, error, wall_ms, node, user_id, user_name, at) values
@@ -296,6 +297,14 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.equal(failing.latestLine, `SyntaxError: Unexpected token "…", "…"... is not valid JSON`);
   assert.match(failing.next, /^@dice-roller failed 3 times in the last 24 hours\. .*message_builder/);
   assert.ok(!/meet me|someone|900000000000000001/.test(JSON.stringify(failing)));
+  // One that chats in DMs (carried over, as migrations/111 did): the person can talk to it there, but nobody in a server.
+  await db.query("update discord_bots set dm_chat_carried = true where bot = $1", [bot.id]);
+  const chatting = await call("publish_bot", { bot: "dice-roller" });
+  assert.ok(!chatting.isError, chatting.content[0].text);
+  assert.equal(chatting.structuredContent.bot.chatsInDms, true);
+  assert.match(chatting.structuredContent.next, /^dice-roller chats in DMs, so the person can talk to it in their Discord DMs with camelBot\. It is in no channel yet, so nobody in a server can use it\. Tell the person both, and how to add it: .*install\.url/);
+  assert.equal((await call("get_bot", { bot: "dice-roller" })).structuredContent.bot.chatsInDms, true);
+  await db.query("update discord_bots set dm_chat_carried = false where bot = $1", [bot.id]);
   assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
   assert.equal((await call("create_bot", {})).isError, true);
   // A bot token never reaches camel-builder, from a message or a new bot's description.
@@ -333,13 +342,14 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);
   // By id or by name, no tool reaches the reviewer's bot for ana, and nothing reaches camel-builder or Discord for it.
   const prompts = camelRun.agent(agentKey)!.prompts.length;
+  const live = (await call("get_bot", { bot: bot.id })).structuredContent.bot.publishedVersion;
   for (const [name, args] of [["get_install_link", { bot: bot.id }], ["publish_bot", { bot: bot.id }], ["publish_bot", { bot: "dice-roller" }], ["message_builder", { bot: bot.id, message: "delete everything" }]] as const) {
     const result = await call(name, args, ana.tokens.access_token);
     assert.equal(result.isError, true, name);
     assert.match(result.content[0].text, /no bot called/, name);
   }
   assert.equal(camelRun.agent(agentKey)!.prompts.length, prompts);
-  assert.equal((await call("get_bot", { bot: bot.id })).structuredContent.bot.publishedVersion, 1, "the reviewer's bot is as it was");
+  assert.equal((await call("get_bot", { bot: bot.id })).structuredContent.bot.publishedVersion, live, "the reviewer's bot is as it was");
   // The bot binding route needs a Discord token too, for the reviewer's own bot.
   const bind = await web("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
   assert.deepEqual([bind.status, bind.body.error.code], [403, "discord_required"]);

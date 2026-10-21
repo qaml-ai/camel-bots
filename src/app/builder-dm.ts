@@ -1519,7 +1519,7 @@ export class BuilderDm {
    * them talk to it in this DM. None without DM chats (dmChat).
    */
   private async tryCard(channel: Snowflake, bot: { id: string; name: string }) {
-    if (!this.options.dmChat || !(await this.options.directory.dmChats(bot.id))) return;
+    if (!(await this.chatsHere(bot.id))) return;
     await this.say(channel, `**@${bot.name}** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.`,
       [row([button("Try it here", ButtonStyle.primary, { customId: `cb:try:${bot.id}` })])]);
   }
@@ -1541,11 +1541,22 @@ export class BuilderDm {
     if (was === id) await this.followUp(interaction, `You're talking to @${name} already.`);
   }
 
-  /** The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it). */
+  /** Whether people can talk to `bot` in this DM now: DM chats are on, and it chats in DMs (BotDirectory.dmChats). */
+  private async chatsHere(bot: string): Promise<boolean> {
+    return !!this.options.dmChat && await this.options.directory.dmChats(bot);
+  }
+
+  /**
+   * The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it).
+   * One that chats in DMs gets Try it here next (tryCard), so this says only what a channel adds: people in a server.
+   */
   private async addCard(channel: Snowflake, bot: { id: string; name: string }) {
     if ((await this.options.directory.botGuilds(bot.id)).length) return;
     const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
-    await this.say(channel, `**@${bot.name}** is live, but it only answers in the channels it's added to. Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
+    const lead = (await this.chatsHere(bot.id))
+      ? `**@${bot.name}** is published. People in a server can use it once it's in a channel there.`
+      : `**@${bot.name}** is live, but it only answers in the channels it's added to.`;
+    await this.say(channel, `${lead} Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
   }
 
   /**

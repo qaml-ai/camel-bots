@@ -10,7 +10,7 @@ import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
-import { noServerHelp } from "../shared/no-server.ts";
+import { chatsInDms, noServerHelp } from "../shared/no-server.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -1826,8 +1826,8 @@ export class Builder {
   /** A version of a bot's, as `versions` shows it; just its number once the bot is gone. */
   /**
    * Where a bot just released can answer, for publish_bot's result: its channels, and when it has nowhere to answer
-   * (in no channel; under its own app, in no server of its channels), what to tell the person. Nothing when it can't
-   * be told (never fails the call).
+   * (in no channel, where one that chats in DMs still answers them in their DMs; under its own app, in no server of its
+   * channels), what to tell the person. Nothing when it can't be told (never fails the call).
    */
   private async placement(owner: string, bot: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
     const listed = await this.config.bots.get(owner, bot).catch(() => null);
@@ -1843,10 +1843,15 @@ export class Builder {
       };
     }
     if (!channels) {
-      return {
-        channels, nowhere: "It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. " +
-          "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
-      };
+      const card = "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.";
+      // One that chats in DMs answers them there (DM_CHATS_SQL, as the web's chatsInDms), but nobody in a server yet.
+      if (chatsInDms(listed)) {
+        return {
+          channels, nowhere: "It chats in DMs, so they can talk to it in their Discord DMs with camelBot (in a DM, a Try it here card comes after this). " +
+            `It is in no channel yet, so nobody in a server can use it. Say both in one line. ${card}`,
+        };
+      }
+      return { channels, nowhere: `It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to. Say so in one line. ${card}` };
     }
     if (!listed.app) return { channels };
     const app = listed.app.id;

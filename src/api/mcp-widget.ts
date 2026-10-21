@@ -192,7 +192,9 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
       if (bot.page) actions.appendChild(button("Open in camelBots", "secondary", function () { open(bot.page); }));
       root.appendChild(actions);
     } else {
-      if (!places.length) root.appendChild(text("div", "where", bot.publishedVersion || data.published ? "Not in a channel yet: a bot only answers in the channels it's added to." : "Not in a Discord server yet."));
+      if (!places.length) root.appendChild(text("div", "where", !(bot.publishedVersion || data.published) ? "Not in a Discord server yet."
+        : bot.chatsInDms ? "You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it."
+        : "Not in a channel yet: a bot only answers in the channels it's added to."));
       if (picking) {
         var box = text("div", "pick");
         if (data.refused) box.appendChild(text("div", "problem", data.refused.message));

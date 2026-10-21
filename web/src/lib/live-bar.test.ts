@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { liveBar, liveBarSettled } from "./live-bar";
 
 const binding = { guildId: "1", guildName: "Dice Goblins", channelId: "2", channelName: "tavern" };
-const bot = (over: Partial<Parameters<typeof liveBar>[0]> = {}) => ({ status: "live" as const, releasedVersion: 2, bindings: [binding], app: null, ...over });
+const bot = (over: Partial<Parameters<typeof liveBar>[0]> = {}) => ({ status: "live" as const, releasedVersion: 2, bindings: [binding], app: null, chatsInDms: false, ...over });
 
 describe("liveBar", () => {
   it("offers Publish while saved changes aren't live", () => {
@@ -15,6 +15,8 @@ describe("liveBar", () => {
   });
   it("then Add to a channel while it's live in none", () => {
     expect(liveBar(bot({ bindings: [] }), { pending: 0, commands: 1 })).toEqual({ text: "is live, but in no channel, so it answers nobody yet.", action: "add" });
+    // One that chats in DMs answers its owner there.
+    expect(liveBar(bot({ bindings: [], chatsInDms: true }), { pending: 0, commands: 1 })).toEqual({ text: "works in your DMs with camelBot, but nobody in a server can use it yet.", action: "add" });
   });
   it("says nothing when it's live as saved and in a channel, paused, or its own app isn't ready", () => {
     expect(liveBar(bot(), { pending: 0, commands: 1 })).toBeNull();

@@ -378,7 +378,13 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
     const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
     assert.equal(nowhere.channels, 0);
     assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
+    // One that chats in DMs (carried over, as migrations/111 did): they can talk to it there, but nobody in a server can.
+    await db.query("update discord_bots set dm_chat_carried = true where bot = $1", [dice]);
+    const dms = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0d", approvedBy: byAna })).value;
+    assert.match(dms.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot \(in a DM, a Try it here card comes after this\)\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\. .*don't call request_install unless they ask/);
+    assert.doesNotMatch(dms.nowhere, /answers nobody/);
   } finally {
+    await db.query("update discord_bots set dm_chat_carried = false where bot = $1", [dice]);
     for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
   }
   // In a server as a voice bot (every channel by the install), a version that reads channels: the result asks the

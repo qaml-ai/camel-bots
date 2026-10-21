@@ -98,6 +98,13 @@ hear nothing. The same round tells the owner (`deliverPlacement`), once per bot 
 - **What it says**: that a bot only answers in the channels it's added to, and one link: `/bots/<bot>/add` (Discord's
   screen to pick a server and channel; an own app's goes to its page's picker, which invites the app), or, for
   `app_not_in_server`, the bot's page, whose Add to server button invites the app. Text and look: `placementNotice`.
+- **A bot that chats in DMs** (`dms`: the shared rule, `DM_CHATS_SQL`, as `BotDirectory.dmChats` and the web's
+  `chatsInDms`) still gets it, reworded: it isn't broken, as its owner can talk to it in their DMs with camelBot, but
+  nobody else can use it until it's in a server, and bots other people use bring their owners back (below). "Your bot
+  @aria is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody
+  in a server can use it. To let others use it, add it to a channel in one click: …", under the subject "@aria works
+  in your DMs, but not in a server yet" ("is live, but" read as broken). The same link and ledger (`no_channel`).
+  camel-builder's line says so too, and calls request_install only if they want it in a server.
 - **Ledger**: `placement_notices` (migrations/083), one row per bot and channel (dm or email), claimed `pending` first;
   a bot with any row is never told again. Opted-out owners get a `skipped` row.
 
