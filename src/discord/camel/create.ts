@@ -13,9 +13,9 @@ import type { CamelReply, CamelSubcommand } from "./index.ts";
 export interface CamelBuilder {
   /**
    * Point the user's DMs at camel-builder and greet them there; `channel`: where they ran it, `guild`: its server (null
-   * in DMs). What to answer them.
+   * in DMs), `locale`: the language of their Discord app (the interaction's). What to answer them.
    */
-  create(user: RawUser, channel: Snowflake | null, idea: string | undefined, guild: Snowflake | null): Promise<string>;
+  create(user: RawUser, channel: Snowflake | null, idea: string | undefined, guild: Snowflake | null, locale?: string): Promise<string>;
 }
 
 export function createCommand(builder: CamelBuilder): CamelSubcommand {
@@ -28,7 +28,7 @@ export function createCommand(builder: CamelBuilder): CamelSubcommand {
       const user = invocation.interaction.member?.user ?? invocation.interaction.user;
       if (!user) return "Discord didn't say who you are. Try again.";
       const idea = typeof invocation.options.idea === "string" ? invocation.options.idea : undefined;
-      return builder.create(user, invocation.interaction.channel_id ?? invocation.interaction.channel?.id ?? null, idea, invocation.guild);
+      return builder.create(user, invocation.interaction.channel_id ?? invocation.interaction.channel?.id ?? null, idea, invocation.guild, invocation.interaction.locale);
     },
   };
 }
