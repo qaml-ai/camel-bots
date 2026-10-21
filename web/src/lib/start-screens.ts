@@ -397,6 +397,24 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "staff", emoji: "🛠️", label: "Staff tools", sentence: "Add staff-only commands to give XP, set anyone's starting XP or level (to bring levels over from another bot), and reset someone, for members with Manage Server." },
     ],
   },
+  // camelai.com/discord/application-bot. The prefill is the page's work order, and the ideas are its six position forms
+  // (a form opened by /apply or a button, a staff post with Approve and Deny, then the role and a welcome DM: modals,
+  // buttons, addRole and dm; docs/bot-authoring.md).
+  application: {
+    title: "What should your application bot do?",
+    subtitle: "Here's a start. Change the questions and roles, or start from a form below.",
+    prefill: "Make a staff application bot. /apply opens a form with four questions. Post each application in #applications with the answers and their picture, plus Approve and Deny buttons only staff can use. Approve gives the Moderator role and sends a friendly welcome DM. Deny asks for a reason and DMs it to them.",
+    placeholder: "Take staff applications with a form, and let staff approve each one with a button",
+    ideasLabel: "Or start from a form:",
+    ideas: [
+      { emoji: "🛡️", label: "Moderator", prompt: "/apply opens a Moderator form that asks for their time zone, why they want to help, hours a week (1-3, 4-8 or 9+) and what they'd do about someone spamming. Post each application in #applications with Approve and Deny buttons. Approve gives the Moderator role and sends a welcome DM." },
+      { emoji: "🎉", label: "Event host", prompt: "Take event host applications with a form: their event idea, what kind of event (game night, movie night, trivia or art jam), which days work, and whether they've hosted before. Post them in #applications with Approve and Deny buttons, and give the Event Team role on approval." },
+      { emoji: "🎨", label: "Artist", prompt: "Make an artist application form with their art style, a portfolio image upload, whether they're open for commissions, and a link to more of their work. Show the portfolio image in the staff post, with Approve and Deny buttons. Approve gives the Artist role." },
+      { emoji: "🤝", label: "Partnership", prompt: "Take partnership applications with a form: server name, invite link, what their server is about and why they want to partner. Post each one in #partner-requests with Approve and Deny buttons. On approval, give the Partner role and DM them our partner guidelines." },
+      { emoji: "⛏️", label: "Minecraft whitelist", prompt: "Take whitelist applications for our Minecraft server. The form asks for their Minecraft username, how they found us, what they love to build, and a checkbox that they read the rules. Staff approve or deny in #applications. Approval gives the Whitelisted role and DMs them the server address." },
+      { emoji: "🚓", label: "Roleplay department", prompt: "Take department applications for our roleplay server. The form asks for their Roblox username, which department (Police, Fire or EMS), why they picked it, and the callsign they'd like. Post them in #applications with Accept and Deny buttons, and give that department's role on approval." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */

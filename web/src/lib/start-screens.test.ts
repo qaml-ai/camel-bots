@@ -107,6 +107,14 @@ describe("which start screen /new?for= opens", () => {
     expect(leveling.ideas).toEqual([]);
     expect(leveling.prefill).toMatch(/^Build a leveling bot for my server\. Each message earns 15 to 25 XP/);
     expect(allAddOns(leveling).map((addOn) => addOn.id)).toEqual(["voice", "boost", "weekends", "dm", "art", "staff"]);
+
+    // Filled in with camelai.com/discord/application-bot's work order, and its six position forms as ideas.
+    const application = startScreen("application");
+    expect(application.title).toBe("What should your application bot do?");
+    expect(application.prefill).toMatch(/^Make a staff application bot\. \/apply opens a form with four questions\./);
+    expect(application.ideasLabel).toBe("Or start from a form:");
+    expect(application.ideas.map((idea) => idea.label)).toEqual(["Moderator", "Event host", "Artist", "Partnership", "Minecraft whitelist", "Roleplay department"]);
+    expect(application.addOnGroups).toEqual([]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
