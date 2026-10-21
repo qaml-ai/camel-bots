@@ -179,6 +179,22 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🏆", label: "Tournaments", prompt: "Run tournaments with sign-ups and brackets, and post each round's results" },
     ],
   },
+  // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link `&add=<id>`). The bot
+  // mentions users only; its role, card and DM are addRole/createRole, images.generate and dm (docs/bot-authoring.md).
+  birthday: {
+    title: "What should your birthday bot do?",
+    subtitle: "Here's a start. Change anything you like, or add more below.",
+    prefill: "Let members save their birthday and time zone with /birthday set. At 9 am their time, wish them happy birthday in #birthdays and mention them by name.",
+    placeholder: "Wish members happy birthday in #birthdays on their day",
+    ideas: [],
+    addOns: [
+      { id: "role", emoji: "🎀", label: "Birthday role", sentence: "Give them a pink Birthday role at the top of the member list for the day, and take it off the next morning." },
+      { id: "card", emoji: "🎨", label: "Card from their avatar", sentence: "Make each person a birthday card picture with AI from their avatar, and post it with the wish." },
+      { id: "dm", emoji: "💌", label: "Birthday DM", sentence: "Also send them a friendly birthday DM." },
+      { id: "month", emoji: "📅", label: "This month's list", sentence: "Add /birthday month to show everyone's birthday this month." },
+      { id: "countdown", emoji: "⏳", label: "Countdown", sentence: "Add /birthday countdown to show how many days are left until your birthday." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */

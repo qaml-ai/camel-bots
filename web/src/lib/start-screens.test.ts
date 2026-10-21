@@ -53,6 +53,14 @@ describe("which start screen /new?for= opens", () => {
     expect(moderation.prefill).toMatch(/^Give moderators \/warn/);
     expect(moderation.addOnGroups.map((group) => group.label)).toEqual(["Rules", "Logs and commands"]);
     expect(allAddOns(moderation).map((addOn) => addOn.id)).toEqual(["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"]);
+
+    // Filled in, one row of add-ons whose ids camelai.com/discord/birthday-bot's idea cards link to.
+    const birthday = startScreen("birthday");
+    expect(birthday.title).toBe("What should your birthday bot do?");
+    expect(birthday.ideas).toEqual([]);
+    expect(birthday.prefill).toMatch(/^Let members save their birthday .* with \/birthday set\./);
+    expect(allAddOns(birthday).map((addOn) => addOn.id)).toEqual(["role", "card", "dm", "month", "countdown"]);
+    expect(startWords(birthday, "role")).toBe(`${birthday.prefill}\n${START_SCREENS.birthday.addOns![0].sentence}`);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
