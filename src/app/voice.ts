@@ -44,7 +44,7 @@ import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
-import { botVoice, callVoice, DEFAULT_VOICE, type VoiceCharacter } from "../shared/voices.ts";
+import { botVoice, callVoice, DEFAULT_VOICE, OPENAI_VOICES, type VoiceCharacter } from "../shared/voices.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
@@ -52,10 +52,15 @@ export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promi
   return (row?.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE;
 }
 
-/** A character's own provider and voice, or one of ours (or an OpenAI name) as the OpenAI realtime voice it is. */
+/**
+ * A character's own provider and voice, or one of ours (or an OpenAI name) as the OpenAI realtime voice it is. An OpenAI
+ * character named by an OpenAI name ({ id: "nova" }) is that voice too: the realtime model refuses nova, onyx and fable.
+ */
 const sessionVoice = (name: string | VoiceCharacter) => typeof name === "string"
   ? { voice: callVoice(name), provider: "openai" as const }
-  : { voice: name.id, provider: name.provider ?? "openai", ...(name.publicOwnerId ? { publicOwnerId: name.publicOwnerId } : {}) };
+  : (name.provider ?? "openai") === "openai" && Object.hasOwn(OPENAI_VOICES, name.id)
+    ? { voice: callVoice(name.id), provider: "openai" as const }
+    : { voice: name.id, provider: name.provider ?? "openai", ...(name.publicOwnerId ? { publicOwnerId: name.publicOwnerId } : {}) };
 
 /** The REST calls voice makes with an app's client. */
 type Rest = Pick<DiscordRest, "get" | "post">;

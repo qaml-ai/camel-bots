@@ -616,6 +616,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(session.body.voice, undefined, "native IDs are only sent in realtime.voice");
     await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${next.body.session}`);
   }
+  // A voice of the list, or an OpenAI name typed or as an object, is the OpenAI realtime voice it is (Laura's marin; the
+  // realtime model refuses nova and fable, as the fake does).
+  for (const [voice, sent] of [["laura", "marin"], [{ id: "nova" }, "marin"], [{ provider: "openai", id: "fable" }, "ballad"]] as const) {
+    const next = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice });
+    assert.equal(next.status, 200, JSON.stringify(next.body));
+    const session = camelRun.voiceSessions.get(next.body.session)!;
+    assert.deepEqual([session.body.realtime.provider, session.body.realtime.voice], ["openai", sent], JSON.stringify(voice));
+    await call(ana, "DELETE", `/api/bots/${bot.id}/preview/voice/${next.body.session}`);
+  }
   const badVoice = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: { provider: "bad", id: "cat" } });
   assert.equal(badVoice.status, 400);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/voice/${liveTest.session}/heard`, { text: "mochi?" })).status, 404);
