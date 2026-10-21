@@ -61,6 +61,14 @@ describe("which start screen /new?for= opens", () => {
     expect(birthday.prefill).toMatch(/^Let members save their birthday .* with \/birthday set\./);
     expect(allAddOns(birthday).map((addOn) => addOn.id)).toEqual(["role", "card", "dm", "month", "countdown"]);
     expect(startWords(birthday, "role")).toBe(`${birthday.prefill}\n${START_SCREENS.birthday.addOns![0].sentence}`);
+
+    // Filled in, two groups whose ids camelai.com/discord/giveaway-bot's rule tickets use.
+    const giveaway = startScreen("giveaway");
+    expect(giveaway.title).toBe("What should your giveaway bot do?");
+    expect(giveaway.ideas).toEqual([]);
+    expect(giveaway.prefill).toMatch(/^Give organizers a \/giveaway command/);
+    expect(giveaway.addOnGroups.map((group) => group.label)).toEqual(["Who can enter", "After the draw"]);
+    expect(allAddOns(giveaway).map((addOn) => addOn.id)).toEqual(["role", "age", "boost", "once", "claim", "reroll", "dm"]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {

@@ -195,6 +195,35 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "countdown", emoji: "⏳", label: "Countdown", sentence: "Add /birthday countdown to show how many days are left until your birthday." },
     ],
   },
+  // camelai.com/discord/giveaway-bot. The add-on ids are the page's rule tickets' ids (rule-<id>). Winners are
+  // mentioned one by one; entry rules read the member's roles and join date, and the draw is a one-time alarm
+  // (docs/bot-authoring.md).
+  giveaway: {
+    title: "What should your giveaway bot do?",
+    subtitle: "Here's a start. Change anything you like, or add rules below.",
+    prefill: "Give organizers a /giveaway command with the prize, how long it runs and how many winners. Post it with an Enter button that shows the number of entries, draw at random when time is up, and mention the winners by name.",
+    placeholder: "Post a giveaway with an Enter button and draw a winner on time",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "Who can enter",
+        addOns: [
+          { id: "role", label: "A role to enter", sentence: "Only members with the Level 5 role can enter. Tell anyone else privately which role they need." },
+          { id: "age", label: "Here for a week", sentence: "Members can enter once they've been in the server for a week." },
+          { id: "boost", label: "Boosters get 2 entries", sentence: "Server boosters get two entries, and each person is told privately how many they have." },
+          { id: "once", label: "Leave button", sentence: "Add a Leave button that takes the entry back any time before the end." },
+        ],
+      },
+      {
+        label: "After the draw",
+        addOns: [
+          { id: "claim", label: "Claim button", sentence: "Give the winner a Claim prize button, and log each claim in #staff-log." },
+          { id: "reroll", label: "Reroll", sentence: "Give organizers a /reroll command that draws a new winner from people who haven't won." },
+          { id: "dm", label: "DM the winner", sentence: "Send each winner a DM with the prize and how to claim it." },
+        ],
+      },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
