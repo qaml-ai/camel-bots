@@ -650,8 +650,9 @@ export function gatewayHandler(options: {
    * A person's DM, where `dmRoute` says, once (a bot's event under its message's key; else claimed under it): to a bot,
    * to camel-builder, or, a reply to a bot that doesn't chat in DMs, nowhere but camelBot's note saying so. When the
    * bot they talk to no longer chats in DMs, they're switched to camel-builder first. Counted (dm-counts.ts), and when
-   * they last wrote kept. What they type may be held first, while camelBot asks who it's for (`asks`). Claimed first,
-   * wherever it goes, so another session's copy goes nowhere: never held on one node and sent on by another.
+   * they last wrote kept, before it goes on. What they type may be held first, while camelBot asks who it's for
+   * (`asks`). Claimed first, wherever it goes, so another session's copy goes nowhere: never held on one node and sent
+   * on by another.
    */
   const personDm = async (message: RawMessage) => {
     const key = `MESSAGE_CREATE:${message.id}`;
@@ -661,10 +662,13 @@ export function gatewayHandler(options: {
     if (options.asks && (await options.asks.typed(message, dm, talk).catch((error) => { onError(error); return false; }))) return;
     const typed = () => options.directory.dmTyped(message.author.id).catch(onError);
     if (dm.to !== null && dm.to !== BUILDER) {
+      // When they wrote, before the bot runs: the inbox runs it before `send` returns, and its answer to a one-off reply
+      // must be after their reply, so what they type next asks who it's for (dm-asks.ts).
+      await typed();
       // The inbox's key: a retry runs it once.
       if (!(await send(key, [dmEvent(message, dm.to)]))) return;
       options.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
-      return typed();
+      return;
     }
     if (dm.to === null ? !options.dmChat : !options.builder) return;
     await typed();
