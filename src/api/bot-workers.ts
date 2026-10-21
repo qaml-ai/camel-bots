@@ -78,7 +78,7 @@ export function healKey(publicUrl: string, bot: string): string {
 }
 
 /** Workers live at once per person, at most: each takes one of the tenant's busy agents, and a share of the budget. */
-export const MAX_WORKERS = 3;
+export const MAX_WORKERS = 9;
 
 /** What a worker answers with (its notification's output), as docs/bot-worker.md asks it. */
 export const WORKER_OUTPUT = {

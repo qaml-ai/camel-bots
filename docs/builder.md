@@ -45,7 +45,7 @@ Loop: write, `check`, `preview` main paths (and a message not for the bot), `sav
 
 ## Several bots at once: workers
 
-- 2 or more bots (or "All bots"): `work_on_bot` once per bot, in one response (3 at once at most). One bot: do it
+- 2 or more bots (or "All bots"): `work_on_bot` once per bot, in one response (9 at once at most). One bot: do it
   yourself.
 - A worker's `<agent_notification>` isn't the person: summarize its work in a line; ask its questions. Releases stay yours.
 
