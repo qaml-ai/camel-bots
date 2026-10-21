@@ -6,6 +6,9 @@
  *   person's agent as them, within the same limits as the web (Builder.admit). Its files go along by URL (camelRun
  *   fetches them, and transcribes a voice message). A plain reply while camel-builder waits on its question answers the
  *   question instead.
+ * - camel-builder shares the DM with every bot, and gets only what is sent to it: a `<dm>` block before the person's
+ *   words says how this one came, who they talk to or just switched back from, and which bot wrote them last, each
+ *   once, and whose (dmBlock, dmContext), when a bot is in the picture or it didn't come as typed or a reply.
  * - Someone who hasn't agreed to the Terms of Service and Privacy Policy as they are now (src/api/terms.ts) gets a card
  *   first, with their links and I agree (`cb:t:<version>`), for a DM or /camel create; nothing goes to camelRun
  *   before. What they send meanwhile waits in Postgres (builder_dm_waiting: 20 DMs, 23 hours at most), and goes to
@@ -31,8 +34,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, type Builder } from "../api/builder.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
@@ -92,6 +95,8 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   waitingMax: 20,
   remindMs: 60_000,
   waitingHours: 23,
+  /** A bot the person switched back from, or that wrote them, this recently is in a DM's `<dm>` block (dmBlock). */
+  dmContextMs: 3600_000,
 });
 
 /** What a DM holding a bot token gets back (it never reaches camel-builder). */
@@ -131,8 +136,7 @@ export const CREATE_CARD_ABOVE = "Check the card in this DM to get started.";
 /** Where an account /camel create makes came from (users.signup_ref): the ops dashboard says "/camel create". */
 export const CAMEL_CREATE_REF = "camel-create";
 
-/** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
-export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
+export { resumeId };
 
 /**
  * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
@@ -341,6 +345,77 @@ export function helloCard(input: string, message: string): { content: string; co
   };
 }
 
+/**
+ * What a DM's `<dm>` block says (dmBlock), each bot by its name and whether it is the person's own (names are unique only
+ * among one person's bots): how it came (`via`); the bot they talk to, when it came just once (a reply, a pick); the bot
+ * they switched back to camel-builder from (`left`); and the bot that wrote them last there (`wrote`). Those two only
+ * when it happened in the last hour, and since camel-builder last wrote there or was last sent a message there. For
+ * each, whether it reads what they send (it chats in DMs), and whether one of its DM messages has its Talk to button.
+ */
+export interface DmFacts {
+  via: { via: "typed" | "reply" } | { via: "pick"; offered: DmNamed[]; switched: boolean } | { via: "fallback"; from: DmNamed | null }
+    | { via: "cant_read"; bot: DmNamed | null; moved?: DmNamed | null };
+  talking: DmNamed | null;
+  left: DmBot & { ago: number } | null;
+  wrote: DmBot & { ago: number } | null;
+}
+/** A bot as the `<dm>` block names it: its id (never shown), its name, and whether it is the person's own. */
+export interface DmNamed { id: string; name: string; mine: boolean }
+interface DmBot extends DmNamed { reads: boolean; button: boolean }
+
+/** A bot's name as the `<dm>` block writes it: its characters only (names are `[a-z0-9_-]`), so nothing in it can shape the block. */
+export const dmName = (name: string | null | undefined) => (name ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || null;
+
+/** A bot in the `<dm>` block: "@aria (yours)", or "@aria (someone else's)", so camel-builder never takes one for the other. */
+const named = (bot: DmNamed) => `@${bot.name} (${bot.mine ? "yours" : "someone else's"})`;
+
+/** How long ago, in words. */
+const agoText = (ms: number) => ms < 60_000 ? "just now" : `${Math.round(ms / 60_000)} min ago`;
+
+/**
+ * camel-builder's `<dm>` block for a DM, last of the blocks that lead it (Builder.lead's; hidden in the web chat,
+ * web/src/lib/preview-news.ts): facts in short lines, and, when they typed it while a bot that reads them wrote last or
+ * was just left, a line to point them to that bot's Talk to (or a reply) if it plainly continues that chat. Null when
+ * there's nothing to say: typed or a reply, with no bot in the picture. Nothing from any message's text is in it.
+ */
+export function dmBlock(facts: DmFacts): string | null {
+  const { via, talking } = facts;
+  // Who they switched back from is what a pick or a move to camel-builder says already; a bot that can't read, what its
+  // line says.
+  const left = via.via === "pick" || via.via === "fallback" || (via.via === "cant_read" && via.moved) ? null : facts.left;
+  const wrote = via.via === "cant_read" && facts.wrote?.id === via.bot?.id ? null : facts.wrote;
+  if ((via.via === "typed" || via.via === "reply") && !talking && !left && !wrote) return null;
+  const lines = viaLines(via);
+  if (talking) lines.push(`They're talking to ${named(talking)}: what they type next goes to it. This came to you just once.`);
+  if (left) lines.push(`They switched back to you from ${named(left)} ${agoText(left.ago)}.`);
+  if (wrote) lines.push(`${named(wrote)} wrote them last, ${agoText(wrote.ago)} (you never see bots' messages). It ${wrote.reads ? "reads" : "can't read"} replies.`);
+  // Typed to camel-builder: the bot that wrote last, else the one just left, when it reads what they send and has a
+  // message to point to (its Talk to button; else, one that wrote, a reply to that message).
+  const other = via.via === "typed" && !talking ? [wrote, left?.button ? left : null].find(bot => bot?.reads) : null;
+  const hint = other ? `If this plainly continues their chat with ${named(other)}, say so in a sentence and point them to ${other.button ? `**Talk to ${other.name}** on its message` : "a reply to its message"}.` : null;
+  return ["<dm>", ...lines.map(line => `- ${line}`), ...(hint ? [hint] : []), "</dm>"].join("\n");
+}
+
+/** How a DM came, as the `<dm>` block says it. */
+function viaLines(via: DmFacts["via"]): string[] {
+  switch (via.via) {
+    case "typed": return ["They typed this while talking to you."];
+    case "reply": return ["This is a reply to your message."];
+    case "pick": return [`camelBot asked them "Who's this for?" and they picked you${via.offered.length ? ` over ${listed(via.offered.map(named))}` : ""}${via.switched ? ", so they talk to you now" : ""}.`];
+    case "fallback": return [movedLine(via.from)];
+    case "cant_read": return [
+      `${via.bot ? named(via.bot) : "A bot"} just messaged them but can't read messages, so this came to you (camelBot told them).`,
+      ...(via.moved !== undefined ? [movedLine(via.moved)] : []),
+    ];
+  }
+}
+
+/** The bot they talked to stopped chatting in DMs, so they were moved to camel-builder (not their switch). */
+const movedLine = (from: DmNamed | null) => `${from ? named(from) : "The bot they talked to"} stopped chatting in DMs, so they were moved to you, and this came to you.`;
+
+/** A DM that waited for the Terms, which kept only when it was written: as typed (/camel create's have none). */
+const viaOf = (entry: Waiting): Waiting => entry.via || entry.kind ? entry : { ...entry, via: { via: "typed" } };
+
 /** A long answer's status line: how long it has been working, and what it does now ("⏳ still working (2 min): ✏️ editing bot.ts"). */
 export function progressLine(ms: number, status: string): string {
   const took = ms >= 60_000 ? `${Math.floor(ms / 60_000)} min` : `${Math.floor(ms / 1000)} s`;
@@ -360,8 +435,12 @@ interface TurnRow {
  * read in, and its other files, as sending needs them. `kind`: `idea`, /camel create's (said back once it goes);
  * `greet`, /camel create without one; else a DM.
  */
-/** A DM for camel-builder; `replyTo`: the message it replies to, when it does (a hello DM card's, say). */
-interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet"; replyTo?: Snowflake }
+/**
+ * A DM for camel-builder; `replyTo`: the message it replies to, when it does (a hello DM card's, say); `via`: how it
+ * came, and `at`, when they wrote it (epoch ms), for its `<dm>` block (a DM that waited for the Terms keeps only when;
+ * /camel create has neither).
+ */
+interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet"; replyTo?: Snowflake; via?: BuilderVia; at?: number }
 
 export interface BuilderDmOptions {
   db: pg.Pool;
@@ -408,8 +487,8 @@ type Question = { question: string; header?: string; options: { label: string; d
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  /** DMs held for the person's next one (receive), by channel and author. */
-  private readonly gathering = new Map<string, { messages: RawMessage[]; first: number; timer: ReturnType<typeof setTimeout> | undefined }>();
+  /** DMs held for the person's next one (receive), by channel and author, and how the first came. */
+  private readonly gathering = new Map<string, { messages: RawMessage[]; first: number; timer: ReturnType<typeof setTimeout> | undefined; via?: BuilderVia }>();
   private timer?: ReturnType<typeof setTimeout>;
   /** The tick under way, if any: stop and crash wait for it, so none of its lease writes lands after theirs. */
   private ticking: Promise<void> = Promise.resolve();
@@ -424,15 +503,17 @@ export class BuilderDm {
   /**
    * A DM as the gateway hands it over: held a moment for the person's next one (BUILDER_DM_LIMITS.gatherMs), so what
    * they send close together (a long paste Discord split, a text and then its screenshots) is one message to
-   * camel-builder. Without a wait (`gatherMs` 0), at once.
+   * camel-builder. Without a wait (`gatherMs` 0), at once. `via`: how it came (the gateway's, dm-asks.ts's), for its
+   * `<dm>` block; gathered, the first's.
    */
-  async receive(message: RawMessage): Promise<void> {
+  async receive(message: RawMessage, via?: BuilderVia): Promise<void> {
     const wait = this.options.gatherMs ?? BUILDER_DM_LIMITS.gatherMs;
-    if (wait <= 0) return this.message(message);
+    if (wait <= 0) return this.message(message, via);
     const key = `${message.channel_id}:${message.author.id}`;
     const now = Date.now();
     const held = this.gathering.get(key) ?? { messages: [], first: now, timer: undefined as ReturnType<typeof setTimeout> | undefined };
     held.messages.push(message);
+    held.via ??= via;
     this.gathering.set(key, held);
     clearTimeout(held.timer);
     const long = message.content.length >= BUILDER_DM_LIMITS.longMessage;
@@ -454,7 +535,7 @@ export class BuilderDm {
     const reference = held.messages.find(entry => dmReplyTo(entry))?.message_reference;
     const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []), ...(reference ? { message_reference: reference } : {}) };
     if (held.messages.length > 1) console.log(JSON.stringify({ type: "builder_dm_gathered", owner: last.author.id, messages: held.messages.length }));
-    await this.message(combined).catch(error => console.error(JSON.stringify({ type: "builder_dm_message_failed", owner: last.author.id, error: (error as Error).message })));
+    await this.message(combined, held.via, held.messages[0]!.id).catch(error => console.error(JSON.stringify({ type: "builder_dm_message_failed", owner: last.author.id, error: (error as Error).message })));
   }
 
   /**
@@ -496,13 +577,15 @@ export class BuilderDm {
   /**
    * A DM for camel-builder: refused at once when it can't go (too big, too long, a bot token in it); held while its
    * person hasn't agreed to the Terms (`hold`: the card asks, and it goes once they click); else sent to the person's
-   * agent (or answering its question), and its turn followed here.
+   * agent (or answering its question), and its turn followed here. `via`: how it came, for its `<dm>` block, which is
+   * as of when they wrote it (`first`: the first of the messages it gathers; else its own).
    */
-  async message(message: RawMessage): Promise<void> {
+  async message(message: RawMessage, via?: BuilderVia, first: Snowflake = message.id): Promise<void> {
     const author = message.author;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
     const replyTo = dmReplyTo(message);
-    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}) };
+    const at = Math.min(snowflakeTime(first), Date.now());
+    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}), ...(via ? { via } : {}), at };
     if (!await this.sendable(author, given)) return;
     await this.options.builder.discordUser(author);
     const going = await this.hold(author, given);
@@ -576,9 +659,9 @@ export class BuilderDm {
 
   /** What waited for `owner` to agree, taken (deleted) in order: whoever takes it sends it, once. */
   private static async claim(sql: Pick<pg.ClientBase, "query">, owner: string): Promise<Waiting[]> {
-    const { rows } = await sql.query("delete from builder_dm_waiting where owner = $1 returning id, channel, kind, text, attachments", [owner]);
+    const { rows } = await sql.query("delete from builder_dm_waiting where owner = $1 returning id, channel, kind, text, attachments, created_at", [owner]);
     return rows.sort((a, b) => Number(a.id) - Number(b.id))
-      .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : {}) }));
+      .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : { at: row.created_at.getTime() }) }));
   }
 
   /** The Terms card in `channel` (termsCard), recorded as camel-builder's, as `say`'s messages are. Its message id. */
@@ -598,7 +681,7 @@ export class BuilderDm {
     const channel = going.at(-1)!.channel;
     if (!sent.length) return void await this.say(channel, GREETING);
     for (const entry of sent) if (entry.kind === "idea") await this.say(channel, onIt(entry.text));
-    if (sent.length === 1) return this.send(author, sent[0]!);
+    if (sent.length === 1) return this.send(author, viaOf(sent[0]!));
     // Whole messages, from the first, as many as fit camel-builder's limit; any past it are said.
     const texts: string[] = [];
     let dropped = 0;
@@ -609,7 +692,10 @@ export class BuilderDm {
     }
     if (dropped) await this.say(channel, `-# ${dropped === 1 ? "One of your messages was" : `${dropped} of your messages were`} too long to pass on with the rest. Send ${dropped === 1 ? "it" : "them"} again.`);
     console.log(JSON.stringify({ type: "builder_dm_waited_sent", owner: author.id, messages: sent.length }));
-    await this.send(author, { channel, text: texts.join("\n\n"), attached: sent.flatMap(entry => entry.attached) });
+    // For the `<dm>` block: how the newest DM came, as of when the first was written.
+    const via = sent.map(viaOf).findLast(entry => entry.via)?.via;
+    const at = sent.find(entry => entry.at !== undefined)?.at;
+    await this.send(author, { channel, text: texts.join("\n\n"), attached: sent.flatMap(entry => entry.attached), ...(via ? { via } : {}), ...(at !== undefined ? { at } : {}) });
   }
 
   /** A DM (or what waited, as one) to the person's agent, or answering its question; its turn followed here. */
@@ -643,6 +729,8 @@ export class BuilderDm {
       if (shown.some(text => text === null)) await this.say(channel, "-# camel-builder can't see pictures right now, and this one couldn't be described for it. Say in words what it should take from it.");
     }
 
+    // A DM's `<dm>` block (dmBlock): how it came, and the bots in the picture, as of before this turn.
+    const context = given.via ? await this.dmContext(author.id, channel, given.via, given.at ?? Date.now()) : null;
     const stream: StreamState = { target: { kind: "channel", channel }, messages: [] };
     await this.options.db.query(`
       insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
@@ -653,7 +741,8 @@ export class BuilderDm {
     const lead = await builder.lead(author.id, text);
     // A reply to a hello DM card: camel-builder is told which bot and channel, before the person's words.
     const card = given.replyTo && this.options.firstUsers ? await this.options.firstUsers.cardNote(author.id, given.replyTo).catch(() => null) : null;
-    if (card) lead.text = lead.text ? `${lead.text}\n\n${card}` : card;
+    // The `<dm>` block last, before the person's words.
+    for (const block of [card, context]) if (block) lead.text = lead.text ? `${lead.text}\n\n${block}` : block;
     for (const message of lead.team) {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
@@ -709,6 +798,60 @@ export class BuilderDm {
         : "camel-builder couldn't be reached. Try again in a minute.");
     }
     await this.watch(id);
+  }
+
+  /**
+   * A DM's `<dm>` block (dmBlock), as of `at` (epoch ms), when they wrote it: who the person talks to and talked to in
+   * their DM `channel` (discord_dm), the bot that wrote them last there (the ledger), and whether each is theirs. A bot
+   * they switched back from, or that wrote, only within BUILDER_DM_LIMITS.dmContextMs and since camel-builder last wrote
+   * there (the ledger) or was last sent a message there (builder_dm_turns): once camel-builder has had its say, or a
+   * pick sent it a message, it's old news. Null when there's nothing to say, or it can't be read (never stops the
+   * message).
+   */
+  private async dmContext(user: Snowflake, channel: Snowflake, via: BuilderVia, at: number): Promise<string | null> {
+    const { db, directory } = this.options;
+    const within = BUILDER_DM_LIMITS.dmContextMs;
+    try {
+      const [talk, sent, { rows: [turn] }] = await Promise.all([
+        directory.dmTalk(user),
+        directory.dmLastSent(channel, within, at),
+        db.query<{ at: Date | null }>("select max(created_at) as at from builder_dm_turns where owner = $1 and channel = $2 and created_at <= to_timestamp($3 / 1000.0)", [user, channel, at]),
+      ]);
+      const now = Date.now();
+      // Since camel-builder last wrote there, or was last sent a message there.
+      const after = Math.max(sent.builderAt ?? 0, turn?.at?.getTime() ?? 0);
+      const to = talk?.to ?? BUILDER;
+      const leftBot = (via.via === "typed" || via.via === "reply" || (via.via === "cant_read" && !via.moved)) && talk && to === BUILDER && talk.talkedTo !== BUILDER
+        && now - talk.since < within && talk.since > after ? talk.talkedTo : null;
+      const wroteBot = sent.bot && sent.bot.at > after ? sent.bot : null;
+      const talkingBot = (via.via === "reply" || via.via === "pick") && to !== BUILDER ? to : null;
+      const ids = [...new Set([leftBot, wroteBot?.bot, talkingBot, ...(via.via === "pick" ? via.offered : []),
+        via.via === "fallback" ? via.from : null, via.via === "cant_read" ? via.bot : null, via.via === "cant_read" ? via.moved : null].filter((bot): bot is string => !!bot))];
+      const { rows: owned } = ids.length ? await db.query<{ bot: string }>("select bot from app_bots where owner = $1 and bot = any($2)", [user, ids]) : { rows: [] };
+      const mine = new Set(owned.map(row => row.bot));
+      const name = async (bot: string | null | undefined): Promise<DmNamed | null> => {
+        const shown = bot ? dmName((await directory.bot(bot))?.name) : null;
+        return bot && shown ? { id: bot, name: shown, mine: mine.has(bot) } : null;
+      };
+      /** A bot as the block says it: its name, whether it reads what they send, whether its DM message has Talk to. */
+      const about = async (bot: string, since: number) => {
+        const shown = await name(bot);
+        return shown ? { ...shown, reads: await directory.dmChats(bot), button: !!talk?.buttons[bot], ago: Math.max(0, now - since) } : null;
+      };
+      const facts: DmFacts = {
+        via: via.via === "pick" ? { via: "pick", offered: (await Promise.all(via.offered.map(name))).filter((bot): bot is DmNamed => !!bot), switched: via.switched }
+          : via.via === "fallback" ? { via: "fallback", from: await name(via.from) }
+          : via.via === "cant_read" ? { via: "cant_read", bot: await name(via.bot), ...(via.moved ? { moved: await name(via.moved) } : {}) }
+          : { via: via.via },
+        talking: await name(talkingBot),
+        left: leftBot && talk ? await about(leftBot, talk.since) : null,
+        wrote: wroteBot ? await about(wroteBot.bot, wroteBot.at) : null,
+      };
+      return dmBlock(facts);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_dm_context_failed", owner: user, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**
@@ -1541,11 +1684,16 @@ export class BuilderDm {
     if (was === id) await this.followUp(interaction, `You're talking to @${name} already.`);
   }
 
-  /** The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it). */
+  /**
+   * The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it).
+   * One that chats in DMs answers there with no server (Try it here follows): its card says so only of servers.
+   */
   private async addCard(channel: Snowflake, bot: { id: string; name: string }) {
     if ((await this.options.directory.botGuilds(bot.id)).length) return;
     const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
-    await this.say(channel, `**@${bot.name}** is live, but it only answers in the channels it's added to. Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
+    const dms = !!this.options.dmChat && await this.options.directory.dmChats(bot.id).catch(() => false);
+    const where = dms ? `is live. In a server it answers only in the channels it's added to.` : `is live, but it only answers in the channels it's added to.`;
+    await this.say(channel, `**@${bot.name}** ${where} Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
   }
 
   /**

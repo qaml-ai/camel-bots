@@ -274,11 +274,13 @@ test("a person's DM goes where dmRoute says, once: to a bot that chats in DMs, t
   const ANA = "300000000000000001", DM = "400000000000000001";
   const events: MessageEvent[] = [];
   const toBuilder: string[] = [];
+  /** How each came to camel-builder (its <dm> block says so). */
+  const vias: unknown[] = [];
   const counted: string[] = [];
   const notes: string[] = [];
   const claimed = new Set<string>();
   const handle = gatewayHandler({
-    directory, dispatch: (e) => void events.push(e as MessageEvent), builder: (m) => void toBuilder.push(m.content), dms: { add: (kind) => void counted.push(kind) },
+    directory, dispatch: (e) => void events.push(e as MessageEvent), builder: (m, via) => { toBuilder.push(m.content); vias.push(via); }, dms: { add: (kind) => void counted.push(kind) },
     claim: async (key) => !claimed.has(key) && !!claimed.add(key),
     dmChat: {
       refused: async (channel, bot) => void notes.push(`${channel} ${bot} can't read replies`),
@@ -316,6 +318,7 @@ test("a person's DM goes where dmRoute says, once: to a bot that chats in DMs, t
   assert.deepEqual([toBuilder.at(-1), notes.at(-1), (await directory.dmTalk(ANA))!.to], ["hello?", `${DM} ${ANA} to @builder`, "@builder"]);
   assert.equal(events.length, 1);
   assert.deepEqual(counted, ["to_builder", "to_bot_target", "reply_refused", "to_builder", "fallback", "to_builder"]);
+  assert.deepEqual(vias, [{ via: "typed" }, { via: "reply" }, { via: "fallback", from: "mochi1" }]);
   // A bot's DM to the app (never a person's) goes nowhere.
   await handle("MESSAGE_CREATE", dm("beep", { author: { id: "999000000000000002", username: "other", bot: true } }));
   assert.deepEqual([events.length, toBuilder.length, counted.length], [1, 3, 6]);

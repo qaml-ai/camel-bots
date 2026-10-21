@@ -5,6 +5,7 @@ import { appHealth } from "../api/apps.ts";
 import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
+import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
@@ -502,7 +503,9 @@ export const PLACEMENT_LIMITS = Object.freeze({
 /**
  * A published bot that answers nobody, because it has nowhere to answer: in no channel (`no_channel`), or under its own
  * app, in channels only of servers that app isn't in (`app_not_in_server`: moved to the app, or the app was removed
- * from the server). The top drop-off of new people: they publish, never add it, talk to it and hear nothing.
+ * from the server). The top drop-off of new people: they publish, never add it, talk to it and hear nothing. One that
+ * chats in DMs (`dmChat`) answers its owner there with no server, but other people only when it DMs them, or from its Chat
+ * in DMs button in a server it's added to.
  */
 export interface PlacementProblem {
   bot: string;
@@ -511,6 +514,8 @@ export interface PlacementProblem {
   /** Its own app's name; null on the shared camel app. */
   appName: string | null;
   kind: "no_channel" | "app_not_in_server";
+  /** It chats in DMs with the camel app (BotDirectory.dmChats). */
+  dmChat: boolean;
   /** Its latest release. */
   since: Date;
   /** Its channels' servers, by name (app_not_in_server). */
@@ -524,7 +529,7 @@ export interface PlacementProblem {
  */
 export async function placementProblems(db: Db, options: { owner?: string; withinDays?: number } = {}): Promise<PlacementProblem[]> {
   const { rows } = await db.query(`
-    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at,
+    select d.bot, d.name as bot_name, b.owner, a.name as app_name, r.released_at, ${DM_CHATS_SQL("d", "v", "b")} as dm_chat,
       exists (select 1 from discord_bindings g where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels)) as placed,
       d.app is not null and not exists (
         select 1 from discord_bindings g join app_guilds ag on ag.app = d.app and ag.guild = g.guild and ag.installed
@@ -533,7 +538,7 @@ export async function placementProblems(db: Db, options: { owner?: string; withi
         left join app_guilds ag on ag.app = d.app and ag.guild = g.guild left join discord_guilds g2 on g2.guild = g.guild
         where g.bot = d.bot and (cardinality(g.channels) > 0 or g.all_channels) order by g.guild) as servers
     from discord_bots d join app_bots b on b.bot = d.bot join bot_releases r on r.bot = d.bot
-      left join discord_apps a on a.application_id = d.app
+      left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
     where not b.paused and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
       and r.released_at < now() - make_interval(mins => $1)
       and ($2::text is null or b.owner = $2)
@@ -541,7 +546,7 @@ export async function placementProblems(db: Db, options: { owner?: string; withi
     order by r.released_at, d.bot`, [PLACEMENT_LIMITS.liveMin, options.owner ?? null, options.withinDays ?? null]);
   return rows.filter(row => !row.placed || row.app_out).map(row => ({
     bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null,
-    kind: row.placed ? "app_not_in_server" as const : "no_channel" as const, since: row.released_at, servers: row.placed ? row.servers : [],
+    kind: row.placed ? "app_not_in_server" as const : "no_channel" as const, dmChat: row.dm_chat === true, since: row.released_at, servers: row.placed ? row.servers : [],
   }));
 }
 
@@ -556,9 +561,10 @@ const someServers = (servers: string[]) => {
 
 /**
  * What the owner of a bot with nowhere to answer (`PlacementProblem`) is told, once per bot: that it answers only in
- * the channels it's added to, and the one link that adds it (its page's, for an own app missing from its servers).
+ * the channels it's added to (one that chats in DMs: that people reach it only from a server, or when it DMs them), and
+ * the one link that adds it (its page's, for an own app missing from its servers).
  */
-export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName" | "appName" | "kind" | "servers">, publicUrl: string): Notice {
+export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName" | "appName" | "kind" | "servers"> & { dmChat?: boolean }, publicUrl: string): Notice {
   const at = `@${problem.botName}`;
   const footer = `You get this because you run ${at} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   if (problem.kind === "app_not_in_server" && problem.appName) {
@@ -587,20 +593,24 @@ export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName
   }
   const add = addUrl(publicUrl, problem.bot);
   const subject = `${at} is live, but in no channel yet`;
+  // One that chats in DMs needs no server there, but people find it from one.
+  const dms = "people can reach it only through a Chat in DMs button on its messages in a server, or when it DMs them";
   return {
     subject,
     text: [
-      `Your bot ${at} is published, but it isn't in any Discord channel yet, so nobody can use it. A bot only answers in the channels it's added to.`,
+      problem.dmChat
+        ? `Your bot ${at} is published and chats in DMs, but it isn't in any Discord channel yet. So ${dms}.`
+        : `Your bot ${at} is published, but it isn't in any Discord channel yet, so nobody can use it. A bot only answers in the channels it's added to.`,
       "",
       `Add it to a channel in one click: ${add}`,
       "",
       footer,
     ].join("\n"),
     html: userEmail({
-      title: subject, preheader: "A bot only answers in the channels it’s added to. One click adds it.", publicUrl,
+      title: subject, preheader: problem.dmChat ? "People find it through its messages in a server. One click adds it." : "A bot only answers in the channels it’s added to. One click adds it.", publicUrl,
       body: [
         heading(`${at} is live, but in no channel yet`),
-        paragraph("It’s published, but nobody can use it yet: a bot only answers in the channels it’s added to."),
+        paragraph(problem.dmChat ? `It’s published and chats in DMs, but ${dms}.` : "It’s published, but nobody can use it yet: a bot only answers in the channels it’s added to."),
         button(add, "Add it to a channel"),
       ],
       footer: noticeFooter(problem.botName, publicUrl),
@@ -613,7 +623,10 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
   if (problem.kind === "app_not_in_server" && problem.appName) {
     return `@${problem.botName}: live, but its app, ${name(problem.appName)}, isn't in ${someServers(problem.servers.map(name))}, the server${problem.servers.length > 1 ? "s" : ""} of its channels, so it answers nobody there. Tell them in one line, with its page, where Add to server adds the app in one click: ${new URL(`/bots/${problem.bot}`, publicUrl)}`;
   }
-  return `@${problem.botName}: published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`;
+  const why = problem.dmChat
+    ? "published and chats in DMs, but in no channel, so people reach it only through a Chat in DMs button on its server messages, or when it DMs them"
+    : "published, but in no channel, so it answers nobody: a bot only answers in the channels it's added to";
+  return `@${problem.botName}: ${why}. Tell them in one line; once their message is answered, call request_install, last (its card adds it in one click).`;
 }
 
 /** Lines one `<app-news>` block holds at most; the rest wait for a later message. */

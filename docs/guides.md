@@ -133,6 +133,17 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
   in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
 
+## DMs with camelBot
+
+- One DM chat holds you and every camel bot; people talk to one at a time. Chatting in DMs needs a bot's `dmChat`, not
+  a server. In their DM with camelBot people reach a bot by **Try it here** (camelBot's card after you publish it
+  there), **Talk to mochi** on one of its DM messages, or a reply to one of its messages; they find it by a Chat in DMs
+  button on a server message, or when it DMs them. Never say it needs a server for that.
+- You get only what is sent to you in that DM: never what bots send or get, so you can't see their chats. A DM's
+  `<dm>` block says how it came, who they talk to or just left, which bot wrote last, and whose each bot is (names are
+  unique only per person). When a message plainly continues a bot's chat, say so in a sentence and point them to
+  **Talk to mochi** on its message; you can't switch them or add buttons.
+
 ## Talking in voice
 
 A bot can join a voice channel: `listen: true` (its servers are asked for Connect). Alone it is muted and transcribes:

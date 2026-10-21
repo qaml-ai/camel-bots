@@ -44,7 +44,7 @@ import { cantReadNow, type DmChat } from "./dm-chat.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
 import type { RawMessageDelete, RawMessageUpdate } from "./guild-events.ts";
-import { BUILDER, CAMEL, dmEvent, isForward, type DmRoute } from "./messages.ts";
+import { BUILDER, CAMEL, dmEvent, isForward, type BuilderVia, type DmRoute } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 
 export const DM_ASK_LIMITS = Object.freeze({
@@ -124,8 +124,8 @@ export interface DmAsksOptions {
   chat: Pick<DmChat, "switchTo" | "note">;
   /** A bot's events under an inbox key: written durably, run once into the bot (src/app/inbox.ts); false, a key seen before. */
   inbox: (key: string, events: BotEvent[]) => Promise<unknown>;
-  /** camel-builder's receive path (src/app/builder-dm.ts): the Terms card first. */
-  builder: (message: RawMessage) => void | Promise<void>;
+  /** camel-builder's receive path (src/app/builder-dm.ts), with how it came: the Terms card first. */
+  builder: (message: RawMessage, via: BuilderVia) => void | Promise<void>;
   /** Claims a key once across nodes (gateway-state.ts): a held message for camel-builder (`held:<id>`). */
   claim?: (key: string) => Promise<boolean>;
   dms?: DmCounter;
@@ -228,12 +228,13 @@ export class DmAsks {
         await this.#o.chat.switchTo(user, message.channel_id, BUILDER);
       }
       if (pending) await this.#join(message, why.bot ? [other!] : [], taken);
-      else if (cantRead) await this.#cantRead(message, cantRead, taken);
+      else if (cantRead) await this.#cantRead(message, cantRead, taken, route.via === "fallback" ? route.from : undefined);
       else await this.#hold(message, offered, to, why, taken);
     } catch (error) {
       this.#error("dm_ask_failed", error);
       // Not kept anywhere: it goes to who they talk to.
-      if (!taken.kept) await this.#direct(kept(message)).catch((failed) => this.#error("dm_ask_direct_failed", failed));
+      const via: BuilderVia | undefined = route.via === "fallback" ? { via: "fallback", from: route.from } : undefined;
+      if (!taken.kept) await this.#direct(kept(message), via).catch((failed) => this.#error("dm_ask_direct_failed", failed));
     }
     return true;
   }
@@ -368,8 +369,11 @@ export class DmAsks {
       .catch((error) => this.#error("dm_ask_edit_failed", error));
   }
 
-  /** Typed after a bot that can't read DMs messaged them: camel-builder's, after the note (once per that bot's message). */
-  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>, taken: { kept: boolean }) {
+  /**
+   * Typed after a bot that can't read DMs messaged them: camel-builder's, after the note (once per that bot's message).
+   * `moved`: the bot they talked to, when it had just stopped chatting in DMs (they were switched to camel-builder).
+   */
+  async #cantRead(message: RawMessage, mute: NonNullable<DmTalk["cantRead"]>, taken: { kept: boolean }, moved?: string) {
     const { directory } = this.#o;
     await directory.dmTyped(message.author.id);
     if (await directory.dmNoted(message.author.id, mute.message)) {
@@ -379,26 +383,30 @@ export class DmAsks {
     }
     this.#count("to_builder");
     taken.kept = true;
-    await this.#o.builder(message);
+    await this.#o.builder(message, { via: "cant_read", bot: mute.bot, ...(moved ? { moved } : {}) });
   }
 
   /**
    * A held message to `to` (a bot, or camel-builder), once: a bot's event under its own inbox key, camel-builder's
-   * claimed under it and then its receive path. Whether it went (false: it had before).
+   * claimed under it and then its receive path, saying how it came (`via`; else as typed). Whether it went (false: it
+   * had before).
    */
-  async #send(message: HeldMessage, to: string): Promise<boolean> {
+  async #send(message: HeldMessage, to: string, via: BuilderVia = { via: "typed" }): Promise<boolean> {
     const key = `held:${message.id}`;
     if (to !== BUILDER) return (await this.#o.inbox(key, [dmEvent(message as RawMessage, to)])) !== false;
     if (this.#o.claim && !(await this.#o.claim(key))) return false;
-    await this.#o.builder(message as RawMessage);
+    await this.#o.builder(message as RawMessage, via);
     return true;
   }
 
-  /** A message no question took (it couldn't be held or posted, or was answered just now): to who they talk to now. */
-  async #direct(message: HeldMessage) {
+  /**
+   * A message no question took (it couldn't be held or posted, or was answered just now): to who they talk to now.
+   * `via`: how it came to camel-builder, when not as typed (the bot they talked to had just stopped chatting).
+   */
+  async #direct(message: HeldMessage, via?: BuilderVia) {
     const talk = await this.#o.directory.dmTalk(message.author.id);
     const to = talk?.to && talk.to !== BUILDER && (await this.#o.directory.dmChats(talk.to)) ? talk.to : BUILDER;
-    if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_target");
+    if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_target");
   }
 
   /**
@@ -472,7 +480,8 @@ export class DmAsks {
     const { db } = this.#o;
     try {
       if (row.switches) await this.#o.chat.switchTo(row.user_id, row.channel, to);
-      for (const message of inOrder(row.messages)) if (await this.#send(message, to)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
+      const via: BuilderVia = { via: "pick", offered: row.candidates, switched: !!row.switches };
+      for (const message of inOrder(row.messages)) if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
       await db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
     } catch (error) {
       this.#error("dm_held_delivery_failed", error);

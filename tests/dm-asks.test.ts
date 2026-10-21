@@ -14,7 +14,7 @@ import { nameLine } from "../src/discord/dm-line.ts";
 import { gatewayHandler } from "../src/discord/gateway.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { PgGatewayState } from "../src/discord/gateway-state.ts";
-import { BUILDER, routeAppMessage } from "../src/discord/messages.ts";
+import { BUILDER, routeAppMessage, type BuilderVia } from "../src/discord/messages.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import type { RawMessage } from "../src/discord/api.ts";
@@ -99,6 +99,8 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
   const dms = { add: (kind: DmKind) => void counted.push(kind) };
   const events: Array<MessageEvent & { delivery?: string }> = [];
   const toBuilder: RawMessage[] = [];
+  /** How each of `toBuilder` came (camel-builder's <dm> block says so). */
+  const vias: BuilderVia[] = [];
   /** Keys this node's inbox fails on, as a node stopping would leave them. */
   const failing = new Set<string>();
   const chat = new DmChat({ rest, directory, db: pg!.db, publicUrl: "https://bots.example", dms });
@@ -122,7 +124,10 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
     if (failing.has(key)) throw new Error("the node stopped");
     return inbox.submit(`shared:${key}`, sent);
   };
-  const builder = (message: RawMessage) => void toBuilder.push(message);
+  const builder = (message: RawMessage, via: BuilderVia) => {
+    toBuilder.push(message);
+    vias.push(via);
+  };
   const claim = (key: string) => state.claim(`shared:${key}`);
   const asks = new DmAsks({
     db: options.db ?? pg!.db, node: name, session: () => `${name}-session`, rest, directory, chat, dms, inbox: submit, builder, claim,
@@ -159,7 +164,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
     await chat.settled();
     return response;
   };
-  return { name, counted, events, toBuilder, failing, chat, asks, handle, type, says, pick, run };
+  return { name, counted, events, toBuilder, vias, failing, chat, asks, handle, type, says, pick, run };
 }
 type Node = Awaited<ReturnType<typeof node>>;
 
@@ -238,6 +243,7 @@ test("another bot wrote: what they type is held and asked about; the bot that wr
   await a.type(bo, "not now, make me a bot");
   await a.pick(bo, "@builder");
   assert.deepEqual([a.toBuilder.map((m) => m.content), (await talk(bo)).to, (await talk(bo)).picked], [["not now, make me a bot"], "@builder", null]);
+  assert.deepEqual(a.vias, [{ via: "pick", offered: ["aria1"], switched: false }], "camel-builder is told it was picked, over whom");
   await a.says(bo, ARIA, "Question 2");
   await a.type(bo, "ok go");
   await a.pick(bo, "aria1");
@@ -252,7 +258,7 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   await a.says(cy, ARIA, "Anyone there?");
   await ago(cy, "last_bot_at", 61 * MIN);
   await a.type(cy, "hello");
-  assert.deepEqual([a.toBuilder.map((m) => m.content), questions(cy).length], [["hello"], 0]);
+  assert.deepEqual([a.toBuilder.map((m) => m.content), questions(cy).length, a.vias], [["hello"], 0, [{ via: "typed" }]]);
   // Since they last wrote only: aria wrote before their last message.
   await a.says(cy, ARIA, "Hi again");
   await ago(cy, "last_bot_at", 2 * MIN);
@@ -329,7 +335,7 @@ test("the edges: past an hour, a reply, a forward, under 3 days and a bot that s
   await directory.switchDm(hy.id, "quiet1");
   await ago(hy, "typed_at", 4 * DAY);
   await a.type(hy, "hello?");
-  assert.deepEqual([a.toBuilder.at(-1)!.content, (await talk(hy)).to, questions(hy).length], ["hello?", "@builder", 0]);
+  assert.deepEqual([a.toBuilder.at(-1)!.content, (await talk(hy)).to, questions(hy).length, a.vias.at(-1)], ["hello?", "@builder", 0, { via: "fallback", from: "quiet1" }]);
 });
 
 /** `who`'s DM messages from the echo bot, oldest first. */
@@ -549,8 +555,9 @@ test("a bot that can't read DMs wrote: what someone talking to camel-builder typ
   assert.ok(note, JSON.stringify(dmOf(rr)));
   assert.equal(note!.body.content, "-# remindy can't read messages, so this went to camel-builder.");
   assert.deepEqual([a.toBuilder.map((m) => m.content), questions(rr).length], [["yes"], 0]);
-  // Once: what they type next goes to camel-builder without it.
+  // Once: what they type next goes to camel-builder without it, as typed.
   await a.type(rr, "on my way");
+  assert.deepEqual(a.vias, [{ via: "cant_read", bot: REMINDY.id }, { via: "typed" }]);
   assert.equal(dmOf(rr).filter((message) => message.body.content === cantReadSent("remindy")).length, 1);
   assert.deepEqual(a.toBuilder.map((m) => m.content), ["yes", "on my way"]);
   // remindy's next message: once more.

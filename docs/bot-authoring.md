@@ -48,10 +48,9 @@ own fail only that statement: catch them to carry on.
 ## Threads, channels and history
 
 `channels: true` (Manage Channels, Manage Threads) and `history: true` (reading messages) in the manifest. The bot's
-channels: those it is in or made, and their threads; every message in them reaches it. A ticket is a private thread
-in the bot's channel (`createThread`; one asked for in a thread is made in its channel) or a private channel
-(`createChannel` with `members`, `roles`, `permissions`); `editThread(id, { archived, locked })` closes a thread.
-`fetchMessages` reads only the bot's channels.
+channels: those it is in or made, and their threads. A ticket is a private thread in the bot's channel (`createThread`;
+one asked for in a thread is made in its channel) or a private channel (`createChannel` with `members`, `roles`,
+`permissions`); `editThread(id, { archived, locked })` closes a thread. `fetchMessages` reads only the bot's channels.
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
 - 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a

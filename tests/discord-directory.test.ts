@@ -253,16 +253,39 @@ for (const [label, make, skipped] of implementations) {
     await d.recordSent(b, C1, message);
     assert.equal(await d.sentBy(C1, message), a, "the first record stands");
     assert.equal(await d.sentBy(C2, message), null);
+    // In a DM, up to a time: the newest bot's message recently (never camel-builder's or camelBot's own), and when
+    // camel-builder last wrote there.
+    const dm = `dm-${guild}`;
+    const [later, ours, theirs] = [`9${guild.slice(1)}`, `8${guild.slice(2)}1`, `8${guild.slice(2)}2`];
+    await d.recordSent(b, dm, later);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await d.recordSent("@builder", dm, ours);
+    await d.recordSent("@camel", dm, theirs);
+    const sent = await d.dmLastSent(dm, 60_000, Date.now() + 1_000);
+    assert.equal(sent.bot?.bot, b);
+    assert.ok(Math.abs(sent.bot!.at - Date.now()) < 5_000 && sent.builderAt! > sent.bot!.at, JSON.stringify(sent));
+    // Up to just after the bot's message: camel-builder hadn't written yet.
+    assert.deepEqual(await d.dmLastSent(dm, 60_000, sent.bot!.at + 1), { bot: sent.bot, builderAt: null });
+    // Past the window: no bot's message, but camel-builder's still counts.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(await d.dmLastSent(dm, 15, Date.now() + 1_000), { bot: null, builderAt: sent.builderAt });
+    assert.deepEqual(await d.dmLastSent(C2, 60_000, Date.now()), { bot: null, builderAt: null });
     const user = `4${guild.slice(1)}`;
     // Nobody's row: camel-builder. A switch says who it was; switching to the same one keeps since when.
     assert.equal(await d.dmTalk(user), null);
     assert.equal(await d.switchDm(user, a), "@builder");
     const since = (await d.dmTalk(user))!.since;
+    assert.equal((await d.dmTalk(user))!.talkedTo, "@builder");
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(await d.switchDm(user, a), a);
-    assert.equal((await d.dmTalk(user))!.since, since);
+    assert.deepEqual([(await d.dmTalk(user))!.since, (await d.dmTalk(user))!.talkedTo], [since, "@builder"], "the same one: nothing changes");
     assert.equal(await d.switchDm(user, b), a);
     assert.ok((await d.dmTalk(user))!.since > since);
+    // Who they talked to before is kept by each change (camel-builder's <dm> block).
+    assert.equal((await d.dmTalk(user))!.talkedTo, a);
+    await d.switchDm(user, "@builder");
+    assert.deepEqual([(await d.dmTalk(user))!.to, (await d.dmTalk(user))!.talkedTo], ["@builder", b]);
+    await d.switchDm(user, b);
     assert.equal((await d.dmTalk(user))!.typedAt, null);
     await d.dmTyped(user);
     assert.ok(Math.abs((await d.dmTalk(user))!.typedAt! - Date.now()) < 5_000);
