@@ -158,7 +158,8 @@ plays no music or sound files.
   server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
 - **It joins by itself** with `autoJoin: true` (give it to every bot that talks) or voice channel ids: it joins the
   voice channel a person enters, and leaves once nobody else is there. Left out, only its code joins. It never moves
-  from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
+  from a channel it is in, and waits 10 minutes after `/leave` or being disconnected (until 00:00 UTC after its AI
+  budget ran out in a call).
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
   is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
   which calls it is in (one per server, any number of servers). Joining another channel in the same server moves it.

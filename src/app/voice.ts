@@ -760,10 +760,14 @@ export class VoiceCalls {
     }
   }
 
-  /** The bot doesn't join `guild`'s voice by itself for AUTO_JOIN.holdMs (`reason`: left, disconnected, failed). */
+  /**
+   * The bot doesn't join `guild`'s voice by itself for AUTO_JOIN.holdMs (`reason`: left, disconnected, failed), or after
+   * its day's AI budget ran out in a call (`budget`) until it comes back, at 00:00 UTC.
+   */
   async #hold(bot: string, guild: Snowflake, reason: string): Promise<void> {
     await this.#options.db.query(`
-      insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + make_interval(secs => $3), $4)
+      insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, case when $4 = 'budget'
+        then (date_trunc('day', now() at time zone 'utc') + interval '1 day') at time zone 'utc' else now() + make_interval(secs => $3) end, $4)
       on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`, [bot, guild, AUTO_JOIN.holdMs / 1000, reason])
       .catch(error => console.error(JSON.stringify({ type: "voice_hold_failed", bot, error: (error as Error).message })));
   }
@@ -1003,6 +1007,8 @@ export class VoiceCalls {
     }
     if (!call) return;
     log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
+    // Out of budget for today: joining by itself again before it comes back would only end at its first answer.
+    if (reason === "budget") await this.#hold(call.bot, call.guild, "budget");
     await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session!, voiceFailure: voiceFailure(data) });
     if (call.speak && call.realtime && !call.options.voiceFallback && voiceFailure(data)) return;
     if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
