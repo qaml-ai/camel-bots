@@ -73,7 +73,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
             event.preventDefault();
             onEnter();
           }}
-          className="h-10 rounded-lg border-input bg-dc-field px-2.5 text-base text-foreground shadow-none focus-visible:border-brand focus-visible:ring-0 md:text-base dark:bg-dc-field aria-invalid:focus-visible:border-dc-red-text"
+          className="h-10 rounded-lg border-input bg-dc-field px-2.5 text-base text-foreground shadow-none focus-visible:border-brand md:text-base dark:bg-dc-field aria-invalid:focus-visible:border-dc-red-text"
         />
       </label>
       {problem ? (

@@ -251,6 +251,11 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Tab scrolls a control just into view, up to the scrolling box's edge, which would cut off its focus ring (2px,
+     2px out). This stops the scroll 6px short of the edge. */
+  :focus-visible {
+    scroll-margin: 6px;
+  }
   html {
     color-scheme: light;
   }
