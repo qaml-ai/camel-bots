@@ -233,6 +233,32 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "weekly", label: "Every week", sentence: "Let organizers repeat an event every week, posted by itself with fresh buttons." },
     ],
   },
+  // camelai.com/discord/welcome-bot
+  welcome: {
+    title: "What should your welcome bot do?",
+    subtitle: "Here's a start. Change anything you like, or add more below.",
+    prefill: "When someone joins, welcome them by name in #welcome with a warm line written by AI and a welcome card made from their avatar. Add a Rules button that shows our rules just to them, and a menu to pick their roles.",
+    placeholder: "Welcome new members in #welcome by name, with a card made from their avatar",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "At the door",
+        addOns: [
+          { id: "invites", label: "Say who invited them", sentence: "Say who invited them in the welcome." },
+          { id: "newcomer-role", label: "Newcomer role", sentence: "Give new members the Newcomer role, and swap it for Member after a week." },
+          { id: "rules-dm", label: "DM the rules", sentence: "Send each newcomer our rules in a DM." },
+        ],
+      },
+      {
+        label: "Around the server",
+        addOns: [
+          { id: "new-accounts", label: "Flag new accounts", sentence: "Tell staff in #staff when an account younger than 7 days joins." },
+          { id: "milestones", label: "Every 100th member", sentence: "Celebrate every 100th member in #general." },
+          { id: "goodbye", label: "Say goodbye", sentence: "Post a kind goodbye in #welcome when someone leaves." },
+        ],
+      },
+    ],
+  },
   // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link `&add=<id>`). The bot
   // mentions users only; its role, card and DM are addRole/createRole, images.generate and dm (docs/bot-authoring.md).
   birthday: {
