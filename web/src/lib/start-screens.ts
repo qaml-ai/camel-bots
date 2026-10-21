@@ -353,6 +353,23 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "champion", emoji: "👑", label: "Weekly champion", sentence: "Every Sunday evening, post the week's top players, give the winner the Trivia Champ role, and take it from last week's champion." },
       { id: "own-list", emoji: "📝", label: "Members send questions", sentence: "Add a Send a question button that opens a form, and let staff approve each question before it joins the list." },
     ],
+  },  // camelai.com/discord/leveling-bot. The prefill is the page's tuner at its default rules, and the add-on ids are its
+  // badges' ids (perk-<id>). XP, levels and cooldown times in the bot's database, roles by addRole, the weekend by two
+  // schedules and a stored flag, the picture by images.generate with the avatar (docs/bot-authoring.md).
+  leveling: {
+    title: "What should your leveling bot do?",
+    subtitle: "Here's a start. Change the XP, the cooldown or the roles, or add more below.",
+    prefill: "Build a leveling bot for my server. Each message earns 15 to 25 XP, picked at random, then that member waits one minute before their next XP. Each level takes 100 XP more than the one before. Post level-ups right in the chat. Give the Regular role at level 5, the Trailblazer role at level 10 and the Summiteer role at level 20. Add /rank for anyone's level and place, and /leaderboard for the top 10. Save only each member's XP, level and last XP time.",
+    placeholder: "Members earn XP as they chat and unlock roles as they level up",
+    ideas: [],
+    addOns: [
+      { id: "voice", emoji: "🎙️", label: "Voice XP", sentence: "Members also earn 10 XP for every minute they spend in voice channels." },
+      { id: "boost", emoji: "💎", label: "Booster bonus", sentence: "Server boosters earn double XP." },
+      { id: "weekends", emoji: "⚡", label: "Double XP weekends", sentence: "From Friday 6 pm to Sunday midnight, every message earns double XP, announced in the chat when it starts." },
+      { id: "dm", emoji: "💌", label: "Level-up DMs", sentence: "When someone levels up, send them a short, friendly DM with their new level and what's next." },
+      { id: "art", emoji: "🎨", label: "Milestone art", sentence: "At levels 10, 25 and 50, make a celebration picture from the member's avatar with AI and post it with their level-up." },
+      { id: "staff", emoji: "🛠️", label: "Staff tools", sentence: "Add staff-only commands to give XP, set anyone's starting XP or level (to bring levels over from another bot), and reset someone, for members with Manage Server." },
+    ],
   },
 };
 

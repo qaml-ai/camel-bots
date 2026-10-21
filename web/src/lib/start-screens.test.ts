@@ -100,6 +100,13 @@ describe("which start screen /new?for= opens", () => {
     expect(trivia.ideas).toEqual([]);
     expect(trivia.prefill).toMatch(/^Make a trivia bot\. \/trivia asks/);
     expect(allAddOns(trivia).map((addOn) => addOn.id)).toEqual(["typed", "picture", "daily", "champion", "own-list"]);
+
+    // Filled in with camelai.com/discord/leveling-bot's default rules, one row of add-ons whose ids are its badges'.
+    const leveling = startScreen("leveling");
+    expect(leveling.title).toBe("What should your leveling bot do?");
+    expect(leveling.ideas).toEqual([]);
+    expect(leveling.prefill).toMatch(/^Build a leveling bot for my server\. Each message earns 15 to 25 XP/);
+    expect(allAddOns(leveling).map((addOn) => addOn.id)).toEqual(["voice", "boost", "weekends", "dm", "art", "staff"]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
