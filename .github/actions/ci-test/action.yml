@@ -1,0 +1,23 @@
+name: CI test
+description: The test checks, shared by the fail-fast CI matrix.
+inputs:
+  shard:
+    description: Test shard number
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/v8-exec
+    - uses: ./.github/actions/test-postgres
+      id: postgres
+    - uses: ./.github/actions/node-dependencies
+    - if: inputs.shard == 1
+      shell: bash
+      run: node --test scripts/ci-reuse.test.cjs
+    - if: inputs.shard == 1
+      shell: bash
+      run: npm run typecheck
+    - shell: bash
+      run: npm test
+      env:
+        TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres

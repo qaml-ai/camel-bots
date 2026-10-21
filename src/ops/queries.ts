@@ -489,7 +489,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
       bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
       ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
-      u.app_booted_at,
+      u.app_booted_at, u.country, u.locale,
       (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
       -- A grant is deleted when it is revoked (or a refresh token is used twice): then its first message's day.
       coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
@@ -510,6 +510,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
     terms_via: row.terms_via as string | null,
     mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at), builder_sources: row.builder_sources as string[],
+    country: row.country as string | null, locale: row.locale as string | null,
   }));
 }
 
@@ -552,19 +553,41 @@ export async function dashboardBots(db: Db, team: string[]) {
  * Signups by UTC day and source (SIGNUP_SOURCE_SQL: their ref, else chatgpt, codex or mcp, else direct), the last `days` days, outside the team only, with what their
  * servers said at sign-up (migrations/112_signup_context.sql): how many managed a server, how many were in a server with
  * a camel bot of someone outside the team (signup_servers), and how many weren't read (unknown: Discord didn't answer,
- * the account was made in camel-builder's Discord DMs, or before that was recorded).
+ * the account was made in camel-builder's Discord DMs, or before that was recorded). And where they are from and their
+ * language (migrations/124_user_country_locale.sql): `countries` and `locales`, code to how many, most first, and how
+ * many have none recorded (country_unknown, locale_unknown).
  */
 export async function signupsDaily(db: Db, team: string[], days: number) {
   const { rows } = await db.query(`
-    select to_char(date_trunc('day', created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, ${SIGNUP_SOURCE_SQL("u")} as source, count(*)::int as count,
-      count(*) filter (where u.manages_a_server)::int as manages_a_server,
-      count(*) filter (where exists (select 1 from signup_servers s where s.user_id = u.id))::int as shares_a_server,
-      count(*) filter (where u.manages_a_server is null)::int as unknown
-    from users u where u.created_at > now() - make_interval(days => $2) and not ${TEAM_SQL("u.id")}
-    group by 1, 2 order by 1, 2`, [team, days]);
+    with signups as (
+      select u.id, to_char(date_trunc('day', u.created_at at time zone 'UTC'), 'YYYY-MM-DD') as day, ${SIGNUP_SOURCE_SQL("u")} as source,
+        u.manages_a_server, u.country, u.locale
+      from users u where u.created_at > now() - make_interval(days => $2) and not ${TEAM_SQL("u.id")}
+    ),
+    countries as (
+      select day, source, json_object_agg(country, n order by n desc, country) as countries
+      from (select day, source, country, count(*)::int as n from signups where country is not null group by 1, 2, 3) c group by 1, 2
+    ),
+    locales as (
+      select day, source, json_object_agg(locale, n order by n desc, locale) as locales
+      from (select day, source, locale, count(*)::int as n from signups where locale is not null group by 1, 2, 3) l group by 1, 2
+    ),
+    totals as (
+      select day, source, count(*)::int as count,
+        count(*) filter (where manages_a_server)::int as manages_a_server,
+        count(*) filter (where exists (select 1 from signup_servers v where v.user_id = s.id))::int as shares_a_server,
+        count(*) filter (where manages_a_server is null)::int as unknown,
+        count(*) filter (where country is null)::int as country_unknown, count(*) filter (where locale is null)::int as locale_unknown
+      from signups s group by 1, 2
+    )
+    select t.*, coalesce(c.countries, '{}') as countries, coalesce(l.locales, '{}') as locales
+    from totals t left join countries c using (day, source) left join locales l using (day, source)
+    order by t.day, t.source`, [team, days]);
   return rows.map(row => ({
     day: row.day as string, source: row.source as string, count: row.count as number,
     manages_a_server: row.manages_a_server as number, shares_a_server: row.shares_a_server as number, unknown: row.unknown as number,
+    countries: row.countries as Record<string, number>, country_unknown: row.country_unknown as number,
+    locales: row.locales as Record<string, number>, locale_unknown: row.locale_unknown as number,
   }));
 }
 

@@ -326,7 +326,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   onClick={() => row.pickable && pick(row.id, true)}
                   onKeyDown={(event) => arrows(event, row.id)}
                   className={cn(
-                    "flex items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-ring",
+                    "flex items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     on ? "border-brand bg-brand/12" : cn("border-input bg-muted", row.pickable && "enabled:hover:border-[#46474f]"),
                     !row.pickable && "opacity-55",
                   )}

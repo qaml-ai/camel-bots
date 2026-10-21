@@ -278,6 +278,96 @@ export function signupServers(rows: OpsSignup[], most = 6): SignupServers[] {
   return [...ranked.filter((entry) => kept.includes(entry.source)), other];
 }
 
+/**
+ * A source's sign-ups by where they signed in from and the language of their Discord app (signups_daily's countries
+ * and locales): code to how many, and how many have none recorded (before it was recorded, or made in Discord and
+ * never signed in on the website).
+ */
+export interface SignupOrigins {
+  source: string;
+  signups: number;
+  countries: Record<string, number>;
+  noCountry: number;
+  locales: Record<string, number>;
+  noLocale: number;
+  /** On "other", the sources folded into it, most sign-ups first. */
+  parts?: SignupOrigins[];
+}
+
+const emptyOrigins = (source: string): SignupOrigins => ({ source, signups: 0, countries: {}, noCountry: 0, locales: {}, noLocale: 0 });
+const addCounts = (into: Record<string, number>, from: Record<string, number>) => {
+  for (const [key, value] of Object.entries(from)) into[key] = (into[key] ?? 0) + value;
+};
+const addOrigins = (into: SignupOrigins, from: SignupOrigins) => {
+  into.signups += from.signups;
+  into.noCountry += from.noCountry;
+  into.noLocale += from.noLocale;
+  addCounts(into.countries, from.countries);
+  addCounts(into.locales, from.locales);
+};
+
+/**
+ * Outside sign-ups by source, as signupServers folds them (past `most`, "other" lists the rest), each with its countries
+ * and languages; `all`, every source together; `recorded`, whether any sign-up has either. A row from a server before
+ * these were recorded has neither: all not recorded.
+ */
+export function signupOrigins(rows: OpsSignup[], most = 6): { rows: SignupOrigins[]; all: SignupOrigins; recorded: boolean } {
+  const by = new Map<string, SignupOrigins>();
+  for (const row of rows) {
+    const entry = by.get(row.source) ?? emptyOrigins(row.source);
+    addOrigins(entry, {
+      source: row.source, signups: row.count, countries: row.countries ?? {}, noCountry: row.country_unknown ?? row.count, locales: row.locales ?? {},
+      noLocale: row.locale_unknown ?? row.count,
+    });
+    by.set(row.source, entry);
+  }
+  const ranked = [...by.values()].sort((a, b) => b.signups - a.signups || a.source.localeCompare(b.source));
+  const all = emptyOrigins("all");
+  for (const entry of ranked) addOrigins(all, entry);
+  const recorded = all.noCountry < all.signups || all.noLocale < all.signups;
+  const { kept } = keptSources(ranked.map((entry) => entry.source), most);
+  if (kept.length === ranked.length) return { rows: ranked, all, recorded };
+  const parts = ranked.filter((entry) => !kept.includes(entry.source));
+  const other: SignupOrigins = { ...emptyOrigins("other"), parts };
+  for (const entry of parts) addOrigins(other, entry);
+  return { rows: [...ranked.filter((entry) => kept.includes(entry.source)), other], all, recorded };
+}
+
+/** The `most` biggest of code-to-count (biggest first, then by code), and how many the rest add up to. */
+export function topCounts(counts: Record<string, number>, most = 3): { top: Array<{ key: string; count: number }>; rest: number } {
+  const ranked = Object.entries(counts)
+    .filter(([, value]) => value > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, value]) => ({ key, count: value }));
+  return { top: ranked.slice(0, most), rest: total(ranked.slice(most), (entry) => entry.count) };
+}
+
+const displayNames = (type: "region" | "language") => {
+  try {
+    return new Intl.DisplayNames(["en"], { type });
+  } catch {
+    return null;
+  }
+};
+const regionNames = displayNames("region");
+const localeNames = displayNames("language");
+/** "BR" → "Brazil"; the code itself when the browser doesn't know it. */
+export function countryName(code: string): string {
+  try {
+    return regionNames?.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+/** A Discord locale in words, its region kept: "pt-BR" → "Brazilian Portuguese", "es-419" → "Latin American Spanish", "fr" → "French". */
+export function localeName(locale: string): string {
+  try {
+    return localeNames?.of(locale) ?? locale;
+  } catch {
+    return locale;
+  }
+}
+
 /** An own app as the tables show it: "Mochi App (ready)". */
 export const appLabel = (app: { name: string; status: string }) => `${app.name} (${app.status})`;
 

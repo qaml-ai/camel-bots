@@ -232,9 +232,11 @@ test("the readouts: sign-ups by day and source with their servers, people reache
   await db.query(`insert into users (id, name, signup_ref, manages_a_server, username) values
     ('u1', 'One', null, true, 'one'), ('u2', 'Two', null, false, 'two'), ('u3', 'Three', null, null, 'three'), ('u4', 'Four', 'discord-page', null, null), ($1, 'Teammate', null, true, 'teammate')`, [TEAM]);
   await db.query("insert into signup_servers (user_id, guild_id) values ('u1', $1), ('u1', $2), ($3, $1)", [G_ANA, G_OWN, TEAM]);
+  // Where they are from and their language aren't recorded for these (tests/signup-country-locale.test.ts has them).
+  const none = (count: number) => ({ countries: {}, country_unknown: count, locales: {}, locale_unknown: count });
   assert.deepEqual(await rows("signups_daily"), [
-    { day: today, source: "direct", count: 3, manages_a_server: 1, shares_a_server: 1, unknown: 1 },
-    { day: today, source: "discord-page", count: 1, manages_a_server: 0, shares_a_server: 0, unknown: 1 },
+    { day: today, source: "direct", count: 3, manages_a_server: 1, shares_a_server: 1, unknown: 1, ...none(3) },
+    { day: today, source: "discord-page", count: 1, manages_a_server: 0, shares_a_server: 0, unknown: 1, ...none(1) },
   ]);
 
   // Bots of u1's, all live 10 days ago but `late` (live 3 days ago): `shared` used by someone else in its first week;

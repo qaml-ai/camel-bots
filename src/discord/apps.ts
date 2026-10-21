@@ -90,6 +90,8 @@ export type IntegrationTypesConfig = Record<string, { oauth2_install_params?: { 
 
 /** What the app's own install link must ask for to add its bot to a server. */
 export const INSTALL_LINK_SCOPES = ["bot", "applications.commands"] as const;
+/** What its user install ("Add to my apps") asks for: its commands, in the person's account. */
+export const USER_INSTALL_SCOPE = "applications.commands";
 
 /**
  * What the app's own install link (the portal's "Discord Provided Link", the Add App button on its profile) needs so
@@ -99,18 +101,24 @@ export const INSTALL_LINK_SCOPES = ["bot", "applications.commands"] as const;
  * it asks for both scopes and the permissions already. Otherwise `update`, the PATCH /applications/@me body: the guild
  * install gets both scopes and the permissions, added to what it has (scopes and permissions the owner added stay;
  * nothing is taken away), and the user install (and any other type) goes back as Discord gave it, since the
- * dictionary is replaced whole.
+ * dictionary is replaced whole. With `userInstall` (its bot has a `userInstall` command), the user install ("Add to my
+ * apps") is there too and asks for `applications.commands` (a user install has no permissions), so its commands reach
+ * people's accounts; without it, a user install the owner set up stays as it is, and none is added.
  */
-export function installLinkUpdate(app: Pick<RawApplication, "custom_install_url" | "integration_types_config">, permissions: bigint):
+export function installLinkUpdate(app: Pick<RawApplication, "custom_install_url" | "integration_types_config">, permissions: bigint, { userInstall = false } = {}):
   { kind: "custom" } | { kind: "current" } | { kind: "update"; body: { integration_types_config: IntegrationTypesConfig } } {
   if (app.custom_install_url) return { kind: "custom" };
   const config = app.integration_types_config ?? {};
   const params = config["0"]?.oauth2_install_params ?? null;
   const scopes = params?.scopes ?? [];
   const had = params?.permissions && /^\d+$/.test(params.permissions) ? BigInt(params.permissions) : 0n;
-  if (INSTALL_LINK_SCOPES.every((scope) => scopes.includes(scope)) && (had & permissions) === permissions) return { kind: "current" };
+  const userScopes = config["1"]?.oauth2_install_params?.scopes ?? [];
+  const userCurrent = !userInstall || (config["1"] !== undefined && userScopes.includes(USER_INSTALL_SCOPE));
+  if (INSTALL_LINK_SCOPES.every((scope) => scopes.includes(scope)) && (had & permissions) === permissions && userCurrent) return { kind: "current" };
   const guild = { ...config["0"], oauth2_install_params: { scopes: [...new Set([...scopes, ...INSTALL_LINK_SCOPES])], permissions: String(had | permissions) } };
-  return { kind: "update", body: { integration_types_config: { ...config, "0": guild } } };
+  const next: IntegrationTypesConfig = { ...config, "0": guild };
+  if (!userCurrent) next["1"] = { ...config["1"], oauth2_install_params: { scopes: [...new Set([...userScopes, USER_INSTALL_SCOPE])], permissions: "0" } };
+  return { kind: "update", body: { integration_types_config: next } };
 }
 
 /** How `syncInstallLink` went. */
@@ -801,7 +809,7 @@ export class DiscordApps {
    * basic ones while it runs none. Read first, sent only when it changes something. Never throws: a failure is logged
    * and the next release, move or new token tries again (scripts/apps-install-link.ts for every app at once).
    */
-  async syncInstallLink(applicationId: Snowflake, permissions: bigint = BOT_PERMISSIONS): Promise<InstallLinkSync> {
+  async syncInstallLink(applicationId: Snowflake, permissions: bigint = BOT_PERMISSIONS, options: { userInstall?: boolean } = {}): Promise<InstallLinkSync> {
     let rest: DiscordRest;
     try {
       ({ rest } = await this.client(applicationId));
@@ -811,14 +819,14 @@ export class DiscordApps {
       return "failed";
     }
     try {
-      const change = installLinkUpdate(await rest.get<RawApplication>("/applications/@me"), permissions);
+      const change = installLinkUpdate(await rest.get<RawApplication>("/applications/@me"), permissions, options);
       if (change.kind === "custom") {
         console.log(JSON.stringify({ type: "app_install_link_custom", app: applicationId }));
         return "custom";
       }
       if (change.kind === "current") return "current";
       await rest.patch("/applications/@me", { body: change.body, retries: 0 });
-      console.log(JSON.stringify({ type: "app_install_link_set", app: applicationId, permissions: String(permissions) }));
+      console.log(JSON.stringify({ type: "app_install_link_set", app: applicationId, permissions: String(permissions), ...(options.userInstall ? { userInstall: true } : {}) }));
       return "updated";
     } catch (error) {
       console.error(JSON.stringify({ type: "app_install_link_failed", app: applicationId, error: discordFailure("Discord didn't take the install settings", error, applicationId) }));

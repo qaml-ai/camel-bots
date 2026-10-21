@@ -40,7 +40,7 @@ function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Testing ${bot.name}${pinned ? ", kept here" : ""}. Pick a bot to test`}
-        className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-input pr-2 pl-1.5 text-dc-strong outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
+        className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-input pr-2 pl-1.5 text-dc-strong hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
       >
         <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" />
         <strong className="truncate font-semibold">{bot.name}</strong>
@@ -130,6 +130,14 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     const files = spec?.options?.some(isFile) ? staged.files : [];
     void preview.sendCommand(command, options, acting, files);
     if (files.length) staged.clear();
+  };
+  // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it). The form is the
+  // saved code's, and the manifest here can be from before camel-builder's latest save or still loading: one without
+  // the form is fetched again (or the fetch under way awaited) before the button is said to open nothing.
+  const openForm = async (customId: string, label: string, name: string, messageId?: string) => {
+    const spec = modals[name] ?? (await check.refetch({ cancelRefetch: false })).data?.manifest?.modals?.[name];
+    if (!spec) return void toast.error(`“${label}” opens the form "${name}", which the manifest doesn't have`);
+    setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal: name, ...(messageId ? { messageId } : {}) } });
   };
   const sendVoice = async (file: File, seconds: number) => {
     try {
@@ -227,7 +235,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         <strong className="truncate font-semibold text-dc-strong">{channel}</strong>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span tabIndex={0} role="img" aria-label="Only you see this. Nothing goes to Discord." className="inline-flex rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring">
+            <span tabIndex={0} role="img" aria-label="Only you see this. Nothing goes to Discord." className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               <Lock aria-hidden className="size-3.5" />
             </span>
           </TooltipTrigger>
@@ -237,7 +245,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         {budget.data ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums outline-none focus-visible:outline-2 focus-visible:outline-ring">
+              <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                 AI today: {dollars(budget.data.spentUsd)} of {dollars(budget.data.dailyUsd)}
               </span>
             </TooltipTrigger>
@@ -258,7 +266,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         ) : null}
         <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
+          <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className={menu}>
@@ -313,10 +321,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 me={me}
                 onClick={(customId, label, values, messageId, modal) => {
                   if (!modal) return void preview.click(customId, label, values, messageId, acting);
-                  // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
-                  const spec = modals[modal];
-                  if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
-                  setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
+                  void openForm(customId, label, modal, messageId);
                 }}
                 onReply={setReplying}
                 {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, acting) } : {})}

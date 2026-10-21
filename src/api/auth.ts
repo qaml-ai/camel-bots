@@ -14,7 +14,7 @@ import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
-import { managesGuild, recordSignupContext, type ListedGuild } from "./signup-context.ts";
+import { countryOf, discordLocale, managesGuild, recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -109,8 +109,8 @@ export type SigninPath = {
  */
 const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `__Host-camel_signin_${state.slice(0, 16)}` : null;
 
-/** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps. */
-type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean };
+/** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps (`locale`: their Discord app's language). */
+type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean; locale?: string | null };
 /** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
 type Begun = { next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
 
@@ -336,7 +336,7 @@ export class Auth {
         const here = await this.session(request);
         if (here?.user.id !== me.id) return { held: true, ...await this.hold(me, tokens, begun, path, here?.user ?? null) };
       }
-      return { held: false, ...await this.save(me, tokens, begun, path) };
+      return { held: false, ...await this.save(me, tokens, begun, path, countryOf(request)) };
     } catch (error) {
       throw SigninError.of(error, stage, ref);
     }
@@ -348,7 +348,7 @@ export class Auth {
     await this.config.db.query("delete from signin_holds where created_at < now() - make_interval(secs => $1)", [HOLD_MS / 1000]);
     // Only what saving it needs of Discord's answer (the email's presence says whether the scope gave one).
     const kept: DiscordMe = {
-      id: me.id, username: me.username, global_name: me.global_name ?? null, avatar: me.avatar ?? null,
+      id: me.id, username: me.username, global_name: me.global_name ?? null, avatar: me.avatar ?? null, locale: discordLocale(me.locale),
       ...("email" in me ? { email: me.email ?? null, verified: me.verified ?? false } : {}),
     };
     await this.config.db.query("insert into signin_holds (id, data) values ($1, $2)", [sha256(token), this.encrypt({ me: kept, tokens, begun, path })]);
@@ -365,7 +365,7 @@ export class Auth {
    * POST /auth/discord/finish, the held sign-in's page's form (its same-origin check is the route's). Its `hold` must be
    * the token in this browser's cookie, of a sign-in still held: else a SigninError at `confirm` (signin_expired). Each
    * hold is used once. "Finish signing in" (`decision` finish) signs this browser in (SignedIn, `confirmed`); anything
-   * else (Cancel) drops the sign-in (null).
+   * else (Cancel) drops the sign-in (null). The country is this request's: the browser the sign-in came back to.
    */
   async confirm(request: Request, form: URLSearchParams): Promise<SignedIn | null> {
     let stage: SigninStage = "confirm", ref: string | null = null;
@@ -378,7 +378,7 @@ export class Auth {
       const { me, tokens, begun, path } = this.decrypt<{ me: DiscordMe; tokens: Tokens; begun: Begun; path: SigninPath }>(rows[0].data);
       ref = begun.idea_ref ?? null;
       stage = "save";
-      return await this.save(me, tokens, begun, { ...path, confirmed: true });
+      return await this.save(me, tokens, begun, { ...path, confirmed: true }, countryOf(request));
     } catch (error) {
       throw SigninError.of(error, stage, ref);
     }
@@ -386,20 +386,24 @@ export class Auth {
 
   /**
    * Who signed in (`me`), saved: their account (made, or brought up to date), the Terms they agreed to on the way, and
-   * a new session with their Discord tokens. A new account's servers are read after (`signupContext`).
+   * a new session with their Discord tokens. A new account's servers are read after (`signupContext`). `country`: the
+   * browser's, as Cloudflare says it (countryOf), or null.
    */
-  private async save(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath): Promise<SignedIn> {
+  private async save(me: DiscordMe, tokens: Tokens, begun: Begun, path: SigninPath, country: string | null): Promise<SignedIn> {
     const user = userOf(me), ref = begun.idea_ref ?? null;
     // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
     // says it's verified: it is where help replies and offline notices go (src/api/help.ts, src/ops/owner-notices.ts)
     // unless they added one of their own (contact_email, src/api/contact-email.ts), which sign-in never changes. A
-    // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
+    // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team. country
+    // (migrations/124_user_country_locale.sql): the first web sign-in's that has one, kept for good. locale: their
+    // Discord app's language now; an answer without a usable one keeps the one there.
     const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
     const { rows: [saved] } = await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
+      insert into users (id, name, avatar_url, signup_ref, email, username, country, locale) values ($1, $2, $3, $4, $5, $7, $8, $9)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
-        email = case when $6 then excluded.email else users.email end
-      returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
+        email = case when $6 then excluded.email else users.email end,
+        country = coalesce(users.country, excluded.country), locale = coalesce(excluded.locale, users.locale)
+      returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null, country, discordLocale(me.locale)]);
     // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
     if (begun.terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
     const id = base64url(randomBytes(32));
@@ -570,12 +574,14 @@ export class Auth {
    * problem (src/ops/owner-notices.ts: offline, or sends refused for Missing Permissions; `notifyOffline` and
    * users.notify_offline keep the name from when it covered going offline only). `notifyOffline` changes it first. The email stays a plain address, as
    * before its source was sent: a page already open still reads it. And whether they agreed to the Terms as they are
-   * now (`termsAgreed`): the web app asks them while not. And the announcements above their chat now (`announcements`,
-   * src/api/announcements.ts).
+   * now (`termsAgreed`): the web app asks them while not. Whether they agreed to an earlier version only
+   * (`termsChanged`, as src/api/terms.ts termsChanged): the dialog then says what changed. And the announcements above
+   * their chat now (`announcements`, src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
+  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
-    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
+    const earlier = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version <> $2) as terms_earlier";
+    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
     // Each switch changes only when given (null: as it is).
     const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
@@ -584,6 +590,7 @@ export class Auth {
     const email = emailOf(rows[0]);
     return {
       email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      termsChanged: !rows[0]?.terms_agreed && !!rows[0]?.terms_earlier,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
       announcements: announcementsOf(rows[0]),
     };

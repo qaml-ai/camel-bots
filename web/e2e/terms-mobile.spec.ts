@@ -33,3 +33,14 @@ test("phone: the dialog fits over the create flow, its buttons on screen; I agre
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();
 });
+
+test("phone: with what changed (an earlier agreement), the dialog still fits, its buttons on screen", async ({ page }) => {
+  await page.goto("/new?mock=seeded&fast&mockTerms=again");
+  await expect(dialog(page).getByText("We updated them on October 21.", { exact: false })).toBeVisible();
+  await fits(await dialog(page).boundingBox());
+  for (const name of ["Sign out", "I agree"]) {
+    const button = (await dialog(page).getByRole("button", { name }).boundingBox())!;
+    expect(button.y + button.height).toBeLessThanOrEqual(812);
+  }
+  await noSideScroll(page);
+});

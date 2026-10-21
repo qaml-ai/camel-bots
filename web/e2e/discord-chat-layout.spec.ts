@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /** A layout message (Discord's Components V2) in the test channel: drawn as Discord draws it, and its components work. */
 
@@ -55,6 +56,8 @@ test("a button opens the manifest's form, filled in as Discord shows it; a role 
   const channel = panel(page, "penny");
   const replies = channel.getByRole("article", { name: "camel" });
   await expect(replies).toHaveCount(1);
+  // camel-builder tries /rules before it saves it, and the form is the saved code's: it's there once the save is done.
+  await expect(page.getByText(/has \/rules now/)).toBeVisible();
 
   // The form opens from the button, without running the bot; Submit waits for what's required.
   await replies.first().getByRole("button", { name: "Apply to be a mod" }).click();
@@ -80,4 +83,29 @@ test("a button opens the manifest's form, filled in as Discord shows it; a role 
   await replies.first().getByRole("combobox").filter({ hasText: "Pick a role" }).click();
   await page.getByRole("option", { name: "@Moderator" }).click();
   await expect(replies.last()).toContainText("You picked moderator.");
+});
+
+test("a button clicked before the page has the saved manifest opens its form once the manifest comes", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+  // Every manifest check waits for the test: the page keeps penny's from before /rules until it lets them go.
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    const check = api.check.bind(api);
+    const held = new Promise<void>((resolve) => Object.assign(window, { letChecksGo: resolve }));
+    api.check = async (id) => {
+      await held;
+      return check(id);
+    };
+  });
+  await message(page).fill("@penny add the rules");
+  await message(page).press("Enter");
+  await expect(page.getByText(/has \/rules now/)).toBeVisible();
+
+  await panel(page, "penny").getByRole("article", { name: "camel" }).first().getByRole("button", { name: "Apply to be a mod" }).click();
+  const form = page.getByRole("dialog", { name: "Become a moderator" });
+  await expect(form).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { letChecksGo: () => void }).letChecksGo());
+  await expect(form).toBeVisible();
+  await expect(page.getByText("which the manifest doesn't have")).toHaveCount(0);
 });

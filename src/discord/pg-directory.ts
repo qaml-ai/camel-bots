@@ -143,8 +143,9 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
-    const { rows } = await this.#db.query<{ channels: string[]; all_channels: boolean; all_auto: boolean }>("select channels, all_channels, all_auto from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
-    return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}) } : null;
+    const { rows } = await this.#db.query<{ channels: string[]; all_channels: boolean; all_auto: boolean; all_joined: boolean }>(
+      "select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+    return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}), ...(rows[0].all_joined ? { joined: true } : {}) } : null;
   }
 
   async allChannelGuilds(bot: string): Promise<Snowflake[]> {
@@ -209,11 +210,27 @@ export class PgBotDirectory implements BotDirectory {
       if (rows[0].app) validateProfile(profile(rows[0]));
       else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
       await sql.query(
-        `insert into discord_bindings (guild, bot, channels, all_channels, all_auto) values ($1, $2, $3, $4, $5)
-         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto`,
-        [guild, bot, unique, all, all && options.auto === true],
+        `insert into discord_bindings (guild, bot, channels, all_channels, all_auto, all_joined) values ($1, $2, $3, $4, $5, $6)
+         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto,
+           all_joined = excluded.all_joined`,
+        [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
       );
       await queueGuilds(sql, [guild]);
+    });
+  }
+
+  async bindJoined(bot: string, guild: Snowflake): Promise<boolean> {
+    return transaction(this.#db, async (sql) => {
+      await lockBot(sql, bot);
+      await lockGuilds(sql, [guild]);
+      const { rowCount } = await sql.query(
+        `insert into discord_bindings (guild, bot, channels, all_channels, all_joined)
+         select $1, b.bot, '{}', true, true from discord_bots b where b.bot = $2 and b.app is not null
+         on conflict (guild, bot) do nothing`,
+        [guild, bot],
+      );
+      if (rowCount) await queueGuilds(sql, [guild]);
+      return !!rowCount;
     });
   }
 

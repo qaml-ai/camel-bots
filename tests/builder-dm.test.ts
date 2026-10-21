@@ -48,6 +48,8 @@ const USERS = {
   vv: { id: "300000000000000022", username: "vv", global_name: "Vv", avatar: null },
   wx: { id: "300000000000000023", username: "wx", global_name: "Wx", avatar: null },
   ww: { id: "300000000000000024", username: "ww", global_name: "Ww", avatar: null },
+  // Who agreed to earlier Terms (the card says what changed).
+  zh: { id: "300000000000000037", username: "zh", global_name: "Zh", avatar: null },
   // /camel create's accounts.
   xa: { id: "300000000000000025", username: "xa", global_name: "Xa", avatar: null },
   xb: { id: "300000000000000026", username: "xb", global_name: "Xb", avatar: null },
@@ -74,7 +76,7 @@ const DMS: Record<Who, string> = {
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
-  zf: "700000000000000035", zg: "700000000000000036",
+  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg"];
@@ -1098,6 +1100,10 @@ test("a DM's <dm> block through the node: once, until camel-builder answers or g
   const wrote = async (who: Who, id: string, button = false) => {
     const message = snowflake();
     await node.directory.recordSent(id, DMS[who], message);
+    // This message predates the next DM. Postgres keeps sub-ms time, whereas
+    // Discord snowflakes carry whole ms: an immediate DM could otherwise have
+    // an earlier cutoff than the row just inserted (or the DB clock can lead).
+    await db.query("update discord_sent set sent_at = to_timestamp($3 / 1000.0) where channel = $1 and message = $2", [DMS[who], message, Date.now() - 1000]);
     if (button) await node.directory.setDmButton(USERS[who].id, id, message);
     return message;
   };
@@ -1193,20 +1199,24 @@ test("a DM's <dm> block through the node: once, until camel-builder answers or g
   assert.doesNotMatch(agentOf("za")!.prompts.find(prompt => prompt.text.endsWith("from the web too"))!.text, /<dm>/);
 });
 
-test("/camel create: an account it makes comes from camel-create, one it finds keeps its own; each run is kept with its server and what its About me showed", async () => {
+test("/camel create: an account it makes comes from camel-create in the language of their Discord app, one it finds keeps its own; each run is kept with its server and what its About me showed", async () => {
   const guild = "810000000000000001";
   // The server shows a bot's look with the usual line (it's a control server: src/discord/bio-test.ts).
   await db.query("insert into guild_bot_profiles (guild, applied) values ($1, $2) on conflict (guild) do update set applied = excluded.applied",
     [guild, JSON.stringify({ nick: "Pebble", bio: `I keep score.\n\n${MADE_WITH_LINE}` })]);
   await db.query("insert into users (id, name, signup_ref) values ($1, 'xb', 'reddit')", [USERS.xb.id]);
-  const inServer = (who: Who) => ({ channel_id: "800000000000000001", guild_id: guild, member: { user: USERS[who], permissions: "0" } });
+  const inServer = (who: Who) => ({ channel_id: "800000000000000001", guild_id: guild, member: { user: USERS[who], permissions: "0" }, locale: "pt-BR" });
   // xa never signed in: the first run makes their account; xb had one.
   assert.equal((await create(inServer("xa"), "a dice bot")).data.content, `Check your DMs: https://discord.com/channels/@me/${DMS.xa}`);
   await create(inServer("xa"));
-  await create({ channel_id: DMS.xa, user: USERS.xa });
+  await create({ channel_id: DMS.xa, user: USERS.xa, locale: "fr" });
   await create(inServer("xb"));
   const refs = Object.fromEntries((await db.query("select id, signup_ref from users where id = any ($1)", [[USERS.xa.id, USERS.xb.id]])).rows.map(row => [row.id, row.signup_ref]));
   assert.deepEqual(refs, { [USERS.xa.id]: CAMEL_CREATE_REF, [USERS.xb.id]: "reddit" });
+  // The language of their Discord app, from the run that made the account: a later run, or an account it found, keeps
+  // what it had (a web sign-in keeps it current).
+  const locales = Object.fromEntries((await db.query("select id, locale from users where id = any ($1)", [[USERS.xa.id, USERS.xb.id]])).rows.map(row => [row.id, row.locale]));
+  assert.deepEqual(locales, { [USERS.xa.id]: "pt-BR", [USERS.xb.id]: null });
   assert.equal(CAMEL_CREATE_REF, "camel-create");
   const runs = (await db.query("select user_id, guild, shown, new_account from camel_create_runs where user_id = any ($1) order by id", [[USERS.xa.id, USERS.xb.id]])).rows;
   assert.deepEqual(runs, [
@@ -1484,10 +1494,12 @@ test("DMs sent close together are one message: a long paste Discord split, then 
 
 // --- The Terms first ---
 
-/** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button. */
-const termsCard = (kind: "message" | "idea" | "greet", version = TERMS_VERSION) => ({
-  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n-# "
-    + { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind],
+/** The card's line saying what changed in the Terms (TERMS_CHANGES), for someone who agreed to earlier ones. */
+const CHANGES_LINE = "-# We updated them on October 21. We may now use your chats with camel-builder on the web, and the bot code it writes, to train AI that helps build bots. Never your ChatGPT chats or anything from Discord.\n";
+/** The Terms card as it's posted: content, flags (SUPPRESS_EMBEDS) and its one button; `changed`, with CHANGES_LINE. */
+const termsCard = (kind: "message" | "idea" | "greet", version = TERMS_VERSION, changed = false) => ({
+  content: "Before we start, please read our [Terms of Service](<https://camelai.com/bot/terms>) and [Privacy Policy](<https://camelai.com/bot/privacy>).\n"
+    + (changed ? CHANGES_LINE : "") + "-# " + { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind],
   flags: 4,
   components: [{ type: 1, components: [{ type: 2, label: "I agree", style: 3, custom_id: `cb:t:${version}${kind === "greet" ? ":g" : ""}` }] }],
   allowed_mentions: { parse: [] },
@@ -1518,6 +1530,8 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   // website (which records their handle) leaves its source as it is (SIGNUP_SOURCE_SQL), not direct.
   const source = async () => (await db.query(`select u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source from users u where id = $1`, [USERS.jo.id])).rows[0];
   assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
+  // A gateway message says no language and no country: both wait for their first sign-in on the website.
+  assert.deepEqual((await db.query("select country, locale from users where id = $1", [USERS.jo.id])).rows[0], { country: null, locale: null });
   await db.query("update users set username = 'jo' where id = $1", [USERS.jo.id]);
   assert.deepEqual(await source(), { signup_ref: DISCORD_DM_REF, source: "discord-dm" });
   await db.query("update users set username = null where id = $1", [USERS.jo.id]);
@@ -1555,6 +1569,18 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   dm("jo", "and a /stats command");
   await prompted("jo", "and a /stats command");
   assert.equal(cards("jo").length, 1);
+});
+
+test("someone who agreed to earlier Terms gets the card with a line saying what changed; I agree records these and sends what waited", async () => {
+  await db.query("insert into users (id, name) values ($1, 'zh') on conflict do nothing", [USERS.zh.id]);
+  await db.query("insert into terms_agreements (user_id, version, via) values ($1, '2026-10-19', 'discord')", [USERS.zh.id]);
+  dm("zh", "a birthday bot");
+  await until(() => cards("zh").length === 1, 5000);
+  assert.deepEqual(cards("zh")[0].body, termsCard("message", TERMS_VERSION, true));
+  assert.equal(agentOf("zh"), undefined);
+  assert.deepEqual(await agree("zh"), agreedCard);
+  assert.deepEqual((await agreements("zh")).map(row => row.version).sort(), ["2026-10-19", TERMS_VERSION]);
+  await prompted("zh", "a birthday bot");
 });
 
 test("someone who agreed elsewhere gets no card; one who agreed after their card was posted: clicking it records nothing new and sends what waited", async () => {

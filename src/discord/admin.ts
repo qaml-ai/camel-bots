@@ -36,7 +36,8 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
     throw error;
   }
   const app = profile.app;
-  if (install) await admin.apps.syncInstallLink(app, botPermissions(manifest));
+  // Before its commands: Discord takes user-installed commands only from an app with a user install.
+  if (install) await admin.apps.syncInstallLink(app, botPermissions(manifest), { userInstall: manifest?.commands?.some((command) => command.userInstall === true) === true });
   try {
     const { entryPoint } = await syncAppCommands(client.rest, app, profile, manifest);
     await admin.apps.setEntryPoint(app, entryPoint);

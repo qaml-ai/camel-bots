@@ -70,6 +70,8 @@ export interface CommandEvent extends EventBase {
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
   /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
+  /** "user": run through someone's own install of the app (`userInstall`), where the app isn't installed: it can only answer. */
+  context?: "user";
 }
 
 /**
@@ -107,6 +109,8 @@ export interface InteractionEvent extends EventBase {
   /** Who and what the ids in `values` and `selected` name. */
   resolved?: Resolved;
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
+  /** "user": on a message of a command run through someone's own install of the app (CommandEvent.context). */
+  context?: "user";
   message?: { id: Snowflake };
   /**
    * A click on its Chat in DMs button (`dm: true`, src/discord/dm-chat.ts): camelBot opened the person's DM with the
@@ -765,6 +769,13 @@ export interface BotManifest {
      * there. Not with `requires`. The shared app's commands are guild commands: never in DMs.
      */
     dms?: boolean;
+    /**
+     * Usable by anyone who adds the bot's own app to their account ("Add to my apps"): in any server (the app need not be
+     * in it), group DM or DM, as well as where the app is installed (src/discord/commands.ts appCommands). There, where
+     * the app isn't in the server, the event has `context: "user"` and the bot can only answer the command (host.ts).
+     * Not with `requires`. The shared app's commands are guild commands: never user-installed.
+     */
+    userInstall?: boolean;
     /**
      * Only members with all of these permissions (in the channel) may use it; Discord hides it from the rest. The
      * edge checks it too, before the bot runs.

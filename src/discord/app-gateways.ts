@@ -41,6 +41,9 @@
  *
  * Each app's servers, for the team, are kept in app_guilds (guilds.ts) from its GUILD_CREATE, GUILD_UPDATE and
  * GUILD_DELETE (one with `unavailable` is an outage, not a removal); a failed write is logged and changes nothing else.
+ * A server the app joins puts its bot in every channel there its app can view, ones made later too, as most Discord
+ * bots work (`BotDirectory.bindJoined`: unless it has channels there already), so a bot people add with the app's own
+ * invite link works with no setup. Once per stay (app_guilds.placed): its owner taking it out keeps it out.
  *
  * With `leases` (DISCORD_SHARDS=leased), the apps are spread over the gateway nodes: each reconcile connects only the
  * apps this node holds an `app:<id>` lease on, and hands off one it gives to another node (gateway-leases.ts).
@@ -58,7 +61,7 @@ import {
 } from "./guild-events.ts";
 import type { GatewayLeases } from "./gateway-leases.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
-import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
+import { appGuildEvent, appGuildInstalled, appGuildPlaced, appGuildRemoved, logAutoBound, type AppGuildEvent } from "./guilds.ts";
 import { hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAppAudit, routeAppBoost, routeAppVoice, type RawAuditLogEntry } from "./server-events.ts";
 import { DiscordTimeoutError } from "./rest.ts";
@@ -460,9 +463,16 @@ export class AppGateways {
 
   /** Record that the app's bot is in a server, or left it (app_guilds); never throws. */
   async #guild(app: Snowflake, guild: AppGuildEvent): Promise<void> {
+    const { apps: { db }, directory } = this.#options;
     try {
-      if (guild.removed) await appGuildRemoved(this.#options.apps.db, app, guild.id);
-      else await appGuildInstalled(this.#options.apps.db, app, guild);
+      if (guild.removed) return void (await appGuildRemoved(db, app, guild.id));
+      const { placed } = await appGuildInstalled(db, app, guild);
+      if (placed) return;
+      // A server it just joined (or never placed in): every channel, unless its owner picked channels there already.
+      const bot = await directory.appBot(app);
+      if (!bot) return;
+      if (await directory.bindJoined(bot.id, guild.id)) logAutoBound({ app, bot: bot.id, guild: guild.id, reason: "join" });
+      await appGuildPlaced(db, app, guild.id);
     } catch (error) {
       this.#error(error);
     }

@@ -35,6 +35,7 @@ export const Me = z.object({
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
   termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"),
+  termsChanged: z.boolean().describe("Whether they agreed to an earlier version of the Terms and not to them as they are now (src/api/terms.ts termsChanged): the web app's dialog then says what changed (src/shared/legal.ts TERMS_CHANGES). False for someone who never agreed"),
   communityCard: z.object({
     botId: z.string().describe("Their first live bot: the card is on its page"),
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
@@ -52,7 +53,7 @@ export const OpsRows = z.object({
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({
-  version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-19): only the current one is taken"),
+  version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken"),
 }).meta({ id: "AgreeToTerms" });
 export const CommunityCardEvent = z.object({
   action: z.enum(COMMUNITY_CARD_ACTIONS).describe("eligible: their first live bot's page opened while they have the card (either bucket); shown: it showed; join_clicked: Join the camelAI Discord; dismissed: its ×. Join and dismiss close it for good"),
@@ -139,6 +140,7 @@ export const Binding = z.object({
   allChannels: z.literal(true).optional().describe("It hears every channel (and thread) of the server its app can view, channels made later too: one binding for the server, without a channel"),
   auto: z.literal(true).optional().describe("With allChannels: the install put it in every channel (a voice bot whose code read no channel), not its owner. It gets no message, reaction, edit or delete events there until its owner picks channels (or All channels)"),
   pickChannels: z.literal(true).optional().describe("With auto: its live code now reads channels (message, reaction, messageEdited or messageDeleted handlers), so its owner should pick its channels there"),
+  joined: z.literal(true).optional().describe("With allChannels: its own Discord app joined the server (someone added the app with its invite link) where it had no channels, so it went into every channel there, as most Discord bots do. It hears them as allChannels does; channels picked there replace it"),
   camelInstalled: z.boolean().describe("Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"),
 }).meta({ id: "Binding" });
 

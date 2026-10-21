@@ -79,10 +79,15 @@ export interface MockState {
   /** The person's email (`?mockEmail`, or added with a code); not set yet: Discord's (mock/help.ts). */
   email?: MeEmail | null;
   /**
-   * Whether they agreed to the Terms as they are now (/api/me's termsAgreed): `?mockTerms=ask` (`fail`, `changed`)
-   * false, so the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
+   * Whether they agreed to the Terms as they are now (/api/me's termsAgreed): `?mockTerms=ask` (`fail`, `changed`,
+   * `again`) false, so the dialog asks; signing in with the sign-in page's button, or its I agree, true. Not set: agreed.
    */
   termsAgreed?: boolean;
+  /**
+   * Whether they agreed to an earlier version (`?mockTerms=again`): until they agree now, /api/me's termsChanged, so the
+   * dialog says what changed.
+   */
+  termsChanged?: boolean;
   /**
    * The camelAI community card (`?mockCommunity=shown` or `holdout`): its bucket, on the first live bot in the list
    * (mochi, seeded); closed once Join or × is clicked. `actions`: what the page told the server, every time (the server
@@ -581,10 +586,12 @@ export function load(): MockState {
   }
   const state = loadState(params);
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
-  // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how).
+  // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how). `again`:
+  // one that agreed to an earlier version (the dialog asks, and says what changed).
   const terms = params.get("mockTerms");
-  if (terms === "ask" || terms === "fail" || terms === "changed") {
+  if (terms === "ask" || terms === "fail" || terms === "changed" || terms === "again") {
     state.termsAgreed = false;
+    state.termsChanged = terms === "again";
     save(state);
   }
   // `?mockAnnouncement=voice`: the voice bots announcement shows above the chat's message box.

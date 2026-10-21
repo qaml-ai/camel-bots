@@ -81,6 +81,8 @@ declare module "camel-bots" {
     /** Who and what its user, role, mentionable and channel options name (their values are ids); a mentionable's id is in `users` or `roles`. */
     resolved?: Resolved;
     interaction: { id: Snowflake };
+    /** "user": run through someone's own install of the app (a `userInstall` command) where the app isn't: only ctx.reply works. */
+    context?: "user";
   }
 
   /** Users (display names and avatars; `bot` for an app), roles and channels by id, as Discord resolved them: a `/profile user:@x`'s picture. */
@@ -1089,6 +1091,12 @@ declare module "camel-bots" {
      * work in servers only. Not with `requires`. In a group, the group is in DMs when all of its commands are.
      */
     dms?: boolean;
+    /**
+     * Usable by anyone who adds the bot's own Discord app to their account ("Add to my apps"): in any server (the app
+     * need not be in it), group DM or DM. There `event.context` is "user" and the bot can only answer (ctx.reply; a
+     * button's message: edit or delete it): no other ctx.discord call. Own app only; not with `requires`.
+     */
+    userInstall?: boolean;
     /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
     requires?: CommandPermission[];
     /** Open this form instead (no options then): its own, or one of `modals` by name; its submit is an interaction with customId the command's name. */

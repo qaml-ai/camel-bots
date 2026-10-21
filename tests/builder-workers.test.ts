@@ -181,7 +181,8 @@ test("while a worker holds its bot, camel-builder can't open, check, save or pre
 });
 
 test(`at most ${MAX_WORKERS} workers at once per person`, async () => {
-  const more = [await create("alpha"), await create("beta"), await create("gamma")];
+  const more: string[] = [];
+  for (let index = 0; index < MAX_WORKERS; index++) more.push(await create(`cap${index}`));
   const agents: string[] = [];
   for (const [index, bot] of more.slice(0, MAX_WORKERS).entries()) {
     const handed = await tool("work_on_bot", { bot, task: "Tidy up" }, asAna, `cap-${index}`);

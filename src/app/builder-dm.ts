@@ -49,9 +49,9 @@ import { creditRefused } from "./credits.ts";
 import { shownReply } from "./reply-text.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { transaction } from "../db.ts";
-import { agreeToTerms, termsAgreed } from "../api/terms.ts";
+import { agreeToTerms, termsAgreed, termsChanged } from "../api/terms.ts";
 import { recordCreateRun } from "../discord/bio-test.ts";
-import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
+import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -113,12 +113,13 @@ export const GREETING = "What do you want your bot to do? Describe it in a sente
  * Policy as they are now (src/shared/legal.ts): their links, what happens once they agree, and I agree, whose custom id
  * carries the version it showed (`cb:t:<version>`). Links without previews (SUPPRESS_EMBEDS). `kind`: what waits, which
  * its second line says: their DM (`message`), /camel create's idea (`idea`), or nothing of theirs (`greet`, /camel
- * create without an idea: `cb:t:<version>:g`, its greeting follows the click).
+ * create without an idea: `cb:t:<version>:g`, its greeting follows the click). `changed`: they agreed to an earlier
+ * version (src/api/terms.ts termsChanged), so a line under the links says what changed (TERMS_CHANGES).
  */
-export function termsCard(kind: "message" | "idea" | "greet"): { content: string; flags: number; components: Component[] } {
+export function termsCard(kind: "message" | "idea" | "greet", changed = false): { content: string; flags: number; components: Component[] } {
   const next = { message: "camel-builder answers your message once you agree.", idea: "camel-builder starts on your idea once you agree.", greet: "Then tell camel-builder what your bot should do." }[kind];
   return {
-    content: `Before we start, please read our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).\n-# ${next}`,
+    content: `Before we start, please read our [Terms of Service](<${TERMS_URL}>) and [Privacy Policy](<${PRIVACY_URL}>).\n${changed ? `-# ${TERMS_CHANGES}\n` : ""}-# ${next}`,
     flags: MessageFlags.SUPPRESS_EMBEDS,
     components: [row([button("I agree", ButtonStyle.success, { customId: `cb:t:${TERMS_VERSION}${kind === "greet" ? ":g" : ""}` })])],
   };
@@ -646,7 +647,7 @@ export class BuilderDm {
     if (held.remind) await this.say(given.channel, TERMS_FIRST);
     if (held.card) {
       // Its row keeps the card's id; one that couldn't be posted leaves none, so the next DM posts one.
-      const card = await this.termsCard(given.channel, given.kind ?? "message");
+      const card = await this.termsCard(given.channel, author.id, given.kind ?? "message");
       await db.query("update builder_dm_waiting set card = $2 where id = coalesce($3, (select max(id) from builder_dm_waiting where owner = $1))", [author.id, card, held.id]);
     }
     return null;
@@ -664,9 +665,13 @@ export class BuilderDm {
       .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : { at: row.created_at.getTime() }) }));
   }
 
-  /** The Terms card in `channel` (termsCard), recorded as camel-builder's, as `say`'s messages are. Its message id. */
-  private async termsCard(channel: Snowflake, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind), allowed_mentions: NONE } });
+  /**
+   * The Terms card in `channel` (termsCard) for `owner`, saying what changed when they agreed to an earlier version;
+   * recorded as camel-builder's, as `say`'s messages are. Its message id.
+   */
+  private async termsCard(channel: Snowflake, owner: string, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
+    const changed = await termsChanged(this.options.db, owner);
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind, changed), allowed_mentions: NONE } });
     await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
     return sent.id;
   }
@@ -939,11 +944,12 @@ export class BuilderDm {
    * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
    * go on, or, when camel can't DM them, how to let it, and the website instead.
    *
-   * An account it makes comes from /camel create (signup_ref `camel-create`), and each run is kept with the server it
-   * was run in (`guild`, null in DMs), for the About me line test's readout (src/discord/bio-test.ts).
+   * An account it makes comes from /camel create (signup_ref `camel-create`), in the language of their Discord app
+   * (`locale`, the interaction's), and each run is kept with the server it was run in (`guild`, null in DMs), for the
+   * About me line test's readout (src/discord/bio-test.ts).
    */
-  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null): Promise<string> {
-    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF });
+  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string): Promise<string> {
+    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF, locale });
     await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
       .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
@@ -986,10 +992,10 @@ export class BuilderDm {
   /**
    * A first-user notice's Something else (src/ops/first-user-notices.ts) in the DM `channel`: the person's DMs go to
    * camel-builder, which asks what to add next. Nothing is sent to it for them, and it isn't /camel create's path (no
-   * create run is kept: those count for the bio test).
+   * create run is kept: those count for the bio test). `locale`: the button's interaction's, for an account made now.
    */
-  async about(user: RawUser, channel: Snowflake, bot: string): Promise<void> {
-    await this.options.builder.discordUser(user);
+  async about(user: RawUser, channel: Snowflake, bot: string, locale?: string): Promise<void> {
+    await this.options.builder.discordUser(user, { locale });
     // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
     else await this.options.directory.switchDm(user.id, BUILDER);
@@ -1779,11 +1785,11 @@ export class BuilderDm {
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (!channel) return;
-    await this.options.builder.discordUser(user);
+    await this.options.builder.discordUser(user, { locale: interaction.locale });
     if (version !== TERMS_VERSION && !await termsAgreed(db, user.id)) {
       // The new card first: should it fail, the old one still has its button.
       const { rows: [waits] } = await db.query("select count(*) filter (where kind = 'message')::int as messages, count(*) filter (where kind = 'idea')::int as ideas from builder_dm_waiting where owner = $1", [user.id]);
-      const card = await this.termsCard(channel, waits?.messages ? "message" : waits?.ideas ? "idea" : "greet");
+      const card = await this.termsCard(channel, user.id, waits?.messages ? "message" : waits?.ideas ? "idea" : "greet");
       await db.query("update builder_dm_waiting set card = $2 where owner = $1", [user.id, card]);
       await edit(TERMS_CHANGED);
       console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));

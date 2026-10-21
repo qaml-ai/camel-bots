@@ -48,6 +48,14 @@ test("Growth: the week's figures, the days' trends, who is active and who is los
   // "Other" lists the sources it adds up under it.
   await expect(places.getByRole("row", { name: /^Other / })).toBeVisible();
   await expect(places.getByRole("row", { name: /^Pricing page / })).toBeVisible();
+  // Where they signed in from and their Discord's language, by name, per source and for all; the ones from before these
+  // were recorded (the mock's last 5 days have them) say so.
+  const where = card(page, "Where sign-ups are from");
+  await expect(where.getByRole("columnheader")).toHaveText(["Came from", "Sign-ups", "Countries", "Languages"]);
+  await expect(where.getByRole("row", { name: /^Discord page / })).toContainText(/United States \d+,/);
+  await expect(where.getByRole("row", { name: /^Discord page / })).toContainText(/American English \d+,/);
+  await expect(where.getByRole("row", { name: /^All / })).toContainText(/Not recorded \d+/);
+  await expect(where.getByRole("row", { name: /^Pricing page / })).toBeVisible();
   // ChatGPT and Codex are their own series in the chart, and each source's 7 or 30 days in the Sources card.
   for (const name of ["ChatGPT", "Codex"]) await expect(signups.getByRole("list", { name: "Legend" })).toContainText(name);
   const sources = card(page, "Sources");

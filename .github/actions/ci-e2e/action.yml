@@ -1,0 +1,31 @@
+name: CI e2e
+description: The e2e checks, shared by the fail-fast CI matrix.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+    - shell: bash
+      working-directory: web
+      run: npm ci
+    # Chromium, keyed by the locked Playwright version; the runner image already has the libraries it needs.
+    - id: playwright
+      shell: bash
+      working-directory: web
+      run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
+    - shell: bash
+      working-directory: web
+      run: npx playwright install chromium
+    - shell: bash
+      working-directory: web
+      run: npx playwright test --project=desktop --project=mobile --grep @smoke --workers=2
+    - shell: bash
+      working-directory: web
+      run: npm run e2e:production -- --workers=2
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with: { name: "playwright-smoke-traces", path: web/test-results, retention-days: 7 }

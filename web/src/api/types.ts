@@ -48,6 +48,11 @@ export const meSchema = z
      */
     termsAgreed: z.boolean().optional(),
     /**
+     * Agreed to an earlier version of the Terms and not to them as they are now: the dialog says what changed
+     * (@shared/legal TERMS_CHANGES). A node from before it sends none: not said, as before.
+     */
+    termsChanged: z.boolean().optional(),
+    /**
      * The camelAI community card (lib/community-card.ts): for a while after their first bot went live, on that bot's
      * page, in the A/B test's shown bucket (holdout: never shown). null: none; absent from a server from before it.
      */
@@ -58,10 +63,11 @@ export const meSchema = z
      */
     announcements: z.array(z.string()).optional().catch([]),
   })
-  .transform(({ email, emailSource, termsAgreed, announcements, ...me }) => ({
+  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, ...me }) => ({
     ...me,
     email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
     termsAgreed: termsAgreed ?? true,
+    termsChanged: termsChanged ?? false,
     announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
   }));
 export type Me = z.infer<typeof meSchema>;
@@ -95,6 +101,11 @@ export const opsUserSchema = z.object({
   first_live_at: at.optional(),
   /** Every version of their bots (a deleted bot's go with it). */
   versions_published: z.number().optional(),
+  /**
+   * The country they first signed in on the website from (ISO 3166-1 alpha-2, as Cloudflare says it) and their Discord
+   * app's language (en-US, pt-BR); null: not recorded yet.
+   */
+  country: z.string().nullable().optional(), locale: z.string().nullable().optional(),
 });
 export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
@@ -106,10 +117,14 @@ export type OpsBot = z.infer<typeof opsBotSchema>;
 /**
  * signups_daily's row, with what their Discord servers said at sign-up (src/api/signup-context.ts): how many managed a
  * server, how many were in one with an outside camel bot, how many weren't read. Absent from a server before that.
+ * Where they are from and their language: country code (and Discord locale) to how many, and how many have none
+ * recorded. Absent from a server before those.
  */
 export const opsSignupSchema = z.object({
   day: z.string(), source: z.string(), count: z.number(),
   manages_a_server: z.number().optional(), shares_a_server: z.number().optional(), unknown: z.number().optional(),
+  countries: z.record(z.string(), z.number()).optional(), country_unknown: z.number().optional(),
+  locales: z.record(z.string(), z.number()).optional(), locale_unknown: z.number().optional(),
 });
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
 /**
@@ -411,6 +426,8 @@ export const bindingSchema = z.object({
   auto: z.literal(true).optional(),
   /** With auto: its live code reads channels now, so its owner picks its channels there (Add to Discord's picker). */
   pickChannels: z.literal(true).optional(),
+  /** With allChannels: its own app joined the server with no channels picked, so it hears every one; a channel picked replaces it. */
+  joined: z.literal(true).optional(),
   /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
   camelInstalled: z.boolean().optional(),
 });
