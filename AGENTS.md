@@ -55,6 +55,15 @@ npm test                    # every tests/*.test.ts, four files at a time
   API, regenerate both sides: `npm run openapi` (root, writes openapi.json; tests/api.test.ts fails when it is stale)
   and `cd web && npm run gen:api` (CI fails when `web/src/api/openapi.gen.ts` is stale).
 - A flaky test is fixed, not rerun until green: [docs/ci.md](docs/ci.md#when-main-is-red).
+- **CI costs money; spend it once.** Every push runs the whole matrix on paid runners, and at times CI has cost more
+  than the AI it tests. So:
+  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `npm test` before you push
+    a change that reaches widely.
+  - Push when the change is ready: batch fixes into one push, never push to "see what CI says", and rebase once
+    rather than on every main commit.
+  - Iterate on a draft PR; mark it ready once it passes locally. A red CI run means look at its log and fix locally,
+    not push again and hope.
+  - Don't rerun a failed job to get it green; a flaky test is fixed (above).
 
 ## Conventions that matter
 
