@@ -273,6 +273,10 @@
 @keyframes dc-callout {
   25%, 75% { color: #7c86ff; }
 }
+/* The same for a border: step 1's box when an add-on adds its sentence to it (describe-step.tsx). */
+@keyframes dc-callout-border {
+  25%, 75% { border-color: #7c86ff; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

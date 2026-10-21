@@ -114,6 +114,38 @@ test("a filled-in box opens at its words' height, Reduce Motion on or off, and a
   await expect.poll(() => box(page).evaluate((element: HTMLTextAreaElement) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(2);
 });
 
+test("an add-on that adds its sentence flashes the box's border, as the previews flash; taking one out, or an idea, doesn't", async ({ page }) => {
+  await page.goto("/new?for=voice&mock=seeded&fast");
+  const flash = page.locator("[data-flash]");
+  await ideas(page).getByRole("button", { name: "Game buddy" }).click();
+  await expect(flash).toHaveCount(0);
+  await addOn(page, "Search the web").click();
+  await expect(flash).toHaveAttribute("data-flash", "1");
+  // dc-callout's timing: 1 s twice (250 ms in, 500 ms held, 250 ms out), over the border, taking no room.
+  await expect(flash).toHaveCSS("animation-name", "dc-callout-border");
+  await expect(flash).toHaveCSS("animation-duration", "1s");
+  await expect(flash).toHaveCSS("animation-iteration-count", "2");
+  await expect(flash).toHaveCSS("position", "absolute");
+  await expect(flash).toHaveCSS("box-shadow", "none");
+  // Held, it's lavender blue.
+  await page.evaluate(() => document.getAnimations().forEach((animation) => ((animation.currentTime = 500), animation.pause())));
+  await expect(flash).toHaveCSS("border-top-color", "rgb(124, 134, 255)");
+  await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()));
+  await expect(flash).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  // Taken out: no flash. Another added: a new one.
+  await addOn(page, "Search the web").click();
+  await expect(flash).toHaveAttribute("data-flash", "1");
+  await addOn(page, "Speak in a fun voice").click();
+  await expect(flash).toHaveAttribute("data-flash", "2");
+
+  // With Reduce Motion on, as the previews: it doesn't show.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/new?for=voice&mock=seeded&fast");
+  await addOn(page, "Search the web").click();
+  await expect(flash).toHaveAttribute("data-flash", "1");
+  await expect(flash).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+});
+
 test("add-ons work from the keyboard, with a focus ring for the keyboard only", async ({ page }) => {
   await page.goto("/new?for=moderation&mock=seeded&fast");
   const first = addOn(page, "Time out at 3 warnings");

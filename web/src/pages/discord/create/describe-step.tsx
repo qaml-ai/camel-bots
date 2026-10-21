@@ -1,5 +1,5 @@
 import { Check, Plus } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MAX_ASK } from "@/lib/kickoff";
 import { toggleAddOn, type StartScreen } from "@/lib/start-screens";
 import { cn } from "@/lib/utils";
@@ -32,6 +32,8 @@ export function DescribeStep({
   onNext: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  // How many sentences add-ons have added: each one flashes the box's border.
+  const [flashes, setFlashes] = useState(0);
   const ids = useId();
   useEffect(() => {
     const element = box.current;
@@ -73,7 +75,13 @@ export function DescribeStep({
   return (
     <>
       <StepHead title={screen.title}>{screen.subtitle}</StepHead>
-      <div className="grid w-full rounded-xl border border-input bg-muted p-3 transition-colors focus-within:border-brand">
+      <div className="relative grid w-full rounded-xl border border-input bg-muted p-3 transition-colors focus-within:border-brand">
+        {/* An add-on's sentence went in: the border goes lavender blue twice, holding it a moment each time, as the
+            previews' differences do (dc-callout). Drawn over the border, so nothing moves; a new one restarts it. With
+            Reduce Motion on it doesn't show. */}
+        {flashes ? (
+          <span key={flashes} data-flash={flashes} aria-hidden className="pointer-events-none absolute -inset-px rounded-[inherit] border border-transparent [animation:dc-callout-border_1s_ease-in-out_2]" />
+        ) : null}
         <textarea
           ref={box}
           value={words}
@@ -149,9 +157,12 @@ export function DescribeStep({
                         type="button"
                         aria-pressed={on}
                         onClick={() => {
-                          onChange(toggleAddOn({ words, added }, addOn));
-                          // The sentence goes at the end: once the box scrolls, bring the end into view so it's seen.
-                          if (!on) requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
+                          const next = toggleAddOn({ words, added }, addOn);
+                          onChange(next);
+                          if (on || !next.added.includes(addOn.id)) return;
+                          // The sentence goes at the end: once the box scrolls, bring the end into view, and flash it.
+                          requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
+                          setFlashes((count) => count + 1);
                         }}
                         className={cn(
                           CHIP,
