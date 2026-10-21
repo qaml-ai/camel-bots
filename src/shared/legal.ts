@@ -9,4 +9,4 @@
  */
 export const TERMS_URL = "https://camelai.com/bot/terms";
 export const PRIVACY_URL = "https://camelai.com/bot/privacy";
-export const TERMS_VERSION = "2026-10-19";
+export const TERMS_VERSION = "2026-10-21";
