@@ -46,6 +46,13 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
 const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
 /** `v.handlers`, the released version's, beside `b` (a discord_bots row): primary-key lookups, null without a release. */
 const RELEASED = "left join bot_releases r on r.bot = b.bot left join bot_versions v on v.bot = r.bot and v.version = r.version";
+/**
+ * Whether a bot chats in DMs now (BotDirectory.dmChats), over its discord_bots row `b`, its released version `v` and
+ * its app_bots row `a` (each may be missing). The web's bot view says the same (src/api/bots.ts `chatsInDms`).
+ */
+export const DM_CHATS_SQL = (b: string, v: string, a: string) => `(${b}.app is null and ${b}.manifest is not null
+  and coalesce((${b}.manifest ->> 'dmChat')::boolean, ${b}.dm_chat_carried) and (${v}.handlers is null or 'message' = any (${v}.handlers))
+  and not coalesce(${a}.paused, false))`;
 
 interface CreatedRow { guild: string; parent: string | null; kind: CreatedChannel["kind"]; name: string; channel: string | null; created_at: Date }
 const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
@@ -338,11 +345,8 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async dmChats(bot: string): Promise<boolean> {
-    const { rows: [row] } = await this.#db.query<{ chats: boolean }>(`
-      select coalesce((b.manifest ->> 'dmChat')::boolean, b.dm_chat_carried) and (v.handlers is null or 'message' = any (v.handlers))
-        and not coalesce(a.paused, false) as chats
-      from discord_bots b ${RELEASED} left join app_bots a on a.bot = b.bot
-      where b.bot = $1 and b.app is null and b.manifest is not null`, [bot]);
+    const { rows: [row] } = await this.#db.query<{ chats: boolean }>(
+      `select ${DM_CHATS_SQL("b", "v", "a")} as chats from discord_bots b ${RELEASED} left join app_bots a on a.bot = b.bot where b.bot = $1`, [bot]);
     return row?.chats === true;
   }
 

@@ -4205,6 +4205,10 @@
               }
             ]
           },
+          "chatsInDms": {
+            "type": "boolean",
+            "description": "People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"
+          },
           "voice": {
             "type": "string",
             "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
@@ -4266,6 +4270,7 @@
           "bindings",
           "notAddedChannels",
           "app",
+          "chatsInDms",
           "voice",
           "updatedAt"
         ]

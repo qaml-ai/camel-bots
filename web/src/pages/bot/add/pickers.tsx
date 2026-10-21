@@ -61,10 +61,11 @@ export function GuildIcon({ guild, loading = false, className }: { guild: Pick<G
 
 /**
  * In place of the server picker when the person manages no server (GET /api/guilds lists only those): who can add a
- * bot, what to do instead (src/shared/no-server.ts, which camel-builder is told too), and Check again, which asks for
- * the list anew (`onCheck`, `checking` while it does). Asked again and still none: it says so.
+ * bot, what to do instead (src/shared/no-server.ts, which camel-builder is told too: for a bot that chats in DMs, that
+ * it needs no server), and Check again, which asks for the list anew (`onCheck`, `checking` while it does). Asked again
+ * and still none: it says so.
  */
-export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "app">; checking: boolean; onCheck: () => Promise<unknown> }) {
+export function NoServer({ bot, checking, onCheck }: { bot: Pick<Bot, "name" | "app" | "chatsInDms">; checking: boolean; onCheck: () => Promise<unknown> }) {
   const [checked, setChecked] = useState(false);
   return (
     <div className="rounded-xl border bg-muted/50 p-4 text-sm">

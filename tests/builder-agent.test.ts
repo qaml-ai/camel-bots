@@ -213,8 +213,10 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   await send(ana, CHAT_PATH, "make a dice bot");
   assert.equal(prompts.at(-1)!.text, [
     "<no-server>",
-    "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
-    "\"Only a server's owner or admins can add bots. Ask whoever runs your server to add it, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.\"",
+    "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name for mochi:",
+    "\"Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.\"",
+    "A bot that chats in DMs (`dmChat: true`, published) needs no server: they can talk to it in their DMs with camelBot (your Try it here after you publish it there, its Talk to button, a reply to its message, or its Chat in DMs button). For one, say this instead:",
+    "\"You don't need a server to use mochi. mochi chats in your Discord DMs with camelBot. There, press Try it here after camel-builder publishes mochi, or Talk to mochi under one of mochi's messages. Only a server's owner or admins can add bots. Ask whoever runs your server to add mochi, or make your own server in Discord. It's free.\"",
     "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
     "</no-server>",
     "",
