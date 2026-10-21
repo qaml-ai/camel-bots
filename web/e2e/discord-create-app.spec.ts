@@ -8,11 +8,24 @@ const cards = (page: Page) => page.getByRole("radiogroup", { name: "How your bot
 const scroller = (page: Page) => page.locator("main footer").locator("..");
 
 /** Seeded mode has mochi, quizzy and penny, so a trivia bot is "brainy", and its own app "Brainy". */
-async function toStep2(page: Page) {
+async function toStep2(page: Page, beforeContinue?: () => Promise<void>) {
   await page.goto("/new?mock=seeded&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
+  await beforeContinue?.();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+}
+
+/**
+ * Step 2 on the page's clock, stopped before the preview starts, so only runFor moves the scenes. install() leaves the
+ * clock following real time, which step 1 needs (the mock answers after a timeout, and Continue waits out its settling
+ * time). Left running, the seconds a busy machine takes between the test's steps would add to the scenes' time. It
+ * stops a minute ahead of the page's clock; the jump there fires each timer due by then once. Timers set after the stop
+ * wait for runFor too: step 2's Back and Continue stay aria-disabled until 400 ms of it.
+ */
+async function toStep2OnClock(page: Page) {
+  await page.clock.install();
+  await toStep2(page, async () => page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000));
 }
 
 /** A real click on a card's text: the card is the radio's label. */
@@ -25,8 +38,7 @@ const progressLine = (page: Page, name: string) => tab(page, name).locator("[dat
  * and rests on Commands from 23.85 s.
  */
 test("the preview plays the four scenes once, rests on Commands, and a clicked tab plays its scene", async ({ page }) => {
-  await page.clock.install();
-  await toStep2(page);
+  await toStep2OnClock(page);
   // The pointer stays off the preview, so the tour doesn't hold.
   await page.mouse.move(5, 895);
   const carousel = page.locator("[data-mode]");
@@ -82,8 +94,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
 });
 
 test("clicking the scene that's playing on the tour plays it again from its start", async ({ page }) => {
-  await page.clock.install();
-  await toStep2(page);
+  await toStep2OnClock(page);
   await page.mouse.move(5, 895);
   await page.clock.runFor(4000);
   await tab(page, "Commands").click();
@@ -98,8 +109,7 @@ test("clicking the scene that's playing on the tour plays it again from its star
 });
 
 test("pointing at the preview, or focusing it, holds the tour on its scene; each lets go on its own", async ({ page }) => {
-  await page.clock.install();
-  await toStep2(page);
+  await toStep2OnClock(page);
   await page.mouse.move(5, 895);
   await stage(page).hover();
   await page.clock.runFor(20_000);
@@ -121,6 +131,7 @@ test("pointing at the preview, or focusing it, holds the tour on its scene; each
 });
 
 test("reduced motion: no autoplay, each tab shows its last frame, and the arrow keys move between tabs", async ({ page }) => {
+  // The clock keeps running here: nothing plays with reduced motion, and the arrow keys move focus on a timeout.
   await page.clock.install();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toStep2(page);
