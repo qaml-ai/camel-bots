@@ -137,7 +137,7 @@ async function refreshApp(db: Db, rest: DiscordRest, app: Snowflake | null, opti
       console.error(JSON.stringify({ type: "ops_servers_removal_skipped", app, going, of }));
     } else if (going) {
       const { rowCount } = await db.query(`
-        update app_guilds set installed = false, updated_at = now()
+        update app_guilds set installed = false, placed = false, updated_at = now()
         where ${gone.where}installed and updated_at < $2 and not (guild = any($1::text[]))`, gone.params);
       removed = rowCount ?? 0;
     }

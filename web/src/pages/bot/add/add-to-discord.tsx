@@ -98,9 +98,9 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     });
   }, [open, added, done, bot.bindings, shared.data]);
   // It hears every channel of that server already: every channel there is taken.
-  // Every channel by its owner: every channel there is taken. The install's (a voice bot's, `auto`) takes none: a channel
-  // picked takes its place.
-  const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels && !binding.auto);
+  // Every channel by its owner: every channel there is taken. The install's (a voice bot's, `auto`), or its own app's
+  // joining the server (`joined`), takes none: a channel picked takes its place.
+  const allHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.allChannels && !binding.auto && !binding.joined);
   const autoHere = !!guild && bot.bindings.some((binding) => binding.guildId === guild.id && binding.auto);
   const taken = new Set([
     ...bot.bindings.flatMap((binding) => (binding.channelId ? [binding.channelId] : [])),

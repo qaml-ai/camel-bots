@@ -81,23 +81,37 @@ export function appGuildEvent(type: string, data: unknown): AppGuildEvent | null
   return { id: d.id, name: typeof d.name === "string" ? d.name : "", details: guildDetails(data), removed: false };
 }
 
-/** An own app's bot is in a server (its gateway said so): its row in app_guilds, installed. */
-export async function appGuildInstalled(db: Db, app: Snowflake, guild: AppGuild): Promise<void> {
-  await db.query(
+/**
+ * An own app's bot is in a server (its gateway said so): its row in app_guilds, installed. Returns whether its bot got
+ * its channels there for this stay (`placed`): false for a server it just joined, until `appGuildPlaced`.
+ */
+export async function appGuildInstalled(db: Db, app: Snowflake, guild: AppGuild): Promise<{ placed: boolean }> {
+  const { rows } = await db.query<{ placed: boolean }>(
     `insert into app_guilds (app, guild, name, installed, ${DETAIL_COLUMNS}) values ($1, $2, $3, true, $4, $5, $6, $7, $8, $9)
-     on conflict (app, guild) do update set name = excluded.name, installed = true, updated_at = now(), ${detailUpdates("app_guilds")}`,
+     on conflict (app, guild) do update set name = excluded.name, installed = true, updated_at = now(), ${detailUpdates("app_guilds")}
+     returning placed`,
     [app, guild.id, guild.name, ...detailValues(guild.details)],
   );
+  return { placed: rows[0]?.placed === true };
+}
+
+/**
+ * The app's bot got its channels in a server it joined (every channel, `BotDirectory.bindJoined`, or the ones its owner
+ * had picked): it isn't placed again while the app stays there, so its owner taking it out keeps it out.
+ */
+export async function appGuildPlaced(db: Db, app: Snowflake, guild: Snowflake): Promise<void> {
+  await db.query("update app_guilds set placed = true where app = $1 and guild = $2", [app, guild]);
 }
 
 /**
  * An own app's bot left a server, or was removed (a GUILD_DELETE without `unavailable`). A server with no row yet gets
- * one, not installed: a refresh listing it from before (src/ops/servers.ts) then sees the gateway's newer word.
+ * one, not installed: a refresh listing it from before (src/ops/servers.ts) then sees the gateway's newer word. Joining
+ * again places its bot again (`placed`).
  */
 export async function appGuildRemoved(db: Db, app: Snowflake, guild: Snowflake): Promise<void> {
   await db.query(
     `insert into app_guilds (app, guild, name, installed) values ($1, $2, '', false)
-     on conflict (app, guild) do update set installed = false, updated_at = now()`,
+     on conflict (app, guild) do update set installed = false, placed = false, updated_at = now()`,
     [app, guild],
   );
 }

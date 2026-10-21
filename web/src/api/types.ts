@@ -420,6 +420,8 @@ export const bindingSchema = z.object({
   auto: z.literal(true).optional(),
   /** With auto: its live code reads channels now, so its owner picks its channels there (Add to Discord's picker). */
   pickChannels: z.literal(true).optional(),
+  /** With allChannels: its own app joined the server with no channels picked, so it hears every one; a channel picked replaces it. */
+  joined: z.literal(true).optional(),
   /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
   camelInstalled: z.boolean().optional(),
 });

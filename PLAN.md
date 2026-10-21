@@ -187,7 +187,11 @@ comma or a colon (Latin, CJK or Arabic) or nothing else ("Dicey Bot, roll", "peb
 name doesn't catch ordinary messages; the handle `bot`, which an app name with nothing Latin in it gives, never
 addresses it. Back on the shared app it keeps its name (when that clashes in one of its servers, rename the app first,
 or take the bot out of that server). A bot can be created under its own app (`POST /api/bots` with `appId` instead of
-`name`): named after the app, it is under the app from the start and never on the shared app.
+`name`): named after the app, it is under the app from the start and never on the shared app. A server its app joins
+(anyone adding the app with its invite link) puts the bot in every channel there its app can view, as most Discord
+bots work, unless it has channels there already (`discord_bindings.all_joined`, once per stay: `app_guilds.placed`);
+channels picked there replace it, and taken out it stays out until the app joins again (migrations/125 did the same for
+the servers own apps were in with no channels).
 
 Gateway shards are assigned to nodes statically (`DISCORD_SHARDS=all` or `<ids>/<total>`), or leased
 (`DISCORD_SHARDS=leased`): the shared app's shards and the own apps' connections spread over the gateway nodes by lease,

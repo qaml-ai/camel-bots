@@ -464,7 +464,7 @@ export class Bots {
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
       -- A server where it hears every channel is one binding, without a channel.
       from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
@@ -485,6 +485,8 @@ export class Bots {
           ...(binding.all_channels ? { allChannels: true as const } : {}),
           // Every channel by the install (a voice bot): it reads none of them; once its live code would, its owner picks.
           ...(binding.all_channels && binding.all_auto ? { auto: true as const, ...(readsChannels(row.released_handlers) ? { pickChannels: true as const } : {}) } : {}),
+          // Every channel because its own app joined the server: it hears them all, until someone picks channels there.
+          ...(binding.all_channels && binding.all_joined ? { joined: true as const } : {}),
         })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
@@ -1753,7 +1755,8 @@ export class Bots {
    */
   /**
    * `auto`: every channel picked by the install (a voice bot that reads none, GuildBot.auto), not by its owner. A
-   * channel picked into a server where it has one of those takes its place; every channel picked by its owner stays.
+   * channel picked into a server where it has one of those, or every channel its own app's joining gave it
+   * (Binding.joined), takes its place; every channel picked by its owner stays.
    */
   async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean } = {}) {
     const all = channel === ALL_CHANNELS;
@@ -1765,7 +1768,7 @@ export class Bots {
     const previous = this.binding.get(bot) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
-      if (!all && current?.all && !current.auto) return;
+      if (!all && current?.all && !current.auto && !current.joined) return;
       try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true }); }
       catch (error) { throw this.conflict(error); }
     });
@@ -1804,9 +1807,10 @@ export class Bots {
    */
   async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
     const current = await this.get(user, bot);
-    const there = current.bindings.find(binding => binding.guildId === guild && (binding.allChannels || binding.channelId === channel));
+    // Every channel by its app's joining (`joined`) isn't a place picked: a channel picked there replaces it.
+    const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
     // In channels there its owner picked already (or every one): the install changes nothing, never turning them into its own.
-    if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto)) return current;
+    if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined)) return current;
     if (!there) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
