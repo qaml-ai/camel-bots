@@ -14,7 +14,7 @@ import { agreeToTerms, termsAgreed, type TermsVia } from "./terms.ts";
 import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityCard, type CommunityCard, type CommunityCardAction } from "./community-card.ts";
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
-import { recordSignupContext, type ListedGuild } from "./signup-context.ts";
+import { managesGuild, recordSignupContext, type ListedGuild } from "./signup-context.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -446,7 +446,10 @@ export class Auth {
       const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
       if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
       const { managesAServer, servers } = await recordSignupContext(this.config.db, this.config.team ?? [], user, guilds);
-      console.log(JSON.stringify({ type: "signup_context", user, managesAServer, servers }));
+      // How many servers they manage, and in how many of those camelBot already is: counts only, never which.
+      const managed = guilds.filter(managesGuild).map(guild => guild.id);
+      const { rows: [camel] } = await this.config.db.query("select count(*)::int as n from discord_guilds where installed and guild = any($1::text[])", [managed]);
+      console.log(JSON.stringify({ type: "signup_context", user, managesAServer, servers, managed: managed.length, managedWithCamelBot: camel.n }));
     } catch (error) {
       console.error(JSON.stringify({ type: "signup_context_failed", user, error: error instanceof ApiError ? error.code : clip(error) }));
     }

@@ -585,7 +585,9 @@ sign-in redirects, never holding it up. It keeps two things (migrations/112):
 
 `manages_a_server` is null (unknown) when Discord didn't answer. It's also null for accounts made in camel-builder's
 Discord DMs, which have no list of servers, and for accounts from before. A failure is logged as `signup_context_failed`
-(the error's code, never the token), and a success as `signup_context` with how many servers matched, never which.
+(the error's code, never the token), and a success as `signup_context` with how many servers matched, never which,
+and (since 2026-10-21) `managed`, how many servers they manage, and `managedWithCamelBot`, how many of those camelBot
+is in: counts only.
 `signups_daily` counts them per day and source: `manages_a_server`, `shares_a_server` (a `signup_servers` row) and
 `unknown`. Compare `direct` with `discord-page` to see whether direct sign-ups come from bots' About me line. camel-builder is
 told once when someone managed none (src/api/builder.ts `noServer`; docs/discord-ui.md, "No server to add it to").

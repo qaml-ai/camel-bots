@@ -28,6 +28,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
 | camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
+| `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
 | CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is

@@ -46,7 +46,10 @@ password or a token.
   - `list_bots` and `get_bot`: `get_bot` shows the bot card.
   - `publish_bot`: also shows the card.
   - `get_install_link`: Discord's one-screen install link, valid 30 minutes, which works without a camelBots session.
-    Discord's screen returns to a camelBots page that picks the channel itself, signed in or not.
+    Discord's screen returns to a camelBots page that picks the channel itself, signed in or not. Back in ChatGPT
+    without picking there, the card asks for the channel itself (the server is offered from `bot_installs`).
+  - `record_card_event`: the card's alone (`openai/visibility: private`): notes that it was shown or a button
+    pressed, for the funnel's counts. The model never sees it.
   - `add_to_channel`: puts a bot in a channel of a server camelBot is already in with the person's bots, without
     Discord's screen: it lists those servers, then a server's channels, then adds it (publishing a draft). A private
     channel or one that isn't text is answered with the channels it can use (`refused`, `picker`). Since 2026-10-21;

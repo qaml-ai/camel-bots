@@ -7,7 +7,8 @@
  * comes back to it. One page, no network and nothing loaded from elsewhere (its CSP allows no domains): it reads the
  * tool's structured result from the host (window.openai.toolOutput, or the MCP Apps bridge's
  * ui/notifications/tool-result), calls tools through window.openai.callTool (without it, the card only links to
- * Discord's screen), keeps the latest result in its widget state, and opens links through the host.
+ * Discord's screen), keeps the latest result in its widget state, and opens links through the host. What people do on it
+ * is noted through record_card_event (shown, picker shown, a server picked, Discord's screen or Discord opened).
  */
 export const WIDGET_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -66,17 +67,27 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
     return Promise.resolve().then(function () { return host.callTool(name, args); }).then(resultOf, function (error) { return { error: (error && error.message) || "camelBots couldn't be reached." }; })
       .then(function (result) { ui.busy = null; if (result.error) { ui.problem = result.error; render(); return null; } return result; });
   }
-  function keep() { try { if (host && host.setWidgetState) host.setWidgetState({ data: data, at: Date.now() }); } catch (e) {} }
+  var kept = host && host.widgetState || {};
+  var noted = kept.noted || {};
+  function keep() { try { if (host && host.setWidgetState) host.setWidgetState({ data: data, at: Date.now(), noted: noted }); } catch (e) {} }
+  /** What happened on the card, for camelBots' counts (record_card_event: the event's name only); once a card for some. */
+  function note(event, once) {
+    if (!canCall || !data || (once && noted[event])) return;
+    if (once) { noted[event] = true; keep(); }
+    Promise.resolve().then(function () { return host.callTool("record_card_event", { bot: data.bot.id, event: event }); }).catch(function () {});
+  }
   function take(value, fromCard) {
     if (!value || typeof value !== "object" || !value.bot) return;
     data = value;
     if (value.added) ui.step = null;
     if (fromCard) keep();
+    note("rendered", true);
     render();
   }
   /** Discord's own screen, with a link made now (one on the card may be past its 30 minutes). */
   function toDiscord() {
     var install = data.install || {};
+    note("discord_pressed");
     if (!canCall) { open(install.url); return; }
     call("get_install_link", { bot: data.bot.id }, "link").then(function (result) {
       var url = result && result.install && result.install.url || install.url;
@@ -85,6 +96,7 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
     });
   }
   function pickServer(server) {
+    note("server_picked");
     call("add_to_channel", { bot: data.bot.id, server: server.id }, "server:" + server.id).then(function (result) { if (result) { ui.step = "channel"; take(result, true); } });
   }
   function addTo(server, channel) {
@@ -102,6 +114,7 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
   }
   function serverStep(box) {
     var servers = data.servers || [];
+    note("picker_shown", true);
     box.appendChild(text("div", "ask", "Which server is this for?"));
     servers.forEach(function (server) {
       var about = [members(server.members)];
@@ -173,7 +186,7 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
       root.appendChild(text("div", "here", (bot.status === "paused" ? "Paused in " : "Live in ") + where + (places.length > 1 ? " (+" + (places.length - 1) + " more)" : "")));
       root.appendChild(text("div", "where", "Try it: type / in " + (first.channel === "every channel" ? "any channel there" : first.channel) + " to use its commands, and ask a friend to try it."));
       var actions = text("div", "actions");
-      actions.appendChild(button("Open in Discord", null, function () { open("https://discord.com/channels/" + first.serverId + (first.channelId ? "/" + first.channelId : "")); }));
+      actions.appendChild(button("Open in Discord", null, function () { note("open_in_discord"); open("https://discord.com/channels/" + first.serverId + (first.channelId ? "/" + first.channelId : "")); }));
       if (canCall && !install.why) actions.appendChild(button("Add to another channel", "secondary", function () { ui.step = "server"; data.picker = null; render(); }));
       else if (install.url) actions.appendChild(button("Add to another server", "secondary", toDiscord));
       if (bot.page) actions.appendChild(button("Open in camelBots", "secondary", function () { open(bot.page); }));
@@ -211,8 +224,7 @@ select{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px sol
   }
   window.addEventListener("focus", back);
   document.addEventListener("visibilitychange", back);
-  var kept = host && host.widgetState && host.widgetState.data;
-  if (kept) take(kept); else if (host && host.toolOutput) take(host.toolOutput);
+  if (kept.data) take(kept.data); else if (host && host.toolOutput) take(host.toolOutput);
   window.addEventListener("openai:set_globals", function (event) {
     var globals = event.detail && event.detail.globals;
     if (globals && globals.toolOutput && !data) take(globals.toolOutput); else render();

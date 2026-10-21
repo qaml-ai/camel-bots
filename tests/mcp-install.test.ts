@@ -52,6 +52,7 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
     if (req.path === `/guilds/${GUILD}`) return { body: { id: GUILD, system_channel_id: GENERAL } };
+    if (req.path === "/users/@me/guilds") return { body: [{ id: GUILD, name: "Test server", owner: true }, { id: "100000000000000077", name: "Big server", permissions: "32" }, { id: "100000000000000078", name: "Member only", permissions: "0" }] };
     if (req.path === `/channels/${HIDDEN}`) return { status: 403, body: { code: 50001, message: "Missing Access" } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
@@ -69,6 +70,9 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
 
   // Ana signs in with Discord and connects the app, as ChatGPT does.
   const cookie = await signIn(base, "ana");
+  // A new account's servers at sign-in: how many they manage, and how many have camelBot (none yet). Counts only.
+  await until(() => logged("signup_context").length === 1);
+  assert.deepEqual((({ managed, managedWithCamelBot }) => ({ managed, managedWithCamelBot }))(logged("signup_context")[0]!), { managed: 2, managedWithCamelBot: 0 });
   const client = await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
     client_name: "ChatGPT", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "client_secret_post",
   }) })).json();
@@ -144,6 +148,12 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   assert.ok(page.includes(`<option value="${GENERAL}" selected>#general</option>`), page);
   assert.deepEqual((({ stage, via, owner, session, where }) => ({ stage, via, owner, session, where }))(logged("install_link", { bot: greeter.id })[0]!), { stage: "pick_channel", via: "mcp", owner: ANA.id, session: "owner", where: "page" });
   const token = /name="t" value="([^"]+)"/.exec(page)![1]!;
+  // Back in ChatGPT without picking there: the card offers that server (they added camelBot to it) and its channels.
+  const returned = (await call("get_bot", { bot: "greeter" })).structuredContent;
+  assert.deepEqual(returned.servers, [{ id: GUILD, name: "Test server", members: null, bots: [] }]);
+  assert.deepEqual([returned.picker.server.id, returned.picker.suggested, returned.picker.channels.length], [GUILD, GENERAL, 2]);
+  assert.deepEqual((await db.query("select guild, owner, via from bot_installs where bot = $1", [greeter.id])).rows, [{ guild: GUILD, owner: ANA.id, via: "mcp" }]);
+  assert.equal(typeof logged("install_link", { bot: greeter.id })[0]!.linkAgeMs, "number");
   const picked = await fetch(`${base}/auth/install/channel`, { method: "POST", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: token, channel: GENERAL }) });
   const done = await picked.text();
   assert.match(done, /@greeter is live in #general/);
@@ -180,6 +190,10 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   assert.deepEqual([added.bot.status, added.bot.publishedVersion, added.added], ["live", 1, { server: "Test server", serverId: GUILD, channel: "#playground", channelId: PLAYGROUND }]);
   assert.match(added.next, /@dice is live in #playground on Test server: type \/ there to use its commands, and ask a friend to try it\./);
   assert.deepEqual((({ via, where, guild, channel }) => ({ via, where, guild, channel }))(logged("install_completed", { where: "add_to_channel" })[0]!), { via: "mcp", where: "add_to_channel", guild: GUILD, channel: PLAYGROUND });
+  // The card's events: the event's name, for the person's own bot only.
+  assert.deepEqual((await call("record_card_event", { bot: "dice", event: "picker_shown" })).structuredContent, { ok: true });
+  assert.deepEqual((({ owner, bot, event }) => ({ owner, bot, event }))(logged("mcp_card_event")[0]!), { owner: ANA.id, bot: added.bot.id, event: "picker_shown" });
+  assert.equal((await call("record_card_event", { bot: "dice", event: "anything" })).isError, true);
   // No message text in any of the funnel's lines.
   const funnel = lines.filter(line => /^(mcp_|install_)/.test(line.type));
   assert.ok(funnel.length > 10);

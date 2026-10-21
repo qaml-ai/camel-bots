@@ -1784,6 +1784,14 @@ export class Bots {
   }
 
   /**
+   * An install its owner authorized on Discord's screen (the install callback), kept in bot_installs: the ChatGPT app's
+   * card offers that server again, and picks the channel for a bot added a moment ago. `via`: where its link was made.
+   */
+  async recordInstall(owner: string, bot: string, guild: string, app: string | null, via: string | null): Promise<void> {
+    await this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]);
+  }
+
+  /**
    * Add the bot to a channel the way "Add to Discord" does: release the draft first when nothing is released yet, or
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */

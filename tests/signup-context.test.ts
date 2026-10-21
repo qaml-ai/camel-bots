@@ -116,7 +116,8 @@ test("a new account: whether they manage a server, and only their servers where 
   assert.equal(signed.user.id, NINA.id);
   assert.deepEqual(await context(NINA.id), { manages: true, servers: [G_ANA, G_OWN] });
   // How many matched, never which.
-  assert.deepEqual(lines, [{ type: "signup_context", user: NINA.id, managesAServer: true, servers: 2 }]);
+  // And how many they manage (the team's, camelBot's empty one, the one without us), and in how many camelBot is.
+  assert.deepEqual(lines, [{ type: "signup_context", user: NINA.id, managesAServer: true, servers: 2, managed: 3, managedWithCamelBot: 2 }]);
 
   // Her next sign-in makes no account: nothing is read or changed.
   const calls = guildCalls;

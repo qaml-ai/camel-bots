@@ -397,8 +397,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;
     const session = signedInAs === null ? "none" : signedInAs === claim?.u ? "owner" : "other";
+    // How long ago its link was made (it lasts INSTALL_MS): a slow trip through Discord's screen shows here.
+    const linkAgeMs = claim ? Date.now() - (claim.e - INSTALL_MS) : null;
     const failed = (stage: string, fields: Record<string, unknown> = {}) =>
-      console.error(JSON.stringify({ type: "install_failed", stage, bot: claim?.b ?? null, owner: claim?.u ?? null, via: claim?.v ?? null, app: claim?.a ?? null, session, ...fields }));
+      console.error(JSON.stringify({ type: "install_failed", stage, bot: claim?.b ?? null, owner: claim?.u ?? null, via: claim?.v ?? null, app: claim?.a ?? null, session, linkAgeMs, ...fields }));
     if (!claim || claim.e < Date.now()) {
       failed(claim ? "state_expired" : "state_invalid");
       const message = claim?.v === "mcp" ? "This install link expired: they last 30 minutes. Press Add to Discord on the bot's card in ChatGPT again for a new one."
@@ -446,6 +448,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
     const { guildId, guild, legacyWebhook } = installed;
+    await bots.recordInstall(claim.u, bot, guildId, app ?? null, claim.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
     if (!app) {
       await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
@@ -463,7 +466,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // as the owner (it lists the server's channels the app can see); else on a page of its own here, which needs no
       // sign-in (an install from the ChatGPT app, or Discord's screen finished in another browser).
       const web = owner && claim.v !== "mcp";
-      console.log(JSON.stringify({ type: "install_link", stage: "pick_channel", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, session, where: web ? "web" : "page" }));
+      console.log(JSON.stringify({ type: "install_link", stage: "pick_channel", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, session, linkAgeMs, where: web ? "web" : "page" }));
       if (web) return new Response(null, { status: 302, headers: { location: `${botPage}?installed=1&guildId=${guildId}${guild.systemChannelId ? `&suggest=${guild.systemChannelId}` : ""}` } });
       return pickPage({ k: "pick", b: bot, u: claim.u, g: guildId, e: Date.now() + INSTALL_MS, ...(claim.v ? { v: claim.v } : {}), ...(claim.r ? { r: claim.r } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}), ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}) });
     }
@@ -478,7 +481,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // In the server, but not in that channel: its page opens the picker there, saying why.
       return fail(error instanceof ApiError ? error.message : "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.", guildId);
     }
-    console.log(JSON.stringify({ type: "install_completed", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session, where: "callback" }));
+    console.log(JSON.stringify({ type: "install_completed", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session, linkAgeMs, where: "callback" }));
     // camel-builder's call that asked for it goes on, told where.
     let resumed = false;
     if (claim.r && config.builder) {

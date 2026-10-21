@@ -62,7 +62,12 @@ export interface McpConfig {
 }
 
 /** The tools, in the order tools/list gives them (plugins/chatgpt/build.ts checks the review cases name only these). */
-export const TOOL_NAMES = ["list_bots", "get_bot", "create_bot", "message_builder", "get_builder_reply", "publish_bot", "get_install_link", "add_to_channel"] as const;
+export const TOOL_NAMES = ["list_bots", "get_bot", "create_bot", "message_builder", "get_builder_reply", "publish_bot", "get_install_link", "add_to_channel", "record_card_event"] as const;
+/**
+ * What the bot card notes through record_card_event (`mcp_card_event`): shown (once a card), its server picker shown,
+ * Add to Discord or Another server pressed (Discord's screen), a known server picked, Open in Discord pressed.
+ */
+const CARD_EVENTS = ["rendered", "picker_shown", "discord_pressed", "server_picked", "open_in_discord"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const WIDGET_URI = "ui://widget/bot-card-v2.html";
 const WIDGET_MIME = "text/html;profile=mcp-app";
@@ -90,6 +95,8 @@ const ABANDONED_MINUTES = 15;
 /** How often a node looks for abandoned turns (on a request: no timer), and how long mcp_turns rows are kept. */
 const TURN_SWEEP_MS = 10 * 60_000;
 const TURN_DAYS = 30;
+/** How long bot_installs rows are kept, and so how long a server added on Discord's screen is offered again. */
+const INSTALLS_DAYS = 90;
 /** Client names and versions, as logged (a client names itself). */
 const CLIENT_CHARS = 60;
 const CORS = {
@@ -112,7 +119,11 @@ const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-b
 type Owner = { id: string; name: string; client: string };
 type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean; idempotentHint?: boolean };
 interface ToolDef<S extends z.ZodType> {
-  name: string; title: string; description: string; input: S; annotations: Annotations; widget?: boolean;
+  /**
+   * `widget`: shows the bot card. `fromCard`: the card may call it (window.openai.callTool) without showing the card.
+   * `cardOnly`: hidden from the model ("openai/visibility": "private"), for the card alone.
+   */
+  name: string; title: string; description: string; input: S; annotations: Annotations; widget?: boolean; fromCard?: boolean; cardOnly?: boolean;
   invoking: string; invoked: string;
   /** `log`: more for the call's mcp_call line (a poll's number; `outcome` and `code` when it answered a refusal). */
   run(owner: Owner, args: z.infer<S>): Promise<{ text?: string; structured: Record<string, unknown>; log?: Record<string, unknown> }>;
@@ -173,23 +184,48 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   };
 
   /**
-   * The servers add_to_channel may put the bot in without Discord's screen: those where one of the person's bots is
-   * (so they added the app there) on the same app as this one, while that app is still in them (the shared one's
-   * `installed`). With each, its member count as Discord last said, and which of their bots are there.
+   * The servers add_to_channel may put the bot in without Discord's screen, all known without a Discord token: those
+   * where one of the person's bots is, and those they added the app to on Discord's screen in the last INSTALLS_DAYS
+   * (bot_installs: Discord let them, so they manage it), on the same app as this bot, while that app is still in them
+   * (the shared one's `installed`). With each, its member count as Discord last said, and which of their bots are there.
+   * Where `discordServers` slots in: a person's other managed servers, read with a Discord token kept for the grant,
+   * would be listed after these (not built: keeping that token is a data-handling decision).
    */
   const servers = async (owner: Owner, bot: Bot) => {
     const { rows } = await db.query(`
-      select g.guild, coalesce(s.name, g.guild) as name, s.member_count, array_agg(distinct d.name order by d.name) as bots
-      from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot) left join discord_guilds s on s.guild = g.guild
-      where b.owner = $1 and d.app is not distinct from $2 and ($2::text is not null or coalesce(s.installed, false))
-      group by g.guild, s.name, s.member_count order by count(*) desc, s.name limit 20`, [owner.id, bot.app?.id ?? null]);
-    return rows.map(row => ({ id: row.guild as string, name: row.name as string, members: row.member_count as number | null, bots: row.bots as string[] }));
+      with mine as (
+        select g.guild, d.name as bot from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
+        where b.owner = $1 and d.app is not distinct from $2
+        union all
+        select guild, null from bot_installs where owner = $1 and app is not distinct from $2 and at > now() - make_interval(days => $3))
+      select m.guild, coalesce(s.name, m.guild) as name, s.member_count, coalesce(array_agg(distinct m.bot) filter (where m.bot is not null), '{}') as bots
+      from mine m left join discord_guilds s on s.guild = m.guild
+      where $2::text is not null or coalesce(s.installed, false)
+      group by m.guild, s.name, s.member_count order by count(m.bot) desc, s.name limit 20`, [owner.id, bot.app?.id ?? null, INSTALLS_DAYS]);
+    return rows.map(row => ({ id: row.guild as string, name: row.name as string, members: row.member_count as number | null, bots: (row.bots as string[]).sort() }));
+  };
+  type Server = Awaited<ReturnType<typeof servers>>[number];
+
+  /** A server's text channels the bot's app can see there, for the card to pick from: the server's general one suggested. */
+  const pickerFor = async (bot: Bot, server: Server) => {
+    const listing = await bots.channels(server.id, bot.id);
+    const suggested = helloChannelOf(listing, await bots.systemChannel(server.id, bot.id).catch(() => null));
+    return { listing, picker: { server: { id: server.id, name: server.name, members: server.members }, channels: listing.map(channel => ({ id: channel.id, name: `#${channel.name}`, category: channel.category })), suggested: suggested?.id ?? null } };
   };
 
-  /** The bot card's data: the bot, its install link, the servers it can go in from the card, and its test channel's last lines. */
+  /**
+   * The bot card's data: the bot, its install link, the servers it can go in from the card, and its test channel's last
+   * lines. Added to a server on Discord's screen in the last INSTALL_MINUTES but in no channel there yet (the person came
+   * back without picking one on the page it returned to): that server's channels to pick (`picker`), so the card asks.
+   */
   const card = async (owner: Owner, bot: Bot) => {
-    const [link, known, transcript] = await Promise.all([install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] }))]);
-    return { bot: view(bot), install: link, servers: known, testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
+    const [link, known, transcript, { rows: [recent] }] = await Promise.all([
+      install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
+      db.query("select guild from bot_installs where bot = $1 and owner = $2 and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
+    ]);
+    const added = recent && !bot.bindings.some(binding => binding.guildId === recent.guild) ? known.find(server => server.id === recent.guild) : undefined;
+    const picker = added ? await pickerFor(bot, added).then(found => found.picker, () => null) : null;
+    return { bot: view(bot), install: link, servers: known, ...(picker ? { picker } : {}), testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
   };
 
   /**
@@ -237,6 +273,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       console.log(JSON.stringify({ type: "mcp_turn_abandoned", owner: row.owner, request: row.request_id, polls: row.polls, finished: record === undefined ? null : !!record && record.state !== "running", status: record?.status ?? null }));
     }
     await db.query("delete from mcp_turns where started_at < now() - make_interval(days => $1)", [TURN_DAYS]);
+    await db.query("delete from bot_installs where at < now() - make_interval(days => $1)", [INSTALLS_DAYS]);
   };
 
   /**
@@ -574,7 +611,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   });
 
   define({
-    name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link",
+    name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link", fromCard: true,
     description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then a camelBots page where they pick its channel (no sign-in). Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added. For a server camelBot is already in with their bots, add_to_channel needs no link.`,
     input: z.object({ bot: botArg, serverId: z.string().regex(/^\d{15,21}$/).optional().describe("Only this Discord server's id, when the person named one") }),
     annotations: READ,
@@ -586,7 +623,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "add_to_channel", title: "Add a bot to a channel", invoking: "Adding it to Discord", invoked: "Bot in Discord", widget: true,
-    description: "Put one of the person's bots in a channel of a Discord server camelBot is already in with their bots, without Discord's screen. Without a server, lists those servers (servers: name, member count, their bots there). With a server, lists the text channels camelBot can see there (picker), the suggested one first. With a channel too, adds the bot there: it then answers in that channel, live. A draft is published as it is added. A channel it can't use (a private one, say) is refused with the channels it can (refused, picker). For any other server, use get_install_link. Shows the bot's card.",
+    description: "Put one of the person's bots in a channel of a Discord server camelBot is already in with their bots (or that they added it to on Discord's screen), without Discord's screen again. Without a server, lists those servers (servers: name, member count, their bots there). With a server, lists the text channels camelBot can see there (picker), the suggested one first. With a channel too, adds the bot there: it then answers in that channel, live. A draft is published as it is added. A channel it can't use (a private one, say) is refused with the channels it can (refused, picker). For any other server, use get_install_link. Shows the bot's card.",
     input: z.object({
       bot: botArg,
       server: z.string().trim().min(1).max(100).optional().describe("The server's id, or its name as servers lists it"),
@@ -607,9 +644,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         throw new ToolError(`camelBot isn't in a server called ${args.server} with the person's bots${known.length ? ` (it is in ${known.map(entry => entry.name).join(", ")})` : ""}. For another server, give them the install link (get_install_link): Discord's screen adds it there.`, "not_your_server");
       }
       const steps = await bots.nextSteps(bot.id).catch(() => ({ needsChannel: true, voice: null }));
-      const listing = await bots.channels(server.id, bot.id);
-      const suggested = helloChannelOf(listing, await bots.systemChannel(server.id, bot.id).catch(() => null));
-      const picker = { server: { id: server.id, name: server.name, members: server.members }, channels: listing.map(channel => ({ id: channel.id, name: `#${channel.name}`, category: channel.category })), suggested: suggested?.id ?? null };
+      const { listing, picker } = await pickerFor(bot, server);
       // A voice bot that reads no channel goes in every channel there, as its install would (its commands work in all).
       if (!args.channel && steps.needsChannel) return { structured: { ...await card(owner, bot), picker, next: "Ask the person which channel (suggested: the server's general one), then call add_to_channel with it." } };
       let channel: string | typeof ALL_CHANNELS = ALL_CHANNELS;
@@ -638,6 +673,18 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     },
   });
 
+  define({
+    name: "record_card_event", title: "Record a bot card event", invoking: "Noting it", invoked: "Noted", cardOnly: true, fromCard: true,
+    description: "Used by the bot card only, never by the assistant: notes that the card was shown or one of its buttons pressed (the event's name, nothing else), so camelBots can tell which steps people take.",
+    input: z.object({ bot: botArg, event: z.enum(CARD_EVENTS).describe("What happened on the card") }),
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      console.log(JSON.stringify({ type: "mcp_card_event", owner: owner.id, client: owner.client, bot: bot.id, event: args.event }));
+      return { structured: { ok: true } };
+    },
+  });
+
   if (tools.map(tool => tool.name).join() !== TOOL_NAMES.join()) throw new Error("TOOL_NAMES is out of date");
   const firstBuild: FirstBuild = {
     starters: STARTERS,
@@ -655,6 +702,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     _meta: {
       "openai/toolInvocation/invoking": tool.invoking, "openai/toolInvocation/invoked": tool.invoked,
       ...(tool.widget ? { ui: { resourceUri: WIDGET_URI }, "openai/outputTemplate": WIDGET_URI, "openai/widgetAccessible": true } : {}),
+      ...(tool.fromCard ? { "openai/widgetAccessible": true } : {}),
+      ...(tool.cardOnly ? { "openai/visibility": "private" } : {}),
     },
   }));
   const widgetMeta = {
@@ -751,10 +800,34 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(body === null ? null : JSON.stringify(body), { status, headers: { ...(body === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...CORS, ...headers } });
 
+  /**
+   * Calls without a valid token, counted on this node by hour, client (by its User-Agent) and whether a token was sent:
+   * logged as `mcp_unauthenticated` when the hour turns (at the next request), one line a client and kind.
+   */
+  let unauthHour = 0;
+  const unauth = new Map<string, number>();
+  const countUnauthenticated = (request: Request | null, token: boolean) => {
+    const hour = Math.floor(Date.now() / 3600_000);
+    if (hour !== unauthHour) {
+      for (const [key, count] of unauth) {
+        const [client, kind] = key.split(" ");
+        console.log(JSON.stringify({ type: "mcp_unauthenticated", hour: new Date(unauthHour * 3600_000).toISOString(), client, token: kind, count }));
+      }
+      unauth.clear();
+      unauthHour = hour;
+    }
+    if (!request) return;
+    const agent = request.headers.get("user-agent") ?? "";
+    const client = /codex-mcp-client/i.test(agent) ? "codex-cli" : /openai-mcp.*codex/i.test(agent) ? "openai-mcp-codex" : /openai-mcp/i.test(agent) ? "openai-mcp" : agent ? "other" : "none";
+    const key = `${client} ${token ? "invalid" : "missing"}`;
+    unauth.set(key, (unauth.get(key) ?? 0) + 1);
+  };
+
   return async request => {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "access-control-max-age": "86400" } });
     const authorization = request.headers.get("authorization");
     const principal = await oauth.authenticate(authorization);
+    countUnauthenticated(principal ? null : request, !!authorization);
     if (!principal) {
       const metadata = `${oauth.reached(request)}/.well-known/oauth-protected-resource/mcp`;
       return reply({ error: authorization ? "invalid_token" : "unauthorized", error_description: authorization ? "The token is invalid, expired or revoked" : "Sign in with OAuth" }, 401, {
