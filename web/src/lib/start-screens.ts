@@ -179,6 +179,23 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🏆", label: "Tournaments", prompt: "Run tournaments with sign-ups and brackets, and post each round's results" },
     ],
   },
+  // camelai.com/discord/event-bot. The post is a panel with Going and Maybe buttons whose counts and names update in
+  // place; the reminder is a one-time alarm that mentions each person going (users only); the poster is
+  // images.generate; the weekly post is a schedule (docs/bot-authoring.md).
+  event: {
+    title: "What should your event bot do?",
+    subtitle: "Here's a start. Change anything you like, or add more below.",
+    prefill: "Let organizers post an event with a title, a start time and a place. Members answer with Going and Maybe buttons that show live counts and names, and everyone going gets a reminder that mentions them an hour before it starts.",
+    placeholder: "Post our game nights with Going and Maybe buttons and a reminder",
+    ideas: [],
+    addOns: [
+      { id: "waitlist", label: "Spots and a waitlist", sentence: "Cap each event at a number of spots. When Going is full, new sign-ups wait in line in order, and when a spot opens, the first in line moves up and gets a mention." },
+      { id: "form", label: "Sign-up form", sentence: "Add a Sign up button that opens a short form for a name and a role to play." },
+      { id: "role-thread", label: "Event role and thread", sentence: "Give everyone going an event role, and open a thread under the post for plans." },
+      { id: "poster", label: "AI poster", sentence: "Make a poster for each event with AI from its title, and put it on the post." },
+      { id: "weekly", label: "Every week", sentence: "Let organizers repeat an event every week, posted by itself with fresh buttons." },
+    ],
+  },
   // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link `&add=<id>`). The bot
   // mentions users only; its role, card and DM are addRole/createRole, images.generate and dm (docs/bot-authoring.md).
   birthday: {
