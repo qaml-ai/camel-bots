@@ -1,0 +1,20 @@
+name: CI web
+description: The web checks, shared by the fail-fast CI matrix.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+    - shell: bash
+      working-directory: web
+      run: npm ci
+    # openapi.gen.ts must match the server's openapi.json.
+    - shell: bash
+      working-directory: web
+      run: npm run gen:api && git diff --exit-code src/api/openapi.gen.ts
+    - shell: bash
+      working-directory: web
+      run: npm test
+    - shell: bash
+      working-directory: web
+      run: npm run build

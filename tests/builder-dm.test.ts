@@ -1098,6 +1098,10 @@ test("a DM's <dm> block through the node: once, until camel-builder answers or g
   const wrote = async (who: Who, id: string, button = false) => {
     const message = snowflake();
     await node.directory.recordSent(id, DMS[who], message);
+    // This message predates the next DM. Postgres keeps sub-ms time, whereas
+    // Discord snowflakes carry whole ms: an immediate DM could otherwise have
+    // an earlier cutoff than the row just inserted (or the DB clock can lead).
+    await db.query("update discord_sent set sent_at = to_timestamp($3 / 1000.0) where channel = $1 and message = $2", [DMS[who], message, Date.now() - 1000]);
     if (button) await node.directory.setDmButton(USERS[who].id, id, message);
     return message;
   };
