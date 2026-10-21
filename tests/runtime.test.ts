@@ -42,6 +42,7 @@ const events = {
     entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
   },
   speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en", addressed: false },
+  authorized: { bot: "b1", at: 0, kind: "authorized", guild: null, channel: null, user: { id: "u2", name: "bo" }, scopes: ["identify", "guilds.join"], data: "g1" },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -64,6 +65,8 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       createThread: async (channel, options) => (record("createThread", channel, options), { id: "t1" }),
       createChannel: async options => (record("createChannel", options), { id: "c9" }),
       addMember: async (channel, user) => record("addMember", channel, user),
+      authorizeLink: async options => (record("authorizeLink", options), { url: "https://discord.com/oauth2/authorize?client_id=1" }),
+      addToServer: async (guild, user, options) => (record("addToServer", guild, user, options), { added: true }),
       removeMember: async (channel, user) => record("removeMember", channel, user),
       editThread: async (thread, edit) => record("editThread", thread, edit),
       deleteChannel: async channel => record("deleteChannel", channel),

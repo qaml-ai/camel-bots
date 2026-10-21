@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type {
-  AuditEntry, AuditLogOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
@@ -10,8 +10,9 @@ import {
 } from "../discord/index.ts";
 import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
-  checkThreadOptions, checkTimeout, requireCapability, snowflake,
+  checkThreadOptions, checkTimeout, MANAGE_LIMITS, requireCapability, snowflake,
 } from "../discord/manage.ts";
+import { AUTHORIZE_DATA_MAX } from "../discord/authorizations.ts";
 import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
 
 /**
@@ -72,7 +73,7 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
-type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals" | "members" | "audit" | "invites">;
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals" | "members" | "audit" | "invites" | "joinServers">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -197,6 +198,7 @@ export class RecordingDiscordHost implements DiscordHost {
     if (this.event.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (this.event.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (this.event.kind === "authorized") throw new HostError("an authorized event has nothing to reply to; DM them (ctx.discord.dm) or use ctx.discord.send(channel, message) in one of the bot's channels");
     // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
     if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") && this.event.guild) {
       const asked = ephemeralOf(message);
@@ -693,6 +695,36 @@ export class RecordingDiscordHost implements DiscordHost {
     if (guild !== undefined && guild !== null) snowflake(guild, "guild");
     const now = Date.now();
     return [{ code: "testinv", inviter: this.people[0]?.id ?? null, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
+  }
+
+  /**
+   * A link that looks like the live one (Discord's screen for the bot's own app), but goes nowhere: a preview of the
+   * `authorized` event (preview kind "authorized") is how to try what follows. Live it needs the bot's own app.
+   */
+  async authorizeLink(options: AuthorizeLinkOptions = {}): Promise<{ url: string }> {
+    requireCapability({ joinServers: this.manifest.joinServers === true }, "joinServers", "authorizeLink");
+    const data = options?.data;
+    if (data !== undefined && (typeof data !== "string" || data.length > AUTHORIZE_DATA_MAX)) throw new HostError(`authorizeLink: data must be a string of at most ${AUTHORIZE_DATA_MAX} characters`);
+    if (!this.ownApp) this.warn("authorizeLink works live only for a bot under its own Discord app: on the camel app it throws");
+    const url = new URL("https://discord.com/oauth2/authorize");
+    url.search = new URLSearchParams({ client_id: "preview", response_type: "code", scope: "identify guilds.join", state: "preview" }).toString();
+    this.note(`Made an authorize link${data ? ` (data "${data}")` : ""}`);
+    return { url: url.toString() };
+  }
+
+  /** Recorded, never done: the test server's people count as having authorized it (live, only who did). */
+  async addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions = {}): Promise<{ added: boolean }> {
+    requireCapability({ joinServers: this.manifest.joinServers === true }, "joinServers", "addToServer");
+    snowflake(guild, "guild");
+    const who = snowflake(user, "user");
+    const roles = options?.roles ?? [];
+    if (!Array.isArray(roles) || roles.length > MANAGE_LIMITS.joinRoles) throw new HostError(`addToServer: roles must be at most ${MANAGE_LIMITS.joinRoles} role ids`);
+    for (const role of roles) snowflake(role, "role");
+    if (roles.length) requireCapability(this.manifest, "roles", "addToServer with roles");
+    const checked = checkModeration({ ...(options?.reason !== undefined ? { reason: options.reason } : {}) });
+    if (!this.ownApp) this.warn("addToServer works live only for a bot under its own Discord app: on the camel app it throws");
+    this.note(`Added ${this.person(who)} to the server${roles.length ? ` with ${roles.length} role${roles.length > 1 ? "s" : ""}` : ""} (live: only someone who authorized it)${this.why(checked)}`);
+    return { added: true };
   }
 
   /** The test server's audit log: empty but for a preview's audit event, which made its own entry. */

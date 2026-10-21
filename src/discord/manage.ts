@@ -55,6 +55,10 @@ export const MANAGE_LIMITS = Object.freeze({
   fetch: { default: 50, max: 100 },
   /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
   moderationPerMinute: 30,
+  /** People a bot adds to servers per minute (addToServer), besides the moderation breaker's count of them. */
+  joinsPerMinute: 10,
+  /** Roles someone added to a server gets with addToServer. */
+  joinRoles: 10,
   /** Roles a bot has made and not deleted, per server. */
   liveRoles: 50,
   /** A reason's characters: the audit log takes 512, with the bot's name before it. */
@@ -94,7 +98,7 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 /** What hideChannel denies @everyone (and unhideChannel lifts). */
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
-export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "members" | "audit" | "invites";
+export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "members" | "audit" | "invites" | "joinServers";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,

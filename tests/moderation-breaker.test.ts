@@ -39,7 +39,7 @@ beforeEach(async () => {
   await directory.bind("rex1", GUILD, [BOUND]);
 });
 
-const LIMITS: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 3, channels: 2, messages: 10 } };
+const LIMITS: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 3, channels: 2, messages: 10, joins: 50 } };
 const event = (bot = "mod1", delivery = snowflake()): MessageEvent => ({
   kind: "message", bot, guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(), delivery, message: { id: snowflake(), content: "!ban", mentionsBot: true },
 });
@@ -116,18 +116,20 @@ test("once the stop lifts (in time, or by hand) the bot starts from zero", async
   await assert.rejects(host().ban(GUILD, user(8), {}), stopped);
 });
 
-test("the limits: 20 members, 5 channels, 500 messages in 10 minutes and a 30 minute cool-off, each with an env override", async () => {
-  assert.deepEqual(breakerLimits({}), { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, messages: 500 } });
+test("the limits: 20 members, 5 channels, 500 messages, 50 people added in 10 minutes and a 30 minute cool-off, each with an env override", async () => {
+  assert.deepEqual(breakerLimits({}), { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, messages: 500, joins: 50 } });
   assert.deepEqual(breakerLimits({}), { ...BREAKER_DEFAULTS, max: { ...BREAKER_DEFAULTS.max } });
   assert.deepEqual(
-    breakerLimits({ MODERATION_BREAKER_MEMBERS: "50", MODERATION_BREAKER_CHANNELS: "1", MODERATION_BREAKER_MESSAGES: "1000", MODERATION_BREAKER_COOLOFF_MIN: "120" }),
-    { windowMin: 10, cooloffMin: 120, max: { members: 50, channels: 1, messages: 1000 } },
+    breakerLimits({ MODERATION_BREAKER_MEMBERS: "50", MODERATION_BREAKER_CHANNELS: "1", MODERATION_BREAKER_MESSAGES: "1000", MODERATION_BREAKER_JOINS: "5", MODERATION_BREAKER_COOLOFF_MIN: "120" }),
+    { windowMin: 10, cooloffMin: 120, max: { members: 50, channels: 1, messages: 1000, joins: 5 } },
   );
   // Nonsense keeps the default: the breaker can't be turned off by a typo.
   assert.deepEqual(breakerLimits({ MODERATION_BREAKER_MEMBERS: "0", MODERATION_BREAKER_CHANNELS: "-3", MODERATION_BREAKER_MESSAGES: "lots", MODERATION_BREAKER_COOLOFF_MIN: "1.5" }), breakerLimits({}));
   // Bans and kicks are what the ledger has to count; nothing else of today's is destructive.
   assert.deepEqual(Object.entries(DESTRUCTIVE).filter(([, kind]) => kind === "members").map(([action]) => action), ["ban", "kick"]);
   for (const action of ["timeout", "untimeout", "unban", "addRole", "removeRole", "setPermissions", "addMember", "removeMember"]) assert.equal(DESTRUCTIVE[action], undefined, action);
+  // People added to servers aren't destroyed, but pulling them in en masse stops the same way.
+  assert.equal(DESTRUCTIVE.addToServer, "joins");
   assert.match(stoppedActions(), /^bans and kicks/);
   const until = new Date(Date.now() + 90_000);
   assert.equal(breakerMessage({ kind: "members", count: 21, max: 20, guild: GUILD, until }, BREAKER_DEFAULTS),

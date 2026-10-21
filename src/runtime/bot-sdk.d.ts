@@ -155,6 +155,23 @@ declare module "camel-bots" {
     message: { id: Snowflake; author?: Snowflake };
   }
 
+  /**
+   * Someone allowed the bot's own app on Discord's screen from its authorize link (ctx.discord.authorizeLink; needs
+   * `joinServers: true`): ctx.discord.addToServer may now add them to its servers. `data`: what the link was made with.
+   * No server or channel: DM them (ctx.discord.dm) or post in one of its channels; ctx.reply has nothing to answer.
+   */
+  export interface AuthorizedEvent {
+    kind: "authorized";
+    bot: string;
+    at: number;
+    guild: null;
+    channel: null;
+    user: { id: Snowflake; name: string; avatar?: string };
+    /** "identify" and "guilds.join". */
+    scopes: string[];
+    data?: string;
+  }
+
   /** Someone joined or left one of the bot's servers (needs `members: true`). It has no channel. */
   export interface MemberEvent {
     kind: "member";
@@ -383,7 +400,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent;
 
   export interface Embed {
     title?: string;
@@ -745,6 +762,19 @@ declare module "camel-bots" {
       listInvites(guild?: Snowflake): Promise<Invite[]>;
       /** Its audit log, newest first: of an `action`, by a `user`, `before` an entry; `limit` 50 (100 at most). Needs `audit: true`. */
       fetchAuditLog(guild?: Snowflake, options?: { action?: AuditAction; user?: Snowflake; before?: Snowflake; limit?: number }): Promise<AuditEntry[]>;
+      /**
+       * A link to Discord's screen where someone lets the bot's own app add them to servers (`joinServers: true`; own
+       * app only, with its client secret and camel's redirect): send it in a button (`url`). Each lasts 30 minutes.
+       * `data` (100 characters, readable by them) comes back in the `authorized` event, which arrives once they allow it.
+       */
+      authorizeLink(options?: { data?: string }): Promise<{ url: string }>;
+      /**
+       * Add someone who authorized the bot (an `authorized` event) to one of its servers; `roles` (up to 10; needs
+       * `roles: true`) given on joining. `added` false: they were in it already. 10 a minute; past 50 in 10 minutes
+       * camel stops it for 30 (its limit against pulling people in en masse). Throws when they never authorized it, or
+       * removed it since (send a new link), or the server is one the bot isn't in.
+       */
+      addToServer(guild: Snowflake, user: Snowflake, options?: { roles?: Snowflake[]; reason?: string }): Promise<{ added: boolean }>;
     };
     /** The bot's own SQLite database. */
     sql: Sql;
@@ -1008,6 +1038,8 @@ declare module "camel-bots" {
     audit?: Handler<AuditEvent>;
     /** What people say in the voice channel it joined, as transcripts (with `listen: true`; optional with `speak`, whose voice model answered already). */
     speech?: Handler<SpeechEvent>;
+    /** Someone authorized it to add them to servers (with `joinServers: true`). */
+    authorized?: Handler<AuthorizedEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -1211,6 +1243,12 @@ declare module "camel-bots" {
      * (Discord's permission for reading invites), and its owner sees that when publishing it.
      */
     invites?: boolean;
+    /**
+     * It asks people to authorize its own app and adds those who did to its servers (ctx.discord.authorizeLink,
+     * addToServer, the `authorized` handler): its servers are asked for Create Invite. Own app only (camelBot never adds
+     * people to servers), with the app's client secret and camel's redirect, as one-screen Add to Discord needs.
+     */
+    joinServers?: boolean;
   }
 }
 

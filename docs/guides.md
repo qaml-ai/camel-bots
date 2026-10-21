@@ -109,6 +109,24 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   puts it under one).
 - Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
 
+## Adding people to servers
+
+- A bot under its own app can add people to its servers once they allow it (`joinServers: true`): a "join our
+  server" button, a verification gate that adds the verified to a second server, a hub that adds members to a
+  partner server. Never on the camel app: offer an own app (`request_bot_token`).
+- It needs the app's client secret and camel's redirect, as one-screen Add to Discord does (`request_client_secret`;
+  the redirect the card names). Without them `authorizeLink` throws saying which is missing.
+- `const { url } = await ctx.discord.authorizeLink({ data: guild })` gives a link to Discord's screen (30 minutes):
+  send it in a link button (`url`); a `userInstall` command may send it anywhere. When they allow it, the bot's `authorized` handler runs with `event.user` and
+  `event.data`; no `ctx.reply` there: DM them or post in one of its channels.
+- `await ctx.discord.addToServer(guild, userId, { roles })` adds them (`added` false: they were in already), only to a
+  server the bot is in, and only someone who authorized this bot. 10 a minute; past 50 in 10 minutes camel stops it
+  for 30 minutes (its limit against pulling people in en masse). Their authorization lasts while they use it (30 days
+  unused, it goes): when it throws that they removed it or never gave it, send a new link.
+- Only people who chose to, into servers they were told about: the button says which server. Never mass-add a member
+  list, never re-add people who left. Preview: kind `authorized` (`content`: the data, `as`: who); addToServer is
+  recorded there, never done.
+
 ## Tickets
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)

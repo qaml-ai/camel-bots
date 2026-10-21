@@ -11,14 +11,15 @@ refuses them for a cool-off.
 
 - **Counted** (in a rolling 10 minutes, per bot, across all its servers): members banned or kicked, channels deleted
   that the bot didn't make (`deleteChannel` with `manageChannels`), and other people's messages deleted
-  (`deleteMessage` one, `deleteMessages` each of its messages). Timeouts, roles, unbans, nicknames, DMs (their own 10
+  (`deleteMessage` one, `deleteMessages` each of its messages), and people added to servers (`addToServer`, own apps
+  with `joinServers`: not destructive, but pulling people in en masse is that feature's abuse). Timeouts, roles, unbans, nicknames, DMs (their own 10
   a minute), locking, hiding, copying and editing channels, sends, replies and deletes of the bot's own messages and
   channels are never counted and never stopped.
-- **The limits**: 20 members, 5 channels, 500 messages. The call that would pass one trips the breaker (a bulk delete is refused
+- **The limits**: 20 members, 5 channels, 500 messages, 50 people added (`MODERATION_BREAKER_JOINS`). The call that would pass one trips the breaker (a bulk delete is refused
   whole).
 - **Tripped**, for 30 minutes:
   - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
-    kicks, deletes of channels and deletes of other people's messages for 30 more min (until …): more than 20 members
+    kicks, deletes of channels, deletes of other people's messages and adding people to servers for 30 more min (until …): more than 20 members
     banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts,
     roles)" (the kinds listed are those the ledger counts, `breakerMessage` in src/discord/breaker.ts; the reason is
     the one that tripped);

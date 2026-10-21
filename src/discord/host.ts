@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  AuditEntry, AuditLogOptions, BanOptions, Invite, MemberListOptions, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
+  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
   PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { MessageFlags, Permissions, THREAD_TYPES, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
@@ -25,6 +25,7 @@ import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerL
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
+import { AUTHORIZE_DATA_MAX, AuthorizationError, type BotAuthorizations } from "./authorizations.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
@@ -105,6 +106,14 @@ export interface DiscordHostOptions {
   /** The node's caps on a bot's deletes of others' messages and its DMs (MANAGE_LIMITS.deletesPerMinute, dmsPerMinute). */
   deleteLimiter?: SendLimiter;
   dmLimiter?: SendLimiter;
+  /** The node's cap on the people a bot adds to servers (MANAGE_LIMITS.joinsPerMinute). */
+  joinLimiter?: SendLimiter;
+  /**
+   * People's authorizations of own apps (authorizations.ts): the link to Discord's screen, and the token that adds
+   * someone to a server, which never leaves the host. Without them (or on the shared app), authorizeLink and
+   * addToServer are refused.
+   */
+  authorizations?: Pick<BotAuthorizations, "link" | "accessToken" | "forget">;
   /** The moderation breaker's limits (breaker.ts): its defaults unless the node says otherwise. */
   breaker?: BreakerLimits;
   /**
@@ -145,6 +154,7 @@ export const moderationLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.mo
 /** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
 export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
 export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs" });
+export const joinLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.joinsPerMinute, windowMs: 60_000, what: "people added to servers" });
 
 /** A role in Discord's REST API, as far as this reads it. */
 interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }
@@ -154,7 +164,7 @@ const DOES = {
   kick: "kick that member", ban: "ban that user", timeout: "time out that member", addRole: "give that role to that member",
   removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
   createChannel: "make that channel with those permissions", cloneChannel: "copy that channel with its permissions",
-  setNickname: "change that member's nickname",
+  setNickname: "change that member's nickname", addToServer: "add that person to this server",
 } as const;
 /** Calls that set a channel's overwrites: Discord refuses one allowing or denying a permission the app hasn't itself. */
 const OVERWRITES: ReadonlySet<string> = new Set([DOES.setPermissions, DOES.createChannel, DOES.cloneChannel]);
@@ -187,9 +197,10 @@ const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { 
 /**
  * What a bot may do when its command ran through someone's own install of its app (`context: "user"`, a `userInstall`
  * command in a server the app isn't in, another DM or a group DM): answer it, through the interaction's webhook. Its
- * app isn't there, so nothing else could work (and nothing else should: the user installed it for themselves).
+ * app isn't there, so nothing else could work (and nothing else should: the user installed it for themselves). And
+ * make its authorize link, which asks Discord nothing: a user-installed "join our server" command works anywhere.
  */
-const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted"]);
+const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted", "authorizeLink"]);
 export const USER_CONTEXT_ONLY = "where the bot runs through someone's own install of its app (event.context \"user\": its app isn't in this server or chat), it can only answer: ctx.reply, or edit or delete the message its button is on";
 
 export class DiscordBotHost implements DiscordHost {
@@ -209,6 +220,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
   readonly #dmLimiter: SendLimiter;
+  readonly #joinLimiter: SendLimiter;
+  readonly #authorizations: Pick<BotAuthorizations, "link" | "accessToken" | "forget"> | null;
   readonly #breaker: BreakerLimits;
   readonly #log: (message: string, level?: "info" | "warn") => void;
   readonly #report: (line: Record<string, unknown>) => void;
@@ -245,6 +258,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
+    this.#joinLimiter = options.joinLimiter ?? joinLimiter();
+    this.#authorizations = options.authorizations ?? null;
     this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
     this.#report = options.report ?? (line => console.error(JSON.stringify(line)));
@@ -478,6 +493,7 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (e.kind === "authorized") throw new HostError("an authorized event has nothing to reply to; DM them (ctx.discord.dm) or use ctx.discord.send(channel, message) in one of the bot's channels");
     // Speech: in the voice channel's own text chat, where it was said (as ctx.discord.send there).
     if (e.kind === "speech") return this.send(e.channel, message);
     const interactive = e.kind === "command" || e.kind === "interaction";
@@ -1582,6 +1598,68 @@ export class DiscordBotHost implements DiscordHost {
 
   /** A channel the bot may post in (one of its own, a thread under one, or the event's), or a HostError. */
   checkChannel(channel: unknown): Promise<Snowflake> { return this.#checkChannel(channel); }
+
+  // Adding people to servers (the manifest's `joinServers`; authorizations.ts): own apps only. The link is Discord's
+  // screen for the bot's own app; addToServer needs that person's authorization of this bot (its token stays here),
+  // goes only into the bot's servers, at most MANAGE_LIMITS.joinsPerMinute a minute, and through the moderation breaker
+  // (breaker.ts, "joins"), in the ledger and the bot's logs like any moderation action.
+
+  /** The bot's own app and the store of authorizations, or a HostError saying why there are none. */
+  #joining(call: string): Pick<BotAuthorizations, "link" | "accessToken" | "forget"> {
+    requireCapability(this.#capabilities, "joinServers", call);
+    if (!this.#ownApp) throw new HostError(`ctx.discord.${call} works only for a bot under its own Discord app (camelBot never adds people to servers)`);
+    if (!this.#authorizations) throw new HostError(`ctx.discord.${call} isn't available on this server`);
+    return this.#authorizations;
+  }
+
+  async authorizeLink(options: AuthorizeLinkOptions = {}): Promise<{ url: string }> {
+    const authorizations = this.#joining("authorizeLink");
+    const data = options?.data;
+    if (data !== undefined && (typeof data !== "string" || data.length > AUTHORIZE_DATA_MAX)) throw new HostError(`authorizeLink: data must be a string of at most ${AUTHORIZE_DATA_MAX} characters`);
+    try {
+      return { url: await authorizations.link(this.#bot, this.#app, data) };
+    } catch (error) {
+      if (error instanceof AuthorizationError) throw new HostError(`authorizeLink: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions = {}): Promise<{ added: boolean }> {
+    const authorizations = this.#joining("addToServer");
+    const where = snowflake(guild, "guild");
+    if (!(await this.#directory.botGuilds(this.#bot)).includes(where)) throw new HostError("a bot adds people only to servers it is added to");
+    const member = await this.#user(user, "add");
+    const roles = options?.roles ?? [];
+    if (!Array.isArray(roles) || roles.length > MANAGE_LIMITS.joinRoles) throw new HostError(`addToServer: roles must be at most ${MANAGE_LIMITS.joinRoles} role ids`);
+    for (const role of roles) snowflake(role, "role");
+    if (roles.length) requireCapability(this.#capabilities, "roles", "addToServer with roles");
+    const { reason } = checkModeration({ ...(options?.reason !== undefined ? { reason: options.reason } : {}) });
+    let token: string | null;
+    try {
+      token = await authorizations.accessToken(this.#bot, this.#app, member);
+    } catch (error) {
+      if (error instanceof AuthorizationError) throw new HostError(`addToServer: ${error.message}`);
+      throw error;
+    }
+    if (!token) throw new HostError(`user ${member} hasn't authorized this bot to add them to servers (or no longer has): send them ctx.discord.authorizeLink() first`);
+    let added = false;
+    await this.#act({ guild: where, action: "addToServer", target: member, reason: reason ?? null }, `added user ${member} to server ${where}`,
+      async () => this.#call("Create Invite", where, async () => {
+        try {
+          // 201 with the member: added; 204: they were in it already.
+          added = (await this.#rest.put(`/guilds/${where}/members/${member}`, { body: { access_token: token, ...(roles.length ? { roles: [...new Set(roles)] } : {}) } })) != null;
+        } catch (error) {
+          // Their token no longer works (revoked on Discord's side): forgotten, and they must authorize again.
+          if (error instanceof DiscordApiError && (error.code === 50025 || error.status === 401)) {
+            await authorizations.forget(this.#bot, member).catch(() => {});
+            throw new HostError(`user ${member}'s authorization no longer works (they removed it): send them ctx.discord.authorizeLink() again`);
+          }
+          if (error instanceof DiscordApiError && error.code === 30001) throw new HostError(`user ${member} is in as many servers as Discord allows`);
+          throw error;
+        }
+      }, undefined, DOES.addToServer), undefined, { limiter: this.#joinLimiter });
+    return { added };
+  }
 
   /**
    * Hand the event's interaction response to an agent's stream (src/app/stream.ts): the "thinking…" it shows is the

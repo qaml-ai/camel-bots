@@ -16,6 +16,7 @@ export function eventSubject(bot: ActivityBot, event: Pick<Activity, "kind" | "n
   if (event.kind === "boost") return "a boost";
   if (event.kind === "speech") return "something said in voice";
   if (event.kind === "audit") return event.name ? `an audit log entry (${event.name})` : "an audit log entry";
+  if (event.kind === "authorized") return "someone authorizing it";
   return "a message";
 }
 
@@ -51,6 +52,7 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   if (event.kind === "boost") return { who, action: "boosted the server", code: null, forWhom: null, where };
   if (event.kind === "speech") return { who, action: who ? "spoke in voice" : "Someone spoke in voice", code: null, forWhom: null, where };
   if (event.kind === "audit") return { who: null, action: "Audit log:", code: event.name ?? null, forWhom: null, where: null };
+  if (event.kind === "authorized") return { who, action: who ? "authorized it to add them to servers" : "Someone authorized it", code: null, forWhom: null, where: null };
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 
