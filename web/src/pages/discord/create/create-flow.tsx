@@ -82,7 +82,16 @@ export function CreateFlow({ me }: { me: Me }) {
   const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
   const at = steps.indexOf(step);
-  const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), step: to === "describe" ? undefined : to }), replace }), [navigate]);
+  // When the step last changed, or a change was asked for (performance.now()): Back and Continue ignore a press made
+  // within SETTLE_MS of it (below).
+  const changed = useRef(-Infinity);
+  const go = useCallback(
+    (to: FlowStep, replace = false) => {
+      changed.current = performance.now();
+      void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), step: to === "describe" ? undefined : to }), replace });
+    },
+    [navigate],
+  );
   // An address past what's filled in (a reload, an old link) shows the step it reaches, and says so.
   useEffect(() => {
     if ((search.step ?? "describe") !== step) go(step, true);
@@ -128,16 +137,19 @@ export function CreateFlow({ me }: { me: Me }) {
   // A known name never shows as the bot's, not even on Create (the words under the field still quote it).
   const ownRefused = !!appConnected && !!newNameRefusal(ownName, appConnected.name);
 
-  // Just after a step changes, Back and Continue ignore clicks: the second click of a double-click (or a double tap)
-  // would otherwise land on the next step's button, and skip it, or create the bot.
+  // Just after a step changes, Back and Continue ignore presses: the second click of a double-click (or a double tap)
+  // would otherwise land on the next step's button, and skip it, or create the bot. What counts is when the press was
+  // made, not when it's handled: a busy phone can get to a double tap's second tap only once the next step is up, and
+  // it's still ignored. While the step settles they say so (aria-disabled).
   const [settling, setSettling] = useState(true);
   useLayoutEffect(() => {
+    changed.current = performance.now();
     setSettling(true);
     const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [step]);
   const steady = (action: () => void, once = false) => (event: MouseEvent) => {
-    if (settling || (once && event.detail > 1)) return;
+    if (pressedAt(event) < changed.current + SETTLE_MS || (once && event.detail > 1)) return;
     action();
   };
 
@@ -433,8 +445,18 @@ function usePresetPicture(picture: EmojiPicture | null): AppPicture | null {
   return useMemo(() => (emoji && color ? { emoji, color, uri: emojiPicture(emoji, color) } : null), [emoji, color]);
 }
 
-/** How long Back and Continue ignore clicks after a step changes. */
+/** How long Back and Continue ignore presses after a step changes. */
 const SETTLE_MS = 400;
+
+/**
+ * When a press was made, on performance.now()'s clock: its event's timeStamp, which a press handled late still has. A
+ * browser that gives none (0), or a time on another clock (ahead of now), gets the time it's handled.
+ */
+function pressedAt(event: MouseEvent) {
+  const made = event.nativeEvent.timeStamp;
+  return made > 0 ? Math.min(made, performance.now()) : performance.now();
+}
+
 /** What an emoji with no colour of its own is drawn on. */
 const GREY = "#4f545c";
 

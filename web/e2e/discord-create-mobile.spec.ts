@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's create flow on a phone: a full-screen sheet, with Back and Continue docked at the bottom. */
 
@@ -83,22 +84,55 @@ test("phone: the ideas wrap as whole chips, Voice chat bot first with its New ba
   await noSideScroll(page);
 });
 
+/**
+ * Two quick taps where Continue is, made 120 ms apart: each carries the time it was made, which the page gets as the
+ * click's timeStamp. The second reaches the page only once the next step (`heading`) is up and settled, as on a phone
+ * too busy to get to it sooner. Returns once the page has handled it.
+ */
+async function doubleTap(page: Page, heading: string) {
+  const next = footer(page).getByRole("button", { name: "Continue" });
+  await expect(next).toBeEnabled();
+  const box = (await next.boundingBox())!;
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const [origin, now] = await page.evaluate(() => [performance.timeOrigin, performance.now()]);
+  const cdp = await page.context().newCDPSession(page);
+  const tap = async (at: number) => {
+    // In seconds since 1970.
+    const timestamp = (origin + at) / 1000;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point], timestamp });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp });
+  };
+  await tap(now);
+  await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+  await expect(footer(page).getByRole("button").last()).toBeEnabled();
+  await page.evaluate(() => Object.assign(window, { tapped: new Promise((resolve) => window.addEventListener("click", resolve, { once: true, capture: true })).then(() => {}) }));
+  await tap(now + 120);
+  await page.evaluate(() => (window as unknown as { tapped: Promise<void> }).tapped);
+  await cdp.detach();
+}
+
 test("phone: a double tap on Continue goes one step, and never makes the bot", async ({ page }) => {
   await page.goto("/new?mock=seeded&fast");
+  // The bots the mock server is asked to make.
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    const createBot = api.createBot.bind(api);
+    const made: unknown[] = [];
+    Object.assign(window, { made });
+    api.createBot = (input) => {
+      made.push(input);
+      return createBot(input);
+    };
+  });
+  const url = () => page.evaluate(() => location.pathname + location.search);
   await page.getByRole("button", { name: "Trivia night" }).tap();
-  await page.getByRole("button", { name: "Continue" }).tap();
-  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
-  await page.waitForTimeout(500);
-  // Two quick taps where Continue is (and where Create will be).
-  const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
-  const x = next.x + next.width / 2;
-  const y = next.y + next.height / 2;
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(120);
-  await page.touchscreen.tap(x, y);
+  await doubleTap(page, "Choose how your bot appears in Discord");
+  expect(await url()).toBe("/new?step=app");
+  // The second tap lands on Create.
+  await doubleTap(page, "Name your bot");
+  expect(await url()).toBe("/new?step=name");
+  expect(await page.evaluate(() => (window as unknown as { made: unknown[] }).made)).toEqual([]);
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
-  await page.waitForTimeout(600);
-  await expect(page).toHaveURL(/step=name$/);
 });
 
 test("phone: step 2 has the cards first, then the preview; the comparison stacks", async ({ page }) => {
