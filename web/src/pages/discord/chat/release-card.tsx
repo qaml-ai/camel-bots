@@ -57,6 +57,7 @@ const CAPABILITY = {
   invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
   listen: "join voice calls with its /join and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
   speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may speak; its servers are asked for Speak)",
+  joinServers: "ask people to authorize its own app, and add those who did to its servers (its servers are asked for Create Invite)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

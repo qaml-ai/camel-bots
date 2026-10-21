@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
@@ -65,6 +65,8 @@ export interface DispatcherOptions {
    */
   discord: {
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
+    /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
+    joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
     /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
     personas?: Personas;
@@ -358,6 +360,7 @@ export class Dispatcher {
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
+      joinServers: manifest.joinServers === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);

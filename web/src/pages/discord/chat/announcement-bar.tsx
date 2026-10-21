@@ -51,8 +51,8 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   return bar ? <AnnouncementBar announcement={bar.announcement} bot={bot} bots={bots} /> : null;
 }
 
-/** Focus rings for the keyboard only, white on the gradient, with room around the button; at once (only colours fade). */
-const RING = "transition-colors focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-white";
+/** Button's focus ring (the keyboard's only, 2px out), white on the gradient. */
+const RING = "focus-visible:outline-white";
 
 /**
  * An announcement (lib/announcement.ts), above the message box: what's new in a headline and one line, Try it, which

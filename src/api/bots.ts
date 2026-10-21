@@ -43,7 +43,7 @@ import { HostError } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -58,7 +58,7 @@ export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip"
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
@@ -500,8 +500,8 @@ export class Bots {
         }),
       } : null,
       chatsInDms: row.chats_in_dms,
-      // A voice since dropped from the list is the default's.
-      voice: row.voice && botVoice(row.voice) ? row.voice : DEFAULT_VOICE,
+      // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
+      voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       updatedAt: iso(row.updated_at),
     }));
@@ -600,7 +600,8 @@ export class Bots {
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string }) {
     await this.owned(user, bot);
-    if (input.voice !== undefined && !botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
+    const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
+    if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     if (input.picture !== undefined && (await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
@@ -624,7 +625,7 @@ export class Bots {
         picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, input.voice ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
     return this.get(user, bot);
   }
 
@@ -811,7 +812,7 @@ export class Bots {
    */
   private async installLink(record: AppRecord): Promise<void> {
     const manifest = record.bot ? await this.deps.admin.directory.manifest(record.bot) : null;
-    await this.apps().syncInstallLink(record.applicationId, botPermissions(manifest));
+    await this.apps().syncInstallLink(record.applicationId, botPermissions(manifest), { userInstall: manifest?.commands?.some(command => command.userInstall === true) === true });
   }
 
   /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
@@ -1264,6 +1265,15 @@ export class Bots {
         decision = named ? `heard as addressed: it says “${named}”` : "heard as not addressed: it says neither the bot's name nor a wake word";
         const now = Date.now();
         return { kind: "speech", bot, guild: PREVIEW_GUILD, channel: PREVIEW_VOICE.lounge, user: base.user, at: now, startedAt: now - seconds * 1000, text, seconds, language: "en", addressed };
+      };
+    } else if (input.kind === "authorized") {
+      // Someone (the person, or `as`) allowed the bot's own app on Discord's screen from its authorize link; `content`: the
+      // link's data.
+      const data = input.content?.trim() || undefined;
+      request = { kind: "authorized", ...(data ? { content: data } : {}), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.joinServers) throw badRequest("The bot adds nobody to servers: its manifest needs `joinServers: true` (and an authorized handler)");
+        return { kind: "authorized", bot, guild: null, channel: null, user: base.user, at: Date.now(), scopes: ["identify", "guilds.join"], ...(data ? { data } : {}) };
       };
     } else if (input.kind === "boost") {
       const messageId = id();

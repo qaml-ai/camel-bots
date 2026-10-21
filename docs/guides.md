@@ -69,7 +69,7 @@ camel-bots' own limits (Discord allows these):
   (`listen`: transcripts, a note taker), talk with people through a realtime voice model as its persona (`speak`: a
   voice character, a companion, a game host), and transcribe voice messages (`ctx.transcribe`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
-  `update_app_profile`'s: no rotating status). No user installs (a bot in people's own DMs and other servers), no web
+  `update_app_profile`'s: no rotating status). User installs only on own apps (`userInstall`, answering only), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
 - `listMembers` and member joins need `members: true`, which the camel app has only while Discord allows: count with
   `getServer` instead.
@@ -109,6 +109,24 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   puts it under one).
 - Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
 
+## Adding people to servers
+
+- A bot under its own app can add people to its servers once they allow it (`joinServers: true`): a "join our
+  server" button, a verification gate that adds the verified to a second server, a hub that adds members to a
+  partner server. Never on the camel app: offer an own app (`request_bot_token`).
+- It needs the app's client secret and camel's redirect, as one-screen Add to Discord does (`request_client_secret`;
+  the redirect the card names). Without them `authorizeLink` throws saying which is missing.
+- `const { url } = await ctx.discord.authorizeLink({ data: guild })` gives a link to Discord's screen (30 minutes):
+  send it in a link button (`url`); a `userInstall` command may send it anywhere. When they allow it, the bot's `authorized` handler runs with `event.user` and
+  `event.data`; no `ctx.reply` there: DM them or post in one of its channels.
+- `await ctx.discord.addToServer(guild, userId, { roles })` adds them (`added` false: they were in already), only to a
+  server the bot is in, and only someone who authorized this bot. 10 a minute; past 50 in 10 minutes camel stops it
+  for 30 minutes (its limit against pulling people in en masse). Their authorization lasts while they use it (30 days
+  unused, it goes): when it throws that they removed it or never gave it, send a new link.
+- Only people who chose to, into servers they were told about: the button says which server. Never mass-add a member
+  list, never re-add people who left. Preview: kind `authorized` (`content`: the data, `as`: who); addToServer is
+  recorded there, never done.
+
 ## Tickets
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
@@ -133,6 +151,18 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   (no `messages: true` needed for them; `ctx.reply` answers in the server). No handler needed for the button to work.
   DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
   in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
+
+## User installs
+
+- On its own app, a command with `userInstall: true` can be added to people's own accounts ("Add to my apps" on the
+  app's profile or its install link): they use it in any server, even one the app isn't in, and in DMs and group DMs.
+  camel turns the app's user install on when a release has one (a Custom URL install link stays the owner's).
+- Run that way, `event.context` is "user" (and on a click of a button on its answer): the bot can only answer it,
+  with `ctx.reply`, or edit or delete the message its button is on. Every other `ctx.discord` call is refused: its app
+  isn't there. Make such commands self-contained (a lookup, a game, a card, an AI answer); `event.guild` may be a
+  server the bot isn't in. Where the app is installed, the same command runs as any other, with no `context`.
+- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed:
+  someone who wants it needs the bot on its own app (`request_bot_token`). Previews run it as an ordinary command.
 
 ## DMs with camelBot
 

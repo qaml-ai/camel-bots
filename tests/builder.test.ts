@@ -207,9 +207,9 @@ test("the builder never asks for a token or secret in the chat, warns at once wh
   assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
-test("the builder offers their own Discord app for a separate @name or a second chatty bot, through the guided setup", () => {
+test("the builder offers their own Discord app for a separate @name, \"Add to my apps\" or a second chatty bot, through the guided setup", () => {
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
-  assert.match(prompt, /Offer their own Discord app when they want a bot with its own @name, or a second bot chatting where one of theirs does: `request_bot_token`; in a DM, link `https:\/\/bots\.camelai\.com\/apps\/new`\./);
+  assert.match(prompt, /Offer their own Discord app for a bot with its own @name, "Add to my apps" \(`userInstall`\), or a second bot chatting where one of theirs does: `request_bot_token`; in a DM, link `https:\/\/bots\.camelai\.com\/apps\/new`\./);
   assert.match(prompt, /`request_bot_token` without `app` connects one of their apps \(`bot` when it's for one\) by a guided setup/);
 });
 

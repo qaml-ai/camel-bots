@@ -1280,6 +1280,8 @@ export interface components {
              * @enum {string}
              */
             step: "describe" | "app" | "connect" | "name";
+            /** @description The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows */
+            startScreen?: string;
         };
         AppBooted: {
             /**
@@ -1462,7 +1464,7 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app */
             chatsInDms: boolean;
-            /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, river, roger, will, brian, george, daniel, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
+            /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
             /** @description The released manifest voice character, overriding the saved Voice setting */
             voiceCharacter?: {
@@ -1550,14 +1552,14 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
@@ -1569,7 +1571,7 @@ export interface components {
             auditAction?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice) */
+            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data */
             content?: string;
             /** @description command: the subcommand's name */
             command?: string;
@@ -1678,7 +1680,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -2076,10 +2078,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak" | "joinServers";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

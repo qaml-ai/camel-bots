@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
-import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
 import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
-import { DEFAULT_VOICE, VOICE_IDS, VOICE_LIST, VOICE_PREVIEW_LIMITS } from "../shared/voices.ts";
+import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice as isBotVoice } from "../shared/voices.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
@@ -83,6 +83,7 @@ export const HelloResult = z.object({
 }).meta({ id: "HelloResult" });
 export const CreateFlowStep = z.object({
   step: z.enum(CREATE_FLOW_STEPS).describe("The create flow's step reached: describe (what it does), app (how it shows up), connect (your own app) or name (name and picture)"),
+  startScreen: z.string().regex(START_SCREEN_SLUG).optional().describe("The start screen the flow opened on (/new?for=<slug>, a camelai.com page's), when it is one the web app knows"),
 }).meta({ id: "CreateFlowStep" });
 const AppPageField = z.enum(APP_PAGES).describe("The page it was on: home (/), new (the create flow), bot (a bot's page) or other");
 export const AppBooted = z.object({ page: AppPageField }).meta({ id: "AppBooted" });
@@ -179,8 +180,8 @@ export const Bot = z.object({
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
-/** A voice of src/shared/voices.ts, by its id. */
-const botVoice = z.string().refine(id => VOICE_IDS.includes(id), `one of ${VOICE_LIST}`);
+/** A voice of src/shared/voices.ts, by its id (River and Daniel, from before, too: they are Rachel and George). */
+const botVoice = z.string().refine(id => isBotVoice(id), `one of ${VOICE_LIST}`);
 
 /** The colour behind a bot's emoji. */
 const avatarColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour as #rrggbb").transform(color => color.toLowerCase());
@@ -243,12 +244,12 @@ export const CheckResult = z.object({
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech"]),
+  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"]),
   emoji: z.string().max(100).optional().describe("reaction: the emoji (\"✅\", or <:name:id>)"),
   action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move"),
   auditAction: z.string().max(32).optional().describe("audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
-  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice)"),
+  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data"),
   command: z.string().max(32).optional().describe("command: the subcommand's name"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
@@ -286,7 +287,7 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     emoji: z.string().optional().describe("reaction: its emoji"),
     action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move"),
     auditAction: z.string().optional().describe("audit: what the entry did"),
@@ -465,8 +466,8 @@ export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
-  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak)"),
+  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers"]), added: z.boolean().describe("Not in the live version") }))
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite)"),
   commands: z.object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .describe("Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"),
 }).meta({ id: "BotChanges" });

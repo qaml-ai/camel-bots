@@ -46,7 +46,7 @@ export function joinOptions(given: unknown): VoiceJoinOptions {
       if (!parsed.success) throw new HostError(parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; "));
       out.voice = parsed.data;
     } else {
-      if (!isVoiceName(input.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral…); the bot's Voice setting by default`);
+      if (!isVoiceName(input.voice)) throw new HostError(`voice is one of ${VOICE_LIST} (or one of OpenAI's: alloy, coral, marin…); the bot's Voice setting by default`);
       out.voice = input.voice;
     }
   }

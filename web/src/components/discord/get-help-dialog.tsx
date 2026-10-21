@@ -123,9 +123,9 @@ function HelpModal({ me, botId, returnFocus, onBusy, onClose }: {
 }
 
 const NO_BOT = "none";
-/** A select's box, as Discord's text fields are, ringed while its list is open; the list, as wide as the box, just under it. */
+/** A select's box, as Discord's text fields are, its border blue while its list is open; the list, as wide as the box, just under it. */
 const selectBox =
-  "h-9 w-full rounded-md px-3 text-sm text-foreground data-[placeholder]:text-muted-foreground data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/50";
+  "h-9 w-full rounded-md px-3 text-sm text-foreground data-[placeholder]:text-muted-foreground data-[state=open]:border-ring";
 const selectList = "rounded-md border-input shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
 /** With the list's own 4px nudge, 6px under the box. */
 const listGap = 2;

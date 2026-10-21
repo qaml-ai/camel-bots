@@ -15,6 +15,7 @@ import { NotAllowed } from "@/pages/ops/not-allowed";
 import { api, type Me } from "@/api";
 import { keys, useBots, useMe } from "@/api/queries";
 import { tellBooted } from "@/lib/app-start";
+import { MAX_START_ADD_LENGTH } from "@shared/create-flow-steps";
 
 // The bot page (its dashboard): it loads when first opened.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
@@ -102,9 +103,16 @@ const create = createRoute({
    * The create flow is stepped: `?step=app|connect|name` (none: the first step). `?idea=<id>`: a bot from an idea's link
    * (`/new?prompt=`, which the server answers with it), made at once: once they've agreed to the Terms. A link's
    * sign-in skips the sign-in page and its line about them, so the dialog asks first, over an empty page, saying the
-   * bot is made once they agree, and it is, right after I agree.
+   * bot is made once they agree, and it is, right after I agree. `?for=<slug>`: the first step's start screen, the
+   * page the link came from (lib/start-screens.ts); `&add=<id>,<id>`: its add-ons to start with. Both survive sign-in
+   * (the address comes back whole, and the server's /new keeps them when it signs in for a `ref`).
    */
-  validateSearch: z.object({ step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined), idea: z.string().optional() }),
+  validateSearch: z.object({
+    step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined),
+    idea: z.string().optional(),
+    for: z.string().max(64).optional().catch(undefined),
+    add: z.string().max(MAX_START_ADD_LENGTH).optional().catch(undefined),
+  }),
   component: function Create() {
     const { idea } = create.useSearch();
     return (

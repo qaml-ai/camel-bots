@@ -1,33 +1,27 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { Check, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MAX_ASK } from "@/lib/kickoff";
-import { StepHead } from "./step-head";
+import { addedIds, toggleAddOn, type StartScreen } from "@/lib/start-screens";
+import { cn } from "@/lib/utils";
+import { FieldLabel, StepHead } from "./step-head";
 
 /**
- * Voice chat bot's "New" badge shows until this moment, then goes by itself: about four weeks after voice bots
- * launched.
+ * A chip, ideas' and add-ons' alike, sized like Discord's small buttons: 32 px tall (36 px on phones, where an invisible
+ * strip above and below makes the tap area 44 px), 14 px medium text, a pointer, and a ring for the keyboard only,
+ * 2 px outside. Hover lifts the fill, as Discord's buttons and rows do, rather than only nudging the border.
  */
-const VOICE_NEW_UNTIL = Date.parse("2026-11-17T00:00:00Z");
+const CHIP =
+  "group/chip relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-9 max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-1 max-md:before:content-['']";
 
 /**
- * Ideas, one click from a filled-in box: a voice chat bot first (it joins a voice channel and answers out loud; marked
- * New for a while), then the four simple ones the previews know, then what the first people from camelai.com/discord
- * built most (an AI to chat with, support tickets, moderation, verification and roles).
+ * Step 1, "What should your bot do?": one big box with no resize handle, ideas, and on some start screens add-ons.
+ * Enter continues. Every text and list here is the start screen's (`/new?for=`, lib/start-screens.ts).
  */
-const IDEAS: Array<{ emoji: string; label: string; prompt: string; newUntil?: number }> = [
-  { emoji: "🎙️", label: "Voice chat bot", prompt: "A voice chat bot that joins our voice channel and answers out loud when someone says its name", newUntil: VOICE_NEW_UNTIL },
-  { emoji: "🎲", label: "Dice roller", prompt: "Roll dice for our D&D group, with a button to roll again" },
-  { emoji: "🧠", label: "Trivia night", prompt: "Post a trivia question when asked, with answer buttons, and keep score" },
-  { emoji: "👋", label: "Welcome people", prompt: "Welcome new members with a friendly message and show them the rules" },
-  { emoji: "💡", label: "Fun facts", prompt: "Share a fun fact when asked, and one every morning" },
-  { emoji: "💬", label: "AI chat buddy", prompt: "A friendly AI character people can chat with when they mention it, that remembers the conversation" },
-  { emoji: "🎫", label: "Support tickets", prompt: "Let members open a support ticket with a button, so staff can claim, answer and close it" },
-  { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
-  { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
-];
-
-/** Step 1, "What should your bot do?": one big box with no resize handle, and ideas. Enter continues. */
-export function DescribeStep({ words, onWords, onNext }: { words: string; onWords: (words: string) => void; onNext: () => void }) {
+export function DescribeStep({ screen, words, onWords, onNext }: { screen: StartScreen; words: string; onWords: (words: string) => void; onNext: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  // How many sentences add-ons have added: each one flashes the box's border.
+  const [flashes, setFlashes] = useState(0);
+  const ids = useId();
   useEffect(() => {
     const element = box.current;
     if (!element) return;
@@ -35,32 +29,56 @@ export function DescribeStep({ words, onWords, onNext }: { words: string; onWord
     element.setSelectionRange(element.value.length, element.value.length);
   }, []);
   // It grows with the text, from about 4 lines to half the window, then scrolls.
+  const fit = useCallback(() => {
+    const element = box.current;
+    if (!element) return;
+    element.style.height = "auto";
+    const max = window.innerHeight * 0.5;
+    element.style.height = `${Math.min(element.scrollHeight, max)}px`;
+    element.style.overflowY = element.scrollHeight > max ? "auto" : "hidden";
+  }, []);
+  useLayoutEffect(fit, [words, fit]);
+  // Again when the window changes, and when its own width does: at first the page around it can still be 0 px wide
+  // (with Reduce Motion on, a filled-in box was measured at 124 px and stayed half the window tall). Its own height
+  // changes are skipped.
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
-    const fit = () => {
-      element.style.height = "auto";
-      const max = window.innerHeight * 0.5;
-      element.style.height = `${Math.min(element.scrollHeight, max)}px`;
-      element.style.overflowY = element.scrollHeight > max ? "auto" : "hidden";
-    };
-    fit();
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  }, [words]);
+    let width = element.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      fit();
+    });
+    watch.observe(element);
+    return () => {
+      window.removeEventListener("resize", fit);
+      watch.disconnect();
+    };
+  }, [fit]);
   const now = Date.now();
+  // An add-on is on while its sentence is a line of the box, so its check always says what a click will do.
+  const added = addedIds(screen, words);
+  const hasAddOns = screen.addOnGroups.length > 0;
   return (
     <>
-      <StepHead title="What should your bot do?">Describe it in your own words. You can change anything later.</StepHead>
-      <div className="grid w-full rounded-xl border border-input bg-muted p-3 transition-colors focus-within:border-brand">
+      <StepHead title={screen.title}>{screen.subtitle}</StepHead>
+      <div className="relative grid w-full rounded-xl border border-input bg-muted p-3 transition-colors focus-within:border-brand">
+        {/* An add-on's sentence went in: the border goes lavender blue twice, holding it a moment each time, as the
+            previews' differences do (dc-callout). Drawn over the border, so nothing moves; a new one restarts it. With
+            Reduce Motion on it doesn't show. */}
+        {flashes ? (
+          <span key={flashes} data-flash={flashes} aria-hidden className="pointer-events-none absolute -inset-px rounded-[inherit] border border-transparent [animation:dc-callout-border_1s_ease-in-out_2]" />
+        ) : null}
         <textarea
           ref={box}
           value={words}
           // Room for the "@name " camel-builder gets it with.
           maxLength={MAX_ASK}
           rows={4}
-          placeholder="Roll dice for our D&D group, with a button to roll again"
-          aria-label="What should your bot do?"
+          placeholder={screen.placeholder}
+          aria-label={screen.title}
           onChange={(event) => onWords(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -72,32 +90,94 @@ export function DescribeStep({ words, onWords, onNext }: { words: string; onWord
           className="min-h-[6em] w-full resize-none border-0 bg-transparent text-base leading-normal text-foreground outline-none placeholder:text-dc-faint"
         />
       </div>
-      <p id="ideas-label" className="-mb-1 text-[13px] text-muted-foreground">
-        Or start from an idea:
-      </p>
-      <div role="group" aria-labelledby="ideas-label" className="flex flex-wrap gap-2">
-        {IDEAS.map((idea) => (
-          <button
-            key={idea.label}
-            type="button"
-            onClick={() => {
-              onWords(idea.prompt);
-              box.current?.focus();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-input bg-muted px-3 py-1.5 text-[13px] text-foreground transition-colors outline-none hover:border-[#46474f] hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <span aria-hidden>{idea.emoji}</span> {idea.label}
-            {idea.newUntil && now < idea.newUntil ? (
-              <>
-                <span aria-hidden className="rounded-full bg-brand px-1.5 text-[10px] leading-4 font-bold tracking-wide text-brand-foreground uppercase">
-                  New
-                </span>
-                <span className="sr-only"> (new)</span>
-              </>
-            ) : null}
-          </button>
-        ))}
-      </div>
+      {screen.ideas.length ? (
+        <>
+          <p id={`${ids}-ideas`} className="-mb-1 text-[13px] text-muted-foreground">
+            {screen.ideasLabel}
+          </p>
+          <div role="group" aria-labelledby={`${ids}-ideas`} className="flex flex-wrap gap-2">
+            {screen.ideas.map((idea) => (
+              <button
+                key={idea.label}
+                type="button"
+                onClick={() => {
+                  // An idea is a new start: the add-ons' sentences go with the words it replaces.
+                  onWords(idea.prompt);
+                  box.current?.focus();
+                }}
+                className={cn(CHIP, "border-input bg-muted pl-2.5 text-foreground hover:border-[#3f4048] hover:bg-[#222226] hover:text-dc-strong active:bg-[#2a2a30]")}
+              >
+                <span aria-hidden className="text-base leading-none">
+                  {idea.emoji}
+                </span>{" "}
+                {idea.label}
+                {idea.newUntil && now < idea.newUntil ? (
+                  <>
+                    <span aria-hidden className="rounded-full bg-brand px-1.5 text-[10px] leading-4 font-bold tracking-wide text-brand-foreground uppercase">
+                      New
+                    </span>
+                    <span className="sr-only"> (new)</span>
+                  </>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+      {hasAddOns ? (
+        <>
+          {/* A new section: further from the ideas (24 px) than a group is from the next (16 px). Over a group's own
+              label it keeps the full 12 px, so the two labels don't read as one. */}
+          <p id={`${ids}-add-ons`} className={cn("text-[13px] text-muted-foreground", !screen.addOnGroups[0]?.label && "-mb-1", screen.ideas.length && "mt-3")}>
+            {screen.addOnsLabel}
+          </p>
+          {/* Add-ons add a sentence to the end of the box (ideas replace it): dashed with a + until added, then a check.
+              Their focus ring, like the ideas', is the keyboard's only (no outline-none: in Tailwind 4 it would hide it). */}
+          <div role="group" aria-labelledby={`${ids}-add-ons`} className="grid gap-4">
+            {screen.addOnGroups.map((group, at) => (
+              <div key={group.label ?? at} role={group.label ? "group" : undefined} aria-labelledby={group.label ? `${ids}-group-${at}` : undefined} className="grid gap-2">
+                {group.label ? <FieldLabel id={`${ids}-group-${at}`}>{group.label}</FieldLabel> : null}
+                <div className="flex flex-wrap gap-2">
+                  {group.addOns.map((addOn) => {
+                    const on = added.includes(addOn.id);
+                    return (
+                      <button
+                        key={addOn.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => {
+                          const next = toggleAddOn(words, addOn);
+                          onWords(next);
+                          if (on || next === words) return;
+                          // The sentence goes at the end: once the box scrolls, bring the end into view, and flash it.
+                          requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
+                          setFlashes((count) => count + 1);
+                        }}
+                        className={cn(
+                          CHIP,
+                          on
+                            ? // Selected: Discord's blurple outline and tint; its keyboard ring is white so it isn't a second blurple line.
+                              "border-brand bg-brand-soft text-dc-strong hover:bg-[rgb(88_101_242/40%)] focus-visible:outline-white"
+                            : // The dashed "add" chip the look step's "Add a banner" already uses.
+                              "border-dashed border-[#4e5058] text-foreground hover:border-[#80848e] hover:bg-white/[4%] hover:text-dc-strong active:bg-white/[7%]",
+                        )}
+                      >
+                        {on ? (
+                          <Check aria-hidden className="size-3.5 text-dc-strong" strokeWidth={3} />
+                        ) : (
+                          <Plus aria-hidden className="size-3.5 text-muted-foreground transition-colors group-hover/chip:text-dc-strong" />
+                        )}
+                        {addOn.emoji ? <span aria-hidden>{addOn.emoji}</span> : null}
+                        {addOn.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
     </>
   );
 }

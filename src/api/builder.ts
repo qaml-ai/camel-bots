@@ -2225,12 +2225,12 @@ export class Builder {
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
           action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who)" })),
           auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
           schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
-          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice)" })),
+          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it)" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles: Moderator, Member or a role the bot made; channels: try, general (names or Discord ids)" })),
           customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),
@@ -2410,7 +2410,7 @@ export class Builder {
           emoji: schema.Optional(schema.String()),
           description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
           paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again" })),
-          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.accent} ${voice.gender})`).join(", ")}. ctx.voice.join's voice wins over it` })),
+          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);

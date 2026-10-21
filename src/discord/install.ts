@@ -69,6 +69,9 @@ export const AUDIT_PERMISSIONS = Permissions.VIEW_AUDIT_LOG;
 /** What `invites` adds (ctx.discord.listInvites): Manage Server, the permission Discord asks to read a server's invites. */
 export const INVITE_PERMISSIONS = Permissions.MANAGE_GUILD;
 
+/** What `joinServers` adds (ctx.discord.addToServer): Create Invite, which Discord asks of an app adding someone to a server. */
+export const JOIN_PERMISSIONS = Permissions.CREATE_INSTANT_INVITE;
+
 /**
  * What `listen` adds (ctx.voice.join): Connect, to join a voice channel. It joins muted, so not Speak; the notice that
  * it is transcribing goes in the voice channel's chat with Send Messages, which every bot asks for.
@@ -87,12 +90,12 @@ export const SPEAK_PERMISSIONS = Permissions.SPEAK;
 export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean } | null | undefined,
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean; joinServers?: boolean } | null | undefined,
   options: { sharedApp?: boolean } = {}): bigint {
   return BOT_PERMISSIONS | (options.sharedApp ? SHARED_APP_PERMISSIONS : 0n) | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
     | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n) | (manifest?.audit ? AUDIT_PERMISSIONS : 0n)
     | (manifest?.invites ? INVITE_PERMISSIONS : 0n) | (manifest?.listen ? LISTEN_PERMISSIONS : 0n)
-    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n);
+    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n) | (manifest?.joinServers ? JOIN_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
@@ -103,7 +106,7 @@ export function permissionNames(permissions: bigint): string[] {
     [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_NICKNAMES, "Manage Nicknames"], [Permissions.MANAGE_ROLES, "Manage Roles"],
     [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
     [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"], [Permissions.VIEW_AUDIT_LOG, "View Audit Log"], [Permissions.MANAGE_GUILD, "Manage Server"],
-    [Permissions.CONNECT, "Connect"], [Permissions.SPEAK, "Speak"],
+    [Permissions.CONNECT, "Connect"], [Permissions.SPEAK, "Speak"], [Permissions.CREATE_INSTANT_INVITE, "Create Invite"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }

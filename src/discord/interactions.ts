@@ -253,8 +253,21 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
   }
 }
 
-/** What every event of an interaction carries; null when it has no user or channel. */
-function eventBase(interaction: RawInteraction) {
+/**
+ * Whether an interaction ran through the user's own install of the app, not one where it ran (Discord names only the
+ * user's install, "1", among the installs that let it run): a server the app isn't in, another DM or a group DM.
+ */
+export const byUserInstall = (interaction: RawInteraction) => {
+  const owners = interaction.authorizing_integration_owners;
+  return !!owners && owners["1"] !== undefined && owners["0"] === undefined;
+};
+
+/**
+ * What every event of an interaction carries; null when it has no user or channel. `own`: a bring-your-own app's,
+ * whose events say when they ran through someone's own install (`context: "user"`); the shared app's bots are never
+ * user-installed (camelBot's own user install is /camel's, src/discord/camel).
+ */
+function eventBase(interaction: RawInteraction, own = false) {
   const rawUser = interaction.member?.user ?? interaction.user;
   const channel = interaction.channel_id ?? interaction.channel?.id;
   if (!rawUser || !channel) return null;
@@ -264,6 +277,7 @@ function eventBase(interaction: RawInteraction) {
     user: person(rawUser, interaction.member, interaction.guild_id),
     at: snowflakeTime(interaction.id),
     interaction: { id: interaction.id, token: interaction.token },
+    ...(own && byUserInstall(interaction) ? { context: "user" as const } : {}),
   };
 }
 
@@ -272,15 +286,17 @@ function eventBase(interaction: RawInteraction) {
  * component and modal of the app must be its bot's: nothing else can have made them.
  */
 export async function routeApp(directory: BotDirectory, bot: BotProfile, interaction: RawInteraction): Promise<Routed> {
-  const base = eventBase(interaction);
+  const base = eventBase(interaction, true);
   if (!base) return { ok: false, message: NOT_AVAILABLE };
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const manifest = read && (await directory.manifest(bot.id));
     const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
     if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
-    // In a DM only a command that says so (`dms`), whatever Discord still has registered.
-    if (!interaction.guild_id && command.dms !== true) return { ok: false, message: NOT_AVAILABLE };
+    // Through someone's own install only a command that says so (`userInstall`), and in a DM only one that says so
+    // (`dms`, or `userInstall`, which is in DMs too), whatever Discord still has registered.
+    if (base.context === "user" && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };
+    if (!interaction.guild_id && command.dms !== true && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };
     const denied = deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
     if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));

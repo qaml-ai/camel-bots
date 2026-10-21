@@ -189,8 +189,9 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
   );
 }
 
+/** Padding with a matching negative margin: room for the focus ring, while the words stay where they were. */
 const CamelInstead = ({ onCamel }: { onCamel: () => void }) => (
-  <Button variant="text-link" className="mt-1 h-auto justify-self-start p-0 text-sm text-dc-link" onClick={onCamel}>
+  <Button variant="text-link" className="mt-1 -mx-1.5 h-auto justify-self-start px-1.5 py-0 text-sm text-dc-link" onClick={onCamel}>
     Use Camel's app instead
   </Button>
 );
@@ -254,7 +255,7 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
         </p>
       ) : null}
       <AppChecks app={live} codeGrant={codeGrant} reads={reads} />
-      <Button variant="text-link" className="h-auto justify-self-start p-0 text-[13px] text-dc-link" onClick={onClear}>
+      <Button variant="text-link" className="-mx-1.5 h-auto justify-self-start px-1.5 py-0 text-[13px] text-dc-link" onClick={onClear}>
         {before ? "Use a different app" : "Use a different token"}
       </Button>
     </div>

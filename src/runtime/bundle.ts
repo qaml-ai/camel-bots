@@ -49,9 +49,11 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     group: name.optional(),
     ephemeral: z.boolean().optional(),
     dms: z.boolean().optional(),
+    userInstall: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
-  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options"))
+  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")
+    .refine(command => !(command.userInstall && command.requires), "a command with requires can't be user-installed (userInstall)"))
     .refine(unique, "command names must be unique, in groups too").superRefine((commands, ctx) => {
       for (const message of [...commandLayoutProblems(commands), ...commandSizeProblems(commands)]) ctx.addIssue({ code: "custom", message });
     }).optional(),
@@ -98,6 +100,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   followUpSeconds: z.number().int().min(0).max(120).optional(),
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
+  joinServers: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -193,7 +196,8 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
   // Members, audit entries and speech too, but their flags also do more (listMembers, fetchAuditLog, joining voice
   // calls, where a voice model does the talking): one alone is fine.
-  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"]] as const) {
+  // And `authorized` (ctx.discord.addToServer can run from a command too, so `joinServers` alone is fine).
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.
