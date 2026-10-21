@@ -17,7 +17,7 @@ jobs:
     # Two shards; 16 concurrent files on Blacksmith, four on GitHub for drafts and forks.
     # Every file has an isolated database and role; check names stay the same on both runners.
     timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2] }
@@ -41,7 +41,7 @@ jobs:
     # variable: the commit production's camelRun runs; main without it), its own server and Postgres schema, a fake
     # model. The fakes miss what camelRun does that we didn't know to model (2026-10-15: qaml-ai/run#167).
     timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -71,7 +71,7 @@ jobs:
   web:
     # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
     timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     defaults:
       run: { working-directory: web }
     steps:
@@ -86,7 +86,7 @@ jobs:
   e2e:
     # Critical journeys on each commit; the full browser suite runs in browser-regression.yml.
     timeout-minutes: 20
-    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     defaults:
       run: { working-directory: web }
     steps:

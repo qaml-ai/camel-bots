@@ -5,7 +5,7 @@ the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection
 
 ## The pipeline
 
-CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-16vcpu-ubuntu-2404`
+CI's jobs all start together. Test, camelrun, web and e2e use `blacksmith-8vcpu-ubuntu-2404`
 for ready PRs from this repository and for main. Draft and fork PRs use `ubuntu-latest`, with four
 concurrent test files per shard. Marking a PR ready runs CI again on Blacksmith. Required job names stay the same.
 New pushes cancel older runs of the same PR or branch; each main SHA has its own concurrency group so CI
@@ -62,7 +62,7 @@ branch dispatches skipped the main-only image job and Deploy; they do not measur
 2. Decide whether the test is broken or flaky. Was the commit before green, and does the failure follow the change?
    Rerun once: `gh run rerun <id> --failed`. A test that fails, then passes on the same commit, is flaky. Fix it
    before moving on. Don't just rerun until it passes.
-3. Reproduce a flake under load. CI runners have 16 vCPUs and run sixteen files at once. Timing-based tests can still break
+3. Reproduce a flake under load. CI runners have 8 vCPUs and run sixteen files at once. Timing-based tests can still break
    when a process stalls:
    ```sh
    for i in {1..8}; do (while :; do :; done) & done   # 8 busy loops; kill them by PID afterwards
