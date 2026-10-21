@@ -1,8 +1,9 @@
 /**
  * The bot card the MCP server's get_bot and publish_bot show (src/api/mcp.ts): the bot's emoji, name and what it does,
- * draft or live, where it is installed, an Add to Discord button and the last lines of its test channel. One page, no
- * network and nothing loaded from elsewhere (its CSP allows no domains): it reads the tool's structured result from the
- * host (window.openai.toolOutput, or the MCP Apps bridge's ui/notifications/tool-result) and opens links through it.
+ * draft or live, where it is installed, how its live version failed lately, an Add to Discord button and the last lines
+ * of its test channel. One page, no network and nothing loaded from elsewhere (its CSP allows no domains): it reads the
+ * tool's structured result from the host (window.openai.toolOutput, or the MCP Apps bridge's
+ * ui/notifications/tool-result) and opens links through it.
  */
 export const WIDGET_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,7 +20,7 @@ export const WIDGET_HTML = `<!doctype html>
 button{border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;background:var(--accent);color:#fff}
 button.secondary{background:var(--chip);color:var(--fg)}button[disabled]{opacity:.5;cursor:default}
 .log{margin:0;padding:10px 12px;background:var(--chip);border-radius:8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
-.label{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:4px}.empty{color:var(--muted);padding:16px}
+.failing{font-size:13px;color:var(--error);overflow-wrap:anywhere}.label{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:4px}.empty{color:var(--muted);padding:16px}
 </style></head><body><div id="root" class="empty">Loading…</div>
 <script>
 (function () {
@@ -59,6 +60,8 @@ button.secondary{background:var(--chip);color:var(--fg)}button[disabled]{opacity
     if (bot.description) root.appendChild(text("div", "desc", bot.description));
     var places = (bot.installedIn || []).map(function (p) { return p.channel + " on " + p.server; });
     root.appendChild(text("div", "where", places.length ? "In " + places.join(", ") : bot.publishedVersion || data.published ? "Not in a channel yet: a bot only answers in the channels it's added to." : "Not in a Discord server yet."));
+    var failing = data.failingLately;
+    if (failing && failing.count) root.appendChild(text("div", "failing", "Failed " + failing.count + (failing.count === 1 ? " time" : " times") + " in the last " + failing.hours + " hours (" + failing.kind + ")" + (failing.latestLine ? ": " + failing.latestLine : "")));
     var actions = text("div", "actions");
     var add = text("button", null, places.length ? "Add to Discord" : "Add to a channel");
     if (install.url) add.onclick = function () { open(install.url); }; else { add.disabled = true; add.title = install.why || ""; }

@@ -15,6 +15,9 @@ import { ApiError } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { OAuth } from "./oauth.ts";
 import { WIDGET_HTML } from "./mcp-widget.ts";
+import { failureGroups } from "../ops/heal.ts";
+import { errorLine } from "../ops/queries.ts";
+import { scrub } from "../ops/events.ts";
 
 /**
  * camel bots as an MCP server at /mcp, for apps that build Discord bots from a conversation (the ChatGPT app,
@@ -54,6 +57,8 @@ const INSTALL_MINUTES = 30;
 const TRANSCRIPT_LINES = 6;
 const TRANSCRIPT_CHARS = 240;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,120}$/;
+/** How far back get_bot looks for a live bot's failures. */
+const FAILING_HOURS = 24;
 /** Files of one reply given links (present_file), and how long a link works: a day, camelRun's longest. */
 const PRESENTED_FILES = 10;
 const PRESENTED_LINK_SECONDS = 86_400;
@@ -69,7 +74,8 @@ const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-b
 - Show camel-builder's reply as it wrote it; don't invent what the bot does. A reply's files (pictures it drew, files it made) come with links: give the person each one's link.
 - When camel-builder asks a question, ask the person, then send their answer with message_builder. When it asks to publish, call publish_bot only if the person wants it live.
 - Never ask for or pass on Discord bot tokens, client secrets or other credentials: camelBots asks for them on its own pages.
-- Adding a bot to a server happens on Discord's own screen: give the person the install link (get_install_link).`;
+- Adding a bot to a server happens on Discord's own screen: give the person the install link (get_install_link).
+- When get_bot shows failingLately, tell the person what is failing and offer to have camel-builder fix it (message_builder, with the bot).`;
 
 type Owner = { id: string; name: string };
 type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean; idempotentHint?: boolean };
@@ -128,6 +134,24 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const card = async (owner: Owner, bot: Bot) => {
     const [link, transcript] = await Promise.all([install(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] }))]);
     return { bot: view(bot), install: link, testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
+  };
+
+  /**
+   * How the live version failed in the last FAILING_HOURS, from the `failures` view camel-builder reads (failureGroups):
+   * how many, the most common kind (the event and its cause) and its latest error line as `blockers` keeps it (secrets
+   * removed, quoted spans emptied, ids folded). No inputs: never what a message said or who sent it. Null when none failed.
+   */
+  const failingLately = async (bot: Bot) => {
+    if (bot.releasedVersion === null) return null;
+    const live = (await failureGroups(db, bot.id, FAILING_HOURS, 50)).groups.filter(group => group.live);
+    if (!live.length) return null;
+    const [top] = live;
+    const count = live.reduce((sum, group) => sum + group.count, 0);
+    return {
+      hours: FAILING_HOURS, count, lastAt: live.map(group => group.lastAt).sort().at(-1),
+      kind: top.name ? `${top.event} ${top.name}` : top.event, cause: top.class, latestLine: errorLine(top.error, scrub),
+      next: `@${bot.name} failed ${count} time${count === 1 ? "" : "s"} in the last ${FAILING_HOURS} hours. Tell the person, and offer to have camel-builder fix it: message_builder with bot ${bot.name}.`,
+    };
   };
 
   // --- camel-builder's turns ---
@@ -308,9 +332,13 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "get_bot", title: "Show a bot", invoking: "Opening the bot", invoked: "Bot status", widget: true,
-    description: "One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, and the last lines of its test channel (what camel-builder and the person tried). Shows a card with an Add to Discord button.",
+    description: `One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, the last lines of its test channel (what camel-builder and the person tried), and, when its live version failed in the last ${FAILING_HOURS} hours, failingLately: how often, the most common kind and its latest error line. Shows a card with an Add to Discord button.`,
     input: z.object({ bot: botArg }), annotations: READ,
-    async run(owner, args) { return { structured: await card(owner, await botOf(owner, args.bot)) }; },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      const [shown, failing] = await Promise.all([card(owner, bot), failingLately(bot)]);
+      return { structured: { ...shown, ...(failing ? { failingLately: failing } : {}) } };
+    },
   });
 
   define({

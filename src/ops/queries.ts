@@ -910,8 +910,11 @@ const BLOCKER_ERROR_CHARS = 120;
  * ("can't") opens none.
  */
 const QUOTED = /"[^"]*(?:"|$)|`[^`]*(?:`|$)|(?<![\p{L}\p{N}])'[^']*(?:'|$)/gu;
-/** An error's first line for the team: secrets removed and cut short (`text`), quoted spans emptied, ids folded ("N", "X"). */
-const errorLine = (error: string, text: (value: unknown, chars: number) => string) =>
+/**
+ * An error's first line for the team, and for the owner in an MCP client (src/api/mcp.ts get_bot): secrets removed and
+ * cut short (`text`), quoted spans emptied, ids folded ("N", "X").
+ */
+export const errorLine = (error: string, text: (value: unknown, chars: number) => string = clip) =>
   text(error.split("\n")[0], BLOCKER_ERROR_CHARS).replace(QUOTED, "\"…\"").replace(/\d{6,}/g, "N").replace(/\b[0-9a-f]{12,}\b/gi, "X");
 type BlockerKind = "budget" | "tool_errors" | "turn_errors" | "refusals" | "reports";
 

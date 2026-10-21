@@ -278,6 +278,18 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
   // In no channel yet: the model is told it answers nobody until the person adds it, with the link.
   assert.match(published.structuredContent.next, /is in no channel yet, so it answers nobody: a bot only answers in the channels it's added to\. .*install\.url/);
+  // A live bot's failures: how many, the commonest kind and its latest line, with what people wrote left out (#7).
+  assert.equal((await call("get_bot", { bot: "dice-roller" })).structuredContent.failingLately, undefined);
+  await db.query(`insert into bot_events (bot, version, kind, name, ok, error, wall_ms, node, user_id, user_name, at) values
+    ($1, 1, 'command', 'roll', false, 'SyntaxError: Unexpected token ''m'', "meet me at 5"... is not valid JSON\n    at bot.ts:3', 1, 'n', '900000000000000001', 'someone', now() - interval '1 hour'),
+    ($1, 1, 'command', 'roll', false, 'SyntaxError: Unexpected token ''m'', "meet me at 6"... is not valid JSON', 1, 'n', '900000000000000001', 'someone', now() - interval '2 hours'),
+    ($1, 1, 'schedule', 'daily', false, 'TypeError: x is undefined', 1, 'n', null, null, now() - interval '3 hours'),
+    ($1, 1, 'command', 'roll', false, 'old', 1, 'n', null, null, now() - interval '2 days')`, [bot.id]);
+  const failing = (await call("get_bot", { bot: "dice-roller" })).structuredContent.failingLately;
+  assert.deepEqual([failing.count, failing.kind, failing.hours], [3, "command roll", 24]);
+  assert.equal(failing.latestLine, `SyntaxError: Unexpected token "…", "…"... is not valid JSON`);
+  assert.match(failing.next, /^@dice-roller failed 3 times in the last 24 hours\. .*message_builder/);
+  assert.ok(!/meet me|someone|900000000000000001/.test(JSON.stringify(failing)));
   assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
   assert.equal((await call("create_bot", {})).isError, true);
   // A bot token never reaches camel-builder, from a message or a new bot's description.
