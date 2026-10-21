@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { chatsInDms } from "@shared/no-server";
 import { api, type Binding, type Bot } from "@/api";
 import { errorText, keys, storeBot, useApp, useCheck, useGuildIcons, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -110,7 +111,13 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
             </li>
           );
         })}
-        {!bot.bindings.length ? <li className="p-6 text-center text-sm text-muted-foreground">{bot.name} isn't in any channel right now. It only answers in the channels it's added to.</li> : null}
+        {!bot.bindings.length ? (
+          <li className="p-6 text-center text-sm text-muted-foreground">
+            {chatsInDms(bot)
+              ? `${bot.name} isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.`
+              : `${bot.name} isn't in any channel right now. It only answers in the channels it's added to.`}
+          </li>
+        ) : null}
       </ul>
       <div>
         <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>

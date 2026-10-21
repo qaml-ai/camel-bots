@@ -7,18 +7,22 @@
  */
 
 /**
- * Whether people can talk to `bot` in their DMs with camelBot, with no server of their own: none can yet. A DM reaches a
- * bot of Camel's app only as a reply to its message, or once the person used its command or button in a server
- * (src/discord/messages.ts dmTarget), and someone with no server can do neither; an own app's bot DMs only people it
- * shares a server with. The DM redesign (docs/discord-ui.md, "DMs with camelBot", PR 2) adds an opt-in, `dmChat`, and
- * buttons to switch who you're talking to: then this is a bot of Camel's app with `dmChat` on.
+ * Whether people can talk to `bot` in their DMs with camelBot, with no server of their own: a bot of Camel's app that
+ * chats in DMs now (the API's `chatsInDms`: its manifest's `dmChat`, else carried over, with a message handler, and not
+ * paused; BotDirectory.dmChats). They start there with camel-builder's Try it here after it publishes the bot, or the
+ * bot's Talk to button, a reply, or its Chat in DMs button on its message (docs/discord-ui.md, "DMs with camelBot"). An
+ * own app's bot DMs only people it shares a server with.
  */
-export function chatsInDms(_bot: { app: object | null }): boolean {
-  return false;
+export function chatsInDms(bot: { app: object | null; chatsInDms: boolean }): boolean {
+  return bot.app === null && bot.chatsInDms;
 }
 
-/** The help, with the bot's name: `dms` (chatsInDms) adds talking to it in their DMs with camelBot. */
-export function noServerHelp(name: string, dms: boolean): string {
-  return `Only a server's owner or admins can add bots. Ask whoever runs your server to add ${name}, or make your own server in Discord. It's free. ` +
-    `Until then, you can ${dms ? `talk to ${name} in your DMs with camelBot, or ` : ""}try it in its test channel here.`;
+/**
+ * The help, with the bot's name, in paragraphs. `dms` (chatsInDms): first that it needs no server, as it chats in their
+ * DMs with camelBot, then who can add it; else who can add it, and that they can try it in its test channel until then.
+ */
+export function noServerHelp(name: string, dms: boolean): string[] {
+  const add = `Only a server's owner or admins can add bots. Ask whoever runs your server to add ${name}, or make your own server in Discord. It's free.`;
+  if (!dms) return [`${add} Until then, you can try it in its test channel here.`];
+  return [`You don't need a server to use ${name}. You can use ${name} in Discord by DMing camelBot.`, add];
 }

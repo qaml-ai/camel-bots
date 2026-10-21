@@ -519,7 +519,8 @@ export class Builder {
   /**
    * That the person managed no Discord server when they signed up (users.manages_a_server, src/api/signup-context.ts),
    * as a block leading their message once (builder_app_news, key `no_server`), while no bot of theirs is in a server:
-   * camel-builder can tell them what the add-to-server picker would (src/shared/no-server.ts) before they get there.
+   * camel-builder can tell them what the add-to-server picker would (src/shared/no-server.ts) before they get there,
+   * the help for a bot that chats in DMs too.
    * Null when not so, told already, or when it can't be read (never stops the message).
    */
   async noServer(owner: string): Promise<string | null> {
@@ -536,7 +537,9 @@ export class Builder {
       return [
         "<no-server>",
         "When they signed up, the person managed no Discord server (they own none and can't manage any), so they can't add a bot to one yet. Before a bot is ready to add (request_install), tell them once, in your words, with its name:",
-        `"${noServerHelp("it", false)}"`,
+        `"${noServerHelp("it", false).join(" ")}"`,
+        "A bot that chats in DMs (`dmChat: true`, published) needs no server: they can talk to it in their DMs with camelBot (your Try it here after you publish it there, its Talk to button, a reply to its message, or its Chat in DMs button). For one, say this instead:",
+        `"${noServerHelp("it", true).join(" ")}"`,
         "If they say they have a server now, carry on as usual. Otherwise don't bring it up again.",
         "</no-server>",
       ].join("\n");

@@ -52,6 +52,17 @@ test("a save offers Publish vN with what changed; publishing a bot in no channel
   await expect(offer).toHaveCount(0, { timeout: 10_000 });
 });
 
+test("publishing a bot that chats in DMs, in no channel: Add to a channel says it can be talked to there meanwhile", async ({ page }) => {
+  await page.goto("/?mock=dm-chat&fast");
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+  await ask(page, "@penny add a rules command", /Done: @penny has/);
+  await page.getByRole("button", { name: /^Publish v\d+$/ }).click();
+  const card = page.getByRole("region", { name: "Add @penny to Discord" });
+  await expect(card).toContainText("@penny is published. Add it to a channel?");
+  await expect(card).toContainText("You can talk to it in your Discord DMs with camelBot. In a server, it only answers in the channels it's added to.");
+  await expect(card).not.toContainText("A bot only answers");
+});
+
 test("Not now closes a card: Publish until the next save, Add to Discord for good", async ({ page }) => {
   await open(page);
   await page.getByRole("region", { name: "Publish @penny" }).getByRole("button", { name: "Not now" }).click();

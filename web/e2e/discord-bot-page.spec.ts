@@ -133,7 +133,7 @@ test("someone who manages no server: who can add a bot, what to do until then, a
   await expect(dialog).toContainText(
     "Only a server's owner or admins can add bots. Ask whoever runs your server to add penny, or make your own server in Discord. It's free. Until then, you can try it in its test channel here.",
   );
-  // No bot can chat in DMs without a server yet, so they aren't offered. Nothing to pick, nothing to confirm.
+  // penny doesn't chat in DMs, so they aren't offered. Nothing to pick, nothing to confirm.
   await expect(dialog).not.toContainText("DMs");
   await expect(dialog.getByRole("combobox", { name: "Server" })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /^Add penny/ })).toHaveCount(0);
@@ -151,6 +151,32 @@ test("someone who manages no server: who can add a bot, what to do until then, a
   await expect(later.getByRole("combobox", { name: "Server" })).toBeVisible();
   await expect(later).not.toContainText("Only a server's owner or admins can add bots.");
   await expect(later).toContainText("Pick where it should live.");
+});
+
+test("a bot that chats in DMs needs no server: the add dialog, the page's note and Channels say so", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=dm-chat&mockServers=none&fast");
+  // Not "nobody can use it": its owner can talk to it in their DMs with camelBot.
+  const banner = page.getByRole("status").filter({ hasText: "penny is published." });
+  await expect(banner).toContainText(
+    "penny is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it. Add it to a server and pick its channel.",
+  );
+  await expect(banner.getByRole("button", { name: "Add to Discord" })).toBeVisible();
+  await page.getByRole("tab", { name: "Channels" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel).toContainText(
+    "penny isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.",
+  );
+  // Managing no server: first that it needs none, then, in a paragraph of its own, who can add it; no "until then".
+  await panel.getByRole("button", { name: "Add to a channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  await expect(dialog).toContainText("You don't manage a Discord server yet.");
+  await expect(dialog.locator("p").filter({ hasText: "You don't need a server" })).toHaveText("You don't need a server to use penny. You can use penny in Discord by DMing camelBot.");
+  await expect(dialog.locator("p").filter({ hasText: "Only a server's owner" })).toHaveText(
+    "Only a server's owner or admins can add bots. Ask whoever runs your server to add penny, or make your own server in Discord. It's free.",
+  );
+  await expect(dialog).not.toContainText("Until then");
+  await expect(dialog.getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toHaveCount(0);
 });
 
 test("the list of servers failing: why, with Try again, never the help for having no server", async ({ page }) => {

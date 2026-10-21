@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { chatsInDms } from "@shared/no-server";
 import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { picksHere } from "@/lib/errors";
@@ -179,7 +180,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       <Embed accent={BLURPLE}>
         <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to a channel?</p>
         <p className="text-[13px] text-muted-foreground">
-          A bot only answers in the channels it's added to.{" "}
+          {chatsInDms(bot) ? "You can talk to it in your Discord DMs with camelBot. In a server, it only answers in the channels it's added to." : "A bot only answers in the channels it's added to."}{" "}
           {onPage ? `Its page invites ${bot.app!.name} to your server and picks the channel.` : "Discord's own screen picks the server, in a new tab, then its page picks the channel."}
         </p>
         {open.isError && !picksHere(open.error) ? (
