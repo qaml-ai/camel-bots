@@ -161,11 +161,17 @@ test("#198: a bot whose own app is down gets no schedule events: its schedules s
 
   // Only the shared bot's runs. The other's repeating schedule moves to its next time; its alarm waits a minute, unclaimed
   // and with no attempt used; nothing is due again at once, so the scheduler does not spin.
+  const before = Date.now();
   assert.deepEqual((await schedules.claimDue()).map(event => [event.bot, event.name]), [["bshared", "tick"]]);
-  const row = async (name: string) => (await db.query("select extract(epoch from next_at - now())::float as due_in, attempts, claim from bot_schedules where name = $1", [name])).rows[0];
+  const after = Date.now();
+  const row = async (name: string) => (await db.query("select next_at, attempts, claim from bot_schedules where name = $1", [name])).rows[0];
   const takt = await row("takt"), remind = await row("remind");
-  assert.ok(takt.due_in > 290 && takt.due_in <= 300, String(takt.due_in));
-  assert.ok(remind.due_in > 55 && remind.due_in <= 60, String(remind.due_in));
+  // claimDue works the next times out on the node's clock, so they are checked against that clock, not the database's
+  // now(): the two can be a few ms apart (Postgres in Docker on a Mac keeps the VM's time), and once next_at - now() was
+  // 300.004 s for a 300 s schedule.
+  const dueIn = (at: Date, ms: number) => assert.ok(before + ms <= at.getTime() && at.getTime() <= after + ms, `${at.getTime() - before} ms after the claim began, ${at.getTime() - after} after it ended; want ${ms}`);
+  dueIn(takt.next_at, 300_000);
+  dueIn(remind.next_at, 60_000);
   assert.deepEqual([remind.attempts, remind.claim], [0, null]);
   assert.ok((await schedules.nextDueMs())! > 50_000);
   // However long it stays down, the alarm is never given up on for it.
