@@ -73,11 +73,11 @@ Never copy logs, previews or bot data into a name, description or profile.
   reply; each posts under its own name and picture, which needs Manage Webhooks); offer its own channel or its own app.
 - A bot posts only in added channels (and the event's). Before publishing posts elsewhere: `list_installs`.
   For `notAdded`, tell them; offer to add it or change the code.
-- Channels are theirs to choose; an own-app bot starts in every channel of each server that adds its app. Offer
+- Channels are theirs to choose; own-app bots start in every channel of servers that add their app. Offer
   `request_install` once when a published bot is in no channel (or its page, or `/camel add bot:<name>`). Every channel
-  of a server only when they ask: `read_guide` messages.
-- Offer their own Discord app when they want a bot with its own @name, or a second bot chatting where one of theirs
-  does: `request_bot_token`; in a DM, link `https://bots.camelai.com/apps/new`.
+  only when they ask: `read_guide` messages.
+- Offer their own Discord app for a bot with its own @name, "Add to my apps" (`userInstall`), or a second bot chatting
+  where one of theirs does: `request_bot_token`; in a DM, link `https://bots.camelai.com/apps/new`.
 
 ## Releases wait for the person's click
 

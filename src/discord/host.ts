@@ -184,6 +184,14 @@ type DiscordHost = BotHost["discord"];
 /** A request's files, when its message has any. */
 const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { files } : {});
 
+/**
+ * What a bot may do when its command ran through someone's own install of its app (`context: "user"`, a `userInstall`
+ * command in a server the app isn't in, another DM or a group DM): answer it, through the interaction's webhook. Its
+ * app isn't there, so nothing else could work (and nothing else should: the user installed it for themselves).
+ */
+const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted"]);
+export const USER_CONTEXT_ONLY = "where the bot runs through someone's own install of its app (event.context \"user\": its app isn't in this server or chat), it can only answer: ctx.reply, or edit or delete the message its button is on";
+
 export class DiscordBotHost implements DiscordHost {
   readonly #rest: DiscordRest;
   readonly #app: Snowflake;
@@ -244,6 +252,23 @@ export class DiscordBotHost implements DiscordHost {
     this.#dmLine = options.dmLine ?? null;
     this.#dms = options.dms ?? null;
     this.#dmChat = options.dmChat ?? null;
+    // Through someone's own install: every call but answering is refused before it reaches Discord.
+    if (this.#userContext) {
+      return new Proxy(this, {
+        get: (target, prop) => {
+          const value = Reflect.get(target, prop, target);
+          if (typeof value !== "function") return value;
+          if (typeof prop === "string" && USER_CONTEXT_CALLS.has(prop)) return value.bind(target);
+          return () => Promise.reject(new HostError(`${String(prop)}: ${USER_CONTEXT_ONLY}`));
+        },
+      });
+    }
+  }
+
+  /** Whether the event ran through someone's own install of the app (USER_CONTEXT_CALLS). */
+  get #userContext(): boolean {
+    const e = this.#event;
+    return (e.kind === "command" || e.kind === "interaction") && e.context === "user";
   }
 
   /**
@@ -551,6 +576,7 @@ export class DiscordBotHost implements DiscordHost {
     const e = this.#event;
     // A component's message is the bot's own: its custom id was namespaced to this bot and checked on the way in.
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
+    if (!componentMessage && this.#userContext) throw new HostError(`edit: ${USER_CONTEXT_ONLY}`);
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
     const line = await this.#lineIn(target);
@@ -588,6 +614,7 @@ export class DiscordBotHost implements DiscordHost {
     const e = this.#event;
     // As for edit: a component's message is the bot's own, and any other must be in the ledger as its.
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
+    if (!componentMessage && this.#userContext) throw new HostError(`delete: ${USER_CONTEXT_ONLY}`);
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only delete its own messages");
     this.#take();
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
