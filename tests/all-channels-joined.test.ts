@@ -129,14 +129,17 @@ async function connected(setup: (directory: PgBotDirectory, app: string) => Prom
     send("GUILD_CREATE", { id: guild, name: "Cafe", member_count: 3, channels: channels.map(id => ({ id, type: 0, guild_id: guild })), members: [], roles: [] });
     await eventually(async () => (await placed(guild)) === true, `${guild} placed`);
   };
+  /** Whether the bot heard a message from Bo in `channel`: its event, or none by a marker sent after it and a grace. */
   const said = async (channel: string, content = "hello all", guild = GUILD) => {
-    const before = events.length;
     const id = snowflake();
+    const heard = () => events.some(e => e.kind === "message" && e.message.id === id);
     send("MESSAGE_CREATE", { id, channel_id: channel, guild_id: guild, author: BO, content, mentions: [] });
-    // A marker after it, in a channel every test's bot hears (its DM), so "nothing came" is known, not guessed.
-    send("MESSAGE_CREATE", { id: snowflake(), channel_id: "200000000000000099", author: BO, content: "marker", mentions: [] });
-    await eventually(async () => events.slice(before).some(e => e.kind === "message" && e.channel === "200000000000000099"), "the marker");
-    return events.slice(before).filter(e => e.kind === "message" && e.channel === channel).length;
+    // A marker after it, in its DM (always heard): messages are handled side by side, so a grace after it too.
+    const marker = snowflake();
+    send("MESSAGE_CREATE", { id: marker, channel_id: "200000000000000099", author: BO, content: "marker", mentions: [] });
+    await eventually(async () => heard() || events.some(e => e.kind === "message" && e.message.id === marker), "the message or the marker");
+    if (!heard()) await new Promise(resolve => setTimeout(resolve, 300));
+    return heard() ? 1 : 0;
   };
   return { directory, app: app.id, send, join, said, placed, events, errors };
 }
@@ -165,7 +168,7 @@ test("an own app joining a server: its bot hears every channel there with no set
 
 test("a server where its owner picked channels keeps them; one its owner took it out of stays out until the app joins again", { skip, timeout: 60_000 }, async () => {
   const OTHER_GUILD = "100000000000000002";
-  const { directory, send, join, said, placed, errors } = await connected(async d => d.bind("mochi", GUILD, [GAMES]));
+  const { directory, app, send, join, said, placed, errors } = await connected(async d => d.bind("mochi", GUILD, [GAMES]));
   // Picked before the app's GUILD_CREATE (camel's install page, say): kept.
   await join(GUILD);
   assert.deepEqual(await directory.binding("mochi", GUILD), { channels: [GAMES], all: false });
@@ -176,9 +179,12 @@ test("a server where its owner picked channels keeps them; one its owner took it
   assert.deepEqual(await directory.binding("mochi", OTHER_GUILD), { channels: [], all: true, joined: true });
   // Its owner takes it out (uninstall "all"): a later session's GUILD_CREATE (every reconnect sends one) leaves it out.
   await directory.unbind("mochi", OTHER_GUILD);
+  // Each written in turn: the gateway writes a server's events as they come, not waiting for the one before.
+  const named = async (name: string) => (await pg!.db.query("select name from app_guilds where app = $1 and guild = $2", [app, OTHER_GUILD])).rows[0]?.name === name;
   send("GUILD_CREATE", { id: OTHER_GUILD, name: "Cafe 2", member_count: 4, channels: [], members: [], roles: [] });
+  await eventually(() => named("Cafe 2"), "the GUILD_CREATE");
   send("GUILD_UPDATE", { id: OTHER_GUILD, name: "Cafe two" });
-  await eventually(async () => (await pg!.db.query("select name from app_guilds where guild = $1", [OTHER_GUILD])).rows[0]?.name === "Cafe two", "the update");
+  await eventually(() => named("Cafe two"), "the GUILD_UPDATE");
   assert.equal(await directory.binding("mochi", OTHER_GUILD), null);
   assert.equal(await said(GENERAL, "hello all", OTHER_GUILD), 0);
   // Removed from the server, then added again: a new stay, so every channel again.
