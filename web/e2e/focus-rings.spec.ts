@@ -9,18 +9,33 @@ const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder
 const avatar = (page: Page) => page.getByRole("button", { name: /your account$/ });
 const panel = (page: Page) => page.getByRole("region", { name: "mochi's test channel" });
 
+/** A box-shadow ring: no offset, no blur, a spread. */
+const GLOW = /0px 0px 0px [1-9]/;
+
 async function expectRing(target: Locator) {
   await expect(target).toBeFocused();
   await expect(target).toHaveCSS("outline-style", "solid");
   await expect(target).toHaveCSS("outline-width", "2px");
   await expect(target).toHaveCSS("outline-offset", "2px");
-  await expect(target).toHaveCSS("box-shadow", "none");
+  // No glow: no shadow spread around it (a resting shadow under it, like a switch's, is fine).
+  await expect(target).not.toHaveCSS("box-shadow", GLOW);
 }
 
 async function expectNoRing(target: Locator) {
   await expect(target).toBeFocused();
   await expect(target).toHaveCSS("outline-style", "none");
 }
+
+/** A colour (a variable's, say) as the browser computes it where `target` is, so in its theme. */
+const colorOf = (target: Locator, color: string) =>
+  target.evaluate((element: HTMLElement, value) => {
+    const probe = document.createElement("i");
+    probe.style.color = value;
+    element.parentElement!.append(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  }, color);
 
 /** Puts the focus on the Tab stop just before `target`, then presses Tab: a real keyboard Tab onto it. */
 async function tabTo(page: Page, target: Locator) {
@@ -109,6 +124,71 @@ test("an app's row in Switch app rings for the keyboard", async ({ page }) => {
   const row = page.getByRole("dialog", { name: "Switch juniper's app" }).getByRole("radio", { name: /^Juniper/ });
   await tabTo(page, row);
   await expectRing(row);
+});
+
+test("buttons and switches (components/ui) ring like the rest, not after a click", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  for (const name of ["Add to Discord", "Build mochi in the chat"]) {
+    const button = page.getByRole("button", { name });
+    await tabTo(page, button);
+    await expectRing(button);
+  }
+
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Pause, download or delete" }).click();
+  const pause = page.getByRole("switch", { name: "Pause" });
+  await tabTo(page, pause);
+  await expectRing(pause);
+  // Clicked from nothing focused, as a mouse user would.
+  await pause.blur();
+  await pause.click();
+  await expect(pause).toBeChecked();
+  await expectNoRing(pause);
+});
+
+test("Get help's select rings for the keyboard, not after picking with the mouse; its text box turns its border blue", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await rail(page).getByRole("button", { name: "Get help" }).click();
+  const dialog = page.getByRole("dialog");
+  const topic = dialog.getByRole("combobox", { name: "What do you need help with?" });
+  await tabTo(page, topic);
+  await expectRing(topic);
+  // Picked with the keyboard, the list puts the focus back with the ring.
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expectRing(topic);
+
+  // Opened and picked with the mouse: the list puts the focus back from code, with no ring.
+  await topic.blur();
+  await topic.click();
+  await page.getByRole("listbox").getByRole("option").nth(2).click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expectNoRing(topic);
+  // A key brings it back.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expectRing(topic);
+
+  // A text box: no ring, its border turns the ring colour.
+  const text = dialog.getByRole("textbox", { name: "What's going on?" });
+  const resting = await text.evaluate((element) => getComputedStyle(element).borderTopColor);
+  const blue = await colorOf(text, "var(--ring)");
+  expect(blue).not.toBe(resting);
+  await tabTo(page, text);
+  await expect(text).toBeFocused();
+  await expect(text).toHaveCSS("border-top-color", blue);
+  await expect(text).toHaveCSS("outline-style", "none");
+  await expect(text).not.toHaveCSS("box-shadow", GLOW);
+
+  // Sent with nothing in it, it's red, and stays red while it has the focus.
+  await dialog.getByRole("button", { name: "Send request" }).click();
+  await expect(text).toBeFocused();
+  await expect(text).toHaveAttribute("aria-invalid", "true");
+  await expect(text).not.toHaveCSS("border-top-color", blue);
+  await expect(text).not.toHaveCSS("border-top-color", resting);
 });
 
 test("the team dashboard's tab panel and choices ring for the keyboard", async ({ page }) => {

@@ -76,7 +76,7 @@ export function CodeInput({ value, onChange, onEnter, invalid, disabled, describ
               focusBox(index + 1);
             }
           }}
-          className="h-[46px] max-w-10 min-w-0 flex-1 basis-0 rounded-md border border-input bg-dc-field text-center text-xl font-semibold text-dc-strong tabular-nums caret-dc-strong outline-none transition-[border-color,box-shadow] focus:border-ring focus:ring-[3px] focus:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive"
+          className="h-[46px] max-w-10 min-w-0 flex-1 basis-0 rounded-md border border-input bg-dc-field text-center text-xl font-semibold text-dc-strong tabular-nums caret-dc-strong outline-none transition-[border-color] focus:border-ring disabled:opacity-50 aria-invalid:border-destructive"
         />
       ))}
     </div>

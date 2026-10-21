@@ -235,7 +235,9 @@ export function CreateFlow({ me }: { me: Me }) {
           )}
         </div>
       </header>
-      <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* Tab scrolls a control into view above Back and Continue and their fade (about 60 px on phones, 95 px
+          wider, plus 20 px), not under them. Only for keyboard focus: a click on a card doesn't scroll. */}
+      <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto [&_:focus-visible]:scroll-mb-28 max-md:[&_:focus-visible]:scroll-mb-20">
         <div
           key={step}
           className={cn(

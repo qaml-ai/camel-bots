@@ -80,7 +80,7 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
                 <strong className="truncate font-semibold">{live.name}</strong>
                 <AppTag />
               </span>
-              <Button variant="text-link" size="sm" className="h-auto p-0 text-[13px] text-dc-link" onClick={() => setConnected(null)}>
+              <Button variant="text-link" size="sm" className="-mx-1.5 h-auto px-1.5 py-0 text-[13px] text-dc-link" onClick={() => setConnected(null)}>
                 Use a different token
               </Button>
             </div>

@@ -82,7 +82,8 @@ function Offer({ bot, offer, onLeave }: { bot: Bot; offer: HelloDraft; onLeave: 
         </h3>
         <p className="text-muted-foreground">
           It would post this in #{offer.channel.name}.{" "}
-          <Button variant="link" className="h-auto p-0 align-baseline text-sm text-dc-link" onClick={ask}>
+          {/* A link in a sentence has no room for a ring: focus underlines it (docs/discord-ui.md). */}
+          <Button variant="link" className="h-auto p-0 align-baseline text-sm text-dc-link focus-visible:underline focus-visible:outline-none" onClick={ask}>
             Ask camel-builder
           </Button>{" "}
           to change the words or the channel.
