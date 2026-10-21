@@ -6,8 +6,8 @@ import {
   addSentence, allAddOns, DEFAULT_START_SCREEN, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startState, startWords, toggleAddOn, type AddOn,
 } from "./start-screens";
 
-const purge: AddOn = { id: "purge", label: "/purge command", sentence: "Give moderators a /purge command that deletes the last 50 messages." };
-const embeds: AddOn = { id: "embeds", label: "Report cards", sentence: "Post each report in #mod-log as a red embed with the member's picture." };
+const purge: AddOn = { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." };
+const embeds: AddOn = { id: "embeds", label: "Log mod actions", sentence: "Post each warning, timeout, kick and ban in a #mod-log channel as a red embed with the member's picture." };
 
 describe("which start screen /new?for= opens", () => {
   it("is the default one, exactly as before, for a missing or unknown slug", () => {
@@ -21,7 +21,7 @@ describe("which start screen /new?for= opens", () => {
         placeholder: "Roll dice for our D&D group, with a button to roll again",
         ideasLabel: "Or start from an idea:",
         ideas: DEFAULT_START_SCREEN.ideas,
-        addOnsLabel: "Add to your bot:",
+        addOnsLabel: "Add a line:",
         addOnGroups: [],
       });
     }
@@ -42,8 +42,9 @@ describe("which start screen /new?for= opens", () => {
     expect(startScreen(" Voice ").slug).toBe("voice");
 
     const roblox = startScreen("roblox");
-    expect(roblox.subtitle).toBe(DEFAULT_START_SCREEN.subtitle);
-    expect(roblox.ideas.map((idea) => idea.label)).toEqual(["Roleplay sessions", "Shift logs", "Applications", "Roblox verify", "Tournaments"]);
+    expect(roblox.ideasLabel).toBe(DEFAULT_START_SCREEN.ideasLabel);
+    expect(roblox.prefill).toBe("");
+    expect(roblox.ideas.map((idea) => idea.label)).toEqual(["SSU votes", "Shift logs", "Applications", "Infraction logs", "Server updates", "Tournaments"]);
     expect(roblox.addOnGroups).toEqual([]);
 
     // No ideas, a prefill, and add-ons in labelled groups.
@@ -124,7 +125,7 @@ describe("add-ons", () => {
     expect(toggleAddOn(two, purge)).toEqual({ words: `Moderate my server.\n${embeds.sentence}`, added: ["embeds"] });
     expect(toggleAddOn(toggleAddOn(two, purge), embeds)).toEqual(start);
     // Edited after it was added: the text is theirs now.
-    const edited = { ...two, words: two.words.replace("last 50", "last 20") };
+    const edited = { ...two, words: two.words.replace("up to 100", "up to 50") };
     expect(toggleAddOn(edited, purge)).toEqual({ words: edited.words, added: ["embeds"] });
     // Too long to add: nothing changes, and it isn't marked.
     const full = { words: "x".repeat(MAX_ASK - 10), added: [] };

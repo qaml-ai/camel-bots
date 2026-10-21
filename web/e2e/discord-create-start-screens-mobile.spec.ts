@@ -7,7 +7,7 @@ test.use({ viewport: { width: 390, height: 844 } });
 test("phone: moderation's add-on groups wrap as whole chips, with no sideways scroll", async ({ page }) => {
   await page.goto("/new?for=moderation&add=embeds,purge&mock=seeded&fast");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("What should your moderation bot do?");
-  const chips = page.getByRole("group", { name: "Add to your bot:" }).getByRole("button");
+  const chips = page.getByRole("group", { name: "Add a line:" }).getByRole("button");
   await expect(chips).toHaveCount(6);
   for (const chip of await chips.all()) {
     const box = (await chip.boundingBox())!;
@@ -22,6 +22,6 @@ test("phone: moderation's add-on groups wrap as whole chips, with no sideways sc
       return document.documentElement.scrollWidth <= window.innerWidth && (!column || column.scrollWidth <= column.clientWidth);
     }),
   ).toBe(true);
-  await page.getByRole("button", { name: "Stop mass deletes" }).tap();
-  await expect(page.getByRole("button", { name: "Stop mass deletes" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Stop mass channel deletes" }).tap();
+  await expect(page.getByRole("button", { name: "Stop mass channel deletes" })).toHaveAttribute("aria-pressed", "true");
 });

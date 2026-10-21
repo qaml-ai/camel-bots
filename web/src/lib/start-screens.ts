@@ -10,7 +10,7 @@
  * - `placeholder`: the grey example in the empty box.
  * - `ideasLabel`, `ideas`: the line over the ideas, and the ideas. One click on an idea puts its `prompt` in the box,
  *   in place of what's there. An empty list shows no ideas (and no line).
- * - `addOnsLabel`, `addOns`, `addOnGroups`: the line over the add-ons, and the add-ons, in one row or in groups with a
+ * - `addOnsLabel`, `addOns`, `addOnGroups`: the line over the add-ons ("Add a line:"), and the add-ons, in one row or in groups with a
  *   label each (both may be given: the row comes first). One click on an add-on adds its `sentence` to the end of the
  *   box, on a line of its own, and marks it; another click takes the sentence out again while it's unchanged.
  * - An add-on's `id` is a stable slug: `/new?for=<slug>&add=<id>,<id>` starts with those add-ons on. Unknown ids are
@@ -103,7 +103,7 @@ export const DEFAULT_START_SCREEN: Required<StartScreenEntry> = {
     { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
     { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
   ],
-  addOnsLabel: "Add to your bot:",
+  addOnsLabel: "Add a line:",
   addOns: [],
   addOnGroups: [],
 };
@@ -117,22 +117,21 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // camelai.com/discord/voice-bot
   voice: {
     title: "What should your voice bot do?",
-    subtitle: "It joins your voice channel, listens, and can talk back. Describe it in your own words.",
-    placeholder: "Join our voice channel and answer out loud when someone says its name",
+    subtitle: "It joins your voice channel and talks with you. It doesn't play music. Describe it, or pick an idea and change the words.",
+    placeholder: "A voice bot that joins our game nights and answers questions out loud",
     ideas: [
-      { emoji: "🎙️", label: "Answers by name", prompt: "Join our voice channel and answer out loud when someone says its name" },
+      { emoji: "🎙️", label: "Voice helper", prompt: "A friendly helper that hangs out in our voice channel and answers our questions out loud" },
       { emoji: "🎮", label: "Game buddy", prompt: "A funny game buddy in our voice chat that answers game questions while we play" },
       { emoji: "📝", label: "Call recap", prompt: "Listen in our voice call and post a short recap with the action items when someone uses /recap" },
       { emoji: "🧠", label: "Trivia host", prompt: "Host a trivia game out loud in our voice channel and keep everyone's score" },
       { emoji: "🐉", label: "Dungeon Master", prompt: "Run our D&D game out loud as a Dungeon Master in our voice channel" },
-      { emoji: "🏴‍☠️", label: "Talking character", prompt: "A grumpy pirate captain who chats with us in our voice channel and stays in character" },
+      { emoji: "🏴‍☠️", label: "Pirate captain", prompt: "A grumpy pirate captain who talks with us in our voice channel and stays in character" },
     ],
     addOns: [
-      { id: "character-voice", label: "Character voice", sentence: "Give it a character voice, like a cheerful cartoon cat." },
-      { id: "auto-join", label: "Joins by itself", sentence: "Join by itself whenever someone enters a voice channel, and leave when everyone's gone." },
-      { id: "name-only", label: "Only answers to its name", sentence: "Only answer when someone says its name." },
-      { id: "web", label: "Looks things up", sentence: "Look things up on the web when someone asks about news, weather or game scores." },
-      { id: "notes", label: "Call notes", sentence: "Keep notes of what was said, and post a short summary in the chat when someone uses /notes." },
+      { id: "character-voice", label: "Speak in a fun voice", sentence: "Speak in a fun character voice, like a cheerful cartoon cat." },
+      { id: "auto-join", label: "Join and leave by itself", sentence: "Join by itself when someone enters our voice channel, and leave when everyone's gone." },
+      { id: "name-only", label: "Only answer to its name", sentence: "Only answer when someone says its name." },
+      { id: "web", label: "Search the web", sentence: "Look things up on the web when someone asks about news, weather or game scores." },
     ],
   },
   // camelai.com/discord/moderation-bot
@@ -146,31 +145,33 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       {
         label: "Rules",
         addOns: [
-          { id: "warnings", label: "Time-out at 3 warnings", sentence: "Time members out for an hour at their third warning." },
-          { id: "blocked-words", label: "Blocked words", sentence: "Delete messages that use words from our blocked list and tell the sender privately why." },
-          { id: "mass-deletes", label: "Stop mass deletes", sentence: "If anyone deletes more than 3 channels or roles in a minute, take their roles away and post an alert in #mod-log." },
+          { id: "warnings", label: "Time out at 3 warnings", sentence: "Time members out for an hour at their third warning." },
+          { id: "blocked-words", label: "Block words", sentence: "Let moderators keep a list of blocked words with /blockword, delete messages that use them, and tell the sender privately why." },
+          { id: "mass-deletes", label: "Stop mass channel deletes", sentence: "If anyone deletes more than 3 channels or roles in a minute, take their roles away and post an alert in a #mod-log channel." },
         ],
       },
       {
         label: "Logs and commands",
         addOns: [
-          { id: "embeds", label: "Report cards", sentence: "Post each report in #mod-log as a red embed with the member's picture." },
-          { id: "edit-log", label: "Log edits and deletes", sentence: "Log edited and deleted messages in #mod-log, showing what they said before." },
-          { id: "purge", label: "/purge command", sentence: "Give moderators a /purge command that deletes the last 50 messages." },
+          { id: "embeds", label: "Log mod actions", sentence: "Post each warning, timeout, kick and ban in a #mod-log channel as a red embed with the member's picture." },
+          { id: "edit-log", label: "Log edits and deletes", sentence: "Log edited and deleted messages in a #mod-log channel, showing what they said before." },
+          { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." },
         ],
       },
     ],
   },
   // camelai.com/discord/roblox-bot
   roblox: {
-    title: "What should your Roblox bot do?",
-    placeholder: "Post a session vote for our police roleplay server",
+    title: "What should your Roblox Discord bot do?",
+    subtitle: "It runs in your Discord server, not in the game. Describe it in your own words.",
+    placeholder: "Post an SSU vote for our police roleplay server",
     ideas: [
-      { emoji: "🚓", label: "Roleplay sessions", prompt: "Post a session vote for our police and fire roleplay server, start the session when 5 people vote, and mention everyone who voted" },
-      { emoji: "⏱️", label: "Shift logs", prompt: "Let staff clock in and out of shifts, and post a weekly leaderboard of hours" },
+      { emoji: "🚓", label: "SSU votes", prompt: "Post an SSU vote for our police and fire roleplay server. When 5 people vote, announce the SSU and mention everyone who voted" },
+      { emoji: "⏱️", label: "Shift logs", prompt: "Let officers and firefighters clock in and out of shifts, and post a weekly leaderboard of hours" },
       { emoji: "📋", label: "Applications", prompt: "Take police and fire department applications in a form, with Accept and Deny buttons that give the role" },
-      { emoji: "✅", label: "Roblox verify", prompt: "Verify members' Roblox accounts with a code they put in their Roblox profile, then give them a Verified role" },
-      { emoji: "🏆", label: "Tournaments", prompt: "Run tournaments for our Roblox game with sign-ups and brackets, and post each round's results" },
+      { emoji: "⚠️", label: "Infraction logs", prompt: "Let staff give members strikes with a reason, log each one in #infractions, and show anyone's record with /strikes" },
+      { emoji: "📢", label: "Server updates", prompt: "Let staff type update notes into a form, and post them in #updates as a nice announcement" },
+      { emoji: "🏆", label: "Tournaments", prompt: "Run tournaments with sign-ups and brackets, and post each round's results" },
     ],
   },
 };
