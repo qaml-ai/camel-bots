@@ -150,6 +150,20 @@ export interface ReactionEvent extends EventBase {
 }
 
 /** Someone joined or left one of the bot's servers (the manifest's `members`; a privileged intent). */
+/**
+ * Someone authorized the bot's own app on Discord's screen from its authorize link (ctx.discord.authorizeLink; the
+ * manifest's `joinServers`): from now on the bot may add them to its servers (ctx.discord.addToServer). `data`: what
+ * the link was made with. Not in a server or a channel: answer with ctx.discord.dm or in one of its channels.
+ */
+export interface AuthorizedEvent extends Omit<EventBase, "channel" | "guild"> {
+  kind: "authorized";
+  guild: null;
+  channel: null;
+  /** What they allowed: `identify` and `guilds.join`. */
+  scopes: string[];
+  data?: string;
+}
+
 export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
   kind: "member";
   action: "join" | "leave";
@@ -311,7 +325,7 @@ export interface ToolEvent extends TurnOrigin {
   call: { id: string; agent: { name: string; key: string }; turn: string | null };
 }
 
-export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | MessageEditedEvent | MessageDeletedEvent
+export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
   | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
 
 /**
@@ -322,12 +336,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
+  authorized: "authorized",
 };
 
 /**
@@ -479,6 +494,16 @@ export interface BotHost {
     listInvites(guild: Snowflake | null): Promise<Invite[]>;
     /** Its audit log, newest first (the manifest's `audit`: View Audit Log). */
     fetchAuditLog(guild: Snowflake | null, options: AuditLogOptions): Promise<AuditEntry[]>;
+    /**
+     * The link to Discord's screen where someone allows the bot's own app to add them to servers (the manifest's
+     * `joinServers`; src/discord/authorizations.ts): `data` comes back in the `authorized` event. Own app only.
+     */
+    authorizeLink(options: AuthorizeLinkOptions): Promise<{ url: string }>;
+    /**
+     * Add someone who authorized the bot (an `authorized` event) to one of its servers, with `roles` (the manifest's
+     * `roles` too). `added` false: they were in it already.
+     */
+    addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions): Promise<{ added: boolean }>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -675,6 +700,17 @@ export interface ServerInfo {
 
 /** A page of a server's members, by id: `limit` 1-1000 (100), `after` the last id of the page before. */
 export interface MemberListOptions { limit?: number; after?: Snowflake }
+
+export interface AuthorizeLinkOptions {
+  /** Up to 100 characters, back in the `authorized` event (which server to join, a code): people can read it. */
+  data?: string;
+}
+
+export interface AddToServerOptions {
+  /** Roles they get on joining (the manifest's `roles`): up to 10. */
+  roles?: Snowflake[];
+  reason?: string;
+}
 
 /** An invite to a server, as listInvites gives it. */
 export interface Invite {
@@ -894,6 +930,12 @@ export interface BotManifest {
    * (Discord's permission for reading invites), and the owner sees that when publishing and adding it.
    */
   invites?: boolean;
+  /**
+   * It asks people to authorize its own app (ctx.discord.authorizeLink: Discord's screen, `identify` and `guilds.join`)
+   * and adds those who did to its servers (ctx.discord.addToServer; the `authorized` handler): its servers are asked
+   * for Create Invite. Own app only, with its client secret and camel's redirect.
+   */
+  joinServers?: boolean;
 }
 
 export interface BotAgentConfig {

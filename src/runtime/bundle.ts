@@ -100,6 +100,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   followUpSeconds: z.number().int().min(0).max(120).optional(),
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
+  joinServers: z.boolean().optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -195,7 +196,8 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
   // Members, audit entries and speech too, but their flags also do more (listMembers, fetchAuditLog, joining voice
   // calls, where a voice model does the talking): one alone is fine.
-  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"]] as const) {
+  // And `authorized` (ctx.discord.addToServer can run from a command too, so `joinServers` alone is fine).
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.

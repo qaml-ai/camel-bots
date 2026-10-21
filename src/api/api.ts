@@ -2,6 +2,9 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
+import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
+import { avatarUrl } from "../discord/api.ts";
+import type { AuthorizedEvent } from "../types.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
 import { SigninError, type Auth, type Session, type SignedIn, type SigninStart } from "./auth.ts";
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
@@ -41,6 +44,11 @@ export interface ApiConfig {
   directory: PgBotDirectory;
   /** Bring-your-own Discord apps; absent when they are off (their routes answer 503). */
   apps?: DiscordApps;
+  /**
+   * People's authorizations of bots' own apps (src/discord/authorizations.ts): Discord's screen comes back to the install
+   * callback with an authorize link's state, and `dispatch` runs the bot's `authorized` handler (through the inbox).
+   */
+  authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
   /**
@@ -385,6 +393,39 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * bot's page says how it went; otherwise a page of its own does, which needs no session. Every outcome is logged
    * (install_completed, or install_failed with its stage); secrets and codes never are.
    */
+  /**
+   * Discord's screen came back from a bot's authorize link (src/discord/authorizations.ts): the person allowed its own
+   * app to add them to servers. Their tokens are kept (never shown), and the bot's `authorized` handler runs once, keyed
+   * by the link's nonce. Every outcome is a page of its own (they are not signed in to camel bots, nor need to be).
+   */
+  const authorized = async (url: URL, claim: AuthorizeClaim): Promise<Response> => {
+    const log = (outcome: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "bot_authorized", outcome, bot: claim.b, app: claim.a, ...fields }));
+    const page = (ok: boolean, title: string, detail: string, status = ok ? 200 : 400) => installPage({ ok, tab: ok ? "Authorized" : "Not authorized", title, detail, links: [] }, status);
+    if (!config.authorizations) return page(false, "This link doesn't work here", "Ask the bot for a new one.", 404);
+    if (typeof claim.b !== "string" || typeof claim.a !== "string" || typeof claim.n !== "string" || typeof claim.e !== "number" || claim.e < Date.now()) {
+      log("expired");
+      return page(false, "This link expired", "Ask the bot for a new one: they last 30 minutes.");
+    }
+    const code = url.searchParams.get("code");
+    if (!code) {
+      log("declined", { discordError: url.searchParams.get("error") });
+      return page(false, "Not authorized", "Nothing changed. If you meant to allow it, ask the bot for a new link.");
+    }
+    try {
+      const { user, scopes } = await config.authorizations.store.complete(claim, code);
+      const event: AuthorizedEvent = {
+        kind: "authorized", bot: claim.b, guild: null, channel: null, at: Date.now(), scopes, ...(claim.d ? { data: claim.d } : {}),
+        user: { id: user.id, name: user.global_name ?? user.username, avatar: avatarUrl(user) },
+      };
+      await config.authorizations.dispatch(event, `authorized:${claim.b}:${claim.n}`);
+      log("ok", { user: user.id });
+      return page(true, "You're all set", "The bot can now add you to its servers. You can close this tab and go back to Discord.");
+    } catch (error) {
+      log("failed", { error: error instanceof AuthorizationError ? error.code : (error as Error).message });
+      return page(false, "Not authorized", error instanceof AuthorizationError ? error.message : "Something went wrong. Try the link again in a moment.", error instanceof AuthorizationError ? 400 : 500);
+    }
+  };
+
   route("GET", "/auth/install/callback", async (request, _params, context) => {
     const url = new URL(request.url);
     const state = url.searchParams.get("state") ?? "";
@@ -394,6 +435,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // v: where the link was made (InstallVia; links made before it was kept have none).
     let claim: { b: string; u: string; e: number; a?: string; r?: string; c?: 1; v?: InstallVia; k?: string } | null = null;
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
+    // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
+    // camel's one redirect an own app has.
+    if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;

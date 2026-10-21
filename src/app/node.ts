@@ -3,9 +3,9 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
-import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
+import type { AgentEvent, AuthorizedEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
   createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
@@ -40,7 +40,8 @@ import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
 import { FrontDoorCounts } from "../api/front-door.ts";
 import { OAuth } from "../api/oauth.ts";
-import { Auth } from "../api/auth.ts";
+import { Auth, sealWith } from "../api/auth.ts";
+import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
@@ -351,6 +352,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const apps = config.apps && config.web
     ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) })
     : undefined;
+  // People's authorizations of bots' own apps (ctx.discord.authorizeLink, addToServer): their state is signed as the
+  // web's install links are, and Discord's screen comes back to the same install callback.
+  const authorizations = apps && config.web && config.apps
+    ? new BotAuthorizations({
+      db, vault: config.apps.vault, apps, sign: value => sealWith(config.web!.sessionSecret, value),
+      redirectUri: new URL("/auth/install/callback", config.web.publicUrl).toString(), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}),
+    })
+    : undefined;
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
@@ -419,7 +428,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
@@ -666,7 +675,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
       });
     }
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
+    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1005,6 +1014,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void gatewayState.prune(24 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
+    // Authorizations unused for 30 days, or given to an app the bot has left (src/discord/authorizations.ts).
+    void authorizations?.sweep()
+      .then(gone => { if (gone) console.log(JSON.stringify({ type: "authorizations_swept", gone })); })
+      .catch(error => console.error(JSON.stringify({ type: "authorizations_sweep_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
   // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing.

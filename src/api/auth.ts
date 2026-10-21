@@ -187,6 +187,9 @@ export class SigninError extends ApiError {
   }
 }
 
+/** `Auth.seal` with the session secret, for what signs a state before the web's Auth exists (an authorize link's). */
+export const sealWith = (secret: string, value: string) => `${value}.${createHmac("sha256", secret).update(value).digest("base64url")}`;
+
 export class Auth {
   private readonly config: AuthConfig;
   private readonly key: Buffer;
@@ -208,7 +211,7 @@ export class Auth {
   private sign(value: string) { return createHmac("sha256", this.config.sessionSecret).update(value).digest("base64url"); }
 
   /** A value with its signature, and back: for the cookie and the install link's state. */
-  seal(value: string) { return `${value}.${this.sign(value)}`; }
+  seal(value: string) { return sealWith(this.config.sessionSecret, value); }
   unseal(sealed: string | undefined): string | null {
     if (!sealed) return null;
     const at = sealed.lastIndexOf(".");

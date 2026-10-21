@@ -35,6 +35,7 @@ export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DI
 
 /** Bot permissions (https://discord.com/developers/docs/topics/permissions). Bigint: some bits are above 2^31. */
 export const Permissions = {
+  CREATE_INSTANT_INVITE: 1n << 0n,
   KICK_MEMBERS: 1n << 1n,
   BAN_MEMBERS: 1n << 2n,
   ADMINISTRATOR: 1n << 3n,
