@@ -87,10 +87,11 @@ export function CreateFlow({ me }: { me: Me }) {
   const changed = useRef(-Infinity);
   const go = useCallback(
     (to: FlowStep, replace = false) => {
-      changed.current = performance.now();
+      // Not when the address is put right (below): the step shown stays, and so do Back and Continue.
+      if (to !== step) changed.current = performance.now();
       void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), step: to === "describe" ? undefined : to }), replace });
     },
-    [navigate],
+    [navigate, step],
   );
   // An address past what's filled in (a reload, an old link) shows the step it reaches, and says so.
   useEffect(() => {

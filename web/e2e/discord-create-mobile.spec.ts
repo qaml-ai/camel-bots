@@ -128,7 +128,7 @@ test("phone: a double tap on Continue goes one step, and never makes the bot", a
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await doubleTap(page, "Choose how your bot appears in Discord");
   expect(await url()).toBe("/new?step=app");
-  // The second tap lands on Create.
+  // The second tap lands on Create (which also ignores a tap counted as a double tap's second).
   await doubleTap(page, "Name your bot");
   expect(await url()).toBe("/new?step=name");
   expect(await page.evaluate(() => (window as unknown as { made: unknown[] }).made)).toEqual([]);
