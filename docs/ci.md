@@ -127,6 +127,21 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-create-mobile.spec.ts, "a double tap on Continue goes one step, and never makes the bot" (a
+  reviewer's local runs, 2026-10-21, load average about 200: 9 of 20 on main, 5 of 20 with PR #488): the test tapped
+  twice, 120 ms apart by its own clock. Under load the test process stalled in that wait. In the failing runs the taps
+  reached the page 530 ms and 4.5 s apart, after the flow's 400 ms guard had ended, so the second tap (click count 1)
+  made the bot. The test now sets each tap's time: CDP touches with a timestamp, which the page gets as
+  event.timeStamp, 120 ms apart. It sends the second tap only once the next step is up and settled, as a phone too
+  busy to handle it sooner would. That found a real fault. The guard was a timer from the step change, checked when
+  the page handled the press, so a second tap handled late went through: on step 1 it skipped step 2. ("Name your bot"
+  was safe, because Create also ignores a click with a click count above 1.) The guard now uses the time the press was
+  made: Back and Continue ignore a press whose event.timeStamp is within 400 ms of the step changing, or of a change
+  being asked for. The timer now only sets aria-disabled. After the page has handled the second tap, the test checks
+  the address and that the mock server was never asked to make a bot, with no sleeps. The new test failed 5 of 5
+  against the old guard. Under 160 busy loops on 14 cores (load average 400-530), the old test failed 21 of 60
+  against the old code, and the new one passed 60 of 60.
+
 - web/e2e/discord-chat-layout.spec.ts, "a button opens the manifest's form" (local runs for PR #488, 2026-10-21: 1 of
   9): the test channel finds a button's form in the manifest it fetched, which is the saved code's. camel-builder tries
   /rules on its draft before it saves, so the "Apply to be a mod" button showed about 140 ms before the save and the
