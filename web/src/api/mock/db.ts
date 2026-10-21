@@ -1,4 +1,4 @@
-import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type TeamMessage, type TokenRequest } from "../types";
+import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
@@ -33,6 +33,10 @@ export interface MockBot {
   reach?: BotReach;
   /** What adding it asks next (`?mock=voice`: a voice bot that needs no text channel); none: a channel, no voice steps. */
   nextSteps?: NextSteps;
+  /** Its hello, offered on the success screen after its first add (src/api/first-users.ts); null once answered. */
+  hello?: HelloDraft | null;
+  /** What the success screen told the server about it (POST /api/bots/{id}/hello), in order. */
+  helloTold?: HelloAction[];
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
@@ -114,7 +118,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true };
+export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;

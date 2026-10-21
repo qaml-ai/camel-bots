@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { emailCodeEmail, helpConfirmationEmail, type HelpRow } from "../src/api/help-emails.ts";
 import { escapeHtml } from "../src/api/http.ts";
 import { breakerNotice, hiddenNotice, offlineNotice, permissionNotice, placementNotice, recoveredNotice } from "../src/ops/owner-notices.ts";
+import { firstUserNotice, followUpNotice } from "../src/ops/first-user-notices.ts";
 
 const args = process.argv.slice(2);
 const flag = args.indexOf("--public-url");
@@ -55,6 +56,8 @@ const emails: Array<{ name: string; label: string; to: string; email: { subject:
   { name: "no-channel", label: "Bot published but in no channel", to: "To: the bot's owner", email: placementNotice({ bot: "b-toad", botName: "trivia-toad", appName: null, kind: "no_channel", servers: [] }, publicUrl) },
   { name: "app-not-in-server", label: "Own app not in its channels' server", to: "To: the bot's owner", email: placementNotice({ bot: "b-toad", botName: "trivia-toad", appName: "Trivia Toad", kind: "app_not_in_server", servers: ["Toad Hall"] }, publicUrl) },
   { name: "breaker", label: "Bot's actions stopped (moderation breaker)", to: "To: the bot's owner", email: breakerNotice({ id: "b-toad", name: "trivia-toad" }, { kind: "members", max: 20, until: new Date("2026-10-13T11:12:00.000Z") }, publicUrl) },
+  { name: "follow-up", label: "Day-3 follow-up (nobody else used it yet)", to: "To: the bot's owner", email: followUpNotice({ bot: { id: "b-toad", name: "trivia-toad" }, appName: null, text: "Hi, I'm trivia-toad. Here's what I can do:\n- /trivia-toad ask · Ask a trivia question", guild: { id: "1", name: "Pond Trivia Club" }, channel: { id: "2", name: "trivia-night" } }, publicUrl, `${publicUrl}/auth/tips/stop?t=example`).email },
+  { name: "first-user", label: "First user besides the owner", to: "To: the bot's owner", email: firstUserNotice({ id: "b-toad", name: "trivia-toad" }, "Someone in Pond Trivia Club just used /trivia-toad ask.", "weekly leaderboards", publicUrl, `${publicUrl}/auth/tips/stop?t=example`).email },
 ];
 
 mkdirSync(out, { recursive: true });

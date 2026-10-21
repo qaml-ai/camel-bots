@@ -59,6 +59,9 @@ import { BotProfiler } from "../ops/profiler.ts";
 import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { FirstUsers, tipsStopUrl } from "../api/first-users.ts";
+import { FirstUserNotices, camelRunIdeas } from "../ops/first-user-notices.ts";
+import { channelAs, postAsBot } from "../discord/post-as.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
@@ -199,7 +202,9 @@ export interface NodeConfig {
    * and email through issueReports' mailer and sender. Nothing is sent unless `send` (true unless OWNER_NOTICES=off); `watch:
    * false` turns its rounds off (tests run them by hand).
    */
-  ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
+  ownerNotices?: { send?: boolean; tips?: boolean; watch?: boolean; intervalMs?: number };
+  /** The first-user notice's idea (tests); by default one small run on the bots' model (camelRunIdeas). */
+  firstUserIdea?: (bot: import("../ops/first-user-notices.ts").IdeaBot) => Promise<string | null>;
   /**
    * The About me line test (src/discord/bio-test.ts): 1 in 5 of Camel's app's servers show "Made with camelAI. Try
    * /camel create" on their bots' looks. Off unless true, so tests never split; main.ts sets it unless BIO_TEST=off.
@@ -461,6 +466,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // dm-chat.ts has opened the DM.
   let camel: ReturnType<typeof createCamelHandler> | undefined;
   let builderDm: BuilderDm | undefined;
+  // A bot's hello at its go-live (src/api/first-users.ts), with the web API: its DM card's buttons are `fu:`.
+  let firstUsers: FirstUsers | undefined;
+  // Its tips' emails' Stop these link for an owner, signed by the web API's sessions (src/api/first-users.ts).
+  let stopTips: ((user: string) => string) | undefined;
   let asks: DmAsks | undefined;
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
@@ -471,6 +480,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) return dmChat.component(interaction);
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
         return builderDm ? builderDm.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL } });
+      }
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
+        return firstUsers ? firstUsers.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "This isn't available here.", flags: MessageFlags.EPHEMERAL } });
       }
       return camel ? camel(interaction) : null;
     },
@@ -528,14 +540,24 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
-    const auth = new Auth({ db, journey, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    const auth: Auth = new Auth({ db, journey, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
-    const bots = new Bots({
+    const postAs = { rest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
+    const hellos: FirstUsers = new FirstUsers({
+      db, publicUrl, rest, applicationId: config.discord.applicationId,
+      post: (bot, channel, content, scope) => postAsBot(postAs, bot, channel, content, scope),
+      channels: (bot, guild) => bots.channels(guild, bot),
+      systemChannel: (bot, guild) => bots.systemChannel(guild, bot),
+      channelOf: (bot, channel) => channelAs(postAs, bot, channel),
+      recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
+    });
+    firstUsers = hellos;
+    const bots: Bots = new Bots({
       voiceLibrary: new CamelRun(camelRun),
       db, journey, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
@@ -549,6 +571,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       },
       drafts,
       ...(voice ? { voice } : {}),
+      firstUsers: hellos,
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
@@ -563,7 +586,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       credits,
-      drafts, reports,
+      drafts, reports, firstUsers: hellos,
     });
     previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
     // Previews' alarms set to go off soon go off when due (each claimed once, by whichever node is first).
@@ -573,8 +596,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       }
     };
     const builderCamelRun = new CamelRun(camelRunConfig);
+    stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat,
+      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
     });
@@ -589,7 +613,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
-      add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
+      add: async (user, bot, guild, channel) => {
+        await bots.add(user, bot, guild, channel);
+        // camel-builder isn't waiting on this add: its hello (if any) is offered in /camel add's private answer.
+        const hello = await hellos.offerHere(user, bot).catch(error => {
+          console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
+          return null;
+        });
+        return hello ? { hello } : {};
+      },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
       appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
@@ -633,16 +665,27 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
       });
     }
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
+    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
   const opsCamelRun = new CamelRun(camelRunConfig);
   const { mailer, from } = config.issueReports ?? {};
+  // First real users' tips (src/ops/first-user-notices.ts), sent in the owner notices' round: the idea in the first-user
+  // notice is one small run on the bots' model.
+  if (firstUsers && builderDm) firstUsers.builder = builderDm;
+  const tips = firstUsers && config.web ? new FirstUserNotices({
+    db, rest, publicUrl: config.web.publicUrl, hellos: firstUsers,
+    ...(mailer && from ? { mail: { mailer, from } } : {}),
+    idea: config.firstUserIdea ?? camelRunIdeas({ ...camelRunConfig, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}) }),
+    ...(stopTips ? { stopUrl: stopTips } : {}),
+    recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
+  }) : undefined;
   const ownerNotices = apps && config.web ? new OwnerNotices({
     db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
+    ...(tips ? { tips, sendTips: config.ownerNotices?.tips !== false } : {}),
   }) : undefined;
   // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
   if (config.triage && config.web) {

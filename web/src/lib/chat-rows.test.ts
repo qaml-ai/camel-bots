@@ -30,6 +30,9 @@ describe("cards in the chat", () => {
     expect(cardKind(tool("8", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/docs" }) }))).toBeNull();
     expect(cardKind(tool("9", "bot__check", { bot: "b1" }))).toBeNull();
     expect(cardKind(tool("10", "read", { path: "/bot/bot.ts" }))).toBeNull();
+    // A bot's hello: its form while it waits, and the card it stays once answered.
+    expect(cardKind(tool("11", "bot__post_hello", { bot: "b1" }, { state: "input_required", input: input("form", { requestedSchema: {} }) }))).toBe("hello");
+    expect(cardKind(tool("12", "bot__post_hello", { bot: "b1" }))).toBe("hello");
   });
 
   it("show request_client_secret's page as its own card, and uninstall as an approval", () => {

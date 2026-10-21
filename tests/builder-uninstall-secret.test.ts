@@ -185,6 +185,9 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const put = await call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND });
   assert.equal(put.error, false, String(put.value));
   assert.deepEqual(put.value.channels.map((binding: { channelId: string }) => binding.channelId), [PLAYGROUND]);
+  // Its first go-live, by camel-builder's own tool, and Ana is in the first-users test's arm that gets a hello: offered
+  // there, once (src/api/first-users.ts); a later add doesn't say it again.
+  assert.equal(put.value.hello, "Call post_hello for @tally now, with nothing before it: its card says it's live in Test server and offers to post its hello in #playground. Don't write the hello yourself.");
   assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, true], [LOUNGE, false]]);
   assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [{ id: PLAYGROUND, name: "playground" }] }]);
   // Not a channel of that server; a server its app isn't in (with the link that adds it there); a bot on the camel app.

@@ -17,6 +17,8 @@ export interface OutgoingMail {
   replyTo?: string[];
   /** SES message tags, to match its feedback (bounces, complaints) to what was sent. */
   tags?: Record<string, string>;
+  /** More headers, by name (List-Unsubscribe, say). */
+  headers?: Record<string, string>;
 }
 export interface Mailer { send(mail: OutgoingMail, signal: AbortSignal): Promise<void> }
 
@@ -39,6 +41,7 @@ export function sesMailer(client = new SESv2Client({}), { configurationSet }: { 
           Simple: {
             Subject: { Data: mail.subject, Charset: "UTF-8" },
             Body: { Text: { Data: mail.text, Charset: "UTF-8" }, ...(mail.html ? { Html: { Data: mail.html, Charset: "UTF-8" } } : {}) },
+            ...(mail.headers ? { Headers: Object.entries(mail.headers).map(([Name, Value]) => ({ Name, Value })) } : {}),
           },
         },
       }), { abortSignal: signal });

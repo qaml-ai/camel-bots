@@ -78,6 +78,17 @@ function find(id: string): MockBot {
   if (!entry) throw new ApiError(404, "not_found", "That bot doesn't exist anymore.");
   return entry;
 }
+/** Its hello, as the server makes it from its live commands (src/api/first-users.ts helloText). */
+function mockHello(entry: MockBot): string {
+  const live = entry.versions.find((version) => version.version === entry.bot.releasedVersion)?.commands ?? entry.commands;
+  const shown = live.slice(0, 3);
+  if (!shown.length) return `Hi, I'm ${entry.bot.name}, the new bot here.`;
+  return [
+    `Hi, I'm ${entry.bot.name}. Here's what I can do:`,
+    ...shown.map((name) => `- /${entry.bot.name} ${name}${COMMANDS[name] ? ` · ${COMMANDS[name].spec.description}` : ""}`),
+    ...(live.length > shown.length ? [`Type /${entry.bot.name} to see the rest.`] : []),
+  ].join("\n");
+}
 function touch(entry: MockBot) {
   entry.bot.updatedAt = Date.now();
   const live = entry.versions.find((version) => version.version === entry.bot.releasedVersion);
@@ -324,6 +335,7 @@ export const mockApi: Api = {
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
+    if (patch.notifyTips !== undefined) ME.notifyTips = patch.notifyTips;
     return mockMe(state, { ops: onTeam });
   },
   async createFlowStep() {
@@ -672,6 +684,19 @@ export const mockApi: Api = {
     await latency();
     return find(id).nextSteps ?? { needsChannel: true, voice: null };
   },
+  async hello(id) {
+    await latency();
+    return find(id).hello ?? null;
+  },
+  async helloAction(id, action) {
+    await latency();
+    const entry = find(id);
+    const offer = entry.hello;
+    (entry.helloTold ??= []).push(action);
+    if (action !== "shown") entry.hello = null;
+    save(state);
+    return action === "post" && offer ? `https://discord.com/channels/${offer.guild.id}/${offer.channel.id}/${snowflake()}` : null;
+  },
   async reach(id) {
     await latency();
     const reach = find(id).reach ?? { blocked: [], unheard: [], voice: [] };
@@ -731,6 +756,8 @@ export const mockApi: Api = {
     }
     const channel = CHANNELS[guildId]?.find((candidate) => candidate.id === channelId);
     if (!guild || !channel) throw new ApiError(404, "not_found", "That channel isn't there anymore.");
+    // Its first go-live: the success screen offers its hello (the server's test arm; the mock offers it to everyone).
+    if (!entry.bot.bindings.length && entry.hello === undefined) entry.hello = { text: mockHello(entry), guild: { id: guild.id, name: guild.name }, channel: { id: channel.id, name: channel.name } };
     if (!entry.bot.bindings.some((binding) => binding.channelId === channelId || (binding.guildId === guildId && binding.allChannels))) {
       entry.bot.bindings.push({ guildId, guildName: guild.name, channelId, channelName: channel.name });
     }

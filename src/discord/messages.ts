@@ -151,7 +151,7 @@ const FORWARD = 1;
 /** Whether a message forwards another (it routes as typed, but camelBot never asks who one is for: dm-asks.ts). */
 export const isForward = (message: Pick<RawMessage, "message_reference">) => message.message_reference?.type === FORWARD;
 /** What a DM replies to: none for a forward, which counts as typed. */
-const dmReplyTo = (message: RawMessage) => isForward(message) ? undefined : message.message_reference?.message_id;
+export const dmReplyTo = (message: RawMessage) => isForward(message) ? undefined : message.message_reference?.message_id;
 
 /** Where a person's DM goes (`DmRoute`). It changes nothing: the gateway switches them on a fallback. */
 export async function dmRoute(directory: BotDirectory, message: RawMessage): Promise<DmRoute> {

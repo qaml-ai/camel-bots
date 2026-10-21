@@ -31,8 +31,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmsClosed, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, type BotDirectory, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, type Builder } from "../api/builder.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
@@ -294,6 +294,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "draw_picture": return "🎨 drawing an image";
     case "save_file": return "📥 saving a file";
     case "publish_bot": return "🚀 publishing";
+    case "post_hello": return `👋 posting${bot ? `${bot}'s` : " its"} hello`;
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
     case "remove_app": return "🗑 removing a Discord app";
@@ -316,9 +317,28 @@ interface CardRow { message: Snowflake; content: string; picks?: Record<string, 
  */
 export function callStatus(name: string, args: unknown, cards: Iterable<Pick<CardRow, "tool" | "bot" | "state">>): string {
   const tool = toolName(name);
-  if (!(tool in APPROVALS)) return builderToolStatus(name, args);
+  // post_hello asks first too (its card's Post it).
+  if (!(tool in APPROVALS) && tool !== "post_hello") return builderToolStatus(name, args);
   const approved = [...cards].find(card => card.tool === tool && card.state === "answered");
   return approved ? builderToolStatus(name, args, approved.bot) : "";
+}
+
+/**
+ * A bot's hello card (post_hello's form, src/api/builder.ts HELLO_FORM): the offer, then the words it would post,
+ * quoted, with Post it, Copy it and Not now (`cb:f:<input>:<post|copy|no>`). A reply closes it and goes to camel-builder.
+ */
+export function helloCard(input: string, message: string): { content: string; components: Component[] } {
+  const [intro = "", ...words] = message.split("\n\n");
+  const quoted = words.join("\n\n").split("\n").map(line => `> ${line}`).join("\n");
+  return {
+    // Its first paragraph names the server: as words, never markdown (a server named "[Claim Nitro](…)" no link).
+    content: clipText(`**${escapeMarkdown(clipText(intro, 400))}**\n${quoted}`, 2_000),
+    components: [row([
+      button("Post it", ButtonStyle.success, { customId: `cb:f:${input}:post` }),
+      button("Copy it", ButtonStyle.secondary, { customId: `cb:f:${input}:copy` }),
+      button("Not now", ButtonStyle.secondary, { customId: `cb:f:${input}:no` }),
+    ])],
+  };
 }
 
 /** A long answer's status line: how long it has been working, and what it does now ("⏳ still working (2 min): ✏️ editing bot.ts"). */
@@ -340,7 +360,8 @@ interface TurnRow {
  * read in, and its other files, as sending needs them. `kind`: `idea`, /camel create's (said back once it goes);
  * `greet`, /camel create without one; else a DM.
  */
-interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet" }
+/** A DM for camel-builder; `replyTo`: the message it replies to, when it does (a hello DM card's, say). */
+interface Waiting { channel: Snowflake; text: string; attached: RawAttachment[]; kind?: "idea" | "greet"; replyTo?: Snowflake }
 
 export interface BuilderDmOptions {
   db: pg.Pool;
@@ -364,6 +385,8 @@ export interface BuilderDmOptions {
   dmChat?: Pick<DmChat, "switchTo">;
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
+  /** A bot's hello (src/api/first-users.ts): a DM replying to its DM card goes to camel-builder with a note saying which. */
+  firstUsers?: { cardNote(owner: string, message: Snowflake): Promise<string | null> };
   tickMs?: number;
   /** How long a DM waits for the person's next one before it goes (BUILDER_DM_LIMITS.gatherMs; 0: at once), at most. */
   gatherMs?: number;
@@ -427,7 +450,9 @@ export class BuilderDm {
     // Pieces of one long text join as they were cut (Discord cuts anywhere); separate messages go on new lines.
     const content = held.messages.reduce((text, next, index) => !index ? next.content
       : `${text}${held.messages[index - 1]!.content.length >= BUILDER_DM_LIMITS.longMessage || !text ? "" : "\n"}${next.content}`, "");
-    const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []) };
+    // What one of them replied to (a hello DM card, say) goes along.
+    const reference = held.messages.find(entry => dmReplyTo(entry))?.message_reference;
+    const combined: RawMessage = { ...last, content, attachments: held.messages.flatMap(entry => entry.attachments ?? []), ...(reference ? { message_reference: reference } : {}) };
     if (held.messages.length > 1) console.log(JSON.stringify({ type: "builder_dm_gathered", owner: last.author.id, messages: held.messages.length }));
     await this.message(combined).catch(error => console.error(JSON.stringify({ type: "builder_dm_message_failed", owner: last.author.id, error: (error as Error).message })));
   }
@@ -476,7 +501,8 @@ export class BuilderDm {
   async message(message: RawMessage): Promise<void> {
     const author = message.author;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
-    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest };
+    const replyTo = dmReplyTo(message);
+    const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}) };
     if (!await this.sendable(author, given)) return;
     await this.options.builder.discordUser(author);
     const going = await this.hold(author, given);
@@ -625,6 +651,9 @@ export class BuilderDm {
     // The camel team's messages waiting for them, and what they tried in their bots' test channels since, lead it, as
     // from the web (Builder.lead). The team's are posted here first, as camel's own: just before camel-builder's reply.
     const lead = await builder.lead(author.id, text);
+    // A reply to a hello DM card: camel-builder is told which bot and channel, before the person's words.
+    const card = given.replyTo && this.options.firstUsers ? await this.options.firstUsers.cardNote(author.id, given.replyTo).catch(() => null) : null;
+    if (card) lead.text = lead.text ? `${lead.text}\n\n${card}` : card;
     for (const message of lead.team) {
       try { await this.say(channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
@@ -689,19 +718,21 @@ export class BuilderDm {
    * couldn't be posted), a line does. Whether it was approved.
    */
   private async approveWithWords(user: RawUser, agent: string, channel: Snowflake, text: string, pending: AgentInput[]): Promise<boolean> {
-    const approval = pending.filter(input => input.kind === "approval" && input.expiresAt > Date.now()).sort((a, b) => b.createdAt - a.createdAt)[0];
+    // A bot's hello card (post_hello) takes a yes too: Post it.
+    const approval = pending.filter(input => (input.kind === "approval" || helloForm(input)) && input.expiresAt > Date.now()).sort((a, b) => b.createdAt - a.createdAt)[0];
+    const hello = !!approval && helloForm(approval);
     // One about a bot they don't have is declined instead (camel-builder looks again), and the words go to it.
-    if (!approval || await this.options.builder.declineUnknownBot(user.id, approval)) return false;
+    if (!approval || (!hello && await this.options.builder.declineUnknownBot(user.id, approval))) return false;
     const args = (approval.detail.arguments ?? {}) as { bot?: unknown };
     const name = typeof args.bot === "string"
       ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, user.id])).rows[0]?.name as string | undefined
       : undefined;
-    if (!typedApproval(text, String(approval.detail.tool ?? ""), name ? [name] : [])) return false;
+    if (!typedApproval(text, hello ? "post_hello" : String(approval.detail.tool ?? ""), name ? [name] : [])) return false;
     const by = user.global_name || user.username;
-    const outcome = `✅ Approved by ${by}`;
+    const outcome = hello ? "✅ Post it" : `✅ Approved by ${by}`;
     const card = await this.cardOf(user.id, approval.id);
     if (card) await this.answering(card.turn, approval.id, outcome);
-    try { await this.options.builder.answerInput(agent, approval.id, { action: "accept" }, { id: user.id, name: by }); }
+    try { await this.options.builder.answerInput(agent, approval.id, hello ? { action: "accept", content: { hello: "post" } } : { action: "accept" }, { id: user.id, name: by }); }
     catch (error) {
       if (card) await this.answering(card.turn, approval.id, null);
       // Answered or closed just now: the words go to camel-builder as a message instead.
@@ -810,6 +841,19 @@ export class BuilderDm {
   }
 
   /**
+   * A first-user notice's Something else (src/ops/first-user-notices.ts) in the DM `channel`: the person's DMs go to
+   * camel-builder, which asks what to add next. Nothing is sent to it for them, and it isn't /camel create's path (no
+   * create run is kept: those count for the bio test).
+   */
+  async about(user: RawUser, channel: Snowflake, bot: string): Promise<void> {
+    await this.options.builder.discordUser(user);
+    // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
+    if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
+    else await this.options.directory.switchDm(user.id, BUILDER);
+    await this.say(channel, `What should @${bot} do next? Tell me here, and I'll build it.`);
+  }
+
+  /**
    * /camel create's private answer when camel can't DM them: how to let it, as Chat in DMs says it too
    * (src/discord/dm-chat.ts), or build on the website instead.
    */
@@ -891,6 +935,7 @@ export class BuilderDm {
         ...(name ? { bot: name, target: args.bot as string } : {}),
       };
     }
+    if (helloForm(input)) return { ...helloCard(id, input.message), tool: "post_hello" };
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
@@ -1064,6 +1109,16 @@ export class BuilderDm {
     if (kind === "a") {
       const yes = rest[0] === "y";
       return answer({ action: yes ? "accept" : "decline" }, yes ? "answered" : "declined", yes ? `✅ Approved by ${from.name}` : `❌ Declined by ${from.name}`);
+    }
+    // A bot's hello card (post_hello): Post it, Copy it (the words follow on their own, to copy), Not now.
+    if (kind === "f" && helloForm(input)) {
+      const choice = rest[0];
+      if (choice === "no") return answer({ action: "decline" }, "declined", "-# Not now");
+      if (choice !== "post" && choice !== "copy") return;
+      await answer({ action: "accept", content: { hello: choice } }, choice === "post" ? "answered" : "copied", choice === "post" ? "✅ Post it" : "📋 Copied below.");
+      const where = found?.turn.channel ?? interaction.channel_id;
+      if (choice === "copy" && where) await this.say(where, input.message.split("\n\n").slice(1).join("\n\n"));
+      return;
     }
     const questions = (input.detail.questions ?? []) as Question[];
     const labels = (q: number, picked: string[]) => picked.map(index => questions[q]?.options[Number(index)]?.label).filter((label): label is string => !!label);

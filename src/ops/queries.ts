@@ -1095,6 +1095,58 @@ export async function voice(db: Db, seconds: number) {
 }
 
 /**
+ * The first-real-users test (src/api/first-users.ts, migrations/118): per arm, its owners outside the team, their bots'
+ * first go-lives, the hello offered (shown) and what came of it, and the deciding metric: bots used by someone other
+ * than their owner within 7 days of first going live, of those live 7 days or more, by bot and by owner. "Used by
+ * someone other than its owner" is `usedByOthers`' rule (the bots tool's people_reached_others_7d): a visible use,
+ * USAGE_SQL's 'used', by another Discord user; the 7 days run from this go-live (its first channel), not its first
+ * version. A deleted bot's events go with it, so it reads as not used by others: `deleted` counts them.
+ *
+ * Each bot's events are read through bot_events_bot (bot, id) over its 7 days' ids alone, as usedByOthers reads them:
+ * the first and last event id of that span, through bot_events_at, a minute wider each side (ids follow `at` closely,
+ * not exactly), and `at` still decides.
+ */
+export async function firstUsers(db: Db, team: string[]) {
+  const { rows } = await db.query(`
+    with lives as (
+      select l.*, not exists (select 1 from app_bots b where b.bot = l.bot) as deleted
+      from bot_go_lives l where not l.prior and l.arm is not null and not ${TEAM_SQL("l.owner")}),
+    bots as (
+      select l.bot, l.owner, l.arm, l.deleted, l.hello_via, l.offered_at, l.posted_at, l.copied_at, l.dismissed_at, l.live_at < now() - interval '7 days' as matured,
+        exists (select 1 from bot_events e where e.bot = l.bot and e.id between r.lo and r.hi and e.at >= l.live_at and e.at < l.live_at + interval '7 days'
+          and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used') as others,
+        f.sent as follow_up, f.answer as follow_up_answer, f.sent_at as follow_up_at, u.sent as first_user, coalesce(f.answer = 'stopped' or u.answer = 'stopped', false) as stopped
+      from lives l cross join lateral (select
+        (select id from bot_events where at >= l.live_at - interval '1 minute' order by at limit 1) as lo,
+        (select id from bot_events where at < l.live_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r
+        left join lateral (select bool_or(n.result = 'sent') as sent, max(n.answer) as answer, min(n.at) filter (where n.result = 'sent') as sent_at from first_user_notices n where n.bot = l.bot and n.kind = 'follow_up') f on true
+        left join lateral (select bool_or(n.result = 'sent') as sent, max(n.answer) as answer from first_user_notices n where n.bot = l.bot and n.kind = 'first_user') u on true)
+    select a.arm,
+      (select count(*)::int from first_users_owners o where o.arm = a.arm and not ${TEAM_SQL("o.user_id")}) as owners,
+      count(b.bot)::int as bots,
+      count(b.bot) filter (where b.deleted)::int as deleted,
+      count(b.offered_at)::int as offers,
+      count(b.offered_at) filter (where b.hello_via = 'builder')::int as offers_builder,
+      count(b.offered_at) filter (where b.hello_via = 'elsewhere')::int as offers_elsewhere,
+      count(b.posted_at) filter (where b.offered_at is not null)::int as posted,
+      count(b.copied_at) filter (where b.offered_at is not null)::int as copied,
+      count(b.dismissed_at) filter (where b.offered_at is not null)::int as dismissed,
+      count(b.bot) filter (where b.matured)::int as bots_7d,
+      count(b.bot) filter (where b.matured and b.others)::int as used_by_others_7d,
+      round(100.0 * count(b.bot) filter (where b.matured and b.others) / nullif(count(b.bot) filter (where b.matured), 0), 1)::float as used_by_others_7d_pct,
+      count(distinct b.owner) filter (where b.matured)::int as owners_7d,
+      count(distinct b.owner) filter (where b.matured and b.others)::int as owners_used_by_others_7d,
+      count(b.bot) filter (where b.others)::int as used_by_others_so_far,
+      count(b.bot) filter (where b.follow_up)::int as follow_ups,
+      count(b.bot) filter (where b.follow_up and (b.follow_up_answer = 'posted' or b.posted_at > b.follow_up_at))::int as follow_up_posted,
+      count(b.bot) filter (where b.first_user)::int as first_user_notices,
+      count(b.bot) filter (where b.stopped)::int as tips_stopped
+    from (values ('test'), ('control')) as a (arm) left join bots b on b.arm = a.arm
+    group by a.arm order by a.arm desc`, [team]);
+  return rows;
+}
+
+/**
  * What happened in people's DMs with the shared app (dm_counts, src/discord/dm-counts.ts DM_KINDS): rows of UTC day,
  * kind and count over the last `days` UTC days, today's so far included, oldest first (a day or kind with none has no
  * row), and each kind's total over them. Counts only.

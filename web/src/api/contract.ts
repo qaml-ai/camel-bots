@@ -5,6 +5,7 @@ import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
   AppErrorReport,
+  HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
@@ -46,8 +47,8 @@ export interface Api {
   mode: "mock" | "real";
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
-  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`). */
-  updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
+  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean }): Promise<Me>;
   /** Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), for operations. */
   createFlowStep(step: CreateFlowStep): Promise<void>;
   /** Tell the server the app started for the signed-in person, on `page` (it keeps the first time), for operations. */
@@ -132,6 +133,10 @@ export interface Api {
   installUrl(id: string, guildId?: string): Promise<string>;
   /** What adding it asks next: whether it needs a text channel, and how people use it in a voice call. */
   nextSteps(id: string): Promise<NextSteps>;
+  /** Its hello as the success screen offers it now, at its first go-live; null when there's none to offer. */
+  hello(id: string): Promise<HelloDraft | null>;
+  /** What happened to its hello's offer; `post` posts it now as the bot (409 cannot_post, saying why; 409 no_offer when none is open). Its link, for a post. */
+  helloAction(id: string, action: HelloAction): Promise<string | null>;
   /** What publishing now would release. */
   changes(id: string): Promise<BotChanges>;
   /** Where messages can't reach it (a bot under its own app). */

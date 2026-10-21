@@ -300,8 +300,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, notices, permissions = [], hidden = [], placement = [] } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, notices, permissions, hidden, placement }, null, 2));
+    const { sending, sendingTips = sending, notices, permissions = [], hidden = [], placement = [], tips = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, notices, permissions, hidden, placement, tips }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -335,6 +335,14 @@ const commands: Record<string, () => Promise<void> | void> = {
       email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
     })), 90);
     if (placement[0]) console.log(`\n--- message (${placement[0].kind}, for @${placement[0].bot.name}) ---\nSubject (email): ${placement[0].message.subject}\n\n${placement[0].message.text}`);
+    if (sending && !sendingTips) console.log("\nFirst-real-users tips: off (OWNER_TIPS=off).");
+    table(`${tips.length} first-real-users tips due in the next day (the day-3 follow-up at the owner's usual hour; the first user besides the owner, held in their quiet hours; one a day per owner)`, tips.map((tip: any) => ({
+      kind: tip.kind, user: `${tip.user.name ?? "?"} (${tip.user.id})${tip.user.optedOut ? " tips off" : ""}`, bot: `@${tip.bot.name}`, due: tip.due, quiet: tip.quiet ? "yes" : "", email: tip.email ?? "no email",
+    })), 90);
+    for (const kind of ["follow_up", "first_user"]) {
+      const tip = tips.find((entry: any) => entry.kind === kind);
+      if (tip) console.log(`\n--- message (${kind}, for @${tip.bot.name}; the email's, the DM says the same with buttons) ---\nSubject (email): ${tip.message.subject}\n\n${tip.message.text}`);
+    }
   },
   async heal() {
     if (attempts) {

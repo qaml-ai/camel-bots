@@ -31,6 +31,8 @@ const VERBS: Record<string, readonly string[]> = {
   remove_app: ["remove", "delete", "app"],
   set_bot_profile: ["change", "set", "update", "apply", "look"],
   set_app_pictures: ["change", "set", "update", "apply", "picture", "pictures", "banner"],
+  // A bot's hello card (post_hello, a form): its yes is Post it.
+  post_hello: ["post", "send"],
 };
 const ACTIONS = new Set(Object.values(VERBS).flat());
 

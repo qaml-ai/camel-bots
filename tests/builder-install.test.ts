@@ -19,6 +19,7 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
 const CHANNEL = "200000000000000002";
+const DICE = "200000000000000003";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
@@ -48,11 +49,17 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true }] };
     if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: USERS.ana };
-    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }] };
+    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }, { id: DICE, name: "dice", type: 0, position: 1 }] };
+    // A bot's hello: its channel, and the server's roles and the app's member (it may post there).
+    if (req.method === "GET" && (req.path === `/channels/${CHANNEL}` || req.path === `/channels/${DICE}`)) return { body: { id: req.path.split("/")[2], type: 0, guild_id: GUILD, permission_overwrites: [] } };
+    if (req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String(1n << 10n | 1n << 11n) }] };
+    if (req.path === `/guilds/${GUILD}/members/${APP}`) return { body: { roles: [] } };
+    if (req.path === "/users/@me" && req.headers.authorization === "Bot bot-token") return { body: { id: APP, username: "camelBot" } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
   const { pool } = await testDatabase();
+  const db = pool();
   node = await createNode({
     node: "install-chat-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
@@ -110,13 +117,13 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
-  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline" } } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline"; content?: unknown } } = {}) => {
     const params = {
       name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}),
       ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}),
     };
     const result = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, identity))).json()).result;
-    if (result.resultType === "input_required") return { asked: result.inputRequests.input_1.params as { mode: string; url: string; message: string } };
+    if (result.resultType === "input_required") return { asked: result.inputRequests.input_1.params as { mode: string; url: string; message: string; requestedSchema?: any } };
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
@@ -144,9 +151,50 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(input.state, "answered");
   assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
   // Made again with the answer: where it went.
+  // Its first go-live, and Ana is in the first-users test's arm that gets a hello (src/api/first-users.ts): camel-builder
+  // offers it, as its call goes on (no DM card).
   assert.deepEqual((await call("request_install", { bot: "dice" }, { key: "call-1", answer: { action: "accept" } })).value, {
     done: true, bot: { id: bot, name: "dice" }, guild: { id: GUILD, name: "Test server" }, channel: { id: CHANNEL, name: "general" },
+    hello: "Call post_hello for @dice now, with nothing before it: its card says it's live in Test server and offers to post its hello in #general. Don't write the hello yourself.",
   });
+  assert.equal(discord.requests.filter(req => req.method === "POST" && req.path === "/users/@me/channels").length, 0);
+  // post_hello: a card (a form) with the offer, then its words; Not now, Copy it and Post it are each kept.
+  const words = "Hi, I'm dice. Here's what I can do:\n- /dice hello · Say hello\nOr start a message with my name, like “dice, hi”.";
+  const offer = "dice is live in Test server. Want dice to say hi so your group knows it's there? It would post this in #general. Reply to change the words or the channel.";
+  const hello = await call("post_hello", { bot }, { key: "hello-1" });
+  assert.deepEqual([hello.asked?.mode, hello.asked?.message, hello.asked?.requestedSchema?.properties.hello.enum], ["form", `${offer}\n\n${words}`, ["post", "copy"]]);
+  assert.deepEqual((await call("post_hello", { bot }, { key: "hello-1", answer: { action: "decline" } })).value, { posted: false, reason: "Not now: they don't want it posted. Don't offer it again unless they ask." });
+  const kept = async () => (await db.query("select offered_at is not null as offered, dismissed_at is not null as dismissed, copied_at is not null as copied, posted_at is not null as posted, hello_via from bot_go_lives where bot = $1", [bot])).rows[0];
+  assert.deepEqual(await kept(), { offered: true, dismissed: true, copied: false, posted: false, hello_via: "builder" });
+  // Never a channel it isn't added to, by name or id (on the shared app, other owners' bots' channels are camelBot's too).
+  assert.match(String((await call("post_hello", { bot, channel: "#dice" }, { key: "hello-u1" })).value), /@dice isn't added to a channel called #dice\. Its hello can go only in a channel it's added to\./);
+  assert.match(String((await call("post_hello", { bot, channel: DICE }, { key: "hello-u2" })).value), /@dice isn't added to that channel\./);
+  assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: DICE })).status, 201);
+  // Other words, in another of its channels, when asked: copied, to post them yourself.
+  const other = await call("post_hello", { bot, text: "Hi @everyone, I'm dice. Roll with /dice hello.", channel: "#dice" }, { key: "hello-2" });
+  assert.equal(other.asked?.message, "dice is live in Test server. Want dice to say hi so your group knows it's there? It would post this in #dice. Reply to change the words or the channel.\n\nHi @everyone, I'm dice. Roll with /dice hello.");
+  assert.deepEqual((await call("post_hello", { bot, text: "Hi @everyone, I'm dice. Roll with /dice hello.", channel: "#dice" }, { key: "hello-2", answer: { action: "accept", content: { hello: "copy" } } })).value, {
+    posted: false, copied: true, channel: "#dice", text: "Hi @everyone, I'm dice. Roll with /dice hello.", next: "They copied it to post it themselves: nothing more to do.",
+  });
+  assert.match(String((await call("post_hello", { bot, channel: "nowhere" }, { key: "hello-x" })).value), /isn't added to a channel called #nowhere/);
+  // Post it: as the bot, mentioning no one (@everyone pings nobody), recorded as its message.
+  const said = { bot, text: "Hi @everyone, I'm dice.", channel: DICE };
+  assert.ok((await call("post_hello", said, { key: "hello-3" })).asked);
+  const posted = (await call("post_hello", said, { key: "hello-3", answer: { action: "accept", content: { hello: "post" } } })).value;
+  const message = discord.requests.find(req => req.method === "POST" && req.path === `/channels/${DICE}/messages`)!;
+  const { nonce, ...body } = message.body;
+  assert.deepEqual(body, { content: "Hi @everyone, I'm dice.", allowed_mentions: { parse: [] }, enforce_nonce: true });
+  assert.match(nonce, /^[\w-]{25}$/);
+  const { rows: [sent] } = await db.query("select message, bot from discord_sent where channel = $1", [DICE]);
+  assert.equal(sent.bot, bot);
+  assert.deepEqual(posted, { posted: true, bot: { id: bot, name: "dice" }, channel: "#dice", url: `https://discord.com/channels/${GUILD}/${DICE}/${sent.message}`, text: "Hi @everyone, I'm dice." });
+  // The same call again (camelRun's retry) posts nothing more.
+  assert.deepEqual((await call("post_hello", said, { key: "hello-3", answer: { action: "accept", content: { hello: "post" } } })).value, posted);
+  assert.equal(discord.requests.filter(req => req.method === "POST" && req.path === `/channels/${DICE}/messages`).length, 1);
+  // Taken out of #dice: no hello goes there again.
+  assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/bindings/${GUILD}/${DICE}`)).status, 204);
+  assert.match(String((await call("post_hello", { bot, channel: DICE }, { key: "hello-u3" })).value), /@dice isn't added to that channel\./);
+  assert.deepEqual(await kept(), { offered: true, dismissed: true, copied: true, posted: true, hello_via: "builder" });
   // The link again changes nothing more; the request is done.
   assert.match(await go(`/bots/${bot}/add?request=${request}`, ana), /installError=This%20link%20expired/);
 

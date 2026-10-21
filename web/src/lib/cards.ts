@@ -32,7 +32,17 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     const bot = findBot(bots, part.args?.bot);
     return asking(bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app");
   }
+  if (kind === "hello" && input) return asking(helloParts(input.message).intro);
   return null;
+}
+
+/**
+ * A bot's hello card's words (post_hello: src/api/builder.ts HELLO_FORM): the offer, a blank line, then the hello it
+ * would post.
+ */
+export function helloParts(message: string): { intro: string; text: string } {
+  const [intro = "", ...words] = message.split("\n\n");
+  return { intro, text: words.join("\n\n") };
 }
 
 /**
@@ -42,7 +52,10 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
  */
 export function typedApprovalOf(text: string, part: ToolPart | null, bots: readonly Bot[], now = Date.now()): ChatInput | null {
   const input = part?.state === "input_required" ? part.input : undefined;
-  if (!part || !input || cardKind(part) !== "approval" || input.kind !== "approval" || input.answering || input.expiresAt <= now) return null;
+  if (!part || !input || input.answering || input.expiresAt <= now) return null;
+  // A bot's hello card: a clear yes is Post it.
+  if (cardKind(part) === "hello" && input.kind === "form") return typedApproval(text, "post_hello") ? input : null;
+  if (cardKind(part) !== "approval" || input.kind !== "approval") return null;
   const args = (input.detail.arguments ?? {}) as Record<string, unknown>;
   const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
   if (typeof args.bot === "string" && !bot) return null;

@@ -160,7 +160,8 @@ export function ChatPage({ me }: { me: Me }) {
     if (approving) {
       setDraftText("");
       try {
-        await chat.answer(approving, true);
+        // A bot's hello card is a form: its yes is Post it.
+        await chat.answer(approving, approving.kind === "form" ? { hello: "post" } : true);
       } catch (error) {
         setDraftText(typed);
         toast.error(errorText(error));

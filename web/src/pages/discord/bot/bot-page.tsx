@@ -1,7 +1,7 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
@@ -85,6 +85,12 @@ function Page({ bot }: { bot: Bot }) {
     : search.installError ? { error: search.installError }
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
+  // From a link that asks camel-builder about it (a hello's DM card): the chat, with the words in its box.
+  useEffect(() => {
+    if (search.ask === undefined) return;
+    buildInChat({ id: bot.id, name: bot.name }, search.ask);
+    void navigate({ to: "/", replace: true });
+  }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>(search.tab ?? "activity");
   const { servers, waiting, waitFor } = useAppServers(bot);
