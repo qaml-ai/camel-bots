@@ -138,6 +138,7 @@ export const Binding = z.object({
   allChannels: z.literal(true).optional().describe("It hears every channel (and thread) of the server its app can view, channels made later too: one binding for the server, without a channel"),
   auto: z.literal(true).optional().describe("With allChannels: the install put it in every channel (a voice bot whose code read no channel), not its owner. It gets no message, reaction, edit or delete events there until its owner picks channels (or All channels)"),
   pickChannels: z.literal(true).optional().describe("With auto: its live code now reads channels (message, reaction, messageEdited or messageDeleted handlers), so its owner should pick its channels there"),
+  joined: z.literal(true).optional().describe("With allChannels: its own Discord app joined the server (someone added the app with its invite link) where it had no channels, so it went into every channel there, as most Discord bots do. It hears them as allChannels does; channels picked there replace it"),
   camelInstalled: z.boolean().describe("Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"),
 }).meta({ id: "Binding" });
 

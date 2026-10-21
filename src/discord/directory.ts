@@ -83,11 +83,19 @@ export interface DmTalk {
 /** What `bind` takes for a bot that hears every channel of a guild its app can view (GuildBot.all). */
 export const ALL_CHANNELS = "all";
 
-/** A bot's place in one guild: its channels, or every channel (`all`, with no channels; `auto`: the install's, GuildBot.auto). */
+/**
+ * A bot's place in one guild: its channels, or every channel (`all`, with no channels; `auto`: the install's,
+ * GuildBot.auto; `joined`: its own app's joining the server, `bindJoined`).
+ */
 export interface Binding {
   channels: Snowflake[];
   all: boolean;
   auto?: boolean;
+  /**
+   * With `all`: its own app joined the server (someone added the app with its invite link) and it had no channels
+   * there, so it went into every one, as most Discord bots do. It hears as `all` does; channels picked replace it.
+   */
+  joined?: boolean;
 }
 
 /**
@@ -97,9 +105,13 @@ export interface Binding {
 export const hears = (binding: { channels: Snowflake[]; all?: boolean; auto?: boolean } | null, channel: Snowflake, parent: Snowflake | null = null) =>
   !!binding && ((!!binding.all && !binding.auto) || binding.channels.includes(channel) || (parent !== null && binding.channels.includes(parent)));
 
-/** What `bind` takes besides the channels: `auto`, every channel picked by the install, not the owner (GuildBot.auto). */
+/**
+ * What `bind` takes besides the channels: `auto`, every channel picked by the install, not the owner (GuildBot.auto);
+ * `joined`, every channel because its own app joined the server (Binding.joined).
+ */
 export interface BindOptions {
   auto?: boolean;
+  joined?: boolean;
 }
 
 /** A bring-your-own app's bot, with the handlers of the version it runs as `GuildBot` has them: what its gateway routes by. */
@@ -154,6 +166,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    */
   bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options?: BindOptions): Promise<void>;
   unbind(bot: string, guild: Snowflake): Promise<void>;
+  /**
+   * A bot under its own app whose app joined `guild`: every channel there (Binding.joined), unless it has a binding there
+   * already (its owner's picks stay). Returns whether it bound. Not for a bot on the shared app (false).
+   */
+  bindJoined(bot: string, guild: Snowflake): Promise<boolean>;
   /**
    * Which bot sent a message (the shared app has one Discord user, so this is the only way to tell), and its chain
    * depth (1 by default; hear-bots.ts).
@@ -347,6 +364,7 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #bindings = new Map<Snowflake, Map<string, Snowflake[] | typeof ALL_CHANNELS>>();
   /** `${guild}:${bot}` of every-channel bindings the install made (GuildBot.auto). */
   readonly #auto = new Set<string>();
+  readonly #joined = new Set<string>();
   readonly #sent = new Map<string, string>();
   /** When each record of `#sent` was made, epoch ms. */
   readonly #sentAt = new Map<string, number>();
@@ -430,7 +448,9 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
     const bound = this.#bindings.get(guild)?.get(bot);
-    return bound === undefined ? null : bound === ALL_CHANNELS ? { channels: [], all: true, ...(this.#auto.has(`${guild}:${bot}`) ? { auto: true } : {}) } : { channels: [...bound], all: false };
+    if (bound === undefined) return null;
+    if (bound !== ALL_CHANNELS) return { channels: [...bound], all: false };
+    return { channels: [], all: true, ...(this.#auto.has(`${guild}:${bot}`) ? { auto: true } : {}), ...(this.#joined.has(`${guild}:${bot}`) ? { joined: true } : {}) };
   }
 
   async allChannelGuilds(bot: string): Promise<Snowflake[]> {
@@ -496,10 +516,19 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#bindings.set(guild, bots);
     if (channels === ALL_CHANNELS && options.auto) this.#auto.add(`${guild}:${bot}`);
     else this.#auto.delete(`${guild}:${bot}`);
+    if (channels === ALL_CHANNELS && options.joined && !options.auto) this.#joined.add(`${guild}:${bot}`);
+    else this.#joined.delete(`${guild}:${bot}`);
+  }
+
+  async bindJoined(bot: string, guild: Snowflake): Promise<boolean> {
+    if (!this.#bots.get(bot)?.app || this.#bindings.get(guild)?.has(bot)) return false;
+    await this.bind(bot, guild, ALL_CHANNELS, { joined: true });
+    return true;
   }
 
   async unbind(bot: string, guild: Snowflake): Promise<void> {
     this.#auto.delete(`${guild}:${bot}`);
+    this.#joined.delete(`${guild}:${bot}`);
     const bots = this.#bindings.get(guild);
     bots?.delete(bot);
     if (bots?.size === 0) this.#bindings.delete(guild);
