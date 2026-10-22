@@ -521,6 +521,25 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🔔", label: "Notify me list", prompt: "Add a Notify me button under each announcement. When staff post news, mention the people who opted in, and let them press the button again to opt out." },
     ],
   },
+  // camelai.com/discord/anime-bot. The prefill is the page's hero prompt (its pilot storyboard's script), and the add-on
+  // ids are its channel dial's six channels. Follows in the bot's database, private replies, a schedule or one alarm per
+  // episode, ctx.fetch to Kitsu's public API (no key), embeds with a thumbnail, buttons, threads on a message, and
+  // mentions of each follower (docs/bot-authoring.md).
+  anime: {
+    title: "What should your anime bot do?",
+    subtitle: "Here's a start. Change the channel or the shows, or add more below.",
+    prefill: "Make an anime bot for our server. Members follow and unfollow shows and see their own list. When someone asks what's on tonight, say which shows air and when. When a followed show's new episode comes out, post it in #airing with its picture and score, and mention everyone who follows it. Look the shows up on Kitsu.",
+    placeholder: "Post new episodes in #airing and mention the fans of each show",
+    ideas: [],
+    addOns: [
+      { id: "lookup", emoji: "🔎", label: "Look up any show", sentence: "Add a lookup command that shows any show's poster, score, episode count, status and a short summary." },
+      { id: "season", emoji: "📅", label: "Season lineup", sentence: "Every Monday at 12:00 UTC, post the top 10 shows airing this season with their posters and scores." },
+      { id: "guess", emoji: "🎯", label: "Guess the anime", sentence: "Add a guess-the-anime game that posts a show's poster with four title buttons, gives a point for the right answer, and keeps a leaderboard." },
+      { id: "party", emoji: "🍿", label: "Watch parties", sentence: "Add watch parties with Going and Maybe buttons, and mention everyone going 30 minutes before it starts." },
+      { id: "threads", emoji: "🧵", label: "Episode threads", sentence: "Start a thread on each new episode's post, named after the show and episode, for people to talk about it." },
+      { id: "ratings", emoji: "⭐", label: "Episode ratings", sentence: "Add 1 to 5 star buttons under each new episode, one vote per member, with the average shown on the post." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
