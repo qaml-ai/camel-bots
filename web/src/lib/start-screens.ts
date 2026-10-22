@@ -502,6 +502,25 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "take-down", emoji: "📉", label: "Off the wall when stars drop", sentence: "If a message drops below the line, take its post off #starboard." },
     ],
   },
+  // camelai.com/discord/embed-bot. The prefill is the page's hero prompt, and the ideas are its six type-case drawers
+  // (ids form, rules, weekly, patch, ai, notify on the page). A staff-only command with a form, an embed with buttons, a
+  // private preview, schedule.at and every, edit, ctx.ai and images.generate, and mentions of people who opted in
+  // (docs/bot-authoring.md).
+  embed: {
+    title: "What should your announcement bot do?",
+    subtitle: "Here's a start. Change the form or the channel, or start from an idea below.",
+    prefill: "Make an announcement bot. Staff use an announce command that opens a form with a title, message, color, image link and when to post. Show a private preview with Post, Schedule, Edit and Cancel buttons. Post it in #announcements as an embed with that color and image, plus an I'm in button that gives the Game Night role, right away or at the time they picked.",
+    placeholder: "Let staff post announcements as embeds with a form",
+    ideasLabel: "Or start from an idea:",
+    ideas: [
+      { emoji: "📣", label: "Announce with a form", prompt: "Give staff with Manage Messages an announce command that opens a form for the title, message, color, image link and channel. Show me a private preview with Post and Cancel, then post it as an embed." },
+      { emoji: "📖", label: "Rules panel", prompt: "Post our server rules as an embed with a blue bar and our logo. Under it, add link buttons to our FAQ and our website, and an I agree button that gives the Member role." },
+      { emoji: "🔁", label: "Weekly roundup", prompt: "Every Monday at 9 AM post our weekly events embed in #announcements, with what's on each day and a Read the rules link button. Let staff change the list with an edit command." },
+      { emoji: "📦", label: "Patch notes", prompt: "Let staff post patch notes as a panel with an accent color, a version heading, a list of changes and a gallery of screenshots, with a link button to the full notes." },
+      { emoji: "✨", label: "AI writer", prompt: "A draft command turns my rough notes into a friendly announcement with a title and an AI-made banner, and shows me a private preview with Post, Edit and Cancel before it goes out." },
+      { emoji: "🔔", label: "Notify me list", prompt: "Add a Notify me button under each announcement. When staff post news, mention the people who opted in, and let them press the button again to opt out." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
