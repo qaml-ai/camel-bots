@@ -137,9 +137,10 @@ export const THRESHOLDS = Object.freeze({
    * Failing for everyone at once (ai_calls_failing, bots_failing_wide, and builder_turns made a
    * platform_fault): in `windowMin`, at least `failures` failures, from at least `bots` bots (or people, for
    * camel-builder) and `owners` owners, and at least `rate` of the tries. bots_failing_wide counts a bot failing at
-   * `botFailures` failures and over `rate` of its events.
+   * `botFailures` failures and over `rate` of its events, unless it already met that condition in the preceding
+   * `baselineMin` minutes: chronic bot bugs overlapping in a window aren't a platform outage. Quiet bots still count.
    */
-  platformWide: { windowMin: 15, failures: 5, bots: 3, owners: 2, rate: 0.5, botFailures: 2 },
+  platformWide: { windowMin: 15, baselineMin: 60, failures: 5, bots: 3, owners: 2, rate: 0.5, botFailures: 2 },
   /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
   /** Self-healing attempts ending in `error` in 24 hours: at least `errors`, and over `rate` of those that ended. */
@@ -454,17 +455,25 @@ async function botFailures(db: Db): Promise<Finding[]> {
  * Many owners' bots failing at once (THRESHOLDS.platformWide): each at `botFailures` failures and over `rate` of its
  * events, `bots` bots of `owners` owners. One broken bot is its owner's (bot_failures), and one or two at a time is
  * the usual; several people's at once is a fault of ours (a runtime, storage or ctx.ai failure) that their per-bot
- * user_fault findings would hide. Each bot's own finding stays as it is.
+ * user_fault findings would hide. Exclude bots already failing in the preceding baseline: chronic bugs overlapping
+ * aren't a new outage. No baseline events means a quiet bot, which still counts. Each bot's own finding stays as it is.
  */
 async function botsFailingWide(db: Db): Promise<Finding[]> {
-  const { windowMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
+  const { windowMin, baselineMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
   const { rows } = await db.query(`
+    with before as (
+      select bot from bot_events
+      where at > now() - make_interval(mins => $1::int + $4::int) and at <= now() - make_interval(mins => $1)
+      group by bot
+      having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
+    )
     select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
       (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
     from bot_events e left join discord_bots d using (bot) left join app_bots b using (bot)
-    where e.at > now() - make_interval(mins => $1) group by 1, 2, 3
+    where e.at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
+    group by 1, 2, 3
     having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3
-    order by failed desc`, [windowMin, botFailures, rate]);
+    order by failed desc`, [windowMin, botFailures, rate, baselineMin]);
   const people = new Set(rows.map(row => row.owner)).size;
   if (rows.length < bots || people < owners) return [];
   const failed = rows.reduce((sum, row) => sum + row.failed, 0);

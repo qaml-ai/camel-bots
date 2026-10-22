@@ -17,11 +17,15 @@ after(() => camelRun.close());
 
 const OWNERS = ["400000000000000001", "400000000000000002", "400000000000000003"];
 await db.query("insert into users (id, name) select id, 'u' || id from unnest($1::text[]) as id", [OWNERS]);
-// Three bots of three owners, and a fourth of the first owner.
-const BOTS = ["bw000000000000001", "bw000000000000002", "bw000000000000003", "bw000000000000004"];
-await db.query("insert into app_bots (bot, owner) select * from unnest($1::text[], $2::text[])", [BOTS, [...OWNERS, OWNERS[0]]]);
+// Three bots of three owners, and two more of the first two owners.
+const BOTS = ["bw000000000000001", "bw000000000000002", "bw000000000000003", "bw000000000000004", "bw000000000000005"];
+await db.query("insert into app_bots (bot, owner) select * from unnest($1::text[], $2::text[])", [BOTS, [...OWNERS, ...OWNERS.slice(0, 2)]]);
 
 const find = async (check: string): Promise<Finding[]> => (await detect(db)).filter(finding => finding.check === check);
+const events = (bot: string, failed: number, ok: number, agoMin = 0) => db.query(`
+  insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at)
+  select $1, 1, 'message', i > $2::int, case when i > $2::int then null else 'code' end, case when i > $2::int then null else 'The AI request failed; try again' end, 5, 'n1', now() - make_interval(mins => $4)
+  from generate_series(1, $2::int + $3::int) as i`, [bot, failed, ok, agoMin]);
 
 test("ctx.ai failing across bots, from each node's minute counts; a few failures in many calls aren't", async () => {
   const minute = (ok: number, failed: number, bots: string[], kinds: Record<string, number>) =>
@@ -67,10 +71,6 @@ test("ctx.ai's counts: answers and failures of ours counted; a budget used or th
 });
 
 test("many owners' bots failing at once: critical and ours, whatever each bot's own (user_fault) finding says", async () => {
-  const events = (bot: string, failed: number, ok: number) => db.query(`
-    insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node)
-    select $1, 1, 'message', i > $2::int, case when i > $2::int then null else 'code' end, case when i > $2::int then null else 'The AI request failed; try again' end, 5, 'n1'
-    from generate_series(1, $2::int + $3::int) as i`, [bot, failed, ok]);
   // Two failing events each (below bot_failures' 5): only the wide check sees them.
   for (const bot of BOTS.slice(0, 3)) await events(bot, 2, 1);
   const [wide] = await find("bots_failing_wide");
@@ -85,6 +85,34 @@ test("many owners' bots failing at once: critical and ours, whatever each bot's 
   assert.equal((await find("bots_failing_wide")).length, 0);
   assert.equal((await find("bot_failures")).length, 2);
   await db.query("delete from bot_events");
+});
+
+for (const baseline of ["failing", "healthy", "quiet"] as const) {
+  test(`many owners' bots failing now, ${baseline} in the preceding hour`, async () => {
+    try {
+      for (const bot of BOTS.slice(0, 3)) {
+        if (baseline !== "quiet") await events(bot, baseline === "failing" ? 2 : 0, 1, 45);
+        await events(bot, 2, 1);
+      }
+      const found = await find("bots_failing_wide");
+      assert.equal(found.length, baseline === "failing" ? 0 : 1);
+      if (baseline !== "failing") {
+        assert.match(found[0].summary, /^3 bots of 3 owners failing at once: 6 failed events in 15 min/);
+        assert.deepEqual((found[0].detail?.top as Array<{ bot: string }>).map(row => row.bot).sort(), BOTS.slice(0, 3));
+      }
+    } finally { await db.query("delete from bot_events"); }
+  });
+}
+
+test("many owners' bots failing now: only newly failing bots count beside chronic failures", async () => {
+  try {
+    for (const bot of BOTS.slice(0, 2)) await events(bot, 2, 1, 45);
+    for (const bot of BOTS.slice(2)) await events(bot, 0, 3, 45);
+    for (const bot of BOTS) await events(bot, 2, 1);
+    const [wide] = await find("bots_failing_wide");
+    assert.match(wide.summary, /^3 bots of 3 owners failing at once: 6 failed events in 15 min/);
+    assert.deepEqual((wide.detail?.top as Array<{ bot: string }>).map(row => row.bot).sort(), BOTS.slice(2));
+  } finally { await db.query("delete from bot_events"); }
 });
 
 test("camel-builder failing for everyone: a critical platform fault beside the usual product signal", async () => {
