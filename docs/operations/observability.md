@@ -977,7 +977,7 @@ The same last event does not create another abandoned finding every round. New a
 
 | class | what it is | who hears of it |
 |---|---|---|
-| `platform_fault` | Ours, and breaking now: the shared gateway (stalls, closes, fatal, missing), the event inbox (backlog, retries, drops), API 5xx, sign-in failures, a quiet spell of sign-ups, camelRun spend at 80% of the cap, the camel app at 95 servers or 9,000 reachable users, a moderation breaker tripped on the shared camel app, and a bot's failures when the runtime caused most of them (reason `host`). | An opening email (6-hour cooldown per key), recovery for incidents over 60 minutes, and the digest. |
+| `platform_fault` | Ours, and breaking now: the shared gateway (stalls, closes, fatal, missing), the event inbox (backlog, retries, drops), API 5xx, sign-in failures, a quiet spell of sign-ups, camelRun spend at 80% of the cap, the camel app at 95 servers or 9,000 reachable users, a moderation breaker tripped on the shared camel app, and a bot's failures when the runtime caused most of them (reason `host`). | An opening email (6-hour cooldown per key), recovery for every emailed opening, and the digest. |
 | `user_fault` | A user's own code or own app: a bot's handler failing, an own app needing a token or its gateway down or looping, mass moderation, a moderation breaker tripped, missing permissions, channels its app can't view. The owner is who can fix it; camel-builder and the owner notices tell them. | The digest only. |
 | `product_signal` | How the product is used and where it rubs: funnel drops, a builder budget hit, camel-builder's tool errors and failed turns, the provider's refusals, camelRun spend at 50%, the camel app at 75 servers or 7,500 reachable users. | The digest only. |
 | `quiet` | Probably nothing wrong, worth a look: a busy bot gone quiet, a slow drain. | The digest only. |
@@ -1000,9 +1000,7 @@ it a `platform_fault`.
   same round. The cooldown uses earlier rows' `emailed_at`, including openings marked handled this way.
 - **While it keeps being found**, nothing more is sent. A finding that is found again only updates its last-seen time.
 - **When it hasn't been found for 15 minutes**, it resolves. A "resolved" email sends only if its opening was emailed
-  and it was open for strictly more than 60 minutes (`resolved_at - opened_at`). Shorter incidents close quietly and
-  never send a delayed recovery. The constants are `RESOLVE_MS`, `RESOLVED_EMAIL_MIN` and `REOPEN_EMAIL_HOURS` in
-  src/ops/watcher.ts.
+  regardless of how long it was open. The constants are `RESOLVE_MS` and `REOPEN_EMAIL_HOURS` in src/ops/watcher.ts.
 - **Some checks must last before they email** (see "confirm" in the table). One that resolves before then never emails.
 - **One-off findings** (a funnel drop, a budget hit, a slow drain, a quiet spell of sign-ups) open once ever per key and close quietly.
 - **A failed email** is tried again next round, for up to a day.

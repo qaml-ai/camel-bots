@@ -17,7 +17,7 @@ import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } fro
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
  * `ops:watcher` lease, run the checks below and keep what they find in ops_findings, each with its class. A platform
- * fault is emailed to the team as it opens (with a per-key cooldown), and on resolution if it lasted over an hour;
+ * fault is emailed to the team as it opens (with a per-key cooldown), and on resolution if its opening was emailed;
  * an issue that goes on sends nothing more. Everything else is emailed only in the daily digest (DIGEST_HOUR UTC).
  */
 export const WATCHER_ACTOR = "ops:watcher";
@@ -319,8 +319,7 @@ async function external<T>(db: Db, key: string): Promise<T | null> {
 
 /** A finding not seen for this long is resolved. */
 export const RESOLVE_MS = 15 * 60_000;
-/** Brief incidents close quietly; flapping keys don't page again within six hours. */
-export const RESOLVED_EMAIL_MIN = 60;
+/** Flapping keys don't page again within six hours. */
 export const REOPEN_EMAIL_HOURS = 6;
 export const DIGEST_HOUR = 15;
 
@@ -1253,7 +1252,7 @@ export interface WatcherMail { mailer: Mailer; from: string; to: string[] }
 
 /**
  * Email what is due, platform faults only (the rest wait for the digest): those opened and lasted long enough that were
- * not emailed yet (in the last day), in one email; then those resolved after over an hour whose opening was emailed,
+ * not emailed yet (in the last day), in one email; then those resolved whose opening was emailed,
  * in another. Reopens within six hours are consumed without sending, and don't send a recovery either. Otherwise
  * marked only once sent: a failed send is tried next tick.
  */
@@ -1279,12 +1278,11 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
     }, AbortSignal.timeout(15_000));
     await db.query("update ops_findings set emailed_at = now() where id = any($1)", [due.map(row => row.id)]);
   }
-  // Duration is fixed at resolution: a short incident skipped here can never become due on a later tick.
+  // Send recovery for every emailed opening, regardless of incident duration.
   const { rows: closed } = await db.query(`
     select id, summary, opened_at, resolved_at from ops_findings
     where resolved_at is not null and resolved_emailed_at is null and emailed_at is not null and notify_resolved and resolved_at > now() - interval '1 day'
-      and resolved_at - opened_at > make_interval(mins => $1)
-    order by resolved_at`, [RESOLVED_EMAIL_MIN]);
+    order by resolved_at`);
   if (closed.length) {
     const lines = closed.map(row => `- ${row.summary}\n    open ${(row.opened_at as Date).toISOString()} to ${(row.resolved_at as Date).toISOString()}`);
     await mail.mailer.send({

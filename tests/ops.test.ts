@@ -1,7 +1,7 @@
 // Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ answers only the operator's bearer
 // token (and is not there without one), and never answers tokens, client secrets, sessions or people's messages unless
 // asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
-// a platform fault once, and on resolution after over an hour, and puts everything else in the daily digest only. A real node
+// a platform fault once, and on resolution if its opening was emailed, and puts everything else in the daily digest only. A real node
 // on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
