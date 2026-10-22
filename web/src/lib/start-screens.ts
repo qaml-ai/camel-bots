@@ -379,7 +379,8 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "champion", emoji: "👑", label: "Weekly champion", sentence: "Every Sunday evening, post the week's top players, give the winner the Trivia Champ role, and take it from last week's champion." },
       { id: "own-list", emoji: "📝", label: "Members send questions", sentence: "Add a Send a question button that opens a form, and let staff approve each question before it joins the list." },
     ],
-  },  // camelai.com/discord/leveling-bot. The prefill is the page's tuner at its default rules, and the add-on ids are its
+  },
+  // camelai.com/discord/leveling-bot. The prefill is the page's tuner at its default rules, and the add-on ids are its
   // badges' ids (perk-<id>). XP, levels and cooldown times in the bot's database, roles by addRole, the weekend by two
   // schedules and a stored flag, the picture by images.generate with the avatar (docs/bot-authoring.md).
   leveling: {
@@ -624,6 +625,271 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "trending", emoji: "🔥", label: "Trending adds", sentence: "Every Wednesday at 9 AM Eastern, post the 10 most-added players on Sleeper over the last day, and say the list comes from Sleeper." },
       { id: "rankings", emoji: "📈", label: "Power rankings", sentence: "Every Wednesday, post power rankings for every team from the standings and last week's points, with one friendly line of trash talk each." },
       { id: "standings", emoji: "🏆", label: "Standings", sentence: "Post the standings every Tuesday at 9 AM Eastern, with wins, losses and points for, and add a standings command for any time." },
+    ],
+  },
+  // camelai.com/discord/verification-bot. The prefill is the page's one-button gate, and the ideas are its four keys. A
+  // button that gives a role and answers privately, a form opened by the button, an account's age from its Discord id,
+  // Approve and Deny for moderators only, channels hidden by setPermissions, member joins, a DM, and a kick by alarm
+  // (docs/bot-authoring.md).
+  verification: {
+    title: "What should your verification bot do?",
+    subtitle: "Here's a start. Change anything you like, pick another way in, or add more below.",
+    prefill: "Post our rules in #rules with a green Verify button. When someone presses it, give them the Verified role and tell them privately that they're in.",
+    placeholder: "Post a Verify button in #rules that gives new members the Verified role",
+    ideasLabel: "Or pick a way in:",
+    ideas: [
+      { emoji: "✅", label: "One button", prompt: "Post our rules in #rules with a green Verify button. When someone presses it, give them the Verified role and tell them privately that they're in." },
+      { emoji: "💬", label: "A quick question", prompt: "Post a Verify button in #rules that opens a short form asking how they found our server. Give the Verified role when they send it, and post their answer in #verify-log for our staff." },
+      { emoji: "📝", label: "A rules quiz", prompt: "Post a Verify button that opens a form with three multiple-choice questions about our rules. Give the Verified role when all three answers are right, and let people try again if they miss one." },
+      { emoji: "👍", label: "Staff say yes", prompt: "Add a Verify button in #rules that gives the Verified role. If their Discord account is less than a week old, post them in #staff-review instead, with Approve and Deny buttons that only moderators can use." },
+    ],
+    addOnGroups: [
+      {
+        label: "The gate",
+        addOns: [
+          { id: "hide-channels", emoji: "🚪", label: "Hide channels until verified", sentence: "Make the Verified role for me, and hide our other channels until people have it." },
+          { id: "greet", emoji: "👋", label: "Greet newcomers", sentence: "When someone joins, mention them in #rules and point them to the Verify button." },
+          { id: "welcome-dm", emoji: "💌", label: "Welcome DM", sentence: "Send a friendly welcome DM once they're verified." },
+        ],
+      },
+      {
+        label: "For staff",
+        addOns: [
+          { id: "verify-log", emoji: "📋", label: "Log verifications", sentence: "Post each verification in #verify-log with the member's name and picture." },
+          { id: "new-accounts", emoji: "🕵️", label: "Review new accounts", sentence: "Send accounts younger than a week to #staff-review, with Approve and Deny buttons that only moderators can use." },
+          { id: "clear-unverified", emoji: "🧹", label: "Clear out after a day", sentence: "Remove members who are still unverified a day after joining." },
+        ],
+      },
+    ],
+  },
+  // camelai.com/discord/ai-chatbot. The ideas are the page's six idea cards, and the add-on ids are its skills
+  // (screenshots, web, images, memory, voice, dms) after its teach and handoff sections. An agent with web search,
+  // images and memory, #faq and #rules read by fetchMessages, answers staff add kept in its database, a private thread
+  // with staff, voice messages transcribed, and a Chat in DMs button (docs/bot-authoring.md).
+  "ai-chat": {
+    title: "What should your AI chatbot do?",
+    subtitle: "It answers from your FAQ and rules, and calls in staff for the tricky ones. Describe it, or pick an idea.",
+    placeholder: "Answer questions in #help from our FAQ and rules, friendly and short",
+    ideas: [
+      { emoji: "📚", label: "FAQ helper", prompt: "Answer questions in #help from our FAQ and rules, and point people to the right channel. When a question needs a person, open a private thread with a staff member." },
+      { emoji: "🗺️", label: "Game guide", prompt: "Explain our game's lore, classes and systems to new members, and search the web for the latest news when someone asks what's new." },
+      { emoji: "🛠️", label: "Screenshot helper", prompt: "Help people in #tech-support with screenshots of errors. Explain what went wrong and walk them through the fix step by step." },
+      { emoji: "📖", label: "Study buddy", prompt: "Be a patient study buddy that explains things step by step, quizzes people when they ask, searches the web, and remembers what each person is studying." },
+      { emoji: "🦉", label: "Server mascot", prompt: "Be our server's mascot, a cheerful owl named Sage. Chat when someone mentions you, remember the people you talk to, and draw pictures when asked." },
+      { emoji: "💬", label: "Private helper", prompt: "Add a Chat in DMs button in #help so members can ask you questions privately, and answer from our FAQ." },
+    ],
+    addOnGroups: [
+      {
+        label: "What it knows",
+        addOns: [
+          { id: "faq", emoji: "📌", label: "Read #faq and #rules", sentence: "Answer from what's in our #faq and #rules channels." },
+          { id: "faq-add", emoji: "➕", label: "Staff add answers", sentence: "Let staff add new answers with a faq add command, and use them from then on." },
+          { id: "handoff", emoji: "🙋", label: "Call in staff", sentence: "When a question needs a person, open a private thread with the member and a staff member, and sum up the question there." },
+        ],
+      },
+      {
+        label: "Skills",
+        addOns: [
+          { id: "screenshots", emoji: "🖼️", label: "Reads screenshots", sentence: "Read screenshots people post, like an error, and explain what went wrong." },
+          { id: "web", emoji: "🌐", label: "Searches the web", sentence: "Search the web for fresh answers about news, events and scores." },
+          { id: "images", emoji: "🎨", label: "Makes images", sentence: "Draw a picture when someone asks for one." },
+          { id: "memory", emoji: "🧠", label: "Remembers the chat", sentence: "Remember each conversation, so follow-up questions pick up where they left off." },
+          { id: "voice", emoji: "🎙️", label: "Hears voice messages", sentence: "Understand voice messages too, and answer in the chat." },
+          { id: "dms", emoji: "💬", label: "Chats in DMs", sentence: "Add a Chat in DMs button that opens a private chat with it." },
+        ],
+      },
+    ],
+  },
+  // camelai.com/discord/economy-bot. The prefill is the page's hero loop (earn with /daily, spend in the role shop, climb
+  // the leaderboard), and the add-on ids are its ways to earn and its three games. Balances in the bot's database, roles
+  // made and given by createRole and addRole, voice time from voice events, boosters by their role, a drop by a button
+  // on an alarm, and games with buttons that edit their message (docs/bot-authoring.md).
+  economy: {
+    title: "What should your economy bot do?",
+    subtitle: "Here's a start. Change the money, the prices or the roles, or add more below.",
+    prefill: "Make an economy bot with coins. /daily gives 250 coins once a day, plus 50 more for each day in a row. A /shop sells roles, like Gold Patron for 1,000 coins, and buying takes the coins and gives the role right away. /leaderboard shows the week's top 10, and /pay sends coins to a friend.",
+    placeholder: "Coins for our server, with /daily, a role shop and a leaderboard",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "Ways to earn",
+        addOns: [
+          { id: "chat", emoji: "💬", label: "Coins for chatting", sentence: "Give members 5 coins when they chat, at most once a minute each." },
+          { id: "voice", emoji: "🎧", label: "Coins for voice time", sentence: "Give 20 coins for every 10 minutes someone spends in a voice channel." },
+          { id: "work", emoji: "⛏️", label: "Jobs with /work", sentence: "Add /work, which picks a fun job like barista or dragon trainer and pays 50 to 120 coins, once an hour per member." },
+          { id: "boost", emoji: "💎", label: "Boosters earn double", sentence: "Server boosters earn double coins on everything." },
+          { id: "event", emoji: "🎁", label: "Treasure drops", sentence: "Every few hours, drop a treasure chest in #general with a Grab button. The first person to press it wins 500 coins." },
+        ],
+      },
+      {
+        label: "Games",
+        addOns: [
+          { id: "flip", emoji: "🪙", label: "Coin flip", sentence: "Add /flip. Members bet coins, call heads or tails with buttons, and win double or lose the bet." },
+          { id: "blackjack", emoji: "🃏", label: "Blackjack", sentence: "Add /blackjack against the dealer, with Hit and Stand buttons that play the hand out in one message." },
+          { id: "fish", emoji: "🎣", label: "Fishing", sentence: "Add /fish. Members press Cast to catch a random fish and sell it for coins, and a Fishing Rod from the shop catches rarer fish." },
+        ],
+      },
+    ],
+  },
+  // camelai.com/discord/reminder-bot. The prefill is the page's hero (/remind, weekly repeats, cancel with a tap), and the
+  // ideas are its six reminder bots around the clock. Alarms by ctx.schedule.at, plain words read by ctx.ai, Discord
+  // timestamps in each reader's own time zone, buttons, and DMs (docs/bot-authoring.md).
+  reminder: {
+    title: "What should your reminder bot do?",
+    subtitle: "Here's a start. Change anything you like, pick an idea, or add more below.",
+    prefill: "Make a reminder bot. Members set reminders with /remind, like 'in 2 hours' or 'Friday at 6pm', and it mentions them right on time. They can repeat a reminder every week, and see and cancel their own reminders with a tap.",
+    placeholder: "Let members set reminders with /remind, and mention them right on time",
+    ideas: [
+      { emoji: "🗓️", label: "Weekly standup", prompt: "Make a reminder bot for our team. Every Monday at 8:45 AM, post 'Standup in 15 minutes' in #team and mention everyone who joined the standup list with a Join button." },
+      { emoji: "📣", label: "Bump timer", prompt: "Every 2 hours, post a reminder in #bump that it's time to bump the server, with an 'I bumped it' button that thanks whoever pressed it." },
+      { emoji: "🎮", label: "Game night", prompt: "Let anyone post a game night reminder with /gamenight. Add a Remind me too button, and 30 minutes before it starts, mention everyone who pressed it." },
+      { emoji: "⏳", label: "Study timer", prompt: "Run study sessions with /focus: 25 minutes of focus, then a 5-minute break, mentioning everyone who joined the session at each switch." },
+      { emoji: "💬", label: "Remind me, in plain words", prompt: "When someone mentions you with something like 'remind me Friday at 6 to call mom', read the time from their words, confirm it privately, and remind them then." },
+      { emoji: "✉️", label: "Personal DMs", prompt: "Let members set personal reminders with /remind and send each one to them as a DM, with Snooze 10 minutes and Done buttons." },
+    ],
+    addOns: [
+      { id: "dm", emoji: "✉️", label: "Send by DM", sentence: "Send each reminder to the member as a DM." },
+      { id: "snooze", emoji: "💤", label: "Snooze and Done", sentence: "Add Snooze 10 minutes and Done buttons to every reminder." },
+      { id: "remind-me-too", emoji: "🙋", label: "Remind me too", sentence: "Add a Remind me too button to each reminder, and mention everyone who pressed it when it's due." },
+      { id: "time-zones", emoji: "🌍", label: "Every time zone", sentence: "Let members save their time zone once, and show each time in every reader's own local time." },
+    ],
+  },
+  // camelai.com/discord/minecraft-bot. The prefill is the page's crafted bot (its closing recipe, a little shorter), and
+  // the ideas are its six idea cards. A public status API and Mojang's public API by ctx.fetch every 5 minutes, one
+  // panel edited in place, a voice channel renamed with the count, a whitelist form with Approve and Deny, a role and a
+  // DM (docs/bot-authoring.md).
+  minecraft: {
+    title: "What should your Minecraft bot do?",
+    subtitle: "Here's a start with a live status panel and whitelist forms. Change anything, or pick an idea below.",
+    prefill: "Make a bot called mc for our Minecraft server. Every 5 minutes, check it with a public status API and keep one panel in #server-status up to date with whether it's online, who's on, the version and the MOTD. Post in #server-alerts when it goes offline and when it's back. Add an apply command with a whitelist form for their Minecraft name, Java or Bedrock, and why they want to join. Post each one in #applications with the whitelist line for staff to paste, and Approve and Deny buttons. On Approve, give the Whitelisted role and DM them our server address.",
+    placeholder: "A live status panel for our Minecraft server, with whitelist forms",
+    ideas: [
+      { emoji: "👕", label: "Player skins", prompt: "Make a bot called mc for our Minecraft server. Add a skin command: look up a player by name with Mojang's public API and show their name and skin in an embed." },
+      { emoji: "📨", label: "Ban appeals", prompt: "Make a bot called mc for our Minecraft server. Add an appeal command: a form asks for the player's Minecraft name and why we should lift their ban. Open a private channel for that member and our staff role, with Accept and Deny buttons." },
+      { emoji: "🧭", label: "Shared coordinates", prompt: "Make a bot called mc for our Minecraft server. Add coords commands to add, list and find places like bases, farms and portals, with x, y, z and the dimension, so anyone can search them by name." },
+      { emoji: "🏆", label: "Build contests", prompt: "Make a bot called mc for our Minecraft server. Run a weekly build contest: an enter command takes a screenshot and a title and posts it with a Vote button, one vote per member. Every Sunday at 18:00 UTC, announce the winner and give them the Builder of the Week role." },
+      { emoji: "❤️", label: "Hardcore lives", prompt: "Make a bot called mc for our Minecraft server. Track lives for our hardcore season: everyone starts with 3, staff use a death command to take one from a player, a lives command shows the leaderboard, and players who run out get the Spectator role." },
+      { emoji: "🧠", label: "Server helper", prompt: "Make a bot called mc for our Minecraft server. When someone talks to you, answer their questions about crafting, redstone, farms and our server rules. Search the web for anything you're unsure about." },
+    ],
+    addOns: [
+      { id: "status", emoji: "🔎", label: "Status for anyone", sentence: "Add a status command anyone can use for a fresh check, with the answer shown only to them." },
+      { id: "player-count", emoji: "🔊", label: "Player count channel", sentence: "Show the player count in a voice channel's name, like Players online: 9." },
+      { id: "skin-face", emoji: "🙂", label: "Skin on applications", sentence: "Check each applicant's Java name with Mojang's public API, and show their skin's face on the application." },
+    ],
+  },
+  // camelai.com/discord/dnd-dice-bot. The prefill is the page's Session zero prompt (its own "What should your bot
+  // do?" box), and the add-on ids are its six house-rule cards. Dice in code, a private reply for the GM, initiative and
+  // sheets in the bot's database, a Next turn button that edits its message and mentions the player, and a scene drawn
+  // with images.generate (docs/bot-authoring.md).
+  dnd: {
+    title: "What should your dice bot do?",
+    subtitle: "Here's a start for game night. Change the rules, or add a house rule below.",
+    prefill: "Build a dice bot for our D&D group. /roll takes notation like 2d6+3, d20+5 or 4d6kh3, with advantage and disadvantage. Show every die, strike out dropped ones, then the total, with a Roll again button. /gmroll rolls the same way, but only the roller sees it. Track initiative per channel: /init add name bonus, /init start rolls and sorts, and a Next turn button moves the turn and the round.",
+    placeholder: "Roll dice for our D&D group, with a button to roll again",
+    ideas: [],
+    addOnsLabel: "Add a house rule:",
+    addOns: [
+      { id: "crits", emoji: "🎉", label: "Crits and fumbles", sentence: "Cheer every natural 20 and groan at every natural 1 on a d20." },
+      { id: "sheets", emoji: "📜", label: "Character sheets", sentence: "Let each player save their ability scores and skill bonuses in a form with /sheet, so /check stealth rolls a d20 plus the right bonus and shows the math." },
+      { id: "turns", emoji: "▶️", label: "Mention whose turn it is", sentence: "When the turn moves, post a short message that mentions the player whose turn it is." },
+      { id: "luck", emoji: "📊", label: "Luck tracker", sentence: "Remember every d20 roll, and show each player's average, natural 20s and natural 1s with /luck." },
+      { id: "tables", emoji: "🗺️", label: "Loot tables", sentence: "Let the GM add our own random tables, like treasure, weather and wild magic, with /table add, and roll on them with /table roll." },
+      { id: "scene", emoji: "🎨", label: "Scene art", sentence: "Add /scene, which draws the GM's short description as a fantasy illustration in the channel." },
+    ],
+  },
+  // camelai.com/discord/confession-bot. The prefill is the page's hero prompt, the ideas are its letter rack, and the
+  // add-on ids are the ones its staff-check and replies links send (staff-review, ai-check, anon-replies). A form from a
+  // command or a button, the confession posted by the bot as a numbered embed, a staff channel with Approve and Deny,
+  // ctx.ai to hold notes for staff, a thread for replies, and senders kept in the bot's database so staff can block one
+  // without seeing who (docs/bot-authoring.md).
+  confession: {
+    title: "What should your confession bot do?",
+    subtitle: "Here's a start. Change anything you like, start from an idea, or add more below.",
+    prefill: "Make a confession bot. /confess opens a private form. Post each confession in #confessions as a numbered embed, without the sender's name, and tell the sender privately that it was sent. Put Confess and Reply anonymously buttons under each one.",
+    placeholder: "Members send confessions with /confess, posted with a number",
+    ideas: [
+      { emoji: "✉️", label: "Classic confessions", prompt: "A confession bot. /confess opens a form, posts it in #confessions as a numbered embed without the sender's name, and tells them privately it was sent." },
+      { emoji: "💛", label: "Kind notes", prompt: "Let members send an anonymous thank-you or compliment with /kindnote. Post each one in #kind-words as a numbered embed, mention the member it's for, and tell the sender privately it was sent." },
+      { emoji: "🔥", label: "Hot takes", prompt: "Members post anonymous hot takes with /hottake. Post each one in #hot-takes as a numbered embed with Agree and Disagree buttons that count votes, one vote per member." },
+      { emoji: "❓", label: "Ask the mods", prompt: "Members ask staff a question anonymously with /ask. Post it in #staff-questions with an Answer button. The answer and the question go up together in #questions, without the asker's name." },
+      { emoji: "☀️", label: "Question of the day", prompt: "Every morning at 9, post a question of the day in #daily with an Answer button. It opens a form, and each answer is posted under it, numbered and without names." },
+      { emoji: "☁️", label: "Vent space", prompt: "A vent channel. /vent opens a form and posts the note in #vent as a numbered embed without a name. Add a Send support button that lets anyone reply anonymously with a kind message in a thread." },
+    ],
+    addOnGroups: [
+      {
+        label: "Keep it kind",
+        addOns: [
+          { id: "staff-review", emoji: "👀", label: "Staff check first", sentence: "Send each confession to #confession-review first, with Approve and Deny buttons. Approve posts it in #confessions with the next number." },
+          { id: "ai-check", emoji: "🤖", label: "Hold notes that name someone", sentence: "Hold confessions that mention a member or sound unkind, and send them to staff to check first." },
+          { id: "block-sender", emoji: "🚫", label: "Block sender button", sentence: "Give staff a Block sender button that stops that person from confessing, without showing who it is." },
+          { id: "deny-reason", emoji: "📝", label: "Ask why on Deny", sentence: "When staff press Deny, ask them for a short reason in a form." },
+        ],
+      },
+      {
+        label: "For members",
+        addOns: [
+          { id: "anon-replies", emoji: "💬", label: "Anonymous replies", sentence: "Post each anonymous reply in a thread under its confession, numbered, with no names." },
+          { id: "daily-limit", emoji: "🗓️", label: "3 a day each", sentence: "Let each member send 3 confessions a day." },
+        ],
+      },
+    ],
+  },
+  // camelai.com/discord/poll-bot. The prefill is the page's first race card (a quick poll), and the add-on ids are its
+  // other race cards plus its suggestion board. Buttons per option or a menu, votes in the bot's database, bars redrawn
+  // on every click, a close by alarm with the buttons turned off, a role check by fetchMember, user mentions, a weekly
+  // schedule, and a suggestion form with a thread (docs/bot-authoring.md).
+  poll: {
+    title: "What should your poll bot do?",
+    subtitle: "Here's a start with live button polls. Change anything you like, or add more below.",
+    prefill: "Make /poll with a question, a few options and a time limit. Post it with a button for each option and live bars with counts and percentages. One vote each, and people can change their vote. When time is up, turn the buttons off and post the winner.",
+    placeholder: "Button polls with live bars that post the winner on time",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "Who votes",
+        addOns: [
+          { id: "secret", emoji: "🤫", label: "Hide who voted", sentence: "Show only the counts, and add a See voters button that only members with the Mod role can use, answered privately." },
+          { id: "members", emoji: "🎟️", label: "One role votes", sentence: "Only members with the Member role can vote. Anyone else who presses a button gets a private note saying how to get the role." },
+          { id: "picks", emoji: "🗓️", label: "Pick several", sentence: "Let people pick several options from a menu when a poll allows more than one." },
+        ],
+      },
+      {
+        label: "Results and more",
+        addOns: [
+          { id: "time", emoji: "⏰", label: "Mention the winners", sentence: "When a poll closes, post the winner and mention each person who voted for it." },
+          { id: "weekly", emoji: "🔁", label: "Weekly vote", sentence: "Every Monday at 6 PM, post a poll on next week's server theme, and close it on Wednesday night with the winner." },
+          { id: "suggestions", emoji: "💡", label: "Suggestion box", sentence: "Add /suggest, which opens a form for an idea and posts it in #suggestions with upvote and downvote buttons and a thread. Staff mark each one approved, under review, done or denied." },
+        ],
+      },
+    ],
+  },
+  // camelai.com/discord/streamer-bot. The prefill is the page's hero prompt, and the add-ons are its deck's six keys,
+  // the same ids and sentences. A staff command with buttons and a Notify me list whose members are mentioned, the
+  // channel's public YouTube feed fetched every 5 minutes, threads, ctx.ai, schedules with Discord timestamps, a clip
+  // vote with buttons, and a role and a private channel (docs/bot-authoring.md).
+  streamer: {
+    title: "What should your streamer bot do?",
+    subtitle: "Here's a start. Add your YouTube channel, then pick extras below.",
+    prefill: "Make a bot for my stream community. /live lets me and my mods post that I'm live in #going-live, with my stream title, a Watch now button and a Notify me button, and it mentions everyone who tapped Notify me. Every 5 minutes, check my YouTube channel and post each new video in #new-videos with its title, thumbnail and a Watch button.",
+    placeholder: "Go-live posts and new YouTube videos for my stream community",
+    ideas: [],
+    addOnGroups: [
+      {
+        label: "Alerts",
+        addOns: [
+          { id: "shorts", emoji: "📱", label: "Shorts channel", sentence: "Post my YouTube Shorts in #shorts, and full videos in #new-videos." },
+          { id: "chat-thread", emoji: "🧵", label: "Stream chat thread", sentence: "Open a thread under each live post where everyone can chat during the stream." },
+          { id: "ai-post", emoji: "✨", label: "AI hype post", sentence: "Write each live post with AI from a few words I give, in a fun and upbeat voice." },
+        ],
+      },
+      {
+        label: "Community",
+        addOns: [
+          { id: "schedule", emoji: "📅", label: "Stream schedule", sentence: "Post my weekly stream schedule every Monday in each member's own time zone, and a Starting soon post 10 minutes before each stream." },
+          { id: "clip-of-the-week", emoji: "🎬", label: "Clip of the week", sentence: "Let members send clips with a clip command, post a vote with a button for each clip every Friday, and on Sunday give the winner the Clip of the Week role." },
+          { id: "supporters", emoji: "💜", label: "Supporter lounge", sentence: "Add a supporter command so mods can give someone the Supporter role, open a private #supporters lounge for them, and post my new videos there an hour early." },
+        ],
+      },
     ],
   },
 };

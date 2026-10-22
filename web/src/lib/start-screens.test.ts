@@ -232,6 +232,71 @@ describe("signing in keeps the start screen", () => {
   });
 });
 
+/**
+ * camelai.com/discord's pages, by their path, with the `for` their builder links send (CAMEL_BOTS_SKINS and each
+ * page's SKIN, in camelai-salessite's app/lib/camel-bots.ts and app/components/discord-<page>/) and the add-on ids
+ * their links send in `add`. A `for` without an entry would open the default screen, and an id the screen lacks would
+ * do nothing, so a new page, or a page sending a new id, goes here too.
+ */
+const LANDING_PAGES: Record<string, { for: string; add?: string[] }> = {
+  "voice-bot": { for: "voice" },
+  "moderation-bot": { for: "moderation", add: ["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"] },
+  "roblox-bot": { for: "roblox" },
+  "ticket-bot": { for: "ticket" },
+  "welcome-bot": { for: "welcome" },
+  "verification-bot": { for: "verification" },
+  "birthday-bot": { for: "birthday" },
+  "translator-bot": { for: "translator" },
+  "ai-chatbot": { for: "ai-chat" },
+  "economy-bot": { for: "economy" },
+  "giveaway-bot": { for: "giveaway" },
+  "leveling-bot": { for: "leveling" },
+  "reaction-roles": { for: "reaction-roles" },
+  "logging-bot": { for: "logging" },
+  "reminder-bot": { for: "reminder" },
+  "event-bot": { for: "event" },
+  "minecraft-bot": { for: "minecraft" },
+  "dnd-dice-bot": { for: "dnd" },
+  "trivia-bot": { for: "trivia" },
+  "application-bot": { for: "application" },
+  "starboard-bot": { for: "starboard", add: ["custom-emoji", "per-channel", "no-self-stars", "weekly-best", "top-command", "take-down"] },
+  "counting-bot": { for: "counting", add: ["no-doubles", "math", "saves", "edits", "milestones", "ruiner-role"] },
+  "confession-bot": { for: "confession", add: ["staff-review", "ai-check", "anon-replies"] },
+  "embed-bot": { for: "embed" },
+  "rpg-bot": { for: "rpg" },
+  "anime-bot": { for: "anime", add: ["lookup", "season", "guess", "party", "threads", "ratings"] },
+  "fortnite-bot": { for: "fortnite", add: ["scrims", "bracket", "check-in", "lfg", "shop", "wishlist"] },
+  "poll-bot": { for: "poll" },
+  "fantasy-football-bot": { for: "fantasy-football" },
+  "halloween-bot": { for: "halloween", add: ["ghost-drops", "spookify", "haunted-pictures", "candy-shop", "countdown", "every-october"] },
+  "streamer-bot": { for: "streamer" },
+  "study-bot": { for: "study" },
+};
+
+describe("camelai.com's pages", () => {
+  it("each open their own start screen, with ideas or a description to start from", () => {
+    for (const [page, { for: key }] of Object.entries(LANDING_PAGES)) {
+      const screen = startScreen(key);
+      expect(screen.slug, page).toBe(key);
+      expect(screen.title, page).not.toBe(DEFAULT_START_SCREEN.title);
+      expect(screen.ideas.length > 0 || screen.prefill !== "", `${page}: ideas or a prefill`).toBe(true);
+    }
+  });
+
+  it("start with every add-on their links send switched on", () => {
+    for (const [page, { for: key, add = [] }] of Object.entries(LANDING_PAGES)) {
+      const screen = startScreen(key);
+      const ids = allAddOns(screen).map((addOn) => addOn.id);
+      for (const id of add) expect(ids, `${page}: add=${id}`).toContain(id);
+      expect(addedIds(screen, startWords(screen, add.join(","))), page).toEqual(ids.filter((id) => add.includes(id)));
+    }
+  });
+
+  it("have a start screen each, and every start screen has its page", () => {
+    expect(Object.values(LANDING_PAGES).map((page) => page.for).sort()).toEqual(Object.keys(START_SCREENS).sort());
+  });
+});
+
 describe("every start screen", () => {
   const screens = Object.entries({ default: DEFAULT_START_SCREEN, ...START_SCREENS });
   const L = START_SCREEN_LIMITS;
