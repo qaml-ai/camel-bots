@@ -17,7 +17,7 @@ import type { ReplayRun } from "./heal-verdict.ts";
 
 /**
  * Self-healing's replay (docs/operations/self-heal.md): a bundle run against stored event payloads
- * (bot_event_payloads), as a preview runs one, with nothing reaching anyone:
+ * (bot_event_payloads: failed events and sampled successes), as a preview runs one, with nothing reaching anyone:
  * - Discord is the preview's RecordingDiscordHost: what the bot sends is checked as the live host checks it (sizes,
  *   embeds, layouts, which is how a validation failure reproduces) and recorded, never sent. Any channel is accepted.
  * - Its data is a copy of the bot's database (Dispatcher.exportDatabase, read on its owner), opened in a scratch

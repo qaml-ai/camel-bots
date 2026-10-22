@@ -98,13 +98,13 @@ const KIND = "validation:invalid_message";
 
 test("healVerdict: verified when the failure reproduced on the live version and every reproduced event passes on the fix", () => {
   const failedOld = [run("1", false, KIND), run("2", false, KIND), run("3", true)];
-  assert.deepEqual(healVerdict(KIND, { failedOld, failedNew: [run("1", true), run("2", true), run("3", true)] }),
-    { state: "verified", reason: "check passed; 2 of 3 failed events reproduced on the live version, and all pass on the fix" });
-  const still = healVerdict(KIND, { failedOld, failedNew: [run("1", true), run("2", false, KIND), run("3", true)] });
+  assert.deepEqual(healVerdict(KIND, { successOld: [], successNew: [], failedOld, failedNew: [run("1", true), run("2", true), run("3", true)] }),
+    { state: "verified", reason: "check passed; 2 of 3 failed events reproduced on the live version, and all pass on the fix; no sampled successes available" });
+  const still = healVerdict(KIND, { successOld: [], successNew: [], failedOld, failedNew: [run("1", true), run("2", false, KIND), run("3", true)] });
   assert.equal(still.state, "fix_failed");
   assert.match(still.reason, /^1 of 2 reproduced failed events still fail on the fix \(validation:invalid_message/);
-  assert.equal(healVerdict(KIND, { failedOld, failedNew: [run("1", true)] }).state, "fix_failed", "one not replayed on the fix counts");
-  const notAgain = healVerdict(KIND, { failedOld: [run("1", true), run("2", false, "state:exception")], failedNew: [run("1", true), run("2", true)] });
+  assert.equal(healVerdict(KIND, { successOld: [], successNew: [], failedOld, failedNew: [run("1", true)] }).state, "fix_failed", "one not replayed on the fix counts");
+  const notAgain = healVerdict(KIND, { successOld: [], successNew: [], failedOld: [run("1", true), run("2", false, "state:exception")], failedNew: [run("1", true), run("2", true)] });
   assert.deepEqual(notAgain, { state: "not_reproduced", reason: `check passed; none of 2 failed events failed with ${KIND} on the live version in replay (passed, state:exception)` });
 });
 
@@ -116,6 +116,22 @@ test("healPrompt: short, the scratch copy and what failed, the failures tool for
   assert.match(text, /change nothing else/);
   assert.match(text, /You can't save or preview/);
   assert.ok(text.length < 1_200, `${text.length}`);
+  const schema = healPrompt({ name: "feeds", bot: "b-feeds", version: 1, kind: "state:sql_schema", count: 288, example: "Error: no such table: feeds" });
+  assert.match(schema, /create table if not exists/);
+  assert.match(schema, /add the missing column with ALTER TABLE, preserving existing rows/);
+  assert.match(schema, /on first use/);
+});
+
+test("healVerdict: a sampled success passing on live must pass on the fix, even when no failure reproduced", () => {
+  const replay = { failedOld: [run("1", false, KIND)], failedNew: [run("1", true)], successOld: [run("2", true), run("3", false, "state:exception")], successNew: [run("2", true), run("3", false, "state:exception")] };
+  assert.equal(healVerdict(KIND, replay).state, "verified", "an already-failing sample is not a regression");
+  const broken = { ...replay, successNew: [run("2", false, "state:exception")] };
+  const verdict = healVerdict(KIND, broken);
+  assert.equal(verdict.state, "fix_failed");
+  assert.match(verdict.reason, /sampled successes regressed on the fix: 2 \(state:exception/);
+  assert.equal(healVerdict(KIND, { ...broken, failedOld: [run("1", true)] }).state, "fix_failed");
+  assert.match(healVerdict(KIND, { ...replay, successNew: [] }).reason, /2 \(not replayed\)/);
+  assert.match(healVerdict(KIND, { ...replay, successOld: [], successNew: [] }).reason, /no sampled successes available/);
 });
 
 /** A bot that answers /stats with an embed field `size` characters long (from the command's option), after reading its data. */
@@ -158,7 +174,31 @@ test("replayEvents: the live host's validation fails the same in replay, against
   assert.deepEqual(afterFix.map(entry => entry.ok), [true, true]);
   // Without the data, its query fails (state), on both: no copy, no fair replay.
   const empty = await replayEvents({ bot: "b-stats", script: live.script, manifest: live.manifest, events, database: null, pool, workers });
-  assert.deepEqual(empty.map(entry => entry.kind), ["state:sql", "state:sql"]);
+  assert.deepEqual(empty.map(entry => entry.kind), ["state:sql_schema", "state:sql_schema"]);
+});
+
+test("replayEvents: missing tables and columns reproduce on the copied schema, repairs roll back between events", { skip }, async () => {
+  for (const [query, repair] of [
+    ["select count(*) as n from feeds", 'await ctx.sql.exec("create table if not exists feeds (id integer primary key)");'],
+    ["select points from scores", 'try { await ctx.sql.query("select points from scores"); } catch { await ctx.sql.exec("alter table scores add column points integer"); }'],
+  ]) {
+    const source = (fixed: boolean) => `export const manifest = { commands: [{ name: "stats", description: "Show stats" }] };
+    export default { async command(event, ctx) {
+      ${fixed ? repair : ""}
+      await ctx.sql.query(${JSON.stringify(query)});
+      const rows = await ctx.sql.query("select count(*) as n from scores");
+      if (rows[0].n !== 3) throw new Error("lost existing data");
+    } };`;
+    const events = ["1", "2"].map(id => ({ id, payload: capturePayload(command(id, 1)) }));
+    const input = { bot: "b-schema", events, database: database(3), pool, workers };
+    const live = await bundleBot({ "bot.ts": source(false) }, "bot.ts", { pool });
+    const fixed = await bundleBot({ "bot.ts": source(true) }, "bot.ts", { pool });
+    const old = await replayEvents({ ...input, ...live });
+    const repaired = await replayEvents({ ...input, ...fixed });
+    assert.deepEqual(old.map(run => run.kind), ["state:sql_schema", "state:sql_schema"]);
+    assert.deepEqual(repaired.map(run => run.ok), [true, true]);
+    assert.deepEqual((await replayEvents({ ...input, ...live })).map(run => run.kind), ["state:sql_schema", "state:sql_schema"], "the original copy is unchanged");
+  }
 });
 
 const bundle = async (files: Record<string, string>) => {
@@ -233,10 +273,10 @@ test("Healer: HEAL_MODE off attempts nothing; shadow prompts the heal worker on 
   const { rows: [row] } = await db.query("select * from heal_attempts");
   assert.deepEqual([row.bot, row.version, row.fixed_version, row.class, row.kind, row.mode, row.state, Number(row.cost_usd), row.files_changed, row.check_ok],
     ["b-stats", 3, null, "validation", KIND, "shadow", "verified", 0.04, 1, true]);
-  assert.equal(row.reason, "check passed; 3 of 3 failed events reproduced on the live version, and all pass on the fix");
+  assert.equal(row.reason, "check passed; 3 of 3 failed events reproduced on the live version, and all pass on the fix; 2 of 2 sampled successes passed on live; none regressed");
   assert.equal(row.summary, "Trimmed the stats field to 1,024 characters.");
   assert.match(row.diff, /^--- a\/bot.ts\n\+\+\+ b\/bot.ts\n@@ /);
-  assert.deepEqual([row.replay.failedOld.length, row.replay.failedNew.length, row.replay.data], [3, 3, "copy"]);
+  assert.deepEqual([row.replay.failedOld.length, row.replay.failedNew.length, row.replay.successOld.length, row.replay.successNew.length, row.replay.data], [3, 3, 2, 2, "copy"]);
   // The heal worker got the prompt (and the attempt's cap), on a scratch copy that is gone after.
   assert.equal(row.prompt, fake.prompts[0].text);
   assert.deepEqual([fake.prompts.length, fake.prompts[0].requestId, fake.prompts[0].spendUsd, row.agent, row.volume], [1, `heal-${row.id}`, 0.5, `heal-agent-b-stats:scratch-${row.id}`, `scratch-${row.id}`]);
@@ -276,6 +316,77 @@ test("Healer: HEAL_MODE off attempts nothing; shadow prompts the heal worker on 
   await db.query("delete from heal_attempts");
   await db.query("delete from ops_events");
   await drop("b-stats");
+});
+
+test("Healer: missing schema is attempted and verified only against an exported database", { skip }, async () => {
+  const source = `${STATS().split("export default")[0]}export default { async command(event, ctx) {
+    await ctx.sql.query("select count(*) from feeds");
+    const rows = await ctx.sql.query("select count(*) as n from scores");
+    if (rows[0].n !== 1) throw new Error("lost existing data");
+  } };`;
+  for (const copied of [true, false]) {
+    const bot = `b-schema-${copied}`;
+    await seed(bot, 2);
+    const live = await bundleBot({ "bot.ts": source }, "bot.ts", { pool });
+    await db.query("update bot_versions set script = $2, manifest = $3 where bot = $1", [bot, live.script, JSON.stringify(live.manifest)]);
+    await db.query("update bot_events set error = 'Error: no such table: feeds' where bot = $1 and not ok", [bot]);
+    const fake = fakeWorker(files => ({ ...files, "bot.ts": source.replace('await ctx.sql.query("select count(*) from feeds");',
+      'await ctx.sql.exec("create table if not exists feeds (id integer primary key)"); await ctx.sql.query("select count(*) from feeds");') }));
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options,
+      sources: async () => ({ "bot.ts": source }), exportDatabase: async () => { if (!copied) throw new Error("export unavailable"); return database(1); } });
+    assert.equal((await healer.round()).attempted, 1);
+    const { rows: [row] } = await db.query("select state, kind, reason, replay from heal_attempts where bot = $1", [bot]);
+    assert.equal(row.kind, "state:sql_schema");
+    assert.equal(row.state, copied ? "verified" : "error", row.reason);
+    if (copied) assert.equal(row.replay.data, "copy");
+    else assert.equal(row.reason, "export unavailable");
+    assert.match(fake.prompts[0].text, /create table if not exists/);
+    assert.equal(fake.removed.length, 1);
+    await drop(bot);
+  }
+  await db.query("delete from heal_attempts");
+});
+
+test("Healer: sampled regression fails; no samples is noted; successes are capped to the latest ten", { skip }, async () => {
+  for (const mode of ["regression", "none", "cap"]) {
+    const bot = `b-sample-${mode}`;
+    await seed(bot, 2);
+    if (mode === "none") await db.query("delete from bot_event_payloads where bot = $1 and ok", [bot]);
+    const latest: string[] = [];
+    if (mode === "cap") {
+      for (let i = 0; i < 12; i++) {
+        const { rows: [row] } = await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, name)
+          values ($1, 3, 'command', true, 1, 'n', 'stats') returning id::text`, [bot]);
+        latest.unshift(row.id);
+        await db.query(`insert into bot_event_payloads (event_id, bot, kind, ok, payload, at)
+          values ($1, $2, 'command', true, $3, now() + make_interval(secs => $4))`,
+          [row.id, bot, JSON.stringify(capturePayload({ ...command(row.id, 5), bot })), i]);
+      }
+      // Even a newer truncated capture cannot displace a replayable sample.
+      await db.query(`insert into bot_event_payloads (event_id, bot, kind, ok, payload, at)
+        values (-1000, $1, 'command', true, '{"kind":"command","truncated":40000}', now() + interval '1 hour')`, [bot]);
+    }
+    const fake = fakeWorker(files => ({ ...files, "bot.ts": FIXED(files["bot.ts"]).replace(
+      "const rows =", mode === "regression" ? 'if (event.options.size < 10) throw new Error("small stats broke"); const rows =' : "const rows =") }));
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
+    assert.equal((await healer.round()).attempted, 1);
+    const { rows: [row] } = await db.query("select state, reason, replay from heal_attempts where bot = $1", [bot]);
+    assert.equal(row.state, mode === "regression" ? "fix_failed" : "verified", row.reason);
+    if (mode === "regression") {
+      assert.equal(row.replay.successOld.every((run: ReplayRun) => run.ok), true);
+      assert.equal(row.replay.successNew.every((run: ReplayRun) => !run.ok), true);
+      for (const run of row.replay.successNew) assert.ok(row.reason.includes(run.event), "each regression is identified");
+    } else if (mode === "none") {
+      assert.deepEqual(row.replay.successOld, []);
+      assert.deepEqual(row.replay.notes, ["no sampled successes available"]);
+      assert.match(row.reason, /no sampled successes available/);
+    } else {
+      assert.deepEqual(row.replay.successOld.map((run: ReplayRun) => run.event), latest.slice(0, 10));
+      assert.deepEqual(row.replay.successNew.map((run: ReplayRun) => run.event), latest.slice(0, 10));
+    }
+    await drop(bot);
+  }
+  await db.query("delete from heal_attempts");
 });
 
 test("Healer: a worker that changes nothing, a fix that fails check or still fails, and a run that hits its cap, each recorded as such", { skip }, async () => {

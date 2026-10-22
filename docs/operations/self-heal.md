@@ -10,9 +10,9 @@ owner a quiet line in camel-builder's chat with Undo. No click, no email. It shi
 | Phase | What |
 |---|---|
 | 0 | Capture failed events' payloads and a sample of successful ones; classify failures; `scripts/ops.ts heal --dry` lists candidates; tell owners about Missing Permissions (owner-notices.md). Nothing is ever attempted. |
-| 1 (shadow mode: this) | Validation errors and AI timeouts: the bot's worker fixes a scratch copy of the released version; `check` and a replay of the failed events; every attempt recorded. `HEAL_MODE=shadow`: nothing is released. |
+| 1 (shadow mode: this) | Validation errors, AI timeouts and missing SQL schema: the bot's worker fixes a scratch copy of the released version; `check` and a replay of failed events and sampled successes; every attempt recorded. `HEAL_MODE=shadow`: nothing is released. |
 | 1b | Auto-release of a verified fix, auto-rollback, the chat line with Undo. After shadow mode's results. |
-| 2 | A preview mode that places events in the bot's real channels, so placement errors reproduce; a data snapshot for errors that depend on the bot's data. |
+| 2 | A preview mode that places events in the bot's real channels, so placement errors reproduce. |
 
 ## Payloads (`bot_event_payloads`)
 
@@ -49,6 +49,7 @@ From an event's `reason` and `error`, a pure function, first match wins:
 | `validation` | `ephemeral`, `emoji`, `invalid_message` | The host refused what the code asked for (`ephemeral` outside a reply, a bad emoji in a layout, a message's shape). Replay reproduces it exactly. | phase 1 |
 | `ai_timeout` | `ai_wall` | Past the event's 30 s while `ctx.ai` was still running. Replay reproduces it roughly. | phase 1 |
 | `placement` | `thread_in_thread`, `fetch_messages`, `not_added` | A channel or thread the host doesn't allow there. Preview accepts any channel, so replay doesn't reproduce it yet. | phase 2 |
+| `state` | `sql_schema` | Missing table or column (`no such table: X`, `no such column: X`, `table X has no column named Y`). Create the schema on first use, preserving existing data. Replayed against a copy of the live database. | phase 1 |
 | `state` | `exception`, `sql`, `wall`, `cpu`, `memory`, `ai_output` | Depends on what the event or the bot's data held, or on the AI's output. | later |
 | `not_fixable` | `host`, `discord_permissions`, `ai_budget`, `content_filter`, `rate_limited`, `discord_timeout`, `not_in_server`, `discord_4xx`, `discord_5xx`, `ai_failed`, `not_saved`, `unknown` | Ours, Discord's, or a setting. Never attempted. Missing Permissions gets an owner notice instead. | never |
 
@@ -67,7 +68,9 @@ whether an attempt would be made. Ineligible, with every reason:
 - the class isn't attempted (`not fixable by code`; `placement: not attempted yet`; `state: …`);
 - the bot was deleted, is paused, isn't released, or failed on a version that is no longer live;
 - a team bot (OPS_MCP_USERS, or an operator-made `pw_` account);
-- a risk flag: `bot_insights.risk` is review, or the profiler was refused;
+- an abuse reason in `bot_insights.risk_reasons`: `mass_damage`, `fake_accounts`, `steals_logins`, `spam`, `harassment`
+  or `scam`. The dashboard's `risk = review` flag alone, adult content, reviewer instructions and profiler refusals
+  do not exclude a bot;
 - a moderation breaker tripped in the last 7 days;
 - its owner had a camel-builder turn refused by the provider (in the 14 days `ops_events` keeps);
 - fewer than 2 failures of that kind;
@@ -86,8 +89,8 @@ runs only on a node with the web API.
 On each watcher round (every 5 minutes), on the node holding the watcher's lease, in the background, one at a time:
 
 - the candidates of the last 24 hours that `heal --dry` calls eligible (the rules above: `validation:*` and
-  `ai_timeout` only, 2+ failures, the owner idle 30 minutes, no moderation breaker in 7 days, failing on the live
-  version, not a team bot, no risk flag, no builder refusals);
+  `ai_timeout` and `state:sql_schema`, 2+ failures, the owner idle 30 minutes, no moderation breaker in 7 days, failing on the live
+  version, not a team bot, no abuse reason, no builder refusals);
 - **once per failure signature, ever** (the bot, its `class:kind`, its error's first line with numbers folded; a unique
   index holds it across nodes), **one attempt per bot in 24 hours**, one per round;
 - **$0.50 an attempt** (the worker's run, camelRun's spend limit on it, and the replays' `ctx.ai`) and **$20 a UTC day**:
@@ -110,14 +113,22 @@ The limits are `HEAL_LIMITS` in src/ops/heal-verdict.ts.
    it with no history and the attempt's spend limit; the server waits for it (15 minutes at most).
 3. **What it left.** The scratch copy is read back: the diff against the live version's code (notes left out); `check`
    (bundle and typecheck); and, when it checks, a light **replay** (src/ops/heal-replay.ts) of up to 5 captured failed
-   events (3 for an AI timeout) on the live version and on the fix: Discord is the preview's recording host (messages
-   checked as live checks them, never sent), the data a copy of the bot's database (`Dispatcher.exportDatabase`) on a
-   SQLite worker thread with each event rolled back, `ctx.ai` real but paid by the attempt, `ctx.fetch` GET and HEAD
-   through the outbound policy and any other method an empty 200, schedules, agents, voice and images doing nothing.
+   events (3 for an AI timeout) and up to 10 most recent captured successful events for that bot on the live version
+   and on the fix: Discord is the preview's recording host (messages checked as live checks them, never sent), the
+   data a copy of the bot's database (`Dispatcher.exportDatabase`) on a SQLite worker thread with each event rolled
+   back (including schema changes), `ctx.ai` real but paid by the attempt, `ctx.fetch` GET and HEAD through the
+   outbound policy and any other method an empty 200, schedules, agents, voice and images doing nothing.
+   Missing-schema attempts require that database copy: export failure ends the attempt as `error`, so an empty
+   fallback cannot manufacture a missing-table failure. The worker repairs initialization in code
+   (`create table if not exists`, or checking for and adding a column). See [storage.md](../storage.md) and
+   [bot-authoring.md](../bot-authoring.md#rules-for-your-sql).
 4. **The verdict** (`healVerdict`): `verified` when `check` passed, the failure reproduced on the live version, and
-   every reproduced event passes on the fix; `not_reproduced` when it checks but none reproduced (it can't be told);
-   `fix_failed` when the worker changed nothing, the fix fails `check`, or the events still fail; `over_budget` at the
-   cap; `error` for ours (camelRun, unrecorded sources). The scratch copy is deleted.
+   every reproduced event passes on the fix, and no sampled event that passes on live fails (or is missing) on the
+   fix; `not_reproduced` when it checks but none reproduced (it can't be told); `fix_failed` when the worker changed
+   nothing, the fix fails `check`, the events still fail, or a sampled success regresses (the reason records each
+   event ID); `over_budget` at the cap; `error` for ours (camelRun, unrecorded sources). Samples that fail on live do
+   not establish a regression. When there are no samples, verification can still pass, with that gap noted in the
+   reason and replay notes. The scratch copy is deleted.
 
 Every attempt is a `heal_attempts` row: the prompt, the worker's answer, the diff and its size, whether `check` passed
 (and its problems), the replay's per-event results, the cost, and when. Logged as `heal_attempted`, then

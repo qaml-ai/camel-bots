@@ -5,7 +5,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { forgetEventMembers, pruneBotLogs } from "../src/ops/events.ts";
 import { daily } from "../src/ops/queries.ts";
-import { capturePayload, classifyFailure, healCandidates, kindKey, prunePayloads, HEAL_RULES } from "../src/ops/heal.ts";
+import { attempted, capturePayload, classifyFailure, healCandidates, kindKey, prunePayloads, HEAL_RULES } from "../src/ops/heal.ts";
 import { healReport } from "../src/ops/heal-report.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import type { CommandEvent, InteractionEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
@@ -34,7 +34,14 @@ const SHAPES: Array<[reason: string, error: string, expected: string]> = [
   ["code", "Error: Discord refused it: 400 (50035) Invalid Form Body", "not_fixable:discord_4xx"],
   ["host", "v8-exec exited with signal SIGKILL", "not_fixable:host"],
   ["code", "TypeError: Cannot read properties of undefined (reading 'name')\n    at command (bot.js:40:17)", "state:exception"],
-  ["code", "Error: SQLITE_ERROR: no such table: scores", "state:sql"],
+  ["code", "Error: SQLITE_ERROR: no such table: scores", "state:sql_schema"],
+  ["code", "Error: no such table: feeds", "state:sql_schema"],
+  ["code", "Error: no such table: welcome_pending", "state:sql_schema"],
+  ["code", "Error: no such column: last_seen", "state:sql_schema"],
+  ["code", "Error: table feeds has no column named last_seen", "state:sql_schema"],
+  ["code", "Error: UNIQUE constraint failed: feeds.url", "state:sql"],
+  ["code", "Error: near SELECT: syntax error", "state:sql"],
+  ["code", "Error: SQLITE_BUSY: database is locked", "state:sql"],
   ["cpu", "CPU limit exceeded: the handler used over 1000 ms of CPU", "state:cpu"],
   ["memory", "Memory limit exceeded: the handler used over 128 MB of heap", "state:memory"],
   [null as unknown as string, null as unknown as string, "not_fixable:unknown"],
@@ -42,6 +49,14 @@ const SHAPES: Array<[reason: string, error: string, expected: string]> = [
 
 test("classifyFailure: production's failure shapes, each to its class and kind", () => {
   for (const [reason, error, expected] of SHAPES) assert.equal(kindKey(classifyFailure(reason, error)), expected, `${reason}: ${error}`);
+});
+
+test("attempted: only missing-schema SQL errors, not SQL failures generally", () => {
+  for (const [reason, error, expected] of SHAPES.filter(([, , kind]) => kind.startsWith("state:sql"))) {
+    assert.equal(attempted(classifyFailure(reason, error)), expected === "state:sql_schema", error);
+  }
+  assert.equal(attempted(classifyFailure("host", "Error: no such table: feeds")), false, "host failures still take priority");
+  assert.equal(attempted(classifyFailure("code", 'Error: near "no such table: feeds": syntax error')), false);
 });
 
 const GUILD = "100000000000000002", CHANNEL = "200000000000000003", USER = { id: "300000000000000004", name: "ana" };
@@ -125,7 +140,7 @@ test("healCandidates: failures grouped by bot, version and kind, with payloads c
   await bot("b-paused", "u-gi", 1, [["code", EPHEMERAL], ["code", EPHEMERAL]], 1, { paused: true });
   await bot("b-gone", "u-ha", null, [["code", EPHEMERAL], ["code", EPHEMERAL]], 1, { deleted: true });
   await bot("b-risky", "u-io", 1, [["code", EPHEMERAL], ["code", EPHEMERAL]]);
-  await db.query("insert into bot_insights (bot, status, risk) values ('b-risky', 'done', 'review')");
+  await db.query("insert into bot_insights (bot, status, risk, risk_reasons) values ('b-risky', 'done', 'review', '{spam}')");
   await bot("b-nuke", "u-jo", 1, [["code", EPHEMERAL], ["code", EPHEMERAL]]);
   await db.query("insert into moderation_breakers (bot, kind, count, max, guild, tripped_at, until) values ('b-nuke', 'members', 21, 20, $1, now() - interval '2 days', now() - interval '1 day')", [GUILD]);
   await bot("b-refused", "u-ki", 1, [["code", EPHEMERAL], ["code", EPHEMERAL]]);
@@ -149,7 +164,7 @@ test("healCandidates: failures grouped by bot, version and kind, with payloads c
   assert.deepEqual(why("b-team validation:ephemeral"), ["team bot"]);
   assert.deepEqual(why("b-paused validation:ephemeral"), ["paused"]);
   assert.deepEqual(why("b-gone validation:ephemeral"), ["bot deleted", "not released"]);
-  assert.deepEqual(why("b-risky validation:ephemeral"), ["risk flag (bot_insights)"]);
+  assert.deepEqual(why("b-risky validation:ephemeral"), ["abuse flag (bot_insights)"]);
   assert.deepEqual(why("b-nuke validation:ephemeral"), [`moderation breaker in ${HEAL_RULES.breakerDays} d`]);
   assert.deepEqual(why("b-refused validation:ephemeral"), ["owner had builder refusals"]);
   assert.deepEqual(why("b-once validation:ephemeral"), ["1 failure (< 2)"]);
@@ -167,6 +182,31 @@ test("healCandidates: failures grouped by bot, version and kind, with payloads c
   assert.match(report, /^Self-healing candidates since .* \(dry run: nothing is attempted\)\. 2 eligible of 13\./);
   assert.match(report, /@b-chat-name +2 +ai_timeout:ai_wall +4 +3\/4 +10h +YES/);
   assert.match(report, /Failures by class: ai_timeout 4, validation 20, not_fixable 3, placement 2/);
+});
+
+test("healCandidates: dashboard review alone is allowed; abuse reasons still exclude", async () => {
+  const reasons = ["mass_damage", "fake_accounts", "steals_logins", "spam", "harassment", "scam", "adult", "hidden_instructions", "model_refused", "none"];
+  for (const reason of reasons) {
+    const id = `b-review-${reason}`;
+    await bot(id, `u-review-${reason}`, 1, [["code", EPHEMERAL], ["code", EPHEMERAL]]);
+    await db.query("insert into bot_insights (bot, status, risk, risk_reasons) values ($1, $2, 'review', $3)",
+      [id, reason === "model_refused" ? "refused" : "done", reason === "none" ? [] : [reason]]);
+  }
+  const { candidates } = await healCandidates(db, 86_400);
+  for (const reason of reasons) {
+    const found = candidates.find(candidate => candidate.bot === `b-review-${reason}`)!;
+    assert.deepEqual(found.reasons, reasons.indexOf(reason) < 6 ? ["abuse flag (bot_insights)"] : [], reason);
+  }
+});
+
+test("healCandidates: missing-schema and other SQL failures on one bot stay separate", async () => {
+  await bot("b-schema", "u-schema", 1, [
+    ["code", "Error: no such table: feeds", true], ["code", "Error: no such table: feeds", true],
+    ["code", "Error: UNIQUE constraint failed: feeds.url"], ["code", "Error: UNIQUE constraint failed: feeds.url"],
+  ]);
+  const { candidates } = await healCandidates(db, 86_400);
+  const sql = candidates.filter(candidate => candidate.bot === "b-schema");
+  assert.deepEqual(sql.map(candidate => [candidate.kind, candidate.eligible, candidate.count]), [["state:sql_schema", true, 2], ["state:sql", false, 2]]);
 });
 
 test("prunePayloads drops payloads past 3 days, and a successful message's past a day", async () => {

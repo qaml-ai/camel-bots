@@ -83,6 +83,7 @@ function scrubJson(value: unknown, depth: number): Json {
  * - placement: the code used a channel or thread the host doesn't allow there (a thread inside a thread,
  *   fetchMessages outside its channels, a channel it isn't added to). Replay doesn't reproduce it yet.
  * - state: it depends on what the event or the bot's data held (an exception, SQL, CPU or memory, the AI's output).
+ *   Missing SQL schema is attempted from phase 1 because replay uses a copy of that data.
  * - not_fixable: ours, Discord's, or a setting: permissions, the AI budget, the provider's filter, the runtime (host).
  */
 export type FixClass = "validation" | "ai_timeout" | "placement" | "state" | "not_fixable";
@@ -90,8 +91,16 @@ export const FIX_CLASSES: readonly FixClass[] = ["validation", "ai_timeout", "pl
 
 export interface FailureClass { class: FixClass; kind: string }
 
-/** The classes a first attempt is made on (the memo's phase 1); the others are listed, never attempted. */
+/** Whole classes attempted from phase 1; `attempted` also admits missing SQL schema within state. */
 export const ATTEMPTED_CLASSES: ReadonlySet<FixClass> = new Set(["validation", "ai_timeout"]);
+
+/** Only missing schema is reproducible from a database copy; other state/SQL failures still wait. Keep it a
+ * separate kind so merging candidates cannot admit a constraint or syntax error alongside a missing table. */
+export const attempted = (found: FailureClass) => ATTEMPTED_CLASSES.has(found.class) || kindKey(found) === "state:sql_schema";
+
+/** Dashboard review also covers adult content and reviewer instructions, neither of which establishes abuse.
+ * Gate healing on the profiler's explicit abuse reasons, not that broad flag or a provider's refusal to profile. */
+const ABUSE_REASONS = new Set(["mass_damage", "fake_accounts", "steals_logins", "spam", "harassment", "scam"]);
 
 /** In order: the first that matches decides. `reason` is bot_events.reason, `error` its text. */
 const RULES: Array<[FailureClass, (reason: string, error: string) => boolean]> = [
@@ -118,6 +127,7 @@ const RULES: Array<[FailureClass, (reason: string, error: string) => boolean]> =
   // Discord refusing what the host passed on (a 4xx the host has no words of its own for), or failing (5xx).
   [{ class: "not_fixable", kind: "discord_5xx" }, (_, error) => /Discord .{0,200} failed: 5\d\d/.test(error)],
   [{ class: "not_fixable", kind: "discord_4xx" }, (_, error) => /Discord .{0,200} failed: 4\d\d|Discord refused it:/.test(error)],
+  [{ class: "state", kind: "sql_schema" }, (_, error) => /^(?:(?:\w*Error|SQLITE_ERROR):\s*)*(?:no such (?:table|column): .+|table .+ has no column named .+)$/i.test(error.split("\n")[0].trim())],
   [{ class: "state", kind: "sql" }, (_, error) => /SQLITE_|no such (?:table|column)|constraint failed|syntax error/i.test(error)],
   [{ class: "state", kind: "exception" }, reason => reason === "code"],
 ];
@@ -207,7 +217,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
   const bots = [...new Set([...merged.values()].map(entry => entry.bot))];
   const { rows: facts } = await db.query(`
     select x.bot, d.name, b.bot is not null as exists, b.owner, u.name as owner_name, coalesce(b.paused, false) as paused,
-      coalesce(${TEAM_SQL("b.owner")}, false) as team, r.version as live_version, i.risk, i.status as insight_status,
+      coalesce(${TEAM_SQL("b.owner")}, false) as team, r.version as live_version, i.risk_reasons,
       m.tripped_at as breaker_at,
       exists (select 1 from ops_events o where o.kind = 'builder_turn_error' and o.subject = b.owner and (o.detail->>'refusal')::boolean) as refusals,
       greatest(b.updated_at, b.saved_at, w.started_at,
@@ -223,13 +233,13 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
   const candidates: HealCandidate[] = [...merged.values()].map(entry => {
     const fact = factOf.get(entry.bot) ?? {};
     const reasons: string[] = [];
-    if (!ATTEMPTED_CLASSES.has(entry.found.class)) reasons.push(entry.found.class === "not_fixable" ? "not fixable by code" : `${entry.found.class}: not attempted yet`);
+    if (!attempted(entry.found)) reasons.push(entry.found.class === "not_fixable" ? "not fixable by code" : `${entry.found.class}: not attempted yet`);
     if (!fact.exists) reasons.push("bot deleted");
     if (fact.paused) reasons.push("paused");
     if (fact.team) reasons.push("team bot");
     if (fact.live_version === null || fact.live_version === undefined) reasons.push("not released");
     else if (fact.live_version !== entry.version) reasons.push(`failed on v${entry.version}, live is v${fact.live_version}`);
-    if (fact.risk === "review" || fact.insight_status === "refused") reasons.push("risk flag (bot_insights)");
+    if ((fact.risk_reasons ?? []).some((reason: string) => ABUSE_REASONS.has(reason))) reasons.push("abuse flag (bot_insights)");
     if (fact.breaker_at && now - new Date(fact.breaker_at).getTime() < HEAL_RULES.breakerDays * 86_400_000) reasons.push(`moderation breaker in ${HEAL_RULES.breakerDays} d`);
     if (fact.refusals) reasons.push("owner had builder refusals");
     if (entry.count < HEAL_RULES.minFailures) reasons.push(`${entry.count} failure${entry.count === 1 ? "" : "s"} (< ${HEAL_RULES.minFailures})`);
@@ -243,7 +253,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
     };
   });
   // Eligible first, then the fixable classes, then by count.
-  const rank = (candidate: HealCandidate) => (candidate.eligible ? 0 : 2) + (ATTEMPTED_CLASSES.has(candidate.class) ? 0 : 1);
+  const rank = (candidate: HealCandidate) => (candidate.eligible ? 0 : 2) + (attempted({ class: candidate.class, kind: candidate.kind.split(":")[1] }) ? 0 : 1);
   candidates.sort((a, b) => rank(a) - rank(b) || b.count - a.count);
   const { rows: [payloads] } = await db.query(`
     select count(*) filter (where not ok)::int as failed, count(*) filter (where ok)::int as sampled from bot_event_payloads where at > now() - make_interval(secs => $1)`, [seconds]);

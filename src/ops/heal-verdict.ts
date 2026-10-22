@@ -32,6 +32,8 @@ export const HEAL_LIMITS = Object.freeze({
   /** Failed events replayed on the live version and on the fix (an AI timeout's take ~30 s each, so fewer). */
   failedReplays: 5,
   aiTimeoutReplays: 3,
+  /** Most recent captured successes for this bot, on both versions, to bound the regression check. */
+  successReplays: 10,
   /** How long the heal worker may take, and how often its run is looked at. */
   runSeconds: 900,
   pollMs: 5_000,
@@ -130,6 +132,9 @@ export interface ReplayResults {
   /** The failed events on the live version, then on the fix. */
   failedOld: ReplayRun[];
   failedNew: ReplayRun[];
+  /** Sampled successes can fail in replay; only those passing on live establish a regression baseline. */
+  successOld: ReplayRun[];
+  successNew: ReplayRun[];
 }
 
 /** The failed events whose replay on the live version failed the way they failed live. */
@@ -139,9 +144,18 @@ export function reproduced(kind: string, failedOld: ReplayRun[]): ReplayRun[] {
 
 /**
  * A checked fix's verdict from its replay: `verified` when the failure reproduced on the live version and every
- * reproduced event passes on the fix; `not_reproduced` when none did (it can't be told); else `fix_failed`, with why.
+ * reproduced event passes on the fix, with no sampled success regressing. A missing fixed replay also fails closed.
+ * `not_reproduced` when none did (it can't be told); else `fix_failed`, with why, including every regression's id.
  */
 export function healVerdict(kind: string, replay: ReplayResults): { state: "verified" | "not_reproduced" | "fix_failed"; reason: string } {
+  const baseline = replay.successOld.filter(run => run.ok);
+  const regressions = baseline.filter(run => !replay.successNew.find(after => after.event === run.event)?.ok);
+  if (regressions.length) {
+    return { state: "fix_failed", reason: `sampled successes regressed on the fix: ${regressions.map(run => {
+      const after = replay.successNew.find(after => after.event === run.event);
+      return `${run.event} (${after ? `${after.kind ?? "failed"}: ${after.error ?? ""}` : "not replayed"})`;
+    }).join("; ")}` };
+  }
   const again = reproduced(kind, replay.failedOld);
   if (!again.length) {
     return { state: "not_reproduced", reason: `check passed; none of ${replay.failedOld.length} failed events failed with ${kind} on the live version in replay (${replay.failedOld.map(run => run.ok ? "passed" : run.kind).join(", ") || "none ran"})` };
@@ -151,5 +165,6 @@ export function healVerdict(kind: string, replay: ReplayResults): { state: "veri
     const first = replay.failedNew.find(after => after.event === still[0].event);
     return { state: "fix_failed", reason: `${still.length} of ${again.length} reproduced failed events still fail on the fix${first?.kind ? ` (${first.kind}: ${first.error ?? ""})` : ""}` };
   }
-  return { state: "verified", reason: `check passed; ${again.length} of ${replay.failedOld.length} failed events reproduced on the live version, and all pass on the fix` };
+  const coverage = replay.successOld.length ? `${baseline.length} of ${replay.successOld.length} sampled successes passed on live; none regressed` : "no sampled successes available";
+  return { state: "verified", reason: `check passed; ${again.length} of ${replay.failedOld.length} failed events reproduced on the live version, and all pass on the fix; ${coverage}` };
 }

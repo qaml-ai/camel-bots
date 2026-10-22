@@ -44,6 +44,10 @@ export function workerAudience(tenant: string, publicUrl: string): string {
 /** camel-builder's guide's sections a worker needs too: how a draft is worked on, and what a bot is. */
 const WORKER_SECTIONS = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
 
+/** Added to schema-healing tasks in either prompt mode. A repair must survive every new process and preserve data:
+ * editing a scratch database or hiding the exception would pass no useful check of the released code. */
+export const HEAL_SCHEMA_INSTRUCTIONS = `For state:sql_schema (a missing table or column), fix schema initialization in the code on first use. Use create table if not exists, or check for and add the missing column with ALTER TABLE, preserving existing rows. Follow the SQL rules in the bot-authoring guide and docs/storage.md. Do not hide the error, drop data, or rely on manually changing a database: replay starts from a copy of the live database for each event.`;
+
 /** `names`' sections of a markdown guide (`## name` to the next `## `), in its order; a missing one is an error. */
 export function guideSections(markdown: string, names: readonly string[]): string {
   const sections = markdown.split(/^(?=## )/m).filter(section => section.startsWith("## "));

@@ -97,6 +97,8 @@ export function healAttemptReport(attempt: HealAttemptRow & { eventIds: string[]
     };
     runs("Failed events on the live version", replay.failedOld);
     runs("Failed events on the fix", replay.failedNew);
+    runs("Sampled successes on the live version", replay.successOld);
+    runs("Sampled successes on the fix", replay.successNew);
   } else if (attempt.checkOk) lines.push("Replay: not run.");
   lines.push(attempt.diff ? `\nDiff (${attempt.filesChanged} file${attempt.filesChanged === 1 ? "" : "s"}, +${attempt.linesAdded}/-${attempt.linesRemoved}):\n${attempt.diff}` : "\nNo diff.");
   return lines.join("\n");

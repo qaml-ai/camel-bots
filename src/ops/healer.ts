@@ -2,6 +2,7 @@ import type { Db } from "../db.ts";
 import type { BotHost, BotManifest, Json } from "../types.ts";
 import type { Ai } from "../app/ai.ts";
 import type { RequestRecord } from "../app/camelrun.ts";
+import { HEAL_SCHEMA_INSTRUCTIONS } from "../api/bot-workers.ts";
 import type { CodeExecutor } from "../runtime/index.ts";
 import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
@@ -21,7 +22,7 @@ import { HEAL_LIMITS, diffFiles, failureSignature, healVerdict, type DiffStats, 
  *    preview). The owner's draft is never touched;
  * 2. prompts it, briefly (healPrompt: what failed; `failures` has the rest), within the attempt's cap, and waits;
  * 3. reads the scratch copy back: the diff, `check`, and a light replay (src/ops/heal-replay.ts) of the captured failed
- *    events on the live version and on the fix, for the verdict (healVerdict).
+ *    events and up to 10 sampled successes on the live version and on the fix, for the verdict (healVerdict).
  *
  * Every attempt is a heal_attempts row: the prompt, the worker's answer, the diff, the check, the replay, the cost.
  * Nothing is ever released or saved. Phase 1b (auto-release with Undo, the owner's chat line) comes once shadow mode's
@@ -108,6 +109,7 @@ export function healPrompt(candidate: Pick<HealCandidate, "name" | "bot" | "vers
   return [
     `Your bot: ${name} (pass bot: "${name}"). This task is from camelBots' self-healing, not from a person: nobody will answer questions.`,
     `/bot holds a scratch copy of its live version, v${candidate.version}, not its draft. These events keep failing on it (${candidate.count} times, ${candidate.kind}): ${candidate.example}`,
+    ...(candidate.kind === "state:sql_schema" ? [HEAL_SCHEMA_INSTRUCTIONS] : []),
     `Read them with \`failures\` (their errors and inputs), and \`logs\` if it helps. Fix the code in /bot so those events work, and change nothing else: no new features, no refactors, no manifest changes, and leave NOTES.md as it is. Run \`check\` until it passes. You can't save or preview: leave the fix in /bot. Answer in one sentence: what you changed, or why the code can't fix it.`,
   ].join("\n\n");
 }
@@ -274,17 +276,32 @@ export class Healer {
         [candidate.eventIds, candidate.class === "ai_timeout" ? limits.aiTimeoutReplays : limits.failedReplays]);
       if (!failedRows.length) return { ...base, state: "not_reproduced", reason: "check passed; replay not run: no captured payload of the failed events", checkOk: true, replay: { check, notes } };
       const database = await this.options.exportDatabase(bot).catch(error => {
+        // An empty fallback would manufacture a missing-table failure, then falsely verify its "fix".
+        if (kind === "state:sql_schema") throw error;
         notes.push(`no copy of its data (${clip(error, 120)}): replayed against an empty database`);
         return null;
       });
+      const { rows: successRows } = await db.query(`
+        select p.event_id::text as id, p.payload from bot_event_payloads p
+        where p.bot = $1 and p.ok and not p.payload ? 'truncated' order by p.at desc, p.event_id desc limit $2`,
+        [bot, limits.successReplays]);
+      if (!successRows.length) notes.push("no sampled successes available");
       const events = failedRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
+      const successes = successRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
+      // Run the same payloads against the same snapshot on both versions. replayEvents rolls back each event,
+      // including schema changes, so one replay cannot repair the baseline or poison a later sample.
       const replay = (script: string, manifest: BotManifest) => replayEvents({
-        bot, script, manifest, events, database, signal, workers: this.workers,
+        bot, script, manifest, events: [...events, ...successes], database, signal, workers: this.workers,
         ...(this.options.pool ? { pool: this.options.pool } : {}),
         ...(this.options.ai ? { ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options) } : {}),
         ...(this.options.fetch ? { fetch: (url, init) => this.options.fetch!(bot, url, init) } : {}),
       });
-      const results = { failedOld: kept(await replay(live.script, live.manifest)), failedNew: kept(await replay(bundled.script, bundled.manifest)) };
+      const old = kept(await replay(live.script, live.manifest)), fixedRuns = kept(await replay(bundled.script, bundled.manifest));
+      const failedIds = new Set(events.map(event => event.id)), successIds = new Set(successes.map(event => event.id));
+      const results = {
+        failedOld: old.filter(run => failedIds.has(run.event)), failedNew: fixedRuns.filter(run => failedIds.has(run.event)),
+        successOld: old.filter(run => successIds.has(run.event)), successNew: fixedRuns.filter(run => successIds.has(run.event)),
+      };
       const recorded = { ...results, check, data: database ? "copy" as const : "empty" as const, notes };
       if (meter.over) return { ...base, costUsd: meter.spent, state: "over_budget", reason: `the attempt's $${limits.attemptUsd} was spent replaying`, checkOk: true, replay: recorded };
       const verdict = healVerdict(kind, results);
