@@ -524,6 +524,37 @@ test("auto-join: a bot that talks joins the voice channel a person enters, stays
   assert.equal(w.voiceOps().at(-1)!.channel_id, LOUNGE);
 });
 
+test("auto-join: a call that ends for the bot's budget holds it off until 00:00 UTC, when its budget comes back", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  const { gateway, camelRun } = w;
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
+  const enter = (channel: string | null) =>
+    gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: `s-${USER.id}`, member: { user: USER } });
+  const sessions = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+  const ops = w.voiceOps().length;
+  enter(VOICE);
+  await until(() => w.voiceOps().length > ops, 20_000);
+  w.answer(VOICE, "vsess-auto", "vtoken-auto");
+  await w.eventually(async () => (await w.calls()).some(entry => entry.bot === "mochi" && entry.state === "live"), 20_000);
+  const [call] = await w.calls();
+
+  // camelRun ends the call: the bot's day's budget is used.
+  const ended = { id: "evt_budget", type: "voice.session.ended", created: 1, data: { session: call.session, guildId: GUILD, reason: "budget", limit: "end_user", endUserReason: "balance", startedAt: Date.now() - 60_000, endedAt: Date.now(), utterances: 3, speechSeconds: 5, costUsd: 0.1, metadata: { botId: "mochi" } } };
+  assert.equal((await w.webhook(w.a, ended)).status, 204);
+  await w.eventually(async () => (await w.calls()).length === 0, 20_000);
+  const { rows: [hold] } = await w.a.db.query("select reason, until, (date_trunc('day', now() at time zone 'utc') + interval '1 day') at time zone 'utc' as midnight from voice_auto_join_holds where bot = 'mochi'");
+  assert.equal(hold.reason, "budget");
+  assert.equal(new Date(hold.until).getTime(), new Date(hold.midnight).getTime(), "held until the next 00:00 UTC");
+  assert.equal(new Date(hold.until).getUTCHours(), 0);
+
+  // Someone comes in again: it doesn't join (each try would end at its first answer).
+  enter(null);
+  enter(VOICE);
+  await new Promise(resolve => setTimeout(resolve, 1_000));
+  assert.deepEqual(await w.calls(), []);
+  assert.equal(sessions().length, 1);
+});
+
 test("join me: /join without a channel joins the caller's voice channel, and says so when they aren't in one", { skip, timeout: 120_000 }, async () => {
   const w = await world({ voice: true });
   await w.release("joiner", JOIN_ME);
