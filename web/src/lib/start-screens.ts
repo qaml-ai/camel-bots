@@ -478,6 +478,30 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "wishlist", emoji: "⭐", label: "Wishlists", sentence: "Let members save skins to a wishlist, and mention them when one is in the day's shop." },
     ],
   },
+  // camelai.com/discord/starboard-bot. The prefill is the page's hero prompt, and the add-on ids are its sticker
+  // sheet's six stickers. Reaction add and remove events (with the emoji, and the author on an add), the bot's own tally
+  // in its database, the post as an embed with a link button, edited as stars come in and deleted below the line, a
+  // weekly schedule, and a command answering from the database (docs/bot-authoring.md).
+  starboard: {
+    title: "What should your starboard bot do?",
+    subtitle: "Here's a start. Change the line or the channel, or add a rule below.",
+    prefill: "Make a starboard. When a message gets 5 ⭐ reactions, post it in #starboard with the author's name and picture, any image, the star count and a Jump to message button. Update the count as more stars come in.",
+    placeholder: "A #starboard for our best messages, with a link back to each one",
+    ideas: [
+      { emoji: "✨", label: "Our own emoji board", prompt: "A starboard that counts our server's own :honk: emoji, needs 3 in #memes but 8 in #general, and ignores people starring their own messages." },
+      { emoji: "🏆", label: "Weekly best post", prompt: "Every Sunday at 6 pm UTC, post the most-starred message of the week and who wrote it." },
+      { emoji: "📊", label: "Starboard leaderboard", prompt: "Add /starboard top showing the members with the most starred messages this month." },
+    ],
+    addOnsLabel: "Add a rule:",
+    addOns: [
+      { id: "custom-emoji", emoji: "✨", label: "Our own emoji", sentence: "Count our server's own emoji instead of ⭐, and let staff pick which one." },
+      { id: "per-channel", emoji: "#️⃣", label: "A line per channel", sentence: "Let staff set how many stars each channel needs, like 3 in #memes and 8 in #general." },
+      { id: "no-self-stars", emoji: "🙅", label: "Skip self-stars", sentence: "Ignore people starring their own messages." },
+      { id: "weekly-best", emoji: "🏆", label: "Message of the week", sentence: "Every Sunday at 6 pm UTC, post the week's most-starred message and who wrote it." },
+      { id: "top-command", emoji: "📊", label: "Star leaderboard", sentence: "Add a top command that shows who has the most starred messages this month." },
+      { id: "take-down", emoji: "📉", label: "Off the wall when stars drop", sentence: "If a message drops below the line, take its post off #starboard." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
