@@ -434,6 +434,26 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "ruiner-role", emoji: "🙈", label: "Ruiner role", sentence: "Whoever breaks the count gets the Ruined It role for a day." },
     ],
   },
+  // camelai.com/discord/study-bot. The prefill is the page's hero prompt, and the add-on ids are its card-catalog drawers
+  // (the pomodoro drawer is the prefill). Rounds and breaks by one-time alarms, Join buttons edited in place, user
+  // mentions, voice time from voice events, quizzes by ctx.ai reading a photo, forms, roles by addRole, and the tutor as
+  // an agent with web search (docs/bot-authoring.md).
+  study: {
+    title: "What should your study bot do?",
+    subtitle: "Here's a start. Change the rhythm or the streak, or add more below.",
+    prefill: "Make a study bot for our server. Anyone can start a pomodoro round with a command. Each round is 25 minutes of focus with a Join button, then a 5-minute break that mentions everyone who joined, then the next round. After 4 rounds, call a 15-minute break. Keep each member's daily study streak.",
+    placeholder: "Pomodoro rounds for our study server, with breaks and streaks",
+    ideas: [],
+    addOns: [
+      { id: "quiz", emoji: "📝", label: "Quiz from notes", sentence: "When someone posts a photo of their notes or pastes them and asks for a quiz, write 5 practice questions with four answer buttons, and show the right answer once someone picks." },
+      { id: "voice-hours", emoji: "🎧", label: "Voice hours", sentence: "Count how long each member spends in our study voice channels, and post everyone's hours for the week every Sunday at 9 pm." },
+      { id: "goals", emoji: "🎯", label: "Daily goals", sentence: "Every morning at 8, ask what everyone is studying today with a Set my goal button, and check in at 9 pm with Done and Still going buttons." },
+      { id: "exams", emoji: "📅", label: "Exam countdown", sentence: "Let members add an exam with its date, post the days left every morning, and remind the people who added it the day before." },
+      { id: "tutor", emoji: "🧑‍🏫", label: "Study buddy", sentence: "Explain study questions and photos of problems step by step, ask them to try the next step, and search the web when it needs a fact." },
+      { id: "flashcards", emoji: "🗂️", label: "Flashcard decks", sentence: "Let members make flashcard decks and review them one card at a time privately, with Show answer, Got it and Again buttons." },
+      { id: "streak-roles", emoji: "🔥", label: "Streak roles", sentence: "Give the Bookworm role at a 7-day study streak, and take it back when the streak ends." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
