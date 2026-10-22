@@ -415,6 +415,25 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🚓", label: "Roleplay department", prompt: "Take department applications for our roleplay server. The form asks for their Roblox username, which department (Police, Fire or EMS), why they picked it, and the callsign they'd like. Post them in #applications with Accept and Deny buttons, and give that department's role on approval." },
     ],
   },
+  // camelai.com/discord/counting-bot. The prefill is the page's hero prompt, and the add-on ids are its six house-rule
+  // levers. Reading each message in its channel, react and reply, the count and high score in the bot's database,
+  // edits by the edits opt-in, the role by addRole and a schedule to take it back (docs/bot-authoring.md).
+  counting: {
+    title: "What should your counting bot do?",
+    subtitle: "Here's a start. Change the channel or the rules, or add a house rule below.",
+    prefill: "Make a counting bot for #counting. Each message must be the next number, starting at 1. React ✅ to right numbers. When someone posts the wrong number, react ❌, say who broke the count and at what number, and start over at 1. Keep the server's high score, and add a stats command with the high score, the current number and the top counters.",
+    placeholder: "A counting game in #counting that keeps our high score",
+    ideas: [],
+    addOnsLabel: "Add a house rule:",
+    addOns: [
+      { id: "no-doubles", emoji: "🔁", label: "No double turns", sentence: "Nobody counts twice in a row. Two in a row breaks the count like a wrong number." },
+      { id: "math", emoji: "➗", label: "Math counts", sentence: "Math counts too, so 6*7 or 84/2 works as 42." },
+      { id: "saves", emoji: "🛟", label: "Saves", sentence: "Each member gets one save a week, so their first wrong number is forgiven and the count goes on." },
+      { id: "edits", emoji: "✏️", label: "Catch edits", sentence: "If someone edits or deletes their number, post the real next number so the count stays clear." },
+      { id: "milestones", emoji: "🎉", label: "Milestone parties", sentence: "At every hundred, post a big celebration with the new number." },
+      { id: "ruiner-role", emoji: "🙈", label: "Ruiner role", sentence: "Whoever breaks the count gets the Ruined It role for a day." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
