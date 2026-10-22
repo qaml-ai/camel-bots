@@ -29,8 +29,6 @@ text. Await each call before the next: they run one at a time.
   names share one namespace per bot. An alarm fires once, not once cancelled or replaced.
 - A failed run isn't retried (write what it must not lose before it acts); none run while the bot is paused. One
   missed while the service was down fires once, late (`scheduledAt`, `firedAt`).
-- A repeating schedule with 50 matching failures and no success in 24 hours is paused on its own. Other features
-  keep running. A release, or Resume on the bot's page, clears it; the failures before that do not count again.
 
 ## Rules for your SQL
 
