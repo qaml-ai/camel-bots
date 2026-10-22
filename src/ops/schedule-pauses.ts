@@ -2,12 +2,14 @@ import type pg from "pg";
 import { transaction, type Db } from "../db.ts";
 import { failureSignature } from "./failure-signature.ts";
 import { scrub } from "./events.ts";
+import { classifyFailure } from "./heal.ts";
+import { THRESHOLDS } from "./watcher.ts";
 
 /** Automatic pauses: one repeating schedule, on the current release, since its last resume. */
 export const SCHEDULE_PAUSE_LIMITS = Object.freeze({ windowHours: 24, failures: 50 });
 
 /** Clear one pause, or all of a bot's on release / the owner's Resume. Kept times exclude old failures. */
-export async function resumeSchedules(sql: pg.Pool | pg.PoolClient, bot: string, name: string | null, source: "owner" | "release") {
+export async function resumeSchedules(sql: pg.Pool | pg.PoolClient, bot: string, name: string | null, source: "owner" | "release" | "cancel" | "alarm") {
   const { rows } = await sql.query(`update bot_schedule_pauses set resumed_at = now()
     where bot = $1 and ($2::text is null or name = $2) and resumed_at is null returning name`, [bot, name]);
   for (const row of rows) {
@@ -20,11 +22,24 @@ export async function resumeSchedules(sql: pg.Pool | pg.PoolClient, bot: string,
 /** Pause persistent failures even when sending is off or the owner opted out. Never pauses the whole bot. */
 export async function pauseFailingSchedules(db: Db): Promise<number> {
   const { rows: candidates } = await db.query(`
-    select s.bot, s.name from bot_schedules s join bot_releases r using (bot) join app_bots b using (bot)
+    select s.bot, s.name from (
+      select distinct bot, name from bot_events
+      where at > now() - make_interval(hours => $1) and kind = 'schedule' and not ok
+    ) e join bot_schedules s using (bot, name) join bot_releases r using (bot) join app_bots b using (bot)
     left join bot_schedule_pauses p on p.bot = s.bot and p.name = s.name
-    where s.source <> 'alarm' and not b.paused and (p.bot is null or p.resumed_at is not null)
-      and exists (select 1 from bot_events e where e.bot = s.bot and e.name = s.name and e.kind = 'schedule'
-        and not e.ok and e.at > now() - make_interval(hours => $1))`, [SCHEDULE_PAUSE_LIMITS.windowHours]);
+    where s.source <> 'alarm' and not b.paused and (p.bot is null or p.resumed_at is not null)`, [SCHEDULE_PAUSE_LIMITS.windowHours]);
+  if (!candidates.length) return 0;
+  // Include other event kinds and releases: a shared failure is evidence against blaming this schedule's code.
+  const { rows: failures } = await db.query(`select distinct bot, error from bot_events
+    where at > now() - make_interval(hours => $1) and not ok`, [SCHEDULE_PAUSE_LIMITS.windowHours]);
+  const affected = new Map<string, Set<string>>();
+  for (const failure of failures) {
+    const signature = failureSignature(failure.error);
+    if (!signature) continue;
+    const bots = affected.get(signature) ?? new Set<string>();
+    bots.add(failure.bot);
+    affected.set(signature, bots);
+  }
   let paused = 0;
   for (const candidate of candidates) {
     paused += await transaction(db, async sql => {
@@ -35,26 +50,27 @@ export async function pauseFailingSchedules(db: Db): Promise<number> {
         left join bot_schedule_pauses p on p.bot = s.bot and p.name = s.name
         where s.bot = $1 and s.name = $2 and s.source <> 'alarm' for update of s`, [candidate.bot, candidate.name]);
       if (!schedule || (schedule.pause_bot && !schedule.resumed_at)) return 0;
-      const { rows: runs } = await sql.query(`select e.ok, e.error, count(*)::int as n from bot_events e
+      const { rows: runs } = await sql.query(`select e.ok, e.reason, e.error, count(*)::int as n from bot_events e
         where e.bot = $1 and e.name = $2 and e.kind = 'schedule' and e.version = $3
           and e.at > greatest(now() - make_interval(hours => $4), $5::timestamptz, $6::timestamptz)
-        group by e.ok, e.error`, [candidate.bot, candidate.name, schedule.version, SCHEDULE_PAUSE_LIMITS.windowHours,
+        group by e.ok, e.reason, e.error`, [candidate.bot, candidate.name, schedule.version, SCHEDULE_PAUSE_LIMITS.windowHours,
           schedule.released_at, schedule.resumed_at ?? schedule.released_at]);
       if (runs.some(run => run.ok)) return 0;
-      const signatures = new Map<string, { n: number; error: string }>();
+      const signatures = new Map<string, number>();
       for (const run of runs) {
-        if (!run.error) continue;
+        if (!run.error || classifyFailure(run.reason, run.error).class === "not_fixable") continue;
         const signature = failureSignature(run.error);
-        const previous = signatures.get(signature);
-        signatures.set(signature, { n: (previous?.n ?? 0) + run.n, error: run.error });
+        const bots = affected.get(signature);
+        if (bots && bots.size - (bots.has(candidate.bot) ? 1 : 0) >= THRESHOLDS.platformWide.bots) continue;
+        signatures.set(signature, (signatures.get(signature) ?? 0) + run.n);
       }
-      const failed = [...signatures].sort((a, b) => b[1].n - a[1].n)[0];
-      if (!failed || failed[1].n < SCHEDULE_PAUSE_LIMITS.failures) return 0;
-      const [signature, { n: failures, error }] = failed;
-      const reason = scrub(error.split("\n")[0], 300);
+      const failed = [...signatures].sort((a, b) => b[1] - a[1])[0];
+      if (!failed || failed[1] < SCHEDULE_PAUSE_LIMITS.failures) return 0;
+      const [signature, failures] = failed;
+      const reason = scrub(signature, 300);
       await sql.query(`insert into bot_schedule_pauses (bot, name, reason, signature, failures) values ($1, $2, $3, $4, $5)
         on conflict (bot, name) do update set reason = excluded.reason, signature = excluded.signature,
-          failures = excluded.failures, paused_at = now(), resumed_at = null`, [candidate.bot, candidate.name, reason, signature, failures]);
+          failures = excluded.failures, paused_at = now(), resumed_at = null`, [candidate.bot, candidate.name, reason, reason, failures]);
       const detail = { name: candidate.name, signature: scrub(signature), reason, failures, windowHours: SCHEDULE_PAUSE_LIMITS.windowHours };
       await sql.query("insert into ops_events (kind, subject, detail) values ('schedule_paused', $1, $2)", [candidate.bot, detail]);
       console.log(JSON.stringify({ type: "schedule_paused", bot: candidate.bot, ...detail }));

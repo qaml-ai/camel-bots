@@ -1,6 +1,7 @@
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { pauseFailingSchedules } from "./schedule-pauses.ts";
+import { failureSignature } from "./failure-signature.ts";
 import { transaction, type Db } from "../db.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
@@ -343,9 +344,9 @@ export function notAddedNotice(problem: Pick<PermissionProblem, "bot" | "botName
   return problemNotice(subject, words, problem.botName, url, "Add to channel", publicUrl);
 }
 
-export function schedulePauseNotice(problem: { bot: string; botName: string; name: string; reason: string; failures: number }, publicUrl: string): Notice {
+export function schedulePauseNotice(problem: { bot: string; botName: string; name: string; signature: string; failures: number }, publicUrl: string): Notice {
   const subject = `@${problem.botName}: schedule ${problem.name} is paused`;
-  const words = `Your bot @${problem.botName}'s schedule “${problem.name}” failed ${problem.failures} times in a day with “${problem.reason}” and had no successful runs, so we paused that schedule. Your bot's other features keep working. Resume it on its page, or ask camel-builder to fix it. A new release resumes it too.`;
+  const words = `Your bot @${problem.botName}'s schedule “${problem.name}” failed ${problem.failures} times in a day with “${failureSignature(problem.signature)}” and had no successful runs, so we paused that schedule. Your bot's other features keep working. Resume it on its page, or ask camel-builder to fix it. A new release resumes it too.`;
   const url = new URL(`/bots/${problem.bot}?fix=schedules`, publicUrl).toString();
   return problemNotice(subject, words, problem.botName, url, "Resume", publicUrl);
 }
@@ -703,7 +704,7 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
   const { rows: pauses } = await db.query(`select p.*, d.name as bot_name from bot_schedule_pauses p
     join app_bots b using (bot) join discord_bots d using (bot) where b.owner = $1 and p.resumed_at is null`, [owner]);
   for (const pause of pauses) items.push({ key: `schedule_paused:${pause.bot}:${pause.name}:${pause.paused_at.toISOString()}`,
-    line: `@${name(pause.bot_name)}: schedule ${name(pause.name)} was paused after ${pause.failures} identical failures in 24 hours with no success: ${name(pause.reason)}. Other features still run. Fix its code and release it to resume, or use update_bot with resumeSchedule=${JSON.stringify(name(pause.name))}. The owner can Resume on ${new URL(`/bots/${pause.bot}?fix=schedules`, publicUrl)}.` });
+    line: `@${name(pause.bot_name)}: schedule ${name(pause.name)} was paused after ${pause.failures} identical failures in 24 hours with no success: ${name(failureSignature(pause.signature))}. Other features still run. Fix its code and release it to resume, or use update_bot with resumeSchedule=${JSON.stringify(name(pause.name))}. The owner can Resume on ${new URL(`/bots/${pause.bot}?fix=schedules`, publicUrl)}.` });
   for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner && permissionDue(problem))) {
     for (const channel of problem.channels) items.push({ key: `not_added:${problem.bot}:${channel.id}:${problem.releasedAt!.toISOString()}`,
       line: `@${name(problem.botName)}: it keeps posting in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
@@ -1014,7 +1015,7 @@ export class OwnerNotices {
     const due: BotNoticeDue[] = [];
     for (const problem of await notAddedProblems(this.options.db)) {
       if (!permissionDue(problem) || (await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
-      const told = await this.toldOf(problem.bot);
+      const told = await this.toldOf(problem.bot, "not_added");
       if (told.lately) continue;
       const channels = problem.channels.filter(channel => !told.named.includes(channel.id)).slice(0, PERMISSION_LIMITS.channels);
       if (!channels.length) continue;
@@ -1128,15 +1129,15 @@ export class OwnerNotices {
 
   /**
    * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`), and the
-   * channels named to them in `channelDays`.
+   * channels named for this notice kind in `channelDays`.
    */
-  private async toldOf(bot: string): Promise<{ lately: boolean; named: string[] }> {
+  private async toldOf(bot: string, kind = "missing_permissions"): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
         where b.bot = $1 and n.at > now() - make_interval(hours => $2)) as lately,
-        coalesce(array_agg(distinct c) filter (where c is not null), '{}') as named
+        coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
-      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays]);
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind]);
     return { lately: !!told?.lately, named: told?.named ?? [] };
   }
 
@@ -1177,7 +1178,7 @@ export class OwnerNotices {
     const due: BotNoticeDue[] = [];
     for (const problem of await hiddenProblems(db)) {
       if (!hiddenDue(problem)) continue;
-      const told = await this.toldOf(problem.bot);
+      const told = await this.toldOf(problem.bot, "hidden_channels");
       if (told.lately) continue;
       const channels = problem.channels.filter(channel => !told.named.includes(channel.id));
       if (!channels.length) continue;

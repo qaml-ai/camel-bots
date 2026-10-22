@@ -137,13 +137,17 @@ export class Schedules {
 
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
   private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], limit: number, full: string) {
-    const { rows } = await this.db.query(`
+    const rows = await transaction(this.db, async client => {
+      const { rows } = await client.query(`
       insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at)
       select $1, $2, $3, $4, $5, $6, $7, $8 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
       on conflict (bot, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
         data = excluded.data, fire_at = excluded.fire_at, claim = null, attempts = 0, taken_at = null
         where bot_schedules.source <> 'manifest'
       returning 1`, [bot, name, source, ...values, limit]);
+      if (rows.length && source === "alarm") await resumeSchedules(client, bot, name, "alarm");
+      return rows;
+    });
     if (rows.length) return;
     const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest'", [bot, name]);
     throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : full);
@@ -155,12 +159,15 @@ export class Schedules {
    */
   async cancel(bot: string, name: unknown): Promise<boolean> {
     if (typeof name !== "string") throw new HostError("A schedule's name is a string");
-    const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest'", [bot, name]);
-    if (!rowCount) {
-      const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2", [bot, name]);
-      if (manifest.rowCount) throw new HostError(`"${name}" is a schedule of the bot's manifest: remove it there`);
-    }
-    return !!rowCount;
+    return transaction(this.db, async client => {
+      const { rowCount } = await client.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest'", [bot, name]);
+      if (!rowCount) {
+        const manifest = await client.query("select 1 from bot_schedules where bot = $1 and name = $2", [bot, name]);
+        if (manifest.rowCount) throw new HostError(`"${name}" is a schedule of the bot's manifest: remove it there`);
+      }
+      await resumeSchedules(client, bot, name, "cancel");
+      return !!rowCount;
+    });
   }
 
   /**
@@ -173,7 +180,7 @@ export class Schedules {
       const { rows } = await client.query(`
         select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app
-        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
+        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       const waiting: Array<{ bot: string; name: string; status: string }> = [];
@@ -217,9 +224,10 @@ export class Schedules {
    * claimed again since): the event must not run. A taken alarm is claimed no more, and is gone in an hour if never done.
    */
   async take(event: ScheduleEvent): Promise<boolean> {
-    const paused = await this.db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name]);
-    if (paused.rowCount) return false;
-    if (!event.once) return true;
+    if (!event.once) {
+      const paused = await this.db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name]);
+      return !paused.rowCount;
+    }
     const { rowCount } = await this.db.query(`
       update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour'
       where bot = $1 and name = $2 and source = 'alarm' and claim = $3`, [event.bot, event.name, event.claim ?? null]);
@@ -234,7 +242,7 @@ export class Schedules {
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
   async nextDueMs(): Promise<number | null> {
-    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where p.bot = s.bot and p.name = s.name and p.resumed_at is null)");
+    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null)");
     return rows[0].ms;
   }
 }

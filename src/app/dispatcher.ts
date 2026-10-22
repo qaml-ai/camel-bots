@@ -215,7 +215,7 @@ export class Dispatcher {
     const { rows } = await db.query(`
       select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
       where b.bot = $1`, [event.bot]);
-    if (event.kind === "schedule" && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name])).rowCount) {
+    if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
     }
     if (rows[0]?.paused) {

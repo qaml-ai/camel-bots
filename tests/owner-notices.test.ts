@@ -5,7 +5,7 @@
 // Discord and camelRun faked.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createNode, type BotsNode } from "../src/app/index.ts";
+import { createNode, Schedules, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { appNews, breakerNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
@@ -615,4 +615,20 @@ test("a schedule pause survives dispatch, Resume is authenticated and scoped, an
   await pause();
   await node.release(id, version);
   assert.equal((await db.query("select 1 from bot_schedule_pauses where bot = $1 and resumed_at is null", [id])).rowCount, 0);
+  // A stale pause with the same name cannot block a one-time alarm in the dispatcher.
+  const schedules = new Schedules(db);
+  await schedules.every(id, "later", 60_000);
+  await db.query(`insert into bot_schedule_pauses (bot, name, reason, signature, failures)
+    values ($1, 'later', 'no such table: feeds', 'no such table: feeds', 50)`, [id]);
+  assert.equal(await schedules.cancel(id, "later"), true);
+  assert.equal((await db.query("select 1 from bot_schedule_pauses where bot = $1 and resumed_at is null", [id])).rowCount, 0);
+  await schedules.at(id, "later", 1_000);
+  await db.query("update bot_schedule_pauses set resumed_at = null where bot = $1 and name = 'later'", [id]);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id]);
+  const [alarm] = await schedules.claimDue();
+  assert.equal(alarm.name, "later");
+  assert.equal(alarm.once, true);
+  const fired = await node.dispatcher.dispatch(alarm);
+  assert.ok(fired.ran && fired.outcome.ok);
+  assert.equal((await db.query("select 1 from bot_schedules where bot = $1 and name = 'later'", [id])).rowCount, 0);
 });

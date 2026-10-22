@@ -1,5 +1,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { THRESHOLDS } from "../src/ops/watcher.ts";
+import { failureSignature } from "../src/ops/failure-signature.ts";
 import { Schedules } from "../src/app/schedules.ts";
 import { transaction } from "../src/db.ts";
 import type { DiscordRest } from "../src/discord/rest.ts";
@@ -42,21 +44,21 @@ async function bot(id = "feeds", owner = "owner") {
   await schedules.sync(id, { schedules: [{ name: "refresh", every: 300_000 }, { name: "healthy", every: 300_000 }] });
   return id;
 }
-async function runs(bot: string, count: number, error: string | null = "no such table: feeds", name = "refresh", hours = 0.5) {
-  await db.query(`insert into bot_events (bot, version, kind, name, ok, error, wall_ms, node, at)
-    select $1, 1, 'schedule', $2, $3::text is null, $3, 1, 'test', now() - $5::double precision * interval '1 hour'
-    from generate_series(1, $4::int)`, [bot, name, error, count, hours]);
+async function runs(bot: string, count: number, error: string | null = "no such table: feeds", name = "refresh", hours = 0.5, reason: string | null = "code") {
+  await db.query(`insert into bot_events (bot, version, kind, name, ok, error, wall_ms, node, at, reason)
+    select $1, 1, 'schedule', $2, $3::text is null, $3, 1, 'test', now() - $5::double precision * interval '1 hour', $6
+    from generate_series(1, $4::int)`, [bot, name, error, count, hours, reason]);
 }
 const paused = async () => (await db.query("select bot, name, reason, failures from bot_schedule_pauses where resumed_at is null order by bot, name")).rows;
 
 test("50 identical failures pause one schedule; 49, successes, other names, old failures and different tables do not", async () => {
   const at50 = await bot("at50"); await runs(at50, 50); await runs(at50, 1, null, "healthy");
-  const at49 = await bot("at49"); await runs(at49, 49);
-  const worked = await bot("worked"); await runs(worked, 50); await runs(worked, 1, null);
-  const mixed = await bot("mixed"); await runs(mixed, 25); await runs(mixed, 25, "no such table: posts");
-  const names = await bot("names"); await runs(names, 25); await runs(names, 25, undefined, "healthy");
+  const at49 = await bot("at49"); await runs(at49, 49, "no such table: at49");
+  const worked = await bot("worked"); await runs(worked, 50, "no such table: worked"); await runs(worked, 1, null);
+  const mixed = await bot("mixed"); await runs(mixed, 25, "no such table: mixed"); await runs(mixed, 25, "no such table: posts");
+  const names = await bot("names"); await runs(names, 25, "no such table: names"); await runs(names, 25, "no such table: names", "healthy");
   const old = await bot("old"); await runs(old, 50, undefined, "refresh", 25);
-  const draft = await bot("draft"); await runs(draft, 50); await db.query("delete from bot_releases where bot = $1", [draft]);
+  const draft = await bot("draft"); await runs(draft, 50, "no such table: draft"); await db.query("delete from bot_releases where bot = $1", [draft]);
   assert.equal(await pauseFailingSchedules(db), 1);
   assert.deepEqual(await paused(), [{ bot: at50, name: "refresh", reason: "no such table: feeds", failures: 50 }]);
   assert.equal(await pauseFailingSchedules(db), 0);
@@ -69,6 +71,63 @@ test("normalization folds volatile ids but preserves table and column names, inc
   const second = await bot("columns");
   await runs(second, 25, "no such column: version1"); await runs(second, 25, "no such column: version2");
   assert.equal(await pauseFailingSchedules(db), 0);
+});
+
+test("platform, provider, Discord, and unknown failures never count toward a pause", async () => {
+  const excluded: Array<[string | null, string]> = [
+    ["host", "no such table: feeds"], ["code", "The AI run failed: unavailable"],
+    ["code", "Discord POST /messages failed: 503"], ["code", "Rate limit exceeded"],
+    ["code", "Discord POST /messages timed out after 30000 ms"],
+    ["code", "Missing Permissions"], ["code", "used today's AI budget"],
+    ["code", "content_filter"], ["code", "only in servers it is added to"],
+    ["code", "The event's writes were not saved: connection lost"],
+    ["code", "Discord POST /messages failed: 400"], [null, "unknown failure"],
+  ];
+  for (const [i, [reason, error]] of excluded.entries()) {
+    const id = await bot(`platform${i}`);
+    await runs(id, 50, error, "refresh", 0.5, reason);
+  }
+  const mixed = await bot("mixed");
+  await runs(mixed, 49, "no such table: local");
+  await runs(mixed, 1, "no such table: local", "refresh", 0.5, "host");
+  assert.equal(await pauseFailingSchedules(db), 0);
+  assert.deepEqual(await paused(), []);
+  const own = await bot("own"); await runs(own, 50);
+  assert.equal(await pauseFailingSchedules(db), 1);
+  assert.equal((await paused())[0].bot, own);
+});
+
+test("a signature shared by the platform threshold of other bots is not paused", async () => {
+  for (let i = 0; i <= THRESHOLDS.platformWide.bots; i++) {
+    const id = await bot(`shared${i}`);
+    await runs(id, 50, `service request '${id}' failed`);
+    await runs(id, 50, "runtime unavailable", "healthy", 0.5, "host");
+  }
+  const own = await bot("own"); await runs(own, 50);
+  assert.equal(await pauseFailingSchedules(db), 1);
+  assert.deepEqual((await paused()).map(row => row.bot), [own]);
+  // One fewer *other* bot is below the threshold; old failures also do not count.
+  await db.query("update bot_events set at = now() - interval '25 hours' where bot = $1", [`shared${THRESHOLDS.platformWide.bots}`]);
+  assert.equal(await pauseFailingSchedules(db), THRESHOLDS.platformWide.bots);
+});
+
+test("pause storage, owner notices, and builder news use only the normalized signature", async () => {
+  const id = await bot();
+  await runs(id, 50, 'Error: invalid message "private customer text" at request 123\nprivate stack text');
+  assert.equal(await pauseFailingSchedules(db), 1);
+  const { rows: [pause] } = await db.query("select reason, signature from bot_schedule_pauses where bot = $1", [id]);
+  assert.equal(pause.reason, "error: invalid message <name> at request <n>");
+  assert.equal(pause.signature, pause.reason);
+  // Old rows may still contain the raw reason. Neither delivery path should read it.
+  await db.query("update bot_schedule_pauses set reason = 'private legacy text'");
+  await notices().deliverSchedulePauses();
+  const news = await appNews(db, "owner", "https://bots.example");
+  for (const text of [...dms, ...emails, news!]) {
+    assert.doesNotMatch(text, /private|123/);
+    assert.match(text.replaceAll("\\", "").replaceAll("‹", "<"), /invalid message <name> at request <n>/);
+  }
+  assert.equal(failureSignature('no such table: feeds2 while reading "private text"'), 'no such table: feeds2 while reading <name>');
+  assert.equal(failureSignature('no such column: "version2"'), 'no such column: "version2"');
 });
 
 test("a paused schedule is skipped, including already queued events; its other schedule still fires after restart", async () => {
@@ -102,6 +161,48 @@ test("Resume starts fresh; a release clears manifest and dynamic pauses and reco
   const transitions = (await db.query("select kind, detail->>'source' as source from ops_events order by id")).rows;
   assert.equal(transitions.filter(event => event.kind === "schedule_paused").length, 3);
   assert.deepEqual(transitions.filter(event => event.kind === "schedule_resumed").map(event => event.source), ["owner", "release", "release"]);
+});
+
+test("cancelling a paused repeat clears its pause; a later alarm fires even with a stale pause", async () => {
+  const id = await bot();
+  await schedules.every(id, "later", 60_000);
+  await runs(id, 50, undefined, "later");
+  assert.equal(await pauseFailingSchedules(db), 1);
+  assert.equal(await schedules.cancel(id, "later"), true);
+  assert.deepEqual(await paused(), []);
+  await schedules.at(id, "later", 1_000);
+  // Simulate a stale pause from an older node; alarms must ignore it at every stage.
+  await db.query("update bot_schedule_pauses set resumed_at = null where bot = $1 and name = 'later'", [id]);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second' where bot = $1 and name = 'later'", [id]);
+  assert.equal(await schedules.nextDueMs(), 0);
+  const due = await schedules.claimDue();
+  assert.equal(due.length, 1);
+  assert.equal(due[0].name, "later");
+  assert.equal(due[0].once, true);
+  assert.equal(await schedules.take(due[0]), true);
+  await schedules.done(due[0]);
+  assert.equal((await db.query("select 1 from bot_schedules where bot = $1 and name = 'later'", [id])).rowCount, 0);
+});
+
+test("replacing a paused dynamic schedule with an alarm clears the pause", async () => {
+  const id = await bot();
+  await schedules.every(id, "later", 60_000);
+  await runs(id, 50, undefined, "later");
+  await pauseFailingSchedules(db);
+  await schedules.at(id, "later", 1_000);
+  assert.deepEqual(await paused(), []);
+});
+
+test("a Missing Permissions notice does not suppress not_added for the same channel for a week", async () => {
+  const id = await bot(); await runs(id, 3, error);
+  await db.query(`insert into permission_notices (bot, user_id, kind, via, result, channels, at)
+    values ($1, 'owner', 'missing_permissions', 'dm', 'sent', $2, now() - interval '7 hours')`, [id, [channel]]);
+  await notices().deliverNotAdded();
+  assert.equal(dms.length, 1);
+  assert.match(dms[0], /isn't added there/);
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  await notices().deliverNotAdded();
+  assert.equal(dms.length, 1, "the same notice kind still suppresses repeat channel notices");
 });
 
 test("not_added names its channel, shares the owner rate limit across bots, and repeats a channel only after 7 days", async () => {

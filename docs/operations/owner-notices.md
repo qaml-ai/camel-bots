@@ -76,16 +76,20 @@ Every round also checks released bots' repeating schedules (`pauseFailingSchedul
 `SCHEDULE_PAUSE_LIMITS` holds the rule: at least **50 failures with the same signature in 24 hours**, and **zero
 successful runs** of that schedule in that window. The window starts no earlier than the current release or the last
 Resume. A success of another schedule does not count. Drafts, paused bots and one-time alarms are left out. Signatures
-use the watcher's normalizer (src/ops/failure-signature.ts): table and column names stay distinct.
+use the watcher's normalizer (src/ops/failure-signature.ts): table and column names stay distinct. Only failures the
+healer classifies as fixable by bot code count; host, provider, Discord and unknown failures do not. A signature seen
+on at least `THRESHOLDS.platformWide.bots` other bots in the same 24 hours is excluded too.
 
 Only that schedule is paused. `bot_schedule_pauses`, keyed by bot and schedule name, keeps the reason, signature,
 failure count, `paused_at` and `resumed_at`. The scheduler skips it, including already queued events checked by the
-dispatcher. Replacing a dynamic schedule does not clear its pause. Other schedules, commands and events keep working.
+dispatcher. Replacing a dynamic schedule with another repeating schedule does not clear its pause. Cancelling it,
+removing it from the manifest, or replacing it with an alarm clears the pause. One-time alarms ignore stale pauses.
+Other schedules, commands and events keep working.
 Every release clears all its schedule pauses. The bot page lists each pause with **Resume**, an authenticated
 `PATCH /api/bots/<bot>` with `resumeSchedule` set to its name. The existing whole-bot Resume (`paused: false`) clears
 all schedule pauses too. A resume keeps its time so the same old failures cannot immediately pause it again.
 
-The owner gets the schedule name, number of matching failures, error, and a link to its page (`?fix=schedules`), where
+The owner gets the schedule name, number of matching failures, normalized signature, and a link to its page (`?fix=schedules`), where
 Resume takes one click. They can also ask camel-builder to fix it. Each pause gets one DM and one email, one attempt
 each, recorded in `permission_notices` with kind `schedule_paused` and an incident made from its name and pause time.
 An opted-out owner gets a `skipped` row. A capped notice waits for a later round. The pause itself applies even with
