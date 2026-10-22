@@ -493,6 +493,7 @@ export const botSchema = z.object({
     name: z.string().optional(), previewUrl: z.url().refine(value => new URL(value).protocol === "https:").optional(),
   }).optional(),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
+  pausedSchedules: z.array(z.object({ name: z.string(), reason: z.string(), failures: z.number().int(), pausedAt: z.string() })).optional().transform((pauses) => pauses ?? []),
   notAddedChannels: z
     .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
     .optional()
@@ -1088,7 +1089,7 @@ export type IdeaStarted = z.output<typeof ideaStartedSchema>;
 export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
 /** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
-export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor" | "voice">> & { paused?: boolean; picture?: string | null };
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor" | "voice">> & { paused?: boolean; resumeSchedule?: string; picture?: string | null };
 /**
  * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its
  * picture: its emoji on `avatarColor`, or on Camel's app `picture` (a data: URI).

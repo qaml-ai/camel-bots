@@ -3,6 +3,7 @@ import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { transaction } from "../db.ts";
+import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
 
 export const SCHEDULE_LIMITS = Object.freeze({
@@ -97,6 +98,7 @@ export class Schedules {
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
   async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db) {
+    await resumeSchedules(client, bot, null, "release");
     const wanted = new Map((manifest.schedules ?? []).map(entry => [entry.name, spec(entry.every)]));
     const { rows } = await client.query("select name, source, cron, interval_ms from bot_schedules where bot = $1", [bot]);
     for (const row of rows) {
@@ -171,7 +173,7 @@ export class Schedules {
       const { rows } = await client.query(`
         select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app
-        where s.next_at <= now() order by s.next_at limit $1 for update of s skip locked`, [limit]);
+        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       const waiting: Array<{ bot: string; name: string; status: string }> = [];
@@ -215,6 +217,8 @@ export class Schedules {
    * claimed again since): the event must not run. A taken alarm is claimed no more, and is gone in an hour if never done.
    */
   async take(event: ScheduleEvent): Promise<boolean> {
+    const paused = await this.db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name]);
+    if (paused.rowCount) return false;
     if (!event.once) return true;
     const { rowCount } = await this.db.query(`
       update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour'
@@ -230,7 +234,7 @@ export class Schedules {
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
   async nextDueMs(): Promise<number | null> {
-    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules");
+    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where p.bot = s.bot and p.name = s.name and p.resumed_at is null)");
     return rows[0].ms;
   }
 }

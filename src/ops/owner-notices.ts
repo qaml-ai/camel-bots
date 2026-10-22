@@ -1,4 +1,7 @@
-import type { Db } from "../db.ts";
+import { notAddedChannel } from "../discord/manage.ts";
+import { escapeMarkdown } from "../discord/index.ts";
+import { pauseFailingSchedules } from "./schedule-pauses.ts";
+import { transaction, type Db } from "../db.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import { appHealth } from "../api/apps.ts";
@@ -264,6 +267,7 @@ export interface PermissionProblem {
   lastAt: Date;
   /** Most refused first. */
   channels: RefusedChannel[];
+  releasedAt?: Date;
 }
 
 /**
@@ -285,17 +289,20 @@ export function refusedCall(error: string): { channel: string | null; permission
 }
 
 /** Bots whose sends were refused for Missing Permissions in the last `windowMin` (unpaused bots that have an owner), most refused first. */
-export async function permissionProblems(db: Db): Promise<PermissionProblem[]> {
+export async function permissionProblems(db: Db, kind: "missing_permissions" | "not_added" = "missing_permissions"): Promise<PermissionProblem[]> {
   const { windowMin } = PERMISSION_LIMITS;
   const { rows } = await db.query(`
-    select e.bot, d.name as bot_name, b.owner, a.name as app_name, e.channel, e.error, e.at
-    from bot_events e join discord_bots d using (bot) join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
-    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%' and not b.paused
-    order by e.id desc limit 5000`, [windowMin]);
+    select e.bot, d.name as bot_name, b.owner, a.name as app_name, e.channel, e.error, e.at, r.released_at
+    from bot_events e join discord_bots d using (bot) join app_bots b using (bot) left join discord_apps a on a.application_id = d.app left join bot_releases r on r.bot = e.bot
+    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like $2 and not b.paused
+      and ($3 = 'missing_permissions' or (r.version = e.version and e.at >= r.released_at))
+    order by e.id desc limit 5000`, [windowMin, kind === "not_added" ? "%isn't added to channel %" : "%(50013) Missing Permissions%", kind]);
   const bots = new Map<string, PermissionProblem>();
   for (const row of rows) {
-    const call = refusedCall(row.error);
-    const problem: PermissionProblem = bots.get(row.bot) ?? { bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null, refused: 0, firstAt: row.at, lastAt: row.at, channels: [] };
+    const tried = kind === "not_added" ? notAddedChannel(row.error) : null;
+    if (kind === "not_added" && !tried) continue;
+    const call = tried ? { channel: tried.channel, permission: null } : refusedCall(row.error);
+    const problem: PermissionProblem = bots.get(row.bot) ?? { bot: row.bot, botName: row.bot_name, owner: row.owner, appName: row.app_name ?? null, refused: 0, firstAt: row.at, lastAt: row.at, channels: [], ...(row.released_at ? { releasedAt: row.released_at } : {}) };
     bots.set(row.bot, problem);
     problem.refused++;
     if (row.at < problem.firstAt) problem.firstAt = row.at;
@@ -304,20 +311,49 @@ export async function permissionProblems(db: Db): Promise<PermissionProblem[]> {
     if (!id) continue;
     const channel = problem.channels.find(entry => entry.id === id);
     if (channel) { channel.refused++; channel.permission ??= call.permission; }
-    else problem.channels.push({ id, name: null, guildName: null, permission: call.permission, refused: 1 });
+    else problem.channels.push({ id, name: tried?.name ?? null, guildName: null, permission: call.permission, refused: 1 });
   }
   const ids = [...bots.values()].flatMap(problem => problem.channels.map(channel => channel.id));
   const { rows: names } = ids.length
-    ? await db.query("select c.channel, c.name, g.name as guild_name from bot_channels c left join discord_guilds g on g.guild = c.guild where c.channel = any($1)", [ids])
+    ? await db.query("select c.channel, c.name, c.guild, g.name as guild_name from bot_channels c left join discord_guilds g on g.guild = c.guild where c.channel = any($1)", [ids])
     : { rows: [] as Array<Record<string, any>> };
   for (const problem of bots.values()) {
     for (const channel of problem.channels) {
       const known = names.find(row => row.channel === channel.id);
-      if (known) Object.assign(channel, { name: known.name, guildName: known.guild_name ?? null });
+      if (known) Object.assign(channel, { name: known.name ?? channel.name, guildName: known.guild_name ?? null });
+    }
+    if (kind === "not_added") {
+      const { rows: bindings } = await db.query("select guild, channels, all_channels from discord_bindings where bot = $1", [problem.bot]);
+      problem.channels = problem.channels.filter(channel => !bindings.some(binding => binding.channels.includes(channel.id)
+        || (binding.all_channels && names.some(known => known.channel === channel.id && known.guild === binding.guild))));
     }
     problem.channels.sort((a, b) => b.refused - a.refused);
   }
-  return [...bots.values()].sort((a, b) => b.refused - a.refused || a.bot.localeCompare(b.bot));
+  return [...bots.values()].filter(problem => kind !== "not_added" || problem.channels.length).sort((a, b) => b.refused - a.refused || a.bot.localeCompare(b.bot));
+}
+
+/** The same persisted placement/not_added failures the host reports to the bot's owner. */
+export const notAddedProblems = (db: Db) => permissionProblems(db, "not_added");
+
+export function notAddedNotice(problem: Pick<PermissionProblem, "bot" | "botName" | "channels">, publicUrl: string): Notice {
+  const where = problem.channels.slice(0, PERMISSION_LIMITS.channels).map(channel => channel.name ? `#${channel.name}` : `channel ${channel.id}`).join(", ");
+  const subject = `Add @${problem.botName} to ${where}`;
+  const words = `Your bot @${problem.botName} keeps trying to post in ${where}, but it isn't added there. Add it to that channel, or ask camel-builder to post in one of its own channels.`;
+  const url = new URL(`/bots/${problem.bot}/add`, publicUrl).toString();
+  return problemNotice(subject, words, problem.botName, url, "Add to channel", publicUrl);
+}
+
+export function schedulePauseNotice(problem: { bot: string; botName: string; name: string; reason: string; failures: number }, publicUrl: string): Notice {
+  const subject = `@${problem.botName}: schedule ${problem.name} is paused`;
+  const words = `Your bot @${problem.botName}'s schedule “${problem.name}” failed ${problem.failures} times in a day with “${problem.reason}” and had no successful runs, so we paused that schedule. Your bot's other features keep working. Resume it on its page, or ask camel-builder to fix it. A new release resumes it too.`;
+  const url = new URL(`/bots/${problem.bot}?fix=schedules`, publicUrl).toString();
+  return problemNotice(subject, words, problem.botName, url, "Resume", publicUrl);
+}
+
+/** Names and error text are plain words, not Discord links or HTML. */
+function problemNotice(subject: string, words: string, botName: string, url: string, action: string, publicUrl: string): Notice {
+  return { subject, text: `${escapeMarkdown(words)}\n\n${action}: ${url}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
+    html: userEmail({ title: subject, preheader: words, publicUrl, body: [heading(subject), paragraph(words), button(url, action)], footer: noticeFooter(botName, publicUrl) }) };
 }
 
 /** Whether a problem is due a notice: enough refusals, and the first long enough ago. */
@@ -664,6 +700,14 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
       });
     }
   }
+  const { rows: pauses } = await db.query(`select p.*, d.name as bot_name from bot_schedule_pauses p
+    join app_bots b using (bot) join discord_bots d using (bot) where b.owner = $1 and p.resumed_at is null`, [owner]);
+  for (const pause of pauses) items.push({ key: `schedule_paused:${pause.bot}:${pause.name}:${pause.paused_at.toISOString()}`,
+    line: `@${name(pause.bot_name)}: schedule ${name(pause.name)} was paused after ${pause.failures} identical failures in 24 hours with no success: ${name(pause.reason)}. Other features still run. Fix its code and release it to resume, or use update_bot with resumeSchedule=${JSON.stringify(name(pause.name))}. The owner can Resume on ${new URL(`/bots/${pause.bot}?fix=schedules`, publicUrl)}.` });
+  for (const problem of (await notAddedProblems(db)).filter(problem => problem.owner === owner && permissionDue(problem))) {
+    for (const channel of problem.channels) items.push({ key: `not_added:${problem.bot}:${channel.id}:${problem.releasedAt!.toISOString()}`,
+      line: `@${name(problem.botName)}: it keeps posting in ${channel.name ? `#${name(channel.name)}` : channel.id}, where it isn't added. Add it there with request_install, or change its code to use its own channels. ${new URL(`/bots/${problem.bot}/add`, publicUrl)}` });
+  }
   // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
   for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
   if (!items.length) return null;
@@ -736,6 +780,15 @@ export interface PlannedPermissionNotice {
   message: { subject: string; text: string };
 }
 
+/** Other problem ledgers also count toward the new notices' owner-wide quiet period. */
+const RECENT_OTHER_NOTICE = `select 1 from owner_notices where user_id = $1 and result <> 'skipped'
+    and at > now() - make_interval(hours => $2)
+  union all select 1 from placement_notices where user_id = $1 and result <> 'skipped'
+    and at > now() - make_interval(hours => $2)
+  union all select 1 from moderation_breakers m join app_bots b on b.bot = m.bot where b.owner = $1
+    and m.notified_at > now() - make_interval(hours => $2) and coalesce(m.notice, '') not like '%opted out%'
+  limit 1`;
+
 /** A notice about one bot due now (Missing Permissions, or channels it can't view), for permission_notices. */
 interface BotNoticeDue {
   bot: string;
@@ -749,6 +802,8 @@ interface BotNoticeDue {
   channels: string[];
   permission: string | null;
   notice: Notice;
+  incident?: string;
+  schedule?: string;
 }
 
 /** A notice of channels a bot can't view, as `plan` says it would go now (only those due; nothing is sent or written). */
@@ -804,8 +859,9 @@ export class OwnerNotices {
       this.claim = taken.claim;
     }
     const { down, opened, resolved } = await this.track();
+    await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -905,7 +961,7 @@ export class OwnerNotices {
 
   /**
    * Tell the owner of each bot whose sends Discord refuses for Missing Permissions (`permissionDue`), naming the
-   * channels they weren't told about in PERMISSION_LIMITS.channelDays, at most once a bot in `quietHours`: claimed first
+   * channels they weren't told about in PERMISSION_LIMITS.channelDays, at most once an owner in `quietHours`: claimed first
    * (permission_notices, `pending`), so a crash never tells them twice, then a DM and an email, one try each. How many went.
    */
   async deliverPermissions(): Promise<number> {
@@ -925,6 +981,50 @@ export class OwnerNotices {
     return sent;
   }
 
+  /** Pauses take priority over add-channel notices, so the same round never sends both. */
+  async deliverSchedulePauses(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueSchedulePauses()) sent += await this.tellAboutBot(due, "schedule_paused");
+    return sent;
+  }
+
+  async deliverNotAdded(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueNotAdded()) sent += await this.tellAboutBot(due, "not_added");
+    return sent;
+  }
+
+  private async dueSchedulePauses(): Promise<BotNoticeDue[]> {
+    const { db, publicUrl } = this.options;
+    const { rows } = await db.query(`select p.*, b.owner, d.name as bot_name from bot_schedule_pauses p
+      join app_bots b using (bot) join discord_bots d using (bot) where p.resumed_at is null order by p.paused_at, p.bot, p.name`);
+    const due: BotNoticeDue[] = [];
+    for (const row of rows) {
+      const incident = `${row.name}:${row.paused_at.toISOString()}`;
+      const told = await db.query("select 1 from permission_notices where bot = $1 and kind = 'schedule_paused' and incident = $2", [row.bot, incident]);
+      if (told.rowCount || (await this.toldOf(row.bot)).lately || (await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      due.push({ bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
+        firstAt: row.paused_at, channels: [], permission: null, incident, schedule: row.name,
+        notice: schedulePauseNotice({ ...row, botName: row.bot_name }, publicUrl) });
+    }
+    return due;
+  }
+
+  private async dueNotAdded(): Promise<BotNoticeDue[]> {
+    const due: BotNoticeDue[] = [];
+    for (const problem of await notAddedProblems(this.options.db)) {
+      if (!permissionDue(problem) || (await this.options.db.query(RECENT_OTHER_NOTICE, [problem.owner, PERMISSION_LIMITS.quietHours])).rowCount) continue;
+      const told = await this.toldOf(problem.bot);
+      if (told.lately) continue;
+      const channels = problem.channels.filter(channel => !told.named.includes(channel.id)).slice(0, PERMISSION_LIMITS.channels);
+      if (!channels.length) continue;
+      due.push({ bot: problem.bot, botName: problem.botName, owner: problem.owner, ...(await this.ownerOf(problem.owner)),
+        firstAt: problem.firstAt, channels: channels.map(channel => channel.id), permission: null,
+        notice: notAddedNotice({ ...problem, channels }, this.options.publicUrl) });
+    }
+    return due;
+  }
+
   /**
    * Tell the owner of each bot live with nowhere to answer (placementProblems, released in PLACEMENT_LIMITS.notifyDays),
    * once per bot: a DM and an email, one try each, each claimed first (placement_notices, `pending`), so neither is
@@ -934,6 +1034,8 @@ export class OwnerNotices {
     const { db, mail } = this.options;
     let sent = 0;
     for (const due of await this.duePlacement()) {
+      // A problem notice already claimed this owner's slot, including a schedule paused this round.
+      if ((await this.toldOf(due.bot)).lately) continue;
       for (const via of ["dm", "email"] as const) {
         if (via === "email" && (!due.email || !mail)) continue;
         const { rowCount } = await db.query(`
@@ -984,12 +1086,30 @@ export class OwnerNotices {
   /** One bot's notice: a DM and an email, one try each, each claimed first (`pending`). How many went. */
   private async tellAboutBot(due: BotNoticeDue, kind: string): Promise<number> {
     const { db, mail } = this.options;
-    const { owner, notice, email, optedOut, channels, permission, bot } = due;
+    const { owner, notice, email, channels, permission, bot } = due;
+    // Claim both delivery channels under the owner's lock. Candidates are rechecked here because another bot
+    // in this round (or another node) may already have claimed the owner's six-hour slot.
+    const claims = await transaction(db, async sql => {
+      const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
+      if (!user) return [];
+      due.optedOut = user.notify_offline === false;
+      if ((kind === "schedule_paused" || kind === "not_added") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
+      if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) limit 1", [owner, PERMISSION_LIMITS.quietHours]);
+      if (recent.rowCount) return [];
+      const claims: Array<{ id: number; via: Channel }> = [];
+      for (const via of ["dm", "email"] as const) {
+        if (via === "email" && (!email || !mail)) continue;
+        const { rows } = await sql.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, detail, kind, incident)
+          values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning id`,
+          [bot, owner, channels, permission, via, due.optedOut ? "skipped" : "pending", due.optedOut ? "opted out" : null, kind, due.incident ?? null]);
+        if (rows.length) claims.push({ id: rows[0].id, via });
+      }
+      return claims;
+    });
     let sent = 0;
-    for (const via of ["dm", "email"] as const) {
-      if (via === "email" && (!email || !mail)) continue;
-      if (optedOut) { await this.recordPermission(bot, owner, channels, permission, via, "skipped", "opted out"); continue; }
-      const id = await this.recordPermission(bot, owner, channels, permission, via, "pending", null);
+    for (const { id, via } of claims) {
+      if (due.optedOut) continue;
       let result = "sent", detail: string | null = null;
       try {
         if (via === "dm") await this.dm(owner, notice.text);
@@ -1007,12 +1127,13 @@ export class OwnerNotices {
   }
 
   /**
-   * What permission_notices says of a bot: whether its owner heard about it in `quietHours` (`lately`), and the
+   * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`), and the
    * channels named to them in `channelDays`.
    */
   private async toldOf(bot: string): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
-      select bool_or(at > now() - make_interval(hours => $2)) as lately,
+      select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
+        where b.bot = $1 and n.at > now() - make_interval(hours => $2)) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
       where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays]);
@@ -1067,13 +1188,6 @@ export class OwnerNotices {
       });
     }
     return due;
-  }
-
-  private async recordPermission(bot: string, user: string, channels: string[], permission: string | null, via: Channel, result: string, detail: string | null): Promise<number> {
-    const { rows } = await this.options.db.query(
-      "insert into permission_notices (bot, user_id, channels, permission, via, result, detail) values ($1, $2, $3, $4, $5, $6, $7) returning id",
-      [bot, user, channels, permission, via, result, detail]);
-    return rows[0].id;
   }
 
   /** The results of an incident's attempts of one kind, by channel. */
@@ -1144,7 +1258,7 @@ export class OwnerNotices {
    * Who would be told now, by which channel, with the message, from the apps down now: nothing is sent or written.
    * `due`: down for `downMin` already (until then, it waits).
    */
-  async plan(): Promise<{ sending: boolean; sendingTips: boolean; sendingWinBack: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; tips: PlannedTip[] }> {
+  async plan(): Promise<{ sending: boolean; sendingTips: boolean; sendingWinBack: boolean; notices: PlannedNotice[]; permissions: PlannedPermissionNotice[]; hidden: PlannedHiddenNotice[]; placement: PlannedPlacementNotice[]; schedulePauses: PlannedHiddenNotice[]; notAdded: PlannedHiddenNotice[]; tips: PlannedTip[] }> {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
@@ -1202,8 +1316,17 @@ export class OwnerNotices {
         message: textOf(due.notice),
       });
     }
+    const planned = async (due: BotNoticeDue): Promise<PlannedHiddenNotice> => ({
+      user: { id: due.owner, name: due.ownerName, optedOut: due.optedOut }, bot: { id: due.bot, name: due.botName },
+      since: due.firstAt.toISOString(), channels: due.channels,
+      dm: due.optedOut ? { state: "skipped", result: "opted out" } : { state: "would_send", reach: await this.dmReach(due.owner) },
+      email: !due.email ? { state: "no_email" } : due.optedOut ? { state: "skipped", result: "opted out", address: maskEmail(due.email) } : { state: "would_send", address: maskEmail(due.email) },
+      message: textOf(due.notice),
+    });
+    const schedulePauses = await Promise.all((await this.dueSchedulePauses()).map(planned));
+    const notAdded = await Promise.all((await this.dueNotAdded()).map(planned));
     return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false,
-      sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, tips: await this.options.tips?.plan() ?? [] };
+      sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, schedulePauses, notAdded, tips: await this.options.tips?.plan() ?? [] };
   }
 }
 

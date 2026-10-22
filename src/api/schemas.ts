@@ -170,6 +170,7 @@ export const Bot = z.object({
   lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event that was a use (an event's `used`)"),
   usesLast24h: z.number().int().describe("How many of its events in the last 24 hours were uses (an event's `used`)"),
   bindings: z.array(Binding),
+  pausedSchedules: z.array(z.object({ name: z.string(), reason: z.string(), failures: z.number().int(), pausedAt: z.string() })).describe("Automatically paused schedules; resume one with resumeSchedule, or all with paused: false"),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
@@ -218,6 +219,7 @@ export const IdeaStarted = z.object({
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
+  resumeSchedule: z.string().min(1).max(64).optional().describe("Resume this automatically paused schedule; its other schedules and events keep running"),
   avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
   picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
   voice: botVoice.optional().describe("The voice it speaks in, in voice calls"),

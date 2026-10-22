@@ -6,6 +6,7 @@ import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
 import { pruneHealAttempts, prunePayloads } from "./heal.ts";
+import { failureSignature } from "./failure-signature.ts";
 import { forgetCreateRunServers } from "../discord/bio-test.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
@@ -512,14 +513,6 @@ async function botsFailingWide(db: Db): Promise<Finding[]> {
   }];
 }
 
-function failureSignature(error: string | null): string {
-  const line = (error ?? "").split("\n")[0].trim().toLowerCase();
-  // Table/column names ARE the cause; erasing them would group unrelated bots' schema bugs into an outage.
-  if (/\bno such (table|column):/.test(line)) return line;
-  return line.replace(/(["'`]).*?\1/g, "<name>")
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<id>")
-    .replace(/\b\d+\b/g, "<n>").replace(/\s+/g, " ");
-}
 
 /**
  * ctx.ai failing across bots (THRESHOLDS.platformWide), from each node's minute counts (`ai_calls` events,

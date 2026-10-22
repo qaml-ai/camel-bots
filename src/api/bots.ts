@@ -35,6 +35,7 @@ import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type Ra
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
+import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
@@ -470,6 +471,7 @@ export class Bots {
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids);
+    const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
@@ -489,6 +491,7 @@ export class Bots {
           ...(binding.all_channels && binding.all_joined ? { joined: true as const } : {}),
         })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
+      pausedSchedules: schedulePauses.filter(pause => pause.bot === row.bot).map(pause => ({ name: pause.name, reason: pause.reason, failures: pause.failures, pausedAt: iso(pause.paused_at) })),
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
         ...(row.app_entry_point ? { entryPoint: row.app_entry_point } : {}),
@@ -598,7 +601,7 @@ export class Bots {
    * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; voice?: string }) {
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
     await this.owned(user, bot);
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
@@ -626,6 +629,12 @@ export class Bots {
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
         pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
+    if (input.paused === false || input.resumeSchedule !== undefined) {
+      await transaction(this.deps.db, async sql => {
+        await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
+        await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
+      });
+    }
     return this.get(user, bot);
   }
 

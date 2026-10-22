@@ -1086,3 +1086,16 @@ node sends it; it covers what came since the last one sent (`ops_state` `digest_
   `builder <user> --content --reason "<their report>"`.
 - **After a deploy.** `health` (every node on the new sha, the drains' durations), `errors --since 15m`, `inbox`.
 - **The morning check.** The digest; then `findings`, `errors --since 24h`, `signups`.
+
+### Schedule pauses
+
+The owner-notice round pauses one repeating schedule after 50 matching failures and no success in 24 hours
+(src/ops/schedule-pauses.ts, `SCHEDULE_PAUSE_LIMITS`). `schedule_paused` in `ops_events` records the bot (subject),
+schedule name, signature, reason, matching failure count and window. `schedule_resumed` records the name and source
+(`owner` or `release`). Both also produce structured logs. The state is in `bot_schedule_pauses`; a non-null
+`resumed_at` means it has resumed. The existing per-bot failure finding expires naturally when the last failures
+leave its window. Other schedules and events of that bot continue.
+
+`scripts/ops.ts notices` includes pending schedule-pause and not-added notices. Their delivery attempts are in
+`permission_notices` (`kind`, and `incident` for a pause), using the owner-wide six-hour cap shared with permission
+and hidden-channel notices. See [owner-notices.md](owner-notices.md) for thresholds, Resume, opt-out and sending.

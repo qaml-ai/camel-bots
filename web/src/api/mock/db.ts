@@ -10,11 +10,12 @@ import { VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "avatarColor" | "picture" | "voice" | "chatsInDms"> & {
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "pausedSchedules" | "avatarColor" | "picture" | "voice" | "chatsInDms"> & {
   bindings: Array<Omit<Binding, "camelInstalled">>;
   /** Its manifest's `dmChat`: it chats in DMs with camelBot while published, on Camel's app, and not paused. */
   dmChat?: boolean;
   notAddedChannels?: Bot["notAddedChannels"];
+  pausedSchedules?: Bot["pausedSchedules"];
   /** Its voice (@shared/voices); none: the default. */
   voice?: string;
   /** Its picture: its emoji on this colour (none: its own), or an uploaded one (a data: URI). */
@@ -171,7 +172,7 @@ export function botView(state: MockState, bot: StoredBot): Bot {
   const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
   const { dmChat, ...shown } = bot;
   return structuredClone({
-    ...shown, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    ...shown, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [], pausedSchedules: bot.pausedSchedules ?? [],
     chatsInDms: !!dmChat && !bot.app && bot.releasedVersion !== null && bot.status !== "paused",
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
   });

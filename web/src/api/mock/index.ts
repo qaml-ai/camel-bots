@@ -493,7 +493,7 @@ export const mockApi: Api = {
     await latency();
     fitsRequest(patch);
     const entry = find(id);
-    const { paused, ...rest } = patch;
+    const { paused, resumeSchedule, ...rest } = patch;
     if (rest.picture !== undefined && entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
     if (rest.picture) mockPicture(rest.picture);
     if (rest.avatarColor && !/^#[0-9a-f]{6}$/i.test(rest.avatarColor)) throw new ApiError(400, "invalid_request", "avatarColor: a colour as #rrggbb");
@@ -512,6 +512,7 @@ export const mockApi: Api = {
     // Its picture is the latest choice, as the server has it: an emoji or a colour picked replaces an upload.
     if ((rest.avatarEmoji !== undefined || rest.avatarColor !== undefined) && rest.picture === undefined) entry.bot.picture = null;
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
+    if (paused === false || resumeSchedule !== undefined) entry.bot.pausedSchedules = (entry.bot.pausedSchedules ?? []).filter(schedule => paused !== false && schedule.name !== resumeSchedule);
     entry.bot.status = statusOf(entry);
     touch(entry);
     return botView(state, entry.bot);

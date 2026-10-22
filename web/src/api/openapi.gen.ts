@@ -1451,6 +1451,13 @@ export interface components {
             /** @description How many of its events in the last 24 hours were uses (an event's `used`) */
             usesLast24h: number;
             bindings: components["schemas"]["Binding"][];
+            /** @description Automatically paused schedules; resume one with resumeSchedule, or all with paused: false */
+            pausedSchedules: {
+                name: string;
+                reason: string;
+                failures: number;
+                pausedAt: string;
+            }[];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
             notAddedChannels: {
                 channelId: string;
@@ -1516,6 +1523,8 @@ export interface components {
             description?: string;
             avatarEmoji?: string;
             paused?: boolean;
+            /** @description Resume this automatically paused schedule; its other schedules and events keep running */
+            resumeSchedule?: string;
             /** @description The colour behind its emoji; null: its emoji's own */
             avatarColor?: string | null;
             /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */

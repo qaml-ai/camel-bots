@@ -2409,7 +2409,8 @@ export class Builder {
           name: schema.Optional(schema.String()),
           emoji: schema.Optional(schema.String()),
           description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
-          paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again" })),
+          paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again and resumes all paused schedules" })),
+          resumeSchedule: schema.Optional(schema.String({ description: "Name of one automatically paused schedule to resume. A release resumes all of them." })),
           voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
         }),
         execute: async (args, context) => {
@@ -2420,11 +2421,11 @@ export class Builder {
           // could make it another of the person's bots' picture. Its emoji as it is changes nothing.
           const emojiChanges = args.emoji !== undefined && args.emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
           const patch = parsed(S.UpdateBot, {
-            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused, voice: args.voice,
+            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused, resumeSchedule: args.resumeSchedule, voice: args.voice,
             ...(emojiChanges ? { avatarEmoji: args.emoji, avatarColor: null } : {}),
           });
-          const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : []), ...(args.voice !== undefined ? ["voice"] : [])];
-          if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description, voice or paused");
+          const changed = [...(args.resumeSchedule !== undefined ? ["resumeSchedule"] : []), ...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : []), ...(args.voice !== undefined ? ["voice"] : [])];
+          if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description, voice, paused or resumeSchedule");
           // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
           // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
           if (!app && emojiChanges && await bots.profiles.get(found.id)) {

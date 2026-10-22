@@ -10,7 +10,7 @@ import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { appNews, breakerNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { ownWords } from "../src/api/team-messages.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { bundleBot, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -580,4 +580,39 @@ test("a published bot with nowhere to answer: its owner hears once (DM, email, c
   assert.ok(fresh && paused);
   await me(cookies.cy, { notifyOffline: true });
   await db.query("delete from placement_notices; delete from builder_app_news; delete from discord_bindings; delete from app_guilds; delete from bot_releases; delete from bot_versions");
+});
+
+
+test("a schedule pause survives dispatch, Resume is authenticated and scoped, and release clears it", async () => {
+  await reset();
+  const id = "bpausedschedule01";
+  await node.directory.upsertBot({ id, name: "scheduled", description: "Schedule pause test" });
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, USERS.ana.id]);
+  const built = await bundleBot({ "bot.ts": `export const manifest = { schedules: [{ name: "refresh", every: 300000 }, { name: "other", every: 300000 }] }; export default { schedule() {} };` }, "bot.ts", { pool: v8 });
+  const version = (await node.versions.create(id, built.script, built.manifest)).version;
+  await node.release(id, version);
+  const pause = async () => db.query(`insert into bot_schedule_pauses (bot, name, reason, signature, failures)
+    values ($1, 'refresh', 'no such table: feeds', 'no such table: feeds', 50)
+    on conflict (bot, name) do update set paused_at = now(), resumed_at = null`, [id]);
+  await pause();
+  const event = { kind: "schedule" as const, bot: id, name: "refresh", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
+  assert.deepEqual(await node.dispatcher.dispatch(event), { ran: false, reason: "the schedule is paused", skipped: true });
+  const other = await node.dispatcher.dispatch({ ...event, name: "other" });
+  assert.ok(other.ran && other.outcome.ok);
+  const get = await fetch(`${node.url}/api/bots/${id}`, { headers: { cookie: cookies.ana } });
+  assert.equal((await get.json() as any).pausedSchedules[0].name, "refresh");
+  const resume = (cookie?: string, body: unknown = { resumeSchedule: "refresh" }) => fetch(`${node.url}/api/bots/${id}`, {
+    method: "PATCH", headers: { ...(cookie ? { cookie } : {}), "x-requested-with": "fetch", origin: publicUrl, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await resume()).status, 401);
+  assert.equal((await resume(cookies.bo)).status, 404);
+  assert.equal((await db.query("select 1 from bot_schedule_pauses where bot = $1 and resumed_at is null", [id])).rowCount, 1);
+  assert.equal((await resume(cookies.ana)).status, 200);
+  const resumed = await node.dispatcher.dispatch(event);
+  assert.ok(resumed.ran && resumed.outcome.ok);
+  await pause();
+  assert.equal((await resume(cookies.ana, { paused: false })).status, 200, "the owner's existing Resume also clears schedule pauses");
+  await pause();
+  await node.release(id, version);
+  assert.equal((await db.query("select 1 from bot_schedule_pauses where bot = $1 and resumed_at is null", [id])).rowCount, 0);
 });

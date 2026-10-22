@@ -148,9 +148,10 @@ export function useUpdateBot(id: string) {
       await client.cancelQueries({ queryKey: keys.bot(id), exact: true });
       const previous = client.getQueryData<Bot>(keys.bot(id));
       if (previous) {
-        const { paused, ...rest } = patch;
+        const { paused, resumeSchedule, ...rest } = patch;
         const status = paused === undefined ? previous.status : paused ? "paused" : previous.releasedVersion && previous.bindings.length ? "live" : "draft";
-        storeBot(client, { ...previous, ...rest, status });
+        const pausedSchedules = previous.pausedSchedules.filter(schedule => paused !== false && schedule.name !== resumeSchedule);
+        storeBot(client, { ...previous, ...rest, status, pausedSchedules });
       }
       return { previous };
     },

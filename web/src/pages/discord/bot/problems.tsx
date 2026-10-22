@@ -74,7 +74,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     toNext();
   });
   // Nothing stops it answering: whether messages reach it where they should.
-  if (!problem) return <ReachNotice bot={bot} settingsOpen={settingsOpen} />;
+  if (!problem) return <><SchedulePauses bot={bot} /><ReachNotice bot={bot} settingsOpen={settingsOpen} /></>;
 
   let shown: ReactNode;
   if (problem.kind === "deleted")
@@ -177,6 +177,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
       }}
     >
+      <SchedulePauses bot={bot} />
       {shown}
     </div>
   );
@@ -378,4 +379,16 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
       </Button>
     );
   });
+}
+
+/** Always shown, including beside unrelated bot problems; Resume only changes the named schedule. */
+function SchedulePauses({ bot }: { bot: Bot }) {
+  const resume = useUpdateBot(bot.id);
+  return <>{bot.pausedSchedules?.map(schedule => <Notice key={schedule.name}
+    text={`Schedule “${schedule.name}” is paused after ${schedule.failures} failures in a day: ${schedule.reason}. Other features keep working. Ask camel-builder to fix it, or resume it.`}>
+    <Button variant="blurple" className={small} disabled={resume.isPending}
+      onClick={() => resume.mutate({ resumeSchedule: schedule.name }, { onSuccess: () => toast(`Schedule “${schedule.name}” resumed`), onError: error => toast.error(errorText(error)) })}>
+      Resume
+    </Button>
+  </Notice>)}</>;
 }

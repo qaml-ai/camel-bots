@@ -300,8 +300,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], tips = [] } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, tips }, null, 2));
+    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], tips = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, schedulePauses, notAdded, tips }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -335,6 +335,12 @@ const commands: Record<string, () => Promise<void> | void> = {
       email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
     })), 90);
     if (placement[0]) console.log(`\n--- message (${placement[0].kind}, for @${placement[0].bot.name}) ---\nSubject (email): ${placement[0].message.subject}\n\n${placement[0].message.text}`);
+    for (const [label, entries] of [["Paused schedules", schedulePauses], ["Add to channel", notAdded]] as const) {
+      table(`${label}: ${entries.length} notices due`, entries.map((notice: any) => ({
+        user: notice.user.id, bot: `@${notice.bot.name}`, since: ago(notice.since), dm: notice.dm.state, email: notice.email.state,
+      })), 90);
+      if (entries[0]) console.log(`\n${label} — ${entries[0].message.subject}\n${entries[0].message.text}`);
+    }
     if (sending && !sendingTips) console.log("\nFirst-real-users tips: off (OWNER_TIPS=off).");
     table(`${tips.length} first-real-users tips due in the next day (the day-3 follow-up at the owner's usual hour; the first user besides the owner, held in their quiet hours; one a day per owner)`, tips.map((tip: any) => ({
       kind: tip.kind, user: `${tip.user.name ?? "?"} (${tip.user.id})${tip.user.optedOut ? " tips off" : ""}`, bot: `@${tip.bot.name}`, due: tip.due, quiet: tip.quiet ? "yes" : "", email: tip.email ?? "no email",

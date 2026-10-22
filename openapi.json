@@ -4180,6 +4180,35 @@
               "$ref": "#/components/schemas/Binding"
             }
           },
+          "pausedSchedules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "failures": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "pausedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "reason",
+                "failures",
+                "pausedAt"
+              ]
+            },
+            "description": "Automatically paused schedules; resume one with resumeSchedule, or all with paused: false"
+          },
           "notAddedChannels": {
             "type": "array",
             "items": {
@@ -4285,6 +4314,7 @@
           "lastActivityAt",
           "usesLast24h",
           "bindings",
+          "pausedSchedules",
           "notAddedChannels",
           "app",
           "chatsInDms",
@@ -4416,6 +4446,12 @@
           },
           "paused": {
             "type": "boolean"
+          },
+          "resumeSchedule": {
+            "description": "Resume this automatically paused schedule; its other schedules and events keep running",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           },
           "avatarColor": {
             "description": "The colour behind its emoji; null: its emoji's own",

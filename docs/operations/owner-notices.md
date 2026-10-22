@@ -1,7 +1,7 @@
 # Owner notices: telling owners their bot went offline, or can't post
 
 For operators. Code: src/ops/owner-notices.ts. Tables: migrations/036_owner_notices.sql, migrations/079_self_heal_capture.sql
-(`permission_notices`).
+(`permission_notices`), migrations/127_schedule_pauses.sql (`bot_schedule_pauses` and the notice kind/incident).
 
 Discord resets an own app's bot token when it finds it posted somewhere it scans, or when someone clicks Reset Token
 (docs/operations/byob-token-resets.md). The bot then stops, and until now its owner only found out on the site. Owner
@@ -61,7 +61,7 @@ the owner of such a bot (`deliverPermissions`), for bots on the camel app and on
   it in the channel's settings. For a message (or a route that says nothing more), it asks for View Channel and Send
   Messages, plus Embed Links and Attach Files if the bot sends embeds or files, and Send Messages in Threads if it
   posts in threads: a refused message can lack any of them. Text and the email's look: `permissionNotice`; `scripts/email-preview.ts` renders it.
-- **How often**: one DM and one email, one try each. An owner hears about one bot at most once in 6 hours, and a
+- **How often**: one DM and one email, one try each. An owner hears about at most one bot in 6 hours, and a
   channel named once isn't named again for 7 days: a bot still refused in the same channel says nothing more that week;
   a new channel is named once the 6 hours are past.
 - Owners who turned the notices off ("Tell me when a bot has a problem") aren't told; a `skipped` row records it.
@@ -69,6 +69,48 @@ the owner of such a bot (`deliverPermissions`), for bots on the camel app and on
 Every attempt is a row in `permission_notices` (bot, user, the channel ids it named, the permission, `via` dm or email,
 result: `pending` while it sends, then `sent`, `unreachable` (50007, 50278), `failed` or `skipped`). The watcher's
 `missing_permissions` finding is unchanged.
+
+## A schedule that keeps failing
+
+Every round also checks released bots' repeating schedules (`pauseFailingSchedules`, src/ops/schedule-pauses.ts).
+`SCHEDULE_PAUSE_LIMITS` holds the rule: at least **50 failures with the same signature in 24 hours**, and **zero
+successful runs** of that schedule in that window. The window starts no earlier than the current release or the last
+Resume. A success of another schedule does not count. Drafts, paused bots and one-time alarms are left out. Signatures
+use the watcher's normalizer (src/ops/failure-signature.ts): table and column names stay distinct.
+
+Only that schedule is paused. `bot_schedule_pauses`, keyed by bot and schedule name, keeps the reason, signature,
+failure count, `paused_at` and `resumed_at`. The scheduler skips it, including already queued events checked by the
+dispatcher. Replacing a dynamic schedule does not clear its pause. Other schedules, commands and events keep working.
+Every release clears all its schedule pauses. The bot page lists each pause with **Resume**, an authenticated
+`PATCH /api/bots/<bot>` with `resumeSchedule` set to its name. The existing whole-bot Resume (`paused: false`) clears
+all schedule pauses too. A resume keeps its time so the same old failures cannot immediately pause it again.
+
+The owner gets the schedule name, number of matching failures, error, and a link to its page (`?fix=schedules`), where
+Resume takes one click. They can also ask camel-builder to fix it. Each pause gets one DM and one email, one attempt
+each, recorded in `permission_notices` with kind `schedule_paused` and an incident made from its name and pause time.
+An opted-out owner gets a `skipped` row. A capped notice waits for a later round. The pause itself applies even with
+notices opted out or `OWNER_NOTICES=off`.
+
+## Add the bot to a channel it keeps trying to use
+
+The same round finds the host's `placement/not_added` failures (`notAddedProblems`, using `notAddedChannel`): at least
+**3 failures in 60 minutes**, with the first at least **10 minutes old**, as Missing Permissions. Only failures since
+the current release count. A channel already added to the bot is left out. The notice names up to three channels,
+using their names from the error or the channel cache, and links to `/bots/<bot>/add`. It asks the owner to add the bot
+there or ask camel-builder to use one of its own channels.
+
+The ledger is `permission_notices`, kind `not_added`. Missing Permissions, hidden-channel, schedule-pause and
+not-added notices share **one notice per owner in 6 hours**, claimed under the owner's row lock; a notice may use
+both DM and email. A channel named by this ledger is not named again for **7 days**. The same problem-notice opt-out
+applies. A schedule-pause notice takes priority over not-added in a round, and a placement reminder waits if that
+owner just got a problem notice. Thus a schedule can be paused without a second notice in the same round. Persistent
+not-added failures, including ones still happening three days after a notice, meet the ordinary 50/24-hour pause rule;
+there is no extra grace period before that rule applies. New notices also wait after a recent app-offline,
+moderation-breaker or placement notice.
+
+Both kinds use the existing sending flag, on by default. `scripts/ops.ts notices` lists due notices without sending
+or changing pause state. The pause and resume write `schedule_paused` / `schedule_resumed` ops events and structured
+logs. Existing failure findings stop once the paused schedule's last failures age out of the watcher's window.
 
 ## Bots added to channels their app can't view
 
@@ -221,7 +263,8 @@ Neither repeats; there is no digest.
 DMs reach few own-app owners (camel shares no server with them) and many have no email, so camel-builder tells them
 when they next write to it (web, DM or the ChatGPT app): `appNews` leads their next message with an `<app-news>` block
 naming each problem that lasted 10 minutes and that it wasn't told of yet: an own app running one of their bots whose
-token Discord refused (each token once), or that was deleted on Discord, a channel a bot can't view, and a bot live for
+token Discord refused (each token once), or that was deleted on Discord, a channel a bot can't view, a paused schedule
+(with the reason and how to resume or release a fix), a not-added channel, and a bot live for
 an hour with nowhere to answer (`unplaced:<bot>`: it calls request_install, or, for an own app missing from the server,
 links the bot's page). Their message is answered first: request_install's card waits for them, so it comes last. Each is
 told once (`builder_app_news`, by key). The web chat never shows the block (web/src/lib/preview-news.ts). The bot's page says the same all along (web/src/lib/bot-problem.ts, and its
@@ -240,7 +283,7 @@ It lists each own app down now: owner, bot, app, why, since when, whether it's d
 (for a DM, whether camel can likely DM them: they have DMed camel, or they're in one of camel's servers, asked of
 Discord server by server; for an email, the address masked). Then the text of each kind of message. Then the bots due a
 Missing Permissions notice now, with the channels and permission it would name, and one notice's text; the same for
-channels a bot can't view, and the published bots with nowhere to answer. It sends nothing and writes nothing.
+channels a bot can't view, paused schedules, not-added channels, and the published bots with nowhere to answer. It sends nothing and writes nothing.
 
 To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
 (not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll
