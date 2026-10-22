@@ -580,6 +580,30 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       },
     ],
   },
+  // camelai.com/discord/rpg-bot. The prefill is the page's hero prompt, and the ideas are its six worlds (the world
+  // cards' labels, emoji and prompts). The game master is an agent per thread with tools over the bot's database: dice
+  // in code, buttons, a form, pictures from avatars, a schedule and a voice channel (docs/bot-authoring.md).
+  rpg: {
+    title: "What should your game master do?",
+    subtitle: "Here's a start. Change the world or the rules, or start from another world below.",
+    prefill: "Be an AI game master for a fantasy RPG in #adventure, with each party in its own thread. Tell the story, remember what each player did, and offer the next choices as buttons. Keep each player's character sheet (class, HP, gold and pack) and change it as the story goes. A /sheet command shows mine. Roll real dice for checks and show the math. Draw each new place the party reaches in a moody ink-print style.",
+    placeholder: "An AI game master for our fantasy campaign, with real dice and character sheets",
+    ideasLabel: "Or start from a world:",
+    ideas: [
+      { emoji: "🐉", label: "Fantasy quest", prompt: "Be the game master for a fantasy quest with dragons and old ruins. Narrate, remember what each player did, and offer choices as buttons. Keep each hero's HP, gold and pack, and draw each new place." },
+      { emoji: "🚀", label: "Starship crew", prompt: "Run a space adventure where the players crew a small starship. Narrate each jump, give every player a job aboard and a sheet with hull, fuel and credits, and offer choices as buttons. Draw each new planet." },
+      { emoji: "🏴‍☠️", label: "Pirate seas", prompt: "Narrate a pirate adventure on open seas. Track the crew's gold and the ship's supplies, roll real dice for storms and sea fights, and offer choices as buttons. Draw each island the crew finds." },
+      { emoji: "🧟", label: "Zombie city", prompt: "Run a survival story in a city full of zombies. Track each survivor's health and supplies, roll real dice for every run into the city, and offer choices as buttons. Draw each street the group reaches." },
+      { emoji: "🕯️", label: "Haunted manor", prompt: "Run a spooky mystery in an old manor for our server. Narrate each room, hand out clues, remember who found what, and offer choices as buttons. Draw each room as the players enter it." },
+      { emoji: "🤠", label: "Wild west", prompt: "Be the narrator for a wild west adventure. Keep each player's sheet with health, bullets and dollars, roll real dice for duels, and offer choices as buttons. Post a new bounty every morning." },
+    ],
+    addOns: [
+      { id: "hero-form", emoji: "📝", label: "Hero form", sentence: "Add a hero command that opens a form for a name, a class and an ancestry, then draws the hero's portrait from the player's avatar." },
+      { id: "daily-quest", emoji: "☀️", label: "Daily quest", sentence: "Post a small side quest in #adventure every morning that any hero can take on for gold." },
+      { id: "shop", emoji: "🛒", label: "Gear shop", sentence: "Add a shop where heroes spend their gold on gear, with a button for each item." },
+      { id: "voice", emoji: "🎙️", label: "Narrate in voice", sentence: "Join our voice channel and run the game out loud as the game master." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
