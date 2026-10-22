@@ -454,6 +454,30 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "streak-roles", emoji: "🔥", label: "Streak roles", sentence: "Give the Bookworm role at a 7-day study streak, and take it back when the streak ends." },
     ],
   },
+  // camelai.com/discord/fortnite-bot. The prefill is the page's hero prompt, and the add-on ids are its draft board's
+  // picks. Sign-ups as a panel with a form and a member picker, a bracket edited in place, results by form, a check-in
+  // alarm with user mentions, a voice channel per squad (createChannel with members, deleted once empty), LFG with
+  // command options, and the item shop from fortnite-api.com (no key) on a 00:00 UTC schedule, with wishlists in its
+  // database (docs/bot-authoring.md).
+  fortnite: {
+    title: "What should your Fortnite bot do?",
+    subtitle: "Here's a start with scrim sign-ups, a bracket and results. Change anything, or add more below.",
+    prefill: "Make a bot called hotdrop for our Fortnite server. /hotdrop scrim lets staff open sign-ups for 4 squads in #scrims. Captains tap Register a squad and fill in a form with the squad's name and 3 teammates, and the panel fills as they do. When it's full, draw a bracket at random and post it with a Report a result button. Captains report the winner and the score in a form. Post each result in #results, keep the bracket up to date through the final, then announce the champions and mention the winning squad's players.",
+    placeholder: "Scrim sign-ups for our Fortnite server, with a bracket and results",
+    ideas: [
+      { emoji: "🎮", label: "LFG board", prompt: "An LFG bot for our Fortnite server. /lfg posts the mode and how many players someone needs, with a Join button. When the group is full, it makes a voice channel for them that goes away once everyone leaves." },
+      { emoji: "🛍️", label: "Item shop and wishlists", prompt: "Post the Fortnite item shop from fortnite-api.com every day at 00:00 UTC, with each item's picture and price. Members save skins to a wishlist and get a mention when one is in the shop." },
+      { emoji: "🏆", label: "Tournament bracket", prompt: "Run a Fortnite tournament for 8 squads. Captains register in a form, it draws a single-elimination bracket, each match gets a private thread, and captains report scores in a form until it crowns the winners." },
+    ],
+    addOns: [
+      { id: "scrims", emoji: "📋", label: "Scrim sign-ups", sentence: "Run scrim sign-ups in #scrims where captains register a squad name and 3 teammates in a form, and the panel fills as they do." },
+      { id: "bracket", emoji: "🏆", label: "Auto bracket", sentence: "When sign-ups are full, draw a bracket at random. Captains report each score in a form, and the bracket stays up to date through the final." },
+      { id: "check-in", emoji: "✅", label: "Check-in and voice", sentence: "Post a check-in 15 minutes before the start with a button and mention every player, then open a voice channel for each squad that's all in." },
+      { id: "lfg", emoji: "🎮", label: "LFG posts", sentence: "Add an lfg command that posts the mode and players needed with a Join button, and opens a voice channel for the group when it's full." },
+      { id: "shop", emoji: "🛍️", label: "Daily item shop", sentence: "Every day at 00:00 UTC, post the Fortnite item shop from fortnite-api.com in #item-shop, with each item's picture and price." },
+      { id: "wishlist", emoji: "⭐", label: "Wishlists", sentence: "Let members save skins to a wishlist, and mention them when one is in the day's shop." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
