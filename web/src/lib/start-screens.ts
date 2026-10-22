@@ -604,6 +604,28 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "voice", emoji: "🎙️", label: "Narrate in voice", sentence: "Join our voice channel and run the game out loud as the game master." },
     ],
   },
+  // camelai.com/discord/fantasy-football-bot. The prefill is the page's hero prompt, and the add-on ids are its play
+  // sheet's plays (matchups, trades and the recap are in the prefill; matchups adds its My matchup button). Sleeper's
+  // public read-only API with no key, the league saved by a setup command, a myteam command tying each manager to their
+  // team so the recap can mention them, schedules (in UTC; the prompts say Eastern), embeds with player pictures, a post
+  // edited in place, private replies, and recaps written with ctx.ai (docs/bot-authoring.md).
+  "fantasy-football": {
+    title: "What should your fantasy football bot do?",
+    subtitle: "Here's a start for your Sleeper league. Change anything, or add more plays below.",
+    prefill: "Make a fantasy football bot for our Sleeper league. A setup command saves our league from its link. Each manager picks their Sleeper team once with a myteam command, so it can mention them. Every Sunday at 9 AM Eastern, post this week's matchups in #league-chat. Post every trade there within minutes, with player names and pictures. Every Tuesday at 10 AM Eastern, write a funny recap of last week with AI. Name the top scorer, the biggest blowout and the closest game, and mention the top scorer.",
+    placeholder: "Matchups, trade alerts and a weekly recap for our Sleeper league",
+    ideas: [],
+    addOnsLabel: "Add a play:",
+    addOns: [
+      { id: "matchups", emoji: "🙋", label: "My matchup button", sentence: "Add a My matchup button to the Sunday matchups post that shows each manager their own game, just to them." },
+      { id: "scores", emoji: "📊", label: "Live scores", sentence: "Add a scores command that shows every matchup in our league this week, with each team's points right now." },
+      { id: "scoreboard", emoji: "🔄", label: "Self-updating scoreboard", sentence: "On Sundays and Monday nights, keep one live scoreboard post in #league-chat and update it every 5 minutes with the latest points." },
+      { id: "waivers", emoji: "🧾", label: "Waiver claims", sentence: "Every 10 minutes, post each waiver claim and free agent pickup in #transactions with who added and dropped which players." },
+      { id: "trending", emoji: "🔥", label: "Trending adds", sentence: "Every Wednesday at 9 AM Eastern, post the 10 most-added players on Sleeper over the last day, and say the list comes from Sleeper." },
+      { id: "rankings", emoji: "📈", label: "Power rankings", sentence: "Every Wednesday, post power rankings for every team from the standings and last week's points, with one friendly line of trash talk each." },
+      { id: "standings", emoji: "🏆", label: "Standings", sentence: "Post the standings every Tuesday at 9 AM Eastern, with wins, losses and points for, and add a standings command for any time." },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
