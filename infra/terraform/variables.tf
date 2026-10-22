@@ -177,6 +177,7 @@ variable "app_env" {
     BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
+    HEAL_MODE          = "shadow"
     SMOKE_BOT          = "b994232c8b6635fdf"
   }
 }
