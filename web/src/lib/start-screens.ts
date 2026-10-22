@@ -272,8 +272,9 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       },
     ],
   },
-  // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link with a prompt today, not `add`). The bot
-  // mentions users only; its role, card and DM are addRole/createRole, images.generate and dm (docs/bot-authoring.md).
+  // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link with a prompt today, not
+  // `add`). The bot mentions users only; its role, card and DM are addRole/createRole, images.generate and dm
+  // (docs/bot-authoring.md).
   birthday: {
     title: "What should your birthday bot do?",
     subtitle: "Here's a start. Change anything you like, or add more below.",
@@ -473,10 +474,10 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
     ],
   },
   // camelai.com/discord/fortnite-bot. The prefill is the page's hero prompt, and the add-on ids are its draft board's
-  // picks (its first two, scrims and bracket, are the prefill, so they aren't add-ons). Sign-ups as a panel with a form and a member picker, a bracket edited in place, results by form, a check-in
-  // alarm with user mentions, a voice channel per squad (createChannel with members, deleted once empty), LFG with
-  // command options, and the item shop from fortnite-api.com (no key) on a 00:00 UTC schedule, with wishlists in its
-  // database (docs/bot-authoring.md).
+  // picks (its first two, scrims and bracket, are the prefill, so they aren't add-ons). Sign-ups as a panel with a form
+  // and a member picker, a bracket edited in place, results by form, a check-in alarm with user mentions, a voice
+  // channel per squad (createChannel with members, deleted once empty), LFG with command options, and the item shop
+  // from fortnite-api.com (no key) on a 00:00 UTC schedule, with wishlists in its database (docs/bot-authoring.md).
   fortnite: {
     title: "What should your Fortnite bot do?",
     subtitle: "Here's a start with scrim sign-ups, a bracket and results. Change anything, or add more below.",
@@ -623,8 +624,9 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // camelai.com/discord/fantasy-football-bot. The prefill is the page's hero prompt, and the add-on ids are its play
   // sheet's plays (matchups, trades and the recap are in the prefill; matchups adds its My matchup button). Sleeper's
   // public read-only API with no key, the league saved by a setup command, a myteam command tying each manager to their
-  // team so the recap can mention them, schedules (cron in UTC; the prompts say New York time, so it keeps up with daylight saving), embeds with player pictures, a post
-  // edited in place, private replies, and recaps written with ctx.ai (docs/bot-authoring.md).
+  // team so the recap can mention them, schedules (cron in UTC; the prompts say New York time, so it keeps up with
+  // daylight saving), embeds with player pictures, a post edited in place, private replies, and recaps written with
+  // ctx.ai (docs/bot-authoring.md).
   "fantasy-football": {
     title: "What should your fantasy football bot do?",
     subtitle: "Here's a start for your Sleeper league. Change anything, or add more plays below.",
@@ -935,16 +937,21 @@ export function startScreen(slug: string | null | undefined): StartScreen {
   };
 }
 
+/** A text's first sentence (all of it when it has one only): what's kept of a start while it's changed. */
+const firstSentence = (text: string) => /^.*?[.!?](?=\s)/.exec(text)?.[0] ?? text;
+
 /**
- * The kind of bot for what's in the box: the screen's own `kind` while the words are still the screen's (its prefill at
- * the start, one of its ideas at the start, or only its add-ons' sentences), else guessed from the words (kindOf).
+ * The kind of bot for what's in the box: the screen's own `kind` while the words are still the screen's (they start
+ * with the first sentence of its prefill or of one of its ideas, so the rest can be changed, or they are only its
+ * add-ons' sentences), else guessed from the words (kindOf).
  */
 export function screenKind(screen: Pick<StartScreen, "kind" | "prefill" | "ideas" | "addOnGroups">, words: string): BotKind {
   if (!screen.kind) return kindOf(words);
-  const text = words.trim();
-  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const lines = words.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return screen.kind;
+  const starts = [screen.prefill, ...screen.ideas.map((idea) => idea.prompt)].filter(Boolean);
   const sentences = allAddOns(screen).map((addOn) => addOn.sentence);
-  const theScreens = !text || (!!screen.prefill && text.startsWith(screen.prefill)) || screen.ideas.some((idea) => lines[0].startsWith(idea.prompt)) || lines.every((line) => sentences.includes(line));
+  const theScreens = starts.some((start) => lines[0].startsWith(firstSentence(start))) || lines.every((line) => sentences.includes(line));
   return theScreens ? screen.kind : kindOf(words);
 }
 

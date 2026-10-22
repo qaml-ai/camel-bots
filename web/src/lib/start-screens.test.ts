@@ -309,10 +309,17 @@ describe("a screen's own kind of bot", () => {
     expect(screenKind(application, application.prefill)).toBe("hello");
     expect(screenKind(application, `${application.prefill}\nAlso give the Helper role.`)).toBe("hello");
     expect(screenKind(application, "")).toBe("hello");
+    // Changed past its first sentence, as its line invites ("Change the questions and roles"): still its own.
+    const five = application.prefill.replace("four questions", "five questions");
+    expect(five).not.toBe(application.prefill);
+    expect(kindOf(five)).toBe("trivia");
+    expect(screenKind(application, five)).toBe("hello");
     // One of its ideas, as picked or with more after it.
     const host = application.ideas.find((idea) => idea.label === "Event host")!;
     expect(kindOf(host.prompt)).toBe("trivia");
     expect(screenKind(application, `${host.prompt} And post a thank-you.`)).toBe("hello");
+    expect(screenKind(application, host.prompt.replace("the Event Team role", "the Host role"))).toBe("hello");
+    expect(kindOf(host.prompt.replace("the Event Team role", "the Host role"))).toBe("trivia");
     // A poll, with an add-on; and a screen without a prefill, its add-ons alone.
     const poll = startScreen("poll");
     expect(screenKind(poll, startWords(poll, "secret,time"))).toBe("hello");

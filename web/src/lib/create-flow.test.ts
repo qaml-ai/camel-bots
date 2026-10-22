@@ -123,11 +123,13 @@ describe("names on Camel's app", () => {
     expect(suggestName("Start a thread on each post, named after the show and episode", [])).toBe("pip");
     expect(suggestName("Roll dice in a channel called the tavern", [])).toBe("mochi");
     expect(suggestName("A trivia bot called something like quiz night", [])).toBe("quizzy");
-    for (const filler of ["after", "for", "by", "like", "something", "the", "a", "an", "it", "whatever"]) {
+    for (const filler of ["after", "for", "by", "like", "something", "the", "a", "an", "it", "whatever", "my", "our", "his", "her", "out", "up", "when", "every", "each"]) {
       expect(suggestName(`A bot named ${filler} our club`, []), filler).toBe("pip");
       expect(suggestName(`A bot called ${filler.toUpperCase()} our club`, []), filler).toBe("pip");
     }
     expect(suggestName("A thread named after the episode, in a bot called Ziggy", [])).toBe("ziggy");
+    expect(suggestName("A bot named my favorite fox", [])).toBe("pip");
+    expect(suggestName("A bot named Myra", [])).toBe("myra");
     // A name that only starts like one of them, or a quoted one, is still a name.
     expect(suggestName("A bot named Theo", [])).toBe("theo");
     expect(suggestName("A bot called Afterglow", [])).toBe("afterglow");

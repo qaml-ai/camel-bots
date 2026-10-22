@@ -250,7 +250,11 @@ export function nameFix(name: string, yourNames: readonly string[], suggested?: 
  * Words that follow "named" or "called" without being a name ("a thread named after the show", "called something
  * like"): never taken as the name asked for.
  */
-const NOT_A_NAME = ["a", "after", "an", "and", "as", "by", "for", "from", "in", "it", "its", "like", "me", "of", "on", "or", "something", "that", "the", "their", "them", "this", "to", "whatever", "with", "your"];
+const NOT_A_NAME = [
+  "a", "after", "an", "and", "as", "by", "each", "every", "for", "from", "her", "his", "in", "it", "its", "like", "me",
+  "my", "of", "on", "or", "our", "out", "something", "that", "the", "their", "them", "this", "to", "up", "whatever",
+  "when", "with", "your",
+];
 /**
  * A name it was asked to have: one word ("called Ziggy for my server"), or several in quotes ("named “Ziggy Stardust”"),
  * the first "named" or "called" that is followed by one.
@@ -259,10 +263,9 @@ const ASKED = new RegExp(`\\b(?:called|named)\\s+(?:["“]([^"”]{1,32})["”]|
 
 /**
  * The name suggested for a new bot: one it was asked to have, else its kind's first free one (`kind`: a start screen's,
- * else guessed from the words). A name Camel keeps gets
- * "-bot" ("named help" is help-bot), a known one (a popular bot's, Discord's or camel's own: "named MEE6") the kind's
- * names instead, and a taken one a number, as the server makes names. It's never one the server refuses: an idea's
- * link makes its bot with it, without a name step.
+ * else guessed from the words). A name Camel keeps gets "-bot" ("named help" is help-bot), a known one (a popular
+ * bot's, Discord's or camel's own: "named MEE6") the kind's names instead, and a taken one a number, as the server
+ * makes names. It's never one the server refuses: an idea's link makes its bot with it, without a name step.
  */
 export function suggestName(words: string, yourNames: readonly string[], kind: BotKind = kindOf(words)): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
