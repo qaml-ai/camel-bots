@@ -88,10 +88,12 @@ test("many owners' bots failing at once: critical and ours, whatever each bot's 
 });
 
 for (const baseline of ["failing", "healthy", "quiet"] as const) {
-  test(`many owners' bots failing now, ${baseline} in the preceding hour`, async () => {
+  test(`many owners' bots failing now, ${baseline} over the baseline from 24 to 2 hours ago`, async () => {
     try {
       for (const bot of BOTS.slice(0, 3)) {
-        if (baseline !== "quiet") await events(bot, baseline === "failing" ? 2 : 0, 1, 45);
+        if (baseline !== "quiet") {
+          for (const agoMin of [23 * 60, 12 * 60, 3 * 60]) await events(bot, baseline === "failing" ? 2 : 0, 1, agoMin);
+        }
         await events(bot, 2, 1);
       }
       const found = await find("bots_failing_wide");
@@ -104,10 +106,25 @@ for (const baseline of ["failing", "healthy", "quiet"] as const) {
   });
 }
 
+test("many owners' bots failing for 45 minutes: an ongoing outage must not age itself out", async () => {
+  try {
+    for (const bot of BOTS.slice(0, 3)) {
+      for (const agoMin of [23 * 60, 12 * 60, 3 * 60, 60]) await events(bot, 0, 3, agoMin);
+      for (const agoMin of [45, 30, 20, 10, 0]) await events(bot, 2, 0, agoMin);
+    }
+    const [wide] = await find("bots_failing_wide");
+    assert.equal(wide?.severity, "critical");
+    assert.match(wide.summary, /^3 bots of 3 owners failing at once: 12 failed events in 15 min/);
+    assert.deepEqual((wide.detail?.top as Array<{ bot: string }>).map(row => row.bot).sort(), BOTS.slice(0, 3));
+  } finally { await db.query("delete from bot_events"); }
+});
+
 test("many owners' bots failing now: only newly failing bots count beside chronic failures", async () => {
   try {
-    for (const bot of BOTS.slice(0, 2)) await events(bot, 2, 1, 45);
-    for (const bot of BOTS.slice(2)) await events(bot, 0, 3, 45);
+    for (const agoMin of [23 * 60, 12 * 60, 3 * 60]) {
+      for (const bot of BOTS.slice(0, 2)) await events(bot, 2, 1, agoMin);
+      for (const bot of BOTS.slice(2)) await events(bot, 0, 3, agoMin);
+    }
     for (const bot of BOTS) await events(bot, 2, 1);
     const [wide] = await find("bots_failing_wide");
     assert.match(wide.summary, /^3 bots of 3 owners failing at once: 6 failed events in 15 min/);
