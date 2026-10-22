@@ -540,6 +540,46 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "ratings", emoji: "⭐", label: "Episode ratings", sentence: "Add 1 to 5 star buttons under each new episode, one vote per member, with the average shown on the post." },
     ],
   },
+  // camelai.com/discord/halloween-bot. The prefill is the page's hero prompt (trick or treat), the ideas are whole
+  // Halloween bots, and the add-on ids are the page's idea pumpkins (ghost-drops, spookify, haunted-pictures,
+  // candy-shop, countdown, every-october) plus its contest and campfire. A slash command with a cooldown and candy in
+  // the bot's database, a nickname put back by an alarm, Vote buttons and a role by addRole, a story by an agent or
+  // ctx.ai, pictures by ctx.images with the avatar link, alarms at random times, editChannel each midnight, and a
+  // yearly schedule (docs/bot-authoring.md).
+  halloween: {
+    title: "What should your Halloween bot do?",
+    subtitle: "Here's a trick-or-treat start. Change anything you like, or add more below.",
+    prefill: "Make a Halloween bot. /trick-or-treat works once an hour and gives random candy, or sometimes a trick, like a spooky nickname for an hour. Keep everyone's candy, and /candy shows who has the most.",
+    placeholder: "Trick or treat for candy once an hour, with a leaderboard",
+    ideas: [
+      { emoji: "🎃", label: "Trick or treat", prompt: "Make a Halloween bot. /trick-or-treat works once an hour and gives random candy, or sometimes a trick, like a spooky nickname for an hour. Keep everyone's candy, and /candy shows who has the most." },
+      { emoji: "👑", label: "Costume contest", prompt: "Run a costume contest in #costumes. Members post a picture to enter, everyone votes with a button, voting closes Oct 31 at 11 pm UTC, and the winner gets the Costume Champion role." },
+      { emoji: "🕯️", label: "Midnight stories", prompt: "Tell a spooky story in #campfire every night at midnight, and let members vote with buttons on what happens next or reply with their own twist." },
+      { emoji: "👻", label: "Ghost hunt", prompt: "Every 2 to 4 hours, drop a 'Catch the ghost' button in #trick-or-treat. The first person to click it gets 10 candy, the button says who caught it, and /candy shows who has the most." },
+      { emoji: "🧛", label: "Spookify avatars", prompt: "Make a Halloween bot with /spookify, which turns a member's avatar into a cute Halloween monster picture with AI, like a vampire, a zombie or a ghost." },
+      { emoji: "🍬", label: "Candy shop", prompt: "Make a Halloween bot. Members earn candy with /trick-or-treat once an hour and spend it in a /shop on a spooky nickname for a day or the orange Pumpkin role." },
+    ],
+    addOnGroups: [
+      {
+        label: "Halloween games",
+        addOns: [
+          { id: "ghost-drops", emoji: "👻", label: "Ghost drops", sentence: "Every 2 to 4 hours, drop a 'Catch the ghost' button. The first to click it gets 10 candy." },
+          { id: "costume-contest", emoji: "👑", label: "Costume contest", sentence: "Run a costume contest. Members post a picture to enter, everyone votes with a button, and the winner gets the Costume Champion role." },
+          { id: "campfire-story", emoji: "🕯️", label: "Midnight story", sentence: "At midnight, tell a spooky story and let members vote with buttons on what happens next." },
+          { id: "candy-shop", emoji: "🍬", label: "Candy shop", sentence: "Add a /shop where members spend candy on a spooky nickname for a day or the orange Pumpkin role." },
+        ],
+      },
+      {
+        label: "Spooky extras",
+        addOns: [
+          { id: "spookify", emoji: "🧛", label: "Spookify avatars", sentence: "Add /spookify, which turns a member's avatar into a vampire, zombie or ghost picture with AI." },
+          { id: "haunted-pictures", emoji: "🏚️", label: "Haunted pictures", sentence: "Add /haunt, which draws any spooky scene someone describes with AI, like a haunted house or a witch's cat." },
+          { id: "countdown", emoji: "🎃", label: "Countdown channel", sentence: "Count down to Halloween in a voice channel's name, updated every midnight." },
+          { id: "every-october", emoji: "🍂", label: "Every October", sentence: "Turn the games on every October 1 and off every November 1." },
+        ],
+      },
+    ],
+  },
 };
 
 /** The start screen for `/new?for=<slug>`: its entry, with the default's for what it leaves out; or the default. */
