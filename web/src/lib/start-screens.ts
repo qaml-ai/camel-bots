@@ -16,6 +16,9 @@
  *   a line of its own, and a click on one that's on takes that line out.
  * - An add-on's `id` is a stable slug: `/new?for=<slug>&add=<id>,<id>` starts with those add-ons on. Unknown ids are
  *   ignored, and nothing else from the address is ever shown as text.
+ * - `kind`: the kind of bot the next steps' previews show, and its suggested name and picture are for, while the words
+ *   are still the screen's own (screenKind). Without it the kind is guessed from the words, as on the default screen;
+ *   give it when that guess goes wrong ("a form with four questions" reads as trivia).
  *
  * The words: plain, short and upbeat. Say what the bot does; never claim what it can't, and stay silent about limits
  * (a "not" only to reassure, as in "we don't keep your audio": add such a line to the test's REASSURING list).
@@ -26,6 +29,7 @@
  * Pure, so it's tested without a browser.
  */
 import { startAddOnIds, startScreenSlug } from "@shared/create-flow-steps";
+import { kindOf, type BotKind } from "./create-flow";
 import { MAX_ASK } from "./kickoff";
 
 /** An idea: one click puts its prompt in the box. `newUntil`: marked New until then. */
@@ -61,6 +65,7 @@ export interface StartScreenEntry {
   addOnsLabel?: string;
   addOns?: AddOn[];
   addOnGroups?: AddOnGroup[];
+  kind?: BotKind;
 }
 
 /** A start screen with everything filled in. `slug`: the one it was opened with, null for the default. */
@@ -75,6 +80,8 @@ export interface StartScreen {
   addOnsLabel: string;
   /** The add-ons in their rows: a row without a label (`addOns`), then each group. */
   addOnGroups: ReadonlyArray<{ label: string | null; addOns: readonly AddOn[] }>;
+  /** Its own kind of bot, or null to guess it from the words. */
+  kind: BotKind | null;
 }
 
 /** The longest each piece of text may be (start-screens.test.ts holds every entry to them). */
@@ -91,7 +98,7 @@ export const VOICE_NEW_UNTIL = Date.parse("2026-11-17T00:00:00Z");
  * and answers out loud; marked New for a while), then the four simple ones the previews know, then what the first
  * people from camelai.com/discord built most (an AI to chat with, support tickets, moderation, verification and roles).
  */
-export const DEFAULT_START_SCREEN: Required<StartScreenEntry> = {
+export const DEFAULT_START_SCREEN: Required<Omit<StartScreenEntry, "kind">> = {
   title: "What should your bot do?",
   subtitle: "Describe it in your own words. You can change anything later.",
   prefill: "",
@@ -112,6 +119,11 @@ export const DEFAULT_START_SCREEN: Required<StartScreenEntry> = {
   addOns: [],
   addOnGroups: [],
 };
+
+/** Halloween's start: its prefill, and its first idea, which brings the box back to it. */
+const TRICK_OR_TREAT = "Make a Halloween bot. /trick-or-treat works once an hour and gives random candy, or sometimes a trick, like a spooky nickname for an hour. Keep everyone's candy, and /candy shows who has the most.";
+/** Verification's one-button gate: its prefill, and its first way in, which brings the box back to it. */
+const ONE_BUTTON_GATE = "Post our rules in #rules with a green Verify button. When someone presses it, give them the Verified role and tell them privately that they're in.";
 
 /**
  * The start screens by slug (`/new?for=<slug>`), one per camelai.com page. Only what bots really do: no role,
@@ -184,6 +196,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // channels, bans, kicks and timeouts come from the audit log, and which invite a member used from the server's invites.
   logging: {
     title: "What should your logging bot do?",
+    kind: "hello", // "which invite they used" reads as a welcome bot
     subtitle: "Here's a start. Change anything you like, or add more below.",
     prefill: "Keep a copy of each message. Post edits with the before and after, and deleted messages with what they said, in a #message-log channel.",
     placeholder: "Log edits and deleted messages in #message-log",
@@ -259,7 +272,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       },
     ],
   },
-  // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link `&add=<id>`). The bot
+  // camelai.com/discord/birthday-bot. The add-on ids are the page's idea ids (its cards link with a prompt today, not `add`). The bot
   // mentions users only; its role, card and DM are addRole/createRole, images.generate and dm (docs/bot-authoring.md).
   birthday: {
     title: "What should your birthday bot do?",
@@ -272,7 +285,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "card", emoji: "🎨", label: "Card from their avatar", sentence: "Make each person a birthday card picture with AI from their avatar, and post it with the wish." },
       { id: "dm", emoji: "💌", label: "Birthday DM", sentence: "Also send them a friendly birthday DM." },
       { id: "month", emoji: "📅", label: "This month's list", sentence: "Add /birthday month to show everyone's birthday this month." },
-      { id: "countdown", emoji: "⏳", label: "Countdown", sentence: "Add /birthday countdown to show how many days are left until your birthday." },
+      { id: "countdown", emoji: "⏳", label: "Countdown", sentence: "Add /birthday countdown, which shows anyone how many days are left until their own birthday." },
     ],
   },
   // camelai.com/discord/giveaway-bot. The add-on ids are the page's rule tickets' ids (rule-<id>). Winners are
@@ -290,7 +303,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
         addOns: [
           { id: "role", label: "A role to enter", sentence: "Only members with the Level 5 role can enter. Tell anyone else privately which role they need." },
           { id: "age", label: "Here for a week", sentence: "Members can enter once they've been in the server for a week." },
-          { id: "boost", label: "Boosters get 2 entries", sentence: "Server boosters get two entries, and each person is told privately how many they have." },
+          { id: "boost", label: "Boosters get 2 entries", sentence: "Members with our Server Booster role get two entries, and each person is told privately how many they have." },
           { id: "once", label: "Leave button", sentence: "Add a Leave button that takes the entry back any time before the end." },
         ],
       },
@@ -310,6 +323,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // createChannel with `roles`, and joins `members: true` (docs/bot-authoring.md).
   "reaction-roles": {
     title: "What should your role bot do?",
+    kind: "hello", // "new member" reads as a welcome bot
     subtitle: "Here's a start. Change anything you like, or add more below.",
     prefill: "Give staff a /roles command that posts a panel with a button for each color role: Ruby, Amber, Lemon, Mint, Ocean and Grape. Make those roles for me in their colors. Members wear one color at a time, and tapping theirs again takes it off. Tell them privately what changed.",
     placeholder: "Post a panel where members tap a button to get a color role",
@@ -336,6 +350,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // ideas (a button each, its own form and its own role's private channel: createChannel, modals; docs/bot-authoring.md).
   ticket: {
     title: "What should your ticket bot do?",
+    kind: "hello", // its Question idea reads as trivia
     subtitle: "Here's a start. Change anything you like, or pick a kind of ticket below.",
     prefill: "Let members open a support ticket with a button. Ask for the topic and details in a form, then open a private channel for them and our Staff role, with Claim and Close buttons. Have AI answer first from our FAQ, and post a summary in #ticket-logs when a ticket closes.",
     placeholder: "Let members open a support ticket with a button",
@@ -391,7 +406,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
     ideas: [],
     addOns: [
       { id: "voice", emoji: "🎙️", label: "Voice XP", sentence: "Members also earn 10 XP for every minute they spend in voice channels." },
-      { id: "boost", emoji: "💎", label: "Booster bonus", sentence: "Server boosters earn double XP." },
+      { id: "boost", emoji: "💎", label: "Booster bonus", sentence: "Members with our Server Booster role earn double XP." },
       { id: "weekends", emoji: "⚡", label: "Double XP weekends", sentence: "From Friday 6 pm to Sunday midnight, every message earns double XP, announced in the chat when it starts." },
       { id: "dm", emoji: "💌", label: "Level-up DMs", sentence: "When someone levels up, send them a short, friendly DM with their new level and what's next." },
       { id: "art", emoji: "🎨", label: "Milestone art", sentence: "At levels 10, 25 and 50, make a celebration picture from the member's avatar with AI and post it with their level-up." },
@@ -403,6 +418,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // buttons, addRole and dm; docs/bot-authoring.md).
   application: {
     title: "What should your application bot do?",
+    kind: "hello", // "a form with four questions" reads as trivia
     subtitle: "Here's a start. Change the questions and roles, or start from a form below.",
     prefill: "Make a staff application bot. /apply opens a form with four questions. Post each application in #applications with the answers and their picture, plus Approve and Deny buttons only staff can use. Approve gives the Moderator role and sends a friendly welcome DM. Deny asks for a reason and DMs it to them.",
     placeholder: "Take staff applications with a form, and let staff approve each one with a button",
@@ -441,8 +457,9 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // an agent with web search (docs/bot-authoring.md).
   study: {
     title: "What should your study bot do?",
+    kind: "hello", // a quiz, or "study questions", reads as trivia
     subtitle: "Here's a start. Change the rhythm or the streak, or add more below.",
-    prefill: "Make a study bot for our server. Anyone can start a pomodoro round with a command. Each round is 25 minutes of focus with a Join button, then a 5-minute break that mentions everyone who joined, then the next round. After 4 rounds, call a 15-minute break. Keep each member's daily study streak.",
+    prefill: "Make a study bot for our server. Anyone can start a pomodoro round with a command. Each round is 25 minutes of focus with a Join button, then a 5-minute break that mentions everyone who joined, then the next round. After 4 rounds, call a 15-minute break and end the session. End it sooner if nobody joins a round. Keep each member's daily study streak.",
     placeholder: "Pomodoro rounds for our study server, with breaks and streaks",
     ideas: [],
     addOns: [
@@ -456,14 +473,14 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
     ],
   },
   // camelai.com/discord/fortnite-bot. The prefill is the page's hero prompt, and the add-on ids are its draft board's
-  // picks. Sign-ups as a panel with a form and a member picker, a bracket edited in place, results by form, a check-in
+  // picks (its first two, scrims and bracket, are the prefill, so they aren't add-ons). Sign-ups as a panel with a form and a member picker, a bracket edited in place, results by form, a check-in
   // alarm with user mentions, a voice channel per squad (createChannel with members, deleted once empty), LFG with
   // command options, and the item shop from fortnite-api.com (no key) on a 00:00 UTC schedule, with wishlists in its
   // database (docs/bot-authoring.md).
   fortnite: {
     title: "What should your Fortnite bot do?",
     subtitle: "Here's a start with scrim sign-ups, a bracket and results. Change anything, or add more below.",
-    prefill: "Make a bot called hotdrop for our Fortnite server. /hotdrop scrim lets staff open sign-ups for 4 squads in #scrims. Captains tap Register a squad and fill in a form with the squad's name and 3 teammates, and the panel fills as they do. When it's full, draw a bracket at random and post it with a Report a result button. Captains report the winner and the score in a form. Post each result in #results, keep the bracket up to date through the final, then announce the champions and mention the winning squad's players.",
+    prefill: "Make a bot called hotdrop for our Fortnite server. A scrim command lets staff open sign-ups for 4 squads in #scrims. Captains tap Register a squad and fill in a form with the squad's name and 3 teammates, and the panel fills as they do. When it's full, draw a bracket at random and post it with a Report a result button. Captains report the winner and the score in a form. Post each result in #results, keep the bracket up to date through the final, then announce the champions and mention the winning squad's players.",
     placeholder: "Scrim sign-ups for our Fortnite server, with a bracket and results",
     ideas: [
       { emoji: "🎮", label: "LFG board", prompt: "An LFG bot for our Fortnite server. /lfg posts the mode and how many players someone needs, with a Join button. When the group is full, it makes a voice channel for them that goes away once everyone leaves." },
@@ -471,8 +488,6 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { emoji: "🏆", label: "Tournament bracket", prompt: "Run a Fortnite tournament for 8 squads. Captains register in a form, it draws a single-elimination bracket, each match gets a private thread, and captains report scores in a form until it crowns the winners." },
     ],
     addOns: [
-      { id: "scrims", emoji: "📋", label: "Scrim sign-ups", sentence: "Run scrim sign-ups in #scrims where captains register a squad name and 3 teammates in a form, and the panel fills as they do." },
-      { id: "bracket", emoji: "🏆", label: "Auto bracket", sentence: "When sign-ups are full, draw a bracket at random. Captains report each score in a form, and the bracket stays up to date through the final." },
       { id: "check-in", emoji: "✅", label: "Check-in and voice", sentence: "Post a check-in 15 minutes before the start with a button and mention every player, then open a voice channel for each squad that's all in." },
       { id: "lfg", emoji: "🎮", label: "LFG posts", sentence: "Add an lfg command that posts the mode and players needed with a Join button, and opens a voice channel for the group when it's full." },
       { id: "shop", emoji: "🛍️", label: "Daily item shop", sentence: "Every day at 00:00 UTC, post the Fortnite item shop from fortnite-api.com in #item-shop, with each item's picture and price." },
@@ -537,7 +552,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "season", emoji: "📅", label: "Season lineup", sentence: "Every Monday at 12:00 UTC, post the top 10 shows airing this season with their posters and scores." },
       { id: "guess", emoji: "🎯", label: "Guess the anime", sentence: "Add a guess-the-anime game that posts a show's poster with four title buttons, gives a point for the right answer, and keeps a leaderboard." },
       { id: "party", emoji: "🍿", label: "Watch parties", sentence: "Add watch parties with Going and Maybe buttons, and mention everyone going 30 minutes before it starts." },
-      { id: "threads", emoji: "🧵", label: "Episode threads", sentence: "Start a thread on each new episode's post, named after the show and episode, for people to talk about it." },
+      { id: "threads", emoji: "🧵", label: "Episode threads", sentence: "Start a thread on each new episode's post, titled with the show and episode, for people to talk about it." },
       { id: "ratings", emoji: "⭐", label: "Episode ratings", sentence: "Add 1 to 5 star buttons under each new episode, one vote per member, with the average shown on the post." },
     ],
   },
@@ -550,10 +565,10 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   halloween: {
     title: "What should your Halloween bot do?",
     subtitle: "Here's a trick-or-treat start. Change anything you like, or add more below.",
-    prefill: "Make a Halloween bot. /trick-or-treat works once an hour and gives random candy, or sometimes a trick, like a spooky nickname for an hour. Keep everyone's candy, and /candy shows who has the most.",
+    prefill: TRICK_OR_TREAT,
     placeholder: "Trick or treat for candy once an hour, with a leaderboard",
     ideas: [
-      { emoji: "🎃", label: "Trick or treat", prompt: "Make a Halloween bot. /trick-or-treat works once an hour and gives random candy, or sometimes a trick, like a spooky nickname for an hour. Keep everyone's candy, and /candy shows who has the most." },
+      { emoji: "🎃", label: "Trick or treat", prompt: TRICK_OR_TREAT },
       { emoji: "👑", label: "Costume contest", prompt: "Run a costume contest in #costumes. Members post a picture to enter, everyone votes with a button, voting closes Oct 31 at 11 pm UTC, and the winner gets the Costume Champion role." },
       { emoji: "🕯️", label: "Midnight stories", prompt: "Tell a spooky story in #campfire every night at midnight, and let members vote with buttons on what happens next or reply with their own twist." },
       { emoji: "👻", label: "Ghost hunt", prompt: "Every 2 to 4 hours, drop a 'Catch the ghost' button in #trick-or-treat. The first person to click it gets 10 candy, the button says who caught it, and /candy shows who has the most." },
@@ -608,12 +623,12 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // camelai.com/discord/fantasy-football-bot. The prefill is the page's hero prompt, and the add-on ids are its play
   // sheet's plays (matchups, trades and the recap are in the prefill; matchups adds its My matchup button). Sleeper's
   // public read-only API with no key, the league saved by a setup command, a myteam command tying each manager to their
-  // team so the recap can mention them, schedules (in UTC; the prompts say Eastern), embeds with player pictures, a post
+  // team so the recap can mention them, schedules (cron in UTC; the prompts say New York time, so it keeps up with daylight saving), embeds with player pictures, a post
   // edited in place, private replies, and recaps written with ctx.ai (docs/bot-authoring.md).
   "fantasy-football": {
     title: "What should your fantasy football bot do?",
     subtitle: "Here's a start for your Sleeper league. Change anything, or add more plays below.",
-    prefill: "Make a fantasy football bot for our Sleeper league. A setup command saves our league from its link. Each manager picks their Sleeper team once with a myteam command, so it can mention them. Every Sunday at 9 AM Eastern, post this week's matchups in #league-chat. Post every trade there within minutes, with player names and pictures. Every Tuesday at 10 AM Eastern, write a funny recap of last week with AI. Name the top scorer, the biggest blowout and the closest game, and mention the top scorer.",
+    prefill: "Make a fantasy football bot for our Sleeper league. A setup command saves our league from its link. Each manager picks their Sleeper team once with a myteam command, so it can mention them. Every Sunday at 9 AM New York time, post this week's matchups in #league-chat. Post every trade there within minutes, with player names and pictures. Every Tuesday at 10 AM New York time, write a funny recap of last week with AI. Name the top scorer, the biggest blowout and the closest game, and mention the top scorer.",
     placeholder: "Matchups, trade alerts and a weekly recap for our Sleeper league",
     ideas: [],
     addOnsLabel: "Add a play:",
@@ -622,9 +637,9 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
       { id: "scores", emoji: "📊", label: "Live scores", sentence: "Add a scores command that shows every matchup in our league this week, with each team's points right now." },
       { id: "scoreboard", emoji: "🔄", label: "Self-updating scoreboard", sentence: "On Sundays and Monday nights, keep one live scoreboard post in #league-chat and update it every 5 minutes with the latest points." },
       { id: "waivers", emoji: "🧾", label: "Waiver claims", sentence: "Every 10 minutes, post each waiver claim and free agent pickup in #transactions with who added and dropped which players." },
-      { id: "trending", emoji: "🔥", label: "Trending adds", sentence: "Every Wednesday at 9 AM Eastern, post the 10 most-added players on Sleeper over the last day, and say the list comes from Sleeper." },
+      { id: "trending", emoji: "🔥", label: "Trending adds", sentence: "Every Wednesday at 9 AM New York time, post the 10 most-added players on Sleeper over the last day, and say the list comes from Sleeper." },
       { id: "rankings", emoji: "📈", label: "Power rankings", sentence: "Every Wednesday, post power rankings for every team from the standings and last week's points, with one friendly line of trash talk each." },
-      { id: "standings", emoji: "🏆", label: "Standings", sentence: "Post the standings every Tuesday at 9 AM Eastern, with wins, losses and points for, and add a standings command for any time." },
+      { id: "standings", emoji: "🏆", label: "Standings", sentence: "Post the standings every Tuesday at 9 AM New York time, with wins, losses and points for, and add a standings command for any time." },
     ],
   },
   // camelai.com/discord/verification-bot. The prefill is the page's one-button gate, and the ideas are its four keys. A
@@ -633,12 +648,13 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // (docs/bot-authoring.md).
   verification: {
     title: "What should your verification bot do?",
+    kind: "welcome", // a gate for newcomers; its rules quiz reads as trivia
     subtitle: "Here's a start. Change anything you like, pick another way in, or add more below.",
-    prefill: "Post our rules in #rules with a green Verify button. When someone presses it, give them the Verified role and tell them privately that they're in.",
+    prefill: ONE_BUTTON_GATE,
     placeholder: "Post a Verify button in #rules that gives new members the Verified role",
     ideasLabel: "Or pick a way in:",
     ideas: [
-      { emoji: "✅", label: "One button", prompt: "Post our rules in #rules with a green Verify button. When someone presses it, give them the Verified role and tell them privately that they're in." },
+      { emoji: "✅", label: "One button", prompt: ONE_BUTTON_GATE },
       { emoji: "💬", label: "A quick question", prompt: "Post a Verify button in #rules that opens a short form asking how they found our server. Give the Verified role when they send it, and post their answer in #verify-log for our staff." },
       { emoji: "📝", label: "A rules quiz", prompt: "Post a Verify button that opens a form with three multiple-choice questions about our rules. Give the Verified role when all three answers are right, and let people try again if they miss one." },
       { emoji: "👍", label: "Staff say yes", prompt: "Add a Verify button in #rules that gives the Verified role. If their Discord account is less than a week old, post them in #staff-review instead, with Approve and Deny buttons that only moderators can use." },
@@ -668,6 +684,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // with staff, voice messages transcribed, and a Chat in DMs button (docs/bot-authoring.md).
   "ai-chat": {
     title: "What should your AI chatbot do?",
+    kind: "hello", // "answer questions" reads as trivia
     subtitle: "It answers from your FAQ and rules, and calls in staff for the tricky ones. Describe it, or pick an idea.",
     placeholder: "Answer questions in #help from our FAQ and rules, friendly and short",
     ideas: [
@@ -717,7 +734,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
           { id: "chat", emoji: "💬", label: "Coins for chatting", sentence: "Give members 5 coins when they chat, at most once a minute each." },
           { id: "voice", emoji: "🎧", label: "Coins for voice time", sentence: "Give 20 coins for every 10 minutes someone spends in a voice channel." },
           { id: "work", emoji: "⛏️", label: "Jobs with /work", sentence: "Add /work, which picks a fun job like barista or dragon trainer and pays 50 to 120 coins, once an hour per member." },
-          { id: "boost", emoji: "💎", label: "Boosters earn double", sentence: "Server boosters earn double coins on everything." },
+          { id: "boost", emoji: "💎", label: "Boosters earn double", sentence: "Members with our Server Booster role earn double coins on everything." },
           { id: "event", emoji: "🎁", label: "Treasure drops", sentence: "Every few hours, drop a treasure chest in #general with a Grab button. The first person to press it wins 500 coins." },
         ],
       },
@@ -760,6 +777,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // DM (docs/bot-authoring.md).
   minecraft: {
     title: "What should your Minecraft bot do?",
+    kind: "hello", // Server helper ("answer their questions") reads as trivia
     subtitle: "Here's a start with a live status panel and whitelist forms. Change anything, or pick an idea below.",
     prefill: "Make a bot called mc for our Minecraft server. Every 5 minutes, check it with a public status API and keep one panel in #server-status up to date with whether it's online, who's on, the version and the MOTD. Post in #server-alerts when it goes offline and when it's back. Add an apply command with a whitelist form for their Minecraft name, Java or Bedrock, and why they want to join. Post each one in #applications with the whitelist line for staff to paste, and Approve and Deny buttons. On Approve, give the Whitelisted role and DM them our server address.",
     placeholder: "A live status panel for our Minecraft server, with whitelist forms",
@@ -804,6 +822,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // without seeing who (docs/bot-authoring.md).
   confession: {
     title: "What should your confession bot do?",
+    kind: "hello", // Ask the mods reads as trivia
     subtitle: "Here's a start. Change anything you like, start from an idea, or add more below.",
     prefill: "Make a confession bot. /confess opens a private form. Post each confession in #confessions as a numbered embed, without the sender's name, and tell the sender privately that it was sent. Put Confess and Reply anonymously buttons under each one.",
     placeholder: "Members send confessions with /confess, posted with a number",
@@ -840,6 +859,7 @@ export const START_SCREENS: Record<string, StartScreenEntry> = {
   // schedule, and a suggestion form with a thread (docs/bot-authoring.md).
   poll: {
     title: "What should your poll bot do?",
+    kind: "hello", // "with a question" reads as trivia
     subtitle: "Here's a start with live button polls. Change anything you like, or add more below.",
     prefill: "Make /poll with a question, a few options and a time limit. Post it with a button for each option and live bars with counts and percentages. One vote each, and people can change their vote. When time is up, turn the buttons off and post the winner.",
     placeholder: "Button polls with live bars that post the winner on time",
@@ -911,7 +931,21 @@ export function startScreen(slug: string | null | undefined): StartScreen {
     ideas: screen.ideas,
     addOnsLabel: screen.addOnsLabel,
     addOnGroups: [...(flat.length ? [{ label: null, addOns: flat }] : []), ...screen.addOnGroups.filter((group) => group.addOns.length)],
+    kind: entry?.kind ?? null,
   };
+}
+
+/**
+ * The kind of bot for what's in the box: the screen's own `kind` while the words are still the screen's (its prefill at
+ * the start, one of its ideas at the start, or only its add-ons' sentences), else guessed from the words (kindOf).
+ */
+export function screenKind(screen: Pick<StartScreen, "kind" | "prefill" | "ideas" | "addOnGroups">, words: string): BotKind {
+  if (!screen.kind) return kindOf(words);
+  const text = words.trim();
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const sentences = allAddOns(screen).map((addOn) => addOn.sentence);
+  const theScreens = !text || (!!screen.prefill && text.startsWith(screen.prefill)) || screen.ideas.some((idea) => lines[0].startsWith(idea.prompt)) || lines.every((line) => sentences.includes(line));
+  return theScreens ? screen.kind : kindOf(words);
 }
 
 /** Every add-on of a screen, in order. */

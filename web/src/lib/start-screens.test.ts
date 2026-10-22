@@ -1,9 +1,10 @@
 import { MAX_START_ADD_LENGTH, MAX_START_ADD_ONS, START_SCREEN_SLUG, startAddOnIds, startPath } from "@shared/create-flow-steps";
 import { describe, expect, it } from "vitest";
+import { KINDS, kindOf, suggestName } from "./create-flow";
 import { MAX_ASK } from "./kickoff";
 import { signInUrl } from "./sign-in";
 import {
-  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
+  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, screenKind, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
 } from "./start-screens";
 
 const purge: AddOn = { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." };
@@ -23,6 +24,7 @@ describe("which start screen /new?for= opens", () => {
         ideas: DEFAULT_START_SCREEN.ideas,
         addOnsLabel: "Add a line:",
         addOnGroups: [],
+        kind: null,
       });
     }
     expect(DEFAULT_START_SCREEN.ideas.map((idea) => `${idea.emoji} ${idea.label}`)).toEqual([
@@ -54,7 +56,7 @@ describe("which start screen /new?for= opens", () => {
     expect(moderation.addOnGroups.map((group) => group.label)).toEqual(["Rules", "Logs and commands"]);
     expect(allAddOns(moderation).map((addOn) => addOn.id)).toEqual(["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"]);
 
-    // Filled in, one row of add-ons whose ids camelai.com/discord/birthday-bot's idea cards link to.
+    // Filled in, one row of add-ons whose ids are camelai.com/discord/birthday-bot's idea cards' ids.
     const birthday = startScreen("birthday");
     expect(birthday.title).toBe("What should your birthday bot do?");
     expect(birthday.ideas).toEqual([]);
@@ -235,8 +237,9 @@ describe("signing in keeps the start screen", () => {
 /**
  * camelai.com/discord's pages, by their path, with the `for` their builder links send (CAMEL_BOTS_SKINS and each
  * page's SKIN, in camelai-salessite's app/lib/camel-bots.ts and app/components/discord-<page>/) and the add-on ids
- * their links send in `add`. A `for` without an entry would open the default screen, and an id the screen lacks would
- * do nothing, so a new page, or a page sending a new id, goes here too.
+ * their links carry in `add`. A `for` without an entry would open the default screen, and an id the screen lacks would
+ * do nothing, so a new page, or a page sending a new id, goes here too. (A link that also carries a `prompt` makes its
+ * bot from the prompt, without a start screen: the server's GET /new. The ids are still checked for when it doesn't.)
  */
 const LANDING_PAGES: Record<string, { for: string; add?: string[] }> = {
   "voice-bot": { for: "voice" },
@@ -265,7 +268,7 @@ const LANDING_PAGES: Record<string, { for: string; add?: string[] }> = {
   "embed-bot": { for: "embed" },
   "rpg-bot": { for: "rpg" },
   "anime-bot": { for: "anime", add: ["lookup", "season", "guess", "party", "threads", "ratings"] },
-  "fortnite-bot": { for: "fortnite", add: ["scrims", "bracket", "check-in", "lfg", "shop", "wishlist"] },
+  "fortnite-bot": { for: "fortnite", add: ["check-in", "lfg", "shop", "wishlist"] },
   "poll-bot": { for: "poll" },
   "fantasy-football-bot": { for: "fantasy-football" },
   "halloween-bot": { for: "halloween", add: ["ghost-drops", "spookify", "haunted-pictures", "candy-shop", "countdown", "every-october"] },
@@ -294,6 +297,48 @@ describe("camelai.com's pages", () => {
 
   it("have a start screen each, and every start screen has its page", () => {
     expect(Object.values(LANDING_PAGES).map((page) => page.for).sort()).toEqual(Object.keys(START_SCREENS).sort());
+  });
+});
+
+describe("a screen's own kind of bot", () => {
+  it("is the one shown and suggested for while the words are the screen's: its prefill, an idea, or its add-ons", () => {
+    const application = startScreen("application");
+    expect(application.kind).toBe("hello");
+    // "A form with four questions" isn't a trivia bot.
+    expect(kindOf(application.prefill)).toBe("trivia");
+    expect(screenKind(application, application.prefill)).toBe("hello");
+    expect(screenKind(application, `${application.prefill}\nAlso give the Helper role.`)).toBe("hello");
+    expect(screenKind(application, "")).toBe("hello");
+    // One of its ideas, as picked or with more after it.
+    const host = application.ideas.find((idea) => idea.label === "Event host")!;
+    expect(kindOf(host.prompt)).toBe("trivia");
+    expect(screenKind(application, `${host.prompt} And post a thank-you.`)).toBe("hello");
+    // A poll, with an add-on; and a screen without a prefill, its add-ons alone.
+    const poll = startScreen("poll");
+    expect(screenKind(poll, startWords(poll, "secret,time"))).toBe("hello");
+    const chat = startScreen("ai-chat");
+    const handoff = allAddOns(chat).find((addOn) => addOn.id === "handoff")!;
+    expect(kindOf(handoff.sentence)).toBe("trivia");
+    expect(screenKind(chat, handoff.sentence)).toBe("hello");
+  });
+
+  it("gives way to the guess once the words are your own, and is only the guess on a screen without one", () => {
+    const application = startScreen("application");
+    expect(screenKind(application, "Post a trivia question every morning")).toBe("trivia");
+    expect(screenKind(application, application.prefill.replace("staff application", "quiz"))).toBe("trivia");
+    expect(screenKind(application, `Roll dice for us.\n${application.prefill}`)).toBe("dice");
+    // No kind of its own: as before, guessed from the words.
+    const dnd = startScreen("dnd");
+    expect(dnd.kind).toBeNull();
+    expect(screenKind(dnd, dnd.prefill)).toBe("dice");
+    expect(screenKind(startScreen(null), "Post a trivia question")).toBe("trivia");
+    expect(screenKind(startScreen(null), "")).toBe("hello");
+  });
+
+  it("picks the name and picture suggested", () => {
+    const poll = startScreen("poll");
+    expect(suggestName(poll.prefill, [])).toBe("quizzy");
+    expect(suggestName(poll.prefill, [], screenKind(poll, poll.prefill))).toBe("pip");
   });
 });
 
@@ -345,6 +390,23 @@ describe("every start screen", () => {
       expect(every.length, at("every add-on, in a link")).toBeLessThanOrEqual(MAX_START_ADD_LENGTH);
       expect(startAddOnIds(every), at("every add-on, in a link")).toEqual(addOns.map((addOn) => addOn.id));
       expect(addedIds(screen, startWords(screen, every)), at("all on")).toEqual(addOns.map((addOn) => addOn.id));
+    }
+  });
+
+  it("suggests no name by accident: its kind's, or one it asks for on purpose", () => {
+    /** Names screens ask for in their words ("Make a bot called mc"). */
+    const ASKED_ON_PURPOSE = ["hotdrop", "mc", "sage"];
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const starts = [screen.prefill, ...screen.ideas.map((idea) => idea.prompt)].filter(Boolean);
+      for (const start of starts.length ? starts : [""]) {
+        for (const line of ["", ...allAddOns(screen).map((addOn) => addOn.sentence)]) {
+          const words = [start, line].filter(Boolean).join("\n");
+          if (!words) continue;
+          const name = suggestName(words, [], screenKind(screen, words));
+          expect([...KINDS[screenKind(screen, words)].names, ...ASKED_ON_PURPOSE], `${slug}: ${words}`).toContain(name);
+        }
+      }
     }
   });
 

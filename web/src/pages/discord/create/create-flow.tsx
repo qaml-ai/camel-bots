@@ -17,7 +17,6 @@ import {
   flowSteps,
   isKnownName,
   KINDS,
-  kindOf,
   nameFix,
   nameProblem,
   reachableStep,
@@ -38,7 +37,7 @@ import {
 import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY, sessionStore } from "@/lib/kickoff";
 import { camelLook, ownLookChanges } from "@/lib/look";
-import { startScreen, startWords } from "@/lib/start-screens";
+import { screenKind, startScreen, startWords } from "@/lib/start-screens";
 import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -101,11 +100,14 @@ export function CreateFlow({ me }: { me: Me }) {
   // Suggestions avoid your bots' names and the pictures they show in the rail (a bot on its own app shows the app's).
   const yourNames = useMemo(() => bots.data?.map((bot) => bot.name) ?? [], [bots.data]);
   const usedPictures = useMemo(() => usedPicturesOf(bots.data ?? []), [bots.data]);
-  const kind = KINDS[kindOf(draft.words)];
-  const suggested = useMemo(() => suggestName(draft.words, yourNames), [draft.words, yourNames]);
+  // The kind of bot the previews show, and the name and picture are suggested for: a start screen's own while the words
+  // are still its own, else guessed from the words.
+  const kindName = screenKind(screen, draft.words);
+  const kind = KINDS[kindName];
+  const suggested = useMemo(() => suggestName(draft.words, yourNames, kindName), [draft.words, yourNames, kindName]);
   const name = draft.name ?? suggested;
   // Its picture: an emoji on a colour (picked together, else the suggestion), or on Camel's app one uploaded.
-  const suggestedPicture = useMemo(() => suggestPicture(draft.words, usedPictures), [draft.words, usedPictures]);
+  const suggestedPicture = useMemo(() => suggestPicture(draft.words, usedPictures, kindName), [draft.words, usedPictures, kindName]);
   const emoji = draft.emoji ?? suggestedPicture.emoji;
   const color = draft.emoji !== undefined ? (draft.color ?? pictureColor(draft.emoji) ?? GREY) : suggestedPicture.color;
   // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot"); a known one (a popular bot's) never shows.
