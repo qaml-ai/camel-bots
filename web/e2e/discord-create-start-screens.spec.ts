@@ -223,3 +223,21 @@ test("roblox: its title and ideas, no add-ons; a new account keeps the start scr
   await ideas(page).getByRole("button", { name: "Shift logs" }).click();
   await expect(box(page)).toHaveValue("Let officers and firefighters clock in and out of shifts, and post a weekly leaderboard of hours");
 });
+
+test("a screen's own kind: a poll bot isn't named or shown as a trivia bot, until the words are your own", async ({ page }) => {
+  const name = page.getByRole("textbox", { name: "Name" });
+  await page.goto("/new?for=poll&mock=seeded&fast");
+  await expect(box(page)).toHaveValue(/^Make \/poll with a question/);
+  await button(page, "Continue").click();
+  await expect(page).toHaveURL(/\/new\?for=poll&step=app$/);
+  await expect(page.getByText(/^Commands like \/(pip|biscuit|sprout|pebble)(-\d+)? hello$/)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(name).toHaveValue(/^(pip|biscuit|sprout|pebble)(-\d+)?$/);
+  // Words of your own: the kind is guessed from them again.
+  await button(page, "Back").click();
+  await button(page, "Back").click();
+  await box(page).fill("Post a trivia question every morning, with answer buttons");
+  await button(page, "Continue").click();
+  await button(page, "Continue").click();
+  await expect(name).toHaveValue(/^(quizzy|brainy|pop)(-\d+)?$/);
+});

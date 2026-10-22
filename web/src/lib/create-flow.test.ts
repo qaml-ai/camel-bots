@@ -119,6 +119,28 @@ describe("names on Camel's app", () => {
     expect(suggestName("A dice bot called “Ziggy Stardust”, that rolls", [])).toBe("ziggy-stardust");
     expect(suggestName('A bot named "Dice Goblin"', [])).toBe("dice-goblin");
     expect(suggestName("A dice bot called Ziggy", ["ziggy"])).toBe("ziggy-2");
+    // Not a word that only follows "named" or "called": the next name asked for, else the kind's.
+    expect(suggestName("Start a thread on each post, named after the show and episode", [])).toBe("pip");
+    expect(suggestName("Roll dice in a channel called the tavern", [])).toBe("mochi");
+    expect(suggestName("A trivia bot called something like quiz night", [])).toBe("quizzy");
+    for (const filler of ["after", "for", "by", "like", "something", "the", "a", "an", "it", "whatever", "my", "our", "his", "her", "out", "up", "when", "every", "each"]) {
+      expect(suggestName(`A bot named ${filler} our club`, []), filler).toBe("pip");
+      expect(suggestName(`A bot called ${filler.toUpperCase()} our club`, []), filler).toBe("pip");
+    }
+    expect(suggestName("A thread named after the episode, in a bot called Ziggy", [])).toBe("ziggy");
+    expect(suggestName("A bot named my favorite fox", [])).toBe("pip");
+    expect(suggestName("A bot named Myra", [])).toBe("myra");
+    // A name that only starts like one of them, or a quoted one, is still a name.
+    expect(suggestName("A bot named Theo", [])).toBe("theo");
+    expect(suggestName("A bot called Afterglow", [])).toBe("afterglow");
+    expect(suggestName("A bot called a-team", [])).toBe("a-team");
+    expect(suggestName('A bot named "The Oracle"', [])).toBe("the-oracle");
+    // The kind given (a start screen's), in place of the guess.
+    expect(suggestName("Take applications in a form with four questions", [])).toBe("quizzy");
+    expect(suggestName("Take applications in a form with four questions", [], "hello")).toBe("pip");
+    expect(suggestName("A bot called Ziggy, with questions", [], "hello")).toBe("ziggy");
+    expect(suggestPicture("Take applications in a form with four questions", []).emoji).toBe("🧠");
+    expect(suggestPicture("Take applications in a form with four questions", [], "hello").emoji).toBe("🤖");
     // A name Camel keeps gets -bot, as the server makes names; a known one (a popular bot's, Discord's or camel's own)
     // the kind's names instead. Never one the server refuses: an idea's link makes its bot with it.
     expect(suggestName("A bot named help", [])).toBe("help-bot");

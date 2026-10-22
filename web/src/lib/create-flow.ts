@@ -246,22 +246,34 @@ export function nameFix(name: string, yourNames: readonly string[], suggested?: 
   return fix === name ? null : fix;
 }
 
-/** A name it was asked to have: one word ("called Ziggy for my server"), or several in quotes ("named “Ziggy Stardust”"). */
-const ASKED = /\b(?:called|named)\s+(?:["“]([^"”]{1,32})["”]|([A-Za-z0-9][\w-]{0,31}))/i;
+/**
+ * Words that follow "named" or "called" without being a name ("a thread named after the show", "called something
+ * like"): never taken as the name asked for.
+ */
+const NOT_A_NAME = [
+  "a", "after", "an", "and", "as", "by", "each", "every", "for", "from", "her", "his", "in", "it", "its", "like", "me",
+  "my", "of", "on", "or", "our", "out", "something", "that", "the", "their", "them", "this", "to", "up", "whatever",
+  "when", "with", "your",
+];
+/**
+ * A name it was asked to have: one word ("called Ziggy for my server"), or several in quotes ("named “Ziggy Stardust”"),
+ * the first "named" or "called" that is followed by one.
+ */
+const ASKED = new RegExp(`\\b(?:called|named)\\s+(?:["“]([^"”]{1,32})["”]|(?!(?:${NOT_A_NAME.join("|")})(?![\\w-]))([A-Za-z0-9][\\w-]{0,31}))`, "i");
 
 /**
- * The name suggested for a new bot: one it was asked to have, else its kind's first free one. A name Camel keeps gets
- * "-bot" ("named help" is help-bot), a known one (a popular bot's, Discord's or camel's own: "named MEE6") the kind's
- * names instead, and a taken one a number, as the server makes names. It's never one the server refuses: an idea's
- * link makes its bot with it, without a name step.
+ * The name suggested for a new bot: one it was asked to have, else its kind's first free one (`kind`: a start screen's,
+ * else guessed from the words). A name Camel keeps gets "-bot" ("named help" is help-bot), a known one (a popular
+ * bot's, Discord's or camel's own: "named MEE6") the kind's names instead, and a taken one a number, as the server
+ * makes names. It's never one the server refuses: an idea's link makes its bot with it, without a name step.
  */
-export function suggestName(words: string, yourNames: readonly string[]): string {
+export function suggestName(words: string, yourNames: readonly string[], kind: BotKind = kindOf(words)): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
   const match = ASKED.exec(words);
   let asked = slugName(match?.[1] ?? match?.[2] ?? "");
   if (RESERVED_NAMES.includes(asked)) asked = `${asked}-bot`;
   if (isKnownName(asked)) asked = "";
-  const options = asked ? [asked] : KINDS[kindOf(words)].names;
+  const options = asked ? [asked] : KINDS[kind].names;
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
 
@@ -391,8 +403,8 @@ export function readsMessages(words: string): boolean {
  * The kind's own picture when it's free (its emoji on its own colour), else the first emoji free on its own colour,
  * else the kind's emoji on a free colour (or on its own, when everything is taken).
  */
-export function suggestPicture(words: string, used: readonly string[]): EmojiPicture {
-  const own = KINDS[kindOf(words)].emoji;
+export function suggestPicture(words: string, used: readonly string[], kind: BotKind = kindOf(words)): EmojiPicture {
+  const own = KINDS[kind].emoji;
   const onOwn = (emoji: string) => !used.includes(pictureKey(emoji));
   const emoji = onOwn(own) ? own : (PICTURES.find(onOwn) ?? own);
   return { emoji, color: freeColor(emoji, used) ?? pictureColor(emoji) ?? "#4f545c" };

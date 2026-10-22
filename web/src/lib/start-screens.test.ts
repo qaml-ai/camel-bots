@@ -1,9 +1,10 @@
 import { MAX_START_ADD_LENGTH, MAX_START_ADD_ONS, START_SCREEN_SLUG, startAddOnIds, startPath } from "@shared/create-flow-steps";
 import { describe, expect, it } from "vitest";
+import { KINDS, kindOf, suggestName } from "./create-flow";
 import { MAX_ASK } from "./kickoff";
 import { signInUrl } from "./sign-in";
 import {
-  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
+  addedIds, addSentence, allAddOns, DEFAULT_START_SCREEN, hasSentence, removeSentence, screenKind, START_SCREEN_LIMITS, START_SCREENS, startScreen, startWords, toggleAddOn, type AddOn,
 } from "./start-screens";
 
 const purge: AddOn = { id: "purge", label: "Bulk-delete messages", sentence: "Give moderators a /purge command that deletes as many recent messages as they choose, up to 100." };
@@ -23,6 +24,7 @@ describe("which start screen /new?for= opens", () => {
         ideas: DEFAULT_START_SCREEN.ideas,
         addOnsLabel: "Add a line:",
         addOnGroups: [],
+        kind: null,
       });
     }
     expect(DEFAULT_START_SCREEN.ideas.map((idea) => `${idea.emoji} ${idea.label}`)).toEqual([
@@ -53,6 +55,68 @@ describe("which start screen /new?for= opens", () => {
     expect(moderation.prefill).toMatch(/^Give moderators \/warn/);
     expect(moderation.addOnGroups.map((group) => group.label)).toEqual(["Rules", "Logs and commands"]);
     expect(allAddOns(moderation).map((addOn) => addOn.id)).toEqual(["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"]);
+
+    // Filled in, one row of add-ons whose ids are camelai.com/discord/birthday-bot's idea cards' ids.
+    const birthday = startScreen("birthday");
+    expect(birthday.title).toBe("What should your birthday bot do?");
+    expect(birthday.ideas).toEqual([]);
+    expect(birthday.prefill).toMatch(/^Let members save their birthday .* with \/birthday set\./);
+    expect(allAddOns(birthday).map((addOn) => addOn.id)).toEqual(["role", "card", "dm", "month", "countdown"]);
+    expect(startWords(birthday, "role")).toBe(`${birthday.prefill}\n${START_SCREENS.birthday.addOns![0].sentence}`);
+
+    // Filled in, two groups whose ids camelai.com/discord/giveaway-bot's rule tickets use.
+    const giveaway = startScreen("giveaway");
+    expect(giveaway.title).toBe("What should your giveaway bot do?");
+    expect(giveaway.ideas).toEqual([]);
+    expect(giveaway.prefill).toMatch(/^Give organizers a \/giveaway command/);
+    expect(giveaway.addOnGroups.map((group) => group.label)).toEqual(["Who can enter", "After the draw"]);
+    expect(allAddOns(giveaway).map((addOn) => addOn.id)).toEqual(["role", "age", "boost", "once", "claim", "reroll", "dm"]);
+
+    // Filled in with camelai.com/discord/reaction-roles' six colors, two groups of add-ons.
+    const roles = startScreen("reaction-roles");
+    expect(roles.title).toBe("What should your role bot do?");
+    expect(roles.ideas).toEqual([]);
+    expect(roles.prefill).toMatch(/^Give staff a \/roles command .* Ruby, Amber, Lemon, Mint, Ocean and Grape\./);
+    expect(roles.addOnGroups.map((group) => group.label)).toEqual(["More ways to pick", "New members"]);
+    expect(allAddOns(roles).map((addOn) => addOn.id)).toEqual(["reactions", "menu", "channels", "auto-role", "swap"]);
+
+    // Filled in, with camelai.com/discord/ticket-bot's six kinds of ticket as ideas.
+    const ticket = startScreen("ticket");
+    expect(ticket.title).toBe("What should your ticket bot do?");
+    expect(ticket.prefill).toMatch(/^Let members open a support ticket with a button\. /);
+    expect(ticket.ideasLabel).toBe("Or pick a kind of ticket:");
+    expect(ticket.ideas.map((idea) => idea.label)).toEqual(["Question", "Report a member", "Appeal a warning", "Partnership", "Order help", "Bug report"]);
+    expect(ticket.addOnGroups).toEqual([]);
+
+    // Filled in, three groups whose ids camelai.com/discord/logging-bot's tapes use.
+    const logging = startScreen("logging");
+    expect(logging.title).toBe("What should your logging bot do?");
+    expect(logging.ideas).toEqual([]);
+    expect(logging.prefill).toMatch(/^Keep a copy of each message\. /);
+    expect(logging.addOnGroups.map((group) => group.label)).toEqual(["Members", "Server", "Read it back"]);
+    expect(allAddOns(logging).map((addOn) => addOn.id)).toEqual(["members", "invites", "nicknames", "roles", "server", "staff", "voice", "history", "recap", "export"]);
+
+    // Filled in, one row of add-ons whose ids are camelai.com/discord/trivia-bot's rounds and its own-list tile.
+    const trivia = startScreen("trivia");
+    expect(trivia.title).toBe("What should your trivia bot do?");
+    expect(trivia.ideas).toEqual([]);
+    expect(trivia.prefill).toMatch(/^Make a trivia bot\. \/trivia asks/);
+    expect(allAddOns(trivia).map((addOn) => addOn.id)).toEqual(["typed", "picture", "daily", "champion", "own-list"]);
+
+    // Filled in with camelai.com/discord/leveling-bot's default rules, one row of add-ons whose ids are its badges'.
+    const leveling = startScreen("leveling");
+    expect(leveling.title).toBe("What should your leveling bot do?");
+    expect(leveling.ideas).toEqual([]);
+    expect(leveling.prefill).toMatch(/^Build a leveling bot for my server\. Each message earns 15 to 25 XP/);
+    expect(allAddOns(leveling).map((addOn) => addOn.id)).toEqual(["voice", "boost", "weekends", "dm", "art", "staff"]);
+
+    // Filled in with camelai.com/discord/application-bot's work order, and its six position forms as ideas.
+    const application = startScreen("application");
+    expect(application.title).toBe("What should your application bot do?");
+    expect(application.prefill).toMatch(/^Make a staff application bot\. \/apply opens a form with four questions\./);
+    expect(application.ideasLabel).toBe("Or start from a form:");
+    expect(application.ideas.map((idea) => idea.label)).toEqual(["Moderator", "Event host", "Artist", "Partnership", "Minecraft whitelist", "Roleplay department"]);
+    expect(application.addOnGroups).toEqual([]);
   });
 
   it("takes a row of add-ons first, then the groups, and leaves out empty groups", () => {
@@ -170,6 +234,121 @@ describe("signing in keeps the start screen", () => {
   });
 });
 
+/**
+ * camelai.com/discord's pages, by their path, with the `for` their builder links send (CAMEL_BOTS_SKINS and each
+ * page's SKIN, in camelai-salessite's app/lib/camel-bots.ts and app/components/discord-<page>/) and the add-on ids
+ * their links carry in `add`. A `for` without an entry would open the default screen, and an id the screen lacks would
+ * do nothing, so a new page, or a page sending a new id, goes here too. (A link that also carries a `prompt` makes its
+ * bot from the prompt, without a start screen: the server's GET /new. The ids are still checked for when it doesn't.)
+ */
+const LANDING_PAGES: Record<string, { for: string; add?: string[] }> = {
+  "voice-bot": { for: "voice" },
+  "moderation-bot": { for: "moderation", add: ["warnings", "blocked-words", "mass-deletes", "embeds", "edit-log", "purge"] },
+  "roblox-bot": { for: "roblox" },
+  "ticket-bot": { for: "ticket" },
+  "welcome-bot": { for: "welcome" },
+  "verification-bot": { for: "verification" },
+  "birthday-bot": { for: "birthday" },
+  "translator-bot": { for: "translator" },
+  "ai-chatbot": { for: "ai-chat" },
+  "economy-bot": { for: "economy" },
+  "giveaway-bot": { for: "giveaway" },
+  "leveling-bot": { for: "leveling" },
+  "reaction-roles": { for: "reaction-roles" },
+  "logging-bot": { for: "logging" },
+  "reminder-bot": { for: "reminder" },
+  "event-bot": { for: "event" },
+  "minecraft-bot": { for: "minecraft" },
+  "dnd-dice-bot": { for: "dnd" },
+  "trivia-bot": { for: "trivia" },
+  "application-bot": { for: "application" },
+  "starboard-bot": { for: "starboard", add: ["custom-emoji", "per-channel", "no-self-stars", "weekly-best", "top-command", "take-down"] },
+  "counting-bot": { for: "counting", add: ["no-doubles", "math", "saves", "edits", "milestones", "ruiner-role"] },
+  "confession-bot": { for: "confession", add: ["staff-review", "ai-check", "anon-replies"] },
+  "embed-bot": { for: "embed" },
+  "rpg-bot": { for: "rpg" },
+  "anime-bot": { for: "anime", add: ["lookup", "season", "guess", "party", "threads", "ratings"] },
+  "fortnite-bot": { for: "fortnite", add: ["check-in", "lfg", "shop", "wishlist"] },
+  "poll-bot": { for: "poll" },
+  "fantasy-football-bot": { for: "fantasy-football" },
+  "halloween-bot": { for: "halloween", add: ["ghost-drops", "spookify", "haunted-pictures", "candy-shop", "countdown", "every-october"] },
+  "streamer-bot": { for: "streamer" },
+  "study-bot": { for: "study" },
+};
+
+describe("camelai.com's pages", () => {
+  it("each open their own start screen, with ideas or a description to start from", () => {
+    for (const [page, { for: key }] of Object.entries(LANDING_PAGES)) {
+      const screen = startScreen(key);
+      expect(screen.slug, page).toBe(key);
+      expect(screen.title, page).not.toBe(DEFAULT_START_SCREEN.title);
+      expect(screen.ideas.length > 0 || screen.prefill !== "", `${page}: ideas or a prefill`).toBe(true);
+    }
+  });
+
+  it("start with every add-on their links send switched on", () => {
+    for (const [page, { for: key, add = [] }] of Object.entries(LANDING_PAGES)) {
+      const screen = startScreen(key);
+      const ids = allAddOns(screen).map((addOn) => addOn.id);
+      for (const id of add) expect(ids, `${page}: add=${id}`).toContain(id);
+      expect(addedIds(screen, startWords(screen, add.join(","))), page).toEqual(ids.filter((id) => add.includes(id)));
+    }
+  });
+
+  it("have a start screen each, and every start screen has its page", () => {
+    expect(Object.values(LANDING_PAGES).map((page) => page.for).sort()).toEqual(Object.keys(START_SCREENS).sort());
+  });
+});
+
+describe("a screen's own kind of bot", () => {
+  it("is the one shown and suggested for while the words are the screen's: its prefill, an idea, or its add-ons", () => {
+    const application = startScreen("application");
+    expect(application.kind).toBe("hello");
+    // "A form with four questions" isn't a trivia bot.
+    expect(kindOf(application.prefill)).toBe("trivia");
+    expect(screenKind(application, application.prefill)).toBe("hello");
+    expect(screenKind(application, `${application.prefill}\nAlso give the Helper role.`)).toBe("hello");
+    expect(screenKind(application, "")).toBe("hello");
+    // Changed past its first sentence, as its line invites ("Change the questions and roles"): still its own.
+    const five = application.prefill.replace("four questions", "five questions");
+    expect(five).not.toBe(application.prefill);
+    expect(kindOf(five)).toBe("trivia");
+    expect(screenKind(application, five)).toBe("hello");
+    // One of its ideas, as picked or with more after it.
+    const host = application.ideas.find((idea) => idea.label === "Event host")!;
+    expect(kindOf(host.prompt)).toBe("trivia");
+    expect(screenKind(application, `${host.prompt} And post a thank-you.`)).toBe("hello");
+    expect(screenKind(application, host.prompt.replace("the Event Team role", "the Host role"))).toBe("hello");
+    expect(kindOf(host.prompt.replace("the Event Team role", "the Host role"))).toBe("trivia");
+    // A poll, with an add-on; and a screen without a prefill, its add-ons alone.
+    const poll = startScreen("poll");
+    expect(screenKind(poll, startWords(poll, "secret,time"))).toBe("hello");
+    const chat = startScreen("ai-chat");
+    const handoff = allAddOns(chat).find((addOn) => addOn.id === "handoff")!;
+    expect(kindOf(handoff.sentence)).toBe("trivia");
+    expect(screenKind(chat, handoff.sentence)).toBe("hello");
+  });
+
+  it("gives way to the guess once the words are your own, and is only the guess on a screen without one", () => {
+    const application = startScreen("application");
+    expect(screenKind(application, "Post a trivia question every morning")).toBe("trivia");
+    expect(screenKind(application, application.prefill.replace("staff application", "quiz"))).toBe("trivia");
+    expect(screenKind(application, `Roll dice for us.\n${application.prefill}`)).toBe("dice");
+    // No kind of its own: as before, guessed from the words.
+    const dnd = startScreen("dnd");
+    expect(dnd.kind).toBeNull();
+    expect(screenKind(dnd, dnd.prefill)).toBe("dice");
+    expect(screenKind(startScreen(null), "Post a trivia question")).toBe("trivia");
+    expect(screenKind(startScreen(null), "")).toBe("hello");
+  });
+
+  it("picks the name and picture suggested", () => {
+    const poll = startScreen("poll");
+    expect(suggestName(poll.prefill, [])).toBe("quizzy");
+    expect(suggestName(poll.prefill, [], screenKind(poll, poll.prefill))).toBe("pip");
+  });
+});
+
 describe("every start screen", () => {
   const screens = Object.entries({ default: DEFAULT_START_SCREEN, ...START_SCREENS });
   const L = START_SCREEN_LIMITS;
@@ -218,6 +397,23 @@ describe("every start screen", () => {
       expect(every.length, at("every add-on, in a link")).toBeLessThanOrEqual(MAX_START_ADD_LENGTH);
       expect(startAddOnIds(every), at("every add-on, in a link")).toEqual(addOns.map((addOn) => addOn.id));
       expect(addedIds(screen, startWords(screen, every)), at("all on")).toEqual(addOns.map((addOn) => addOn.id));
+    }
+  });
+
+  it("suggests no name by accident: its kind's, or one it asks for on purpose", () => {
+    /** Names screens ask for in their words ("Make a bot called mc"). */
+    const ASKED_ON_PURPOSE = ["hotdrop", "mc", "sage"];
+    for (const [slug] of screens) {
+      const screen = startScreen(slug === "default" ? null : slug);
+      const starts = [screen.prefill, ...screen.ideas.map((idea) => idea.prompt)].filter(Boolean);
+      for (const start of starts.length ? starts : [""]) {
+        for (const line of ["", ...allAddOns(screen).map((addOn) => addOn.sentence)]) {
+          const words = [start, line].filter(Boolean).join("\n");
+          if (!words) continue;
+          const name = suggestName(words, [], screenKind(screen, words));
+          expect([...KINDS[screenKind(screen, words)].names, ...ASKED_ON_PURPOSE], `${slug}: ${words}`).toContain(name);
+        }
+      }
     }
   });
 
