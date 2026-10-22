@@ -17,8 +17,8 @@ import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } fro
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
  * `ops:watcher` lease, run the checks below and keep what they find in ops_findings, each with its class. A platform
- * fault is emailed to the team as it opens, and again when it resolved (no longer seen for RESOLVE_MS); an issue that
- * goes on sends nothing more. Everything else is emailed only in the daily digest (DIGEST_HOUR UTC).
+ * fault is emailed to the team as it opens (with a per-key cooldown), and on resolution if it lasted over an hour;
+ * an issue that goes on sends nothing more. Everything else is emailed only in the daily digest (DIGEST_HOUR UTC).
  */
 export const WATCHER_ACTOR = "ops:watcher";
 
@@ -139,7 +139,8 @@ export const THRESHOLDS = Object.freeze({
    * camel-builder) and `owners` owners, and at least `rate` of the tries. bots_failing_wide counts a bot failing at
    * `botFailures` failures and over `rate` of its events, unless it met that condition over the baseline from
    * `baselineFromMin` to `baselineToMin` minutes ago (24 to 2 hours). The 2-hour gap keeps an outage from aging
-   * itself out into the baseline. Chronic bot bugs are excluded; quiet bots still count.
+   * itself out into the baseline. Chronic bot bugs are excluded; quiet bots still count. The bots must share their
+   * top error signature, or each have mostly non-code failures, so unrelated handler bugs don't page together.
    */
   platformWide: { windowMin: 15, baselineFromMin: 1440, baselineToMin: 120, failures: 5, bots: 3, owners: 2, rate: 0.5, botFailures: 2 },
   /** camel-builder: one tool's errors (`errors` from `users` people; not calls it refused for what they asked) or `turnErrors` failed turns, in `windowMin`. */
@@ -318,6 +319,9 @@ async function external<T>(db: Db, key: string): Promise<T | null> {
 
 /** A finding not seen for this long is resolved. */
 export const RESOLVE_MS = 15 * 60_000;
+/** Brief incidents close quietly; flapping keys don't page again within six hours. */
+export const RESOLVED_EMAIL_MIN = 60;
+export const REOPEN_EMAIL_HOURS = 6;
 export const DIGEST_HOUR = 15;
 
 export interface Finding {
@@ -455,9 +459,9 @@ async function botFailures(db: Db): Promise<Finding[]> {
 /**
  * Many owners' bots failing at once (THRESHOLDS.platformWide): each at `botFailures` failures and over `rate` of its
  * events, `bots` bots of `owners` owners. One broken bot is its owner's (bot_failures), and one or two at a time is
- * the usual; several people's at once is a fault of ours (a runtime, storage or ctx.ai failure) that their per-bot
- * user_fault findings would hide. Exclude bots already failing over the baseline from 24 to 2 hours ago: chronic
- * bugs overlapping aren't a new outage. The 2-hour gap keeps an outage from aging itself out into the baseline.
+ * the usual. Require a shared top error or mostly non-code failures: unrelated handler bugs aren't an outage.
+ * Exclude bots already failing over the baseline from 24 to 2 hours ago: chronic bugs overlapping aren't a new
+ * outage. The 2-hour gap keeps an outage from aging itself out into the baseline.
  * No baseline events means a quiet bot, which still counts. Each bot's own finding stays as it is.
  */
 async function botsFailingWide(db: Db): Promise<Finding[]> {
@@ -468,22 +472,54 @@ async function botsFailingWide(db: Db): Promise<Finding[]> {
       where at > now() - make_interval(mins => $4) and at <= now() - make_interval(mins => $5)
       group by bot
       having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
+    ), recent as (
+      select bot, ok, reason, error, count(*)::int as n, max(id) as last_id from bot_events e
+      where at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
+      group by bot, ok, reason, error
     )
-    select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
-      (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
-    from bot_events e left join discord_bots d using (bot) left join app_bots b using (bot)
-    where e.at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
+    select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, sum(e.n)::int as n,
+      sum(e.n) filter (where not e.ok)::int as failed,
+      coalesce(sum(e.n) filter (where not e.ok and e.reason <> 'code'), 0)::int as noncode,
+      (array_agg(coalesce(e.error, e.reason) order by e.last_id desc) filter (where not e.ok))[1] as example,
+      jsonb_agg(jsonb_build_object('error', e.error, 'n', e.n) order by e.last_id desc) filter (where not e.ok) as errors
+    from recent e left join discord_bots d using (bot) left join app_bots b using (bot)
     group by 1, 2, 3
-    having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3
+    having sum(e.n) filter (where not e.ok) >= $2 and (sum(e.n) filter (where not e.ok))::float / sum(e.n) > $3
     order by failed desc`, [windowMin, botFailures, rate, baselineFromMin, baselineToMin]);
-  const people = new Set(rows.map(row => row.owner)).size;
-  if (rows.length < bots || people < owners) return [];
-  const failed = rows.reduce((sum, row) => sum + row.failed, 0);
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const counts = new Map<string, number>();
+    for (const error of row.errors as Array<{ error: string | null; n: number }>) {
+      const signature = failureSignature(error.error);
+      if (signature) counts.set(signature, (counts.get(signature) ?? 0) + error.n);
+    }
+    const signature = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (signature) groups.set(signature, [...(groups.get(signature) ?? []), row]);
+  }
+  // Limits and host failures can have different text on each bot. Unknown (null) reasons aren't evidence of this.
+  const candidates = [...groups].map(([signature, group]) => ({ signature, group }));
+  candidates.push({ signature: "non-code failures", group: rows.filter(row => row.noncode * 2 > row.failed) });
+  const shared = candidates.filter(({ group }) => group.length >= bots && new Set(group.map(row => row.owner)).size >= owners)
+    .sort((a, b) => b.group.length - a.group.length)[0];
+  if (!shared) return [];
+  const { signature, group } = shared;
+  const people = new Set(group.map(row => row.owner)).size;
+  const failed = group.reduce((sum, row) => sum + row.failed, 0);
   return [{
     key: "bots_failing_wide", check: "bots_failing_wide", severity: "critical",
-    summary: `${rows.length} bots of ${people} owners failing at once: ${failed} failed events in ${windowMin} min (top: @${rows[0].name ?? rows[0].bot})`,
-    detail: { bots: rows.length, owners: people, failed, top: rows.slice(0, 5).map(row => ({ bot: row.bot, failed: row.failed, events: row.n, example: row.example ? clip(row.example, 200) : null })) },
+    summary: `${group.length} bots of ${people} owners failing at once: ${failed} failed events in ${windowMin} min (top: @${group[0].name ?? group[0].bot})`,
+    detail: { bots: group.length, owners: people, failed, signature, signatureBots: group.length,
+      top: group.slice(0, 5).map(row => ({ bot: row.bot, failed: row.failed, events: row.n, example: row.example ? clip(row.example, 200) : null })) },
   }];
+}
+
+function failureSignature(error: string | null): string {
+  const line = (error ?? "").split("\n")[0].trim().toLowerCase();
+  // Table/column names ARE the cause; erasing them would group unrelated bots' schema bugs into an outage.
+  if (/\bno such (table|column):/.test(line)) return line;
+  return line.replace(/(["'`]).*?\1/g, "<name>")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<id>")
+    .replace(/\b\d+\b/g, "<n>").replace(/\s+/g, " ");
 }
 
 /**
@@ -1217,11 +1253,19 @@ export interface WatcherMail { mailer: Mailer; from: string; to: string[] }
 
 /**
  * Email what is due, platform faults only (the rest wait for the digest): those opened and lasted long enough that were
- * not emailed yet (in the last day), in one email; then those resolved whose opening was emailed, in another. Marked
- * only once sent: a failed send is tried next tick.
+ * not emailed yet (in the last day), in one email; then those resolved after over an hour whose opening was emailed,
+ * in another. Reopens within six hours are consumed without sending, and don't send a recovery either. Otherwise
+ * marked only once sent: a failed send is tried next tick.
  */
 export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: string): Promise<{ opened: number; resolved: number }> {
   if (!mail) return { opened: 0, resolved: 0 };
+  // Consume flaps permanently, but keep the rows for findings/triage/digest. No recovery for an opening not sent.
+  await db.query(`
+    update ops_findings f set emailed_at = now(), notify_resolved = false
+    where f.class = 'platform_fault' and f.emailed_at is null and f.resolved_at is null and f.notify_after <= now()
+      and f.opened_at > now() - interval '1 day' and exists (
+        select 1 from ops_findings p where p.key = f.key and p.id < f.id
+          and p.emailed_at > now() - make_interval(hours => $1))`, [REOPEN_EMAIL_HOURS]);
   const { rows: due } = await db.query(`
     select id, "check", severity, summary, detail, opened_at from ops_findings
     where class = 'platform_fault' and emailed_at is null and resolved_at is null and notify_after <= now() and opened_at > now() - interval '1 day' order by severity = 'critical' desc, opened_at`);
@@ -1235,10 +1279,12 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
     }, AbortSignal.timeout(15_000));
     await db.query("update ops_findings set emailed_at = now() where id = any($1)", [due.map(row => row.id)]);
   }
+  // Duration is fixed at resolution: a short incident skipped here can never become due on a later tick.
   const { rows: closed } = await db.query(`
     select id, summary, opened_at, resolved_at from ops_findings
     where resolved_at is not null and resolved_emailed_at is null and emailed_at is not null and notify_resolved and resolved_at > now() - interval '1 day'
-    order by resolved_at`);
+      and resolved_at - opened_at > make_interval(mins => $1)
+    order by resolved_at`, [RESOLVED_EMAIL_MIN]);
   if (closed.length) {
     const lines = closed.map(row => `- ${row.summary}\n    open ${(row.opened_at as Date).toISOString()} to ${(row.resolved_at as Date).toISOString()}`);
     await mail.mailer.send({

@@ -1,7 +1,7 @@
 // Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ answers only the operator's bearer
 // token (and is not there without one), and never answers tokens, client secrets, sessions or people's messages unless
 // asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
-// a platform fault once, and once more when it resolves, and puts everything else in the daily digest only. A real node
+// a platform fault once, and on resolution after over an hour, and puts everything else in the daily digest only. A real node
 // on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -264,7 +264,7 @@ test("USAGE_SQL: one bucket per event; quiet work (worked, nothing people see) a
   assert.deepEqual(rows.map(row => row.usage), cases.map(entry => entry[4]));
 });
 
-test("the watcher opens one finding per issue; only a platform fault is emailed, once, and once more when it resolves", async () => {
+test("the watcher emails platform faults once, resolves long incidents, and suppresses quick reopens", async () => {
   sent.length = 0;
   // Ana's own app needs a token: found, and found again next round (one finding), a user fault: never emailed alone.
   const appStatus = async () => (await detect(db)).filter(finding => finding.key.startsWith("app_status:"));
@@ -292,14 +292,15 @@ test("the watcher opens one finding per issue; only a platform fault is emailed,
   assert.equal((await reconcile(db, [fault])).opened.length, 0);
   assert.equal((await notify(db, mail)).opened, 0);
   assert.equal((await reconcile(db, [])).resolved.length, 0, "within RESOLVE_MS of last seen");
+  await db.query("update ops_findings set opened_at = now() - interval '61 minutes' where key = 'http_5xx:test'");
   assert.equal((await reconcile(db, [], 0)).resolved.some(finding => finding.key === "http_5xx:test"), true);
   assert.equal((await notify(db, mail)).resolved, 1);
   assert.match(sent[1].subject, /resolved/);
   assert.equal((await notify(db, mail)).resolved, 0);
-  // Broken again: a new finding, a new email.
+  // Broken again: a new finding, but no email within the cooldown.
   await reconcile(db, [fault]);
   await notify(db, mail);
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 2);
   await reconcile(db, [], 0);
   await notify(db, mail);
 

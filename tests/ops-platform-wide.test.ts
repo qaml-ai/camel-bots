@@ -22,10 +22,10 @@ const BOTS = ["bw000000000000001", "bw000000000000002", "bw000000000000003", "bw
 await db.query("insert into app_bots (bot, owner) select * from unnest($1::text[], $2::text[])", [BOTS, [...OWNERS, ...OWNERS.slice(0, 2)]]);
 
 const find = async (check: string): Promise<Finding[]> => (await detect(db)).filter(finding => finding.check === check);
-const events = (bot: string, failed: number, ok: number, agoMin = 0) => db.query(`
+const events = (bot: string, failed: number, ok: number, agoMin = 0, error = "The AI request failed; try again", reason = "code") => db.query(`
   insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at)
-  select $1, 1, 'message', i > $2::int, case when i > $2::int then null else 'code' end, case when i > $2::int then null else 'The AI request failed; try again' end, 5, 'n1', now() - make_interval(mins => $4)
-  from generate_series(1, $2::int + $3::int) as i`, [bot, failed, ok, agoMin]);
+  select $1, 1, 'message', i > $2::int, case when i > $2::int then null else $6 end, case when i > $2::int then null else $5 end, 5, 'n1', now() - make_interval(mins => $4)
+  from generate_series(1, $2::int + $3::int) as i`, [bot, failed, ok, agoMin, error, reason]);
 
 test("ctx.ai failing across bots, from each node's minute counts; a few failures in many calls aren't", async () => {
   const minute = (ok: number, failed: number, bots: string[], kinds: Record<string, number>) =>
@@ -85,6 +85,66 @@ test("many owners' bots failing at once: critical and ours, whatever each bot's 
   assert.equal((await find("bots_failing_wide")).length, 0);
   assert.equal((await find("bot_failures")).length, 2);
   await db.query("delete from bot_events");
+});
+
+for (const names of [["feeds", "welcome_pending", "scores"], ["'feeds'", "'welcome_pending'", "'scores'"], ["feeds1", "feeds2", "feeds3"]]) {
+  test(`unrelated missing tables don't make a platform outage (${names.join(", ")})`, async () => {
+    try {
+      for (const [i, bot] of BOTS.slice(0, 3).entries()) await events(bot, 3, 0, 0, `Error: no such table: ${names[i]}\n    at handler (${i}:1)`);
+      assert.equal((await find("bots_failing_wide")).length, 0);
+    } finally { await db.query("delete from bot_events"); }
+  });
+}
+
+test("the same host error across owners makes a platform outage", async () => {
+  try {
+    for (const bot of BOTS.slice(0, 3)) await events(bot, 2, 1, 0, "Storage unavailable", "host");
+    const [wide] = await find("bots_failing_wide");
+    assert.deepEqual([wide?.detail?.signature, wide?.detail?.signatureBots], ["storage unavailable", 3]);
+  } finally { await db.query("delete from bot_events"); }
+});
+
+test("shared top errors normalize ids, numbers, quoted names and stacks; unrelated bots don't count", async () => {
+  try {
+    for (const [i, bot] of BOTS.slice(0, 3).entries()) {
+      await events(bot, 2, 0, 0, `ctx.ai: camelRun 503 for '${bot}' request 40000000000000000${i}\n    at handler (${i}:1)`);
+      await events(bot, 1, 0, 0, `no such table: own_${i}`); // Latest is not the most common error.
+    }
+    await events(BOTS[3], 6, 0, 0, "no such table: feeds");
+    const [wide] = await find("bots_failing_wide");
+    assert.deepEqual([wide?.detail?.signature, wide?.detail?.signatureBots, wide?.detail?.failed], ["ctx.ai: camelrun <n> for <name> request <n>", 3, 9]);
+    assert.deepEqual((wide.detail?.top as Array<{ bot: string }>).map(row => row.bot).sort(), BOTS.slice(0, 3));
+  } finally { await db.query("delete from bot_events"); }
+});
+
+for (const reasons of [["host", "host", "host"], ["host", "wall", "cpu"]]) {
+  test(`mostly non-code failures count despite different text (${reasons.join(", ")})`, async () => {
+    try {
+      for (const [i, bot] of BOTS.slice(0, 3).entries()) {
+        await events(bot, 2, 0, 0, ["Storage unavailable", "Time limit exceeded", "CPU limit exceeded"][i], reasons[i]);
+        await events(bot, 1, 0, 0, `no such table: own_${i}`);
+      }
+      const [wide] = await find("bots_failing_wide");
+      assert.deepEqual([wide?.detail?.signature, wide?.detail?.signatureBots], ["non-code failures", 3]);
+    } finally { await db.query("delete from bot_events"); }
+  });
+}
+
+test("a shared error still needs enough owners, and minority non-code failures don't combine unrelated bugs", async () => {
+  try {
+    for (const [i, bot] of BOTS.slice(0, 3).entries()) {
+      await events(bot, 2, 0, 0, `no such table: own_${i}`);
+      await events(bot, 1, 0, 0, "host failed", "host");
+    }
+    assert.equal((await find("bots_failing_wide")).length, 0);
+    await db.query("delete from bot_events");
+    for (const bot of BOTS.slice(0, 3)) await events(bot, 2, 0);
+    await db.query("update app_bots set owner = $1 where bot = any($2)", [OWNERS[0], BOTS.slice(0, 3)]);
+    assert.equal((await find("bots_failing_wide")).length, 0);
+  } finally {
+    await db.query("delete from bot_events");
+    for (const [i, bot] of BOTS.slice(0, 3).entries()) await db.query("update app_bots set owner = $1 where bot = $2", [OWNERS[i], bot]);
+  }
 });
 
 for (const baseline of ["failing", "healthy", "quiet"] as const) {
