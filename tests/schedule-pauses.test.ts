@@ -128,6 +128,10 @@ test("pause storage, owner notices, and builder news use only the normalized sig
   }
   assert.equal(failureSignature('no such table: feeds2 while reading "private text"'), 'no such table: feeds2 while reading <name>');
   assert.equal(failureSignature('no such column: "version2"'), 'no such column: "version2"');
+  // Apostrophes inside words are prose, not quotes (production's not_added text was cut to "isn<name>s own").
+  assert.equal(failureSignature("Error: this bot isn't added to channel 1548755661003694233 (#session): it can only use the channels it is added to (and the ones it made, and the event's own)."),
+    "error: this bot isn't added to channel <n> (#session): it can only use the channels it is added to (and the ones it made, and the event's own).");
+  assert.equal(failureSignature("TypeError: Cannot read properties of undefined (reading 'map')"), "typeerror: cannot read properties of undefined (reading <name>)");
 });
 
 test("a paused schedule is skipped, including already queued events; its other schedule still fires after restart", async () => {
