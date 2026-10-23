@@ -6,6 +6,7 @@
 # Only Cloudflare reaches the load balancer, as camelRun's (infra/terraform/alb.tf in qaml-ai/run): the hostname is
 # proxied, so Cloudflare's addresses are the only legitimate sources. The ALB is IPv4 only, so only Cloudflare's IPv4
 # ranges matter. The list is read at each plan: a range Cloudflare adds shows up as a rule to add.
+# This identifies the Cloudflare network, not our account. Custom origin mTLS (origin-mtls.tf) supplies that check.
 data "cloudflare_ip_ranges" "cloudflare" {}
 
 resource "aws_security_group" "alb" {
@@ -166,6 +167,14 @@ resource "aws_lb_listener" "https" {
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = aws_acm_certificate_validation.main.certificate_arn
+
+  # Explicit off supports rollback without deleting the staged trust store.
+  # Verify (not passthrough) authenticates the client at the ALB itself.
+  mutual_authentication {
+    mode                             = var.origin_mtls_enforced ? "verify" : "off"
+    trust_store_arn                  = var.origin_mtls_enforced ? one(aws_lb_trust_store.origin[*].arn) : null
+    ignore_client_certificate_expiry = var.origin_mtls_enforced ? false : null
+  }
 
   default_action {
     type             = "forward"
