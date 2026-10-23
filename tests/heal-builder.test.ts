@@ -2,9 +2,13 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bots } from "../src/api/bots.ts";
 import { Builder, resumeId } from "../src/api/builder.ts";
-import { BuilderHealer, builderHealPrompt, recordHealPublish } from "../src/ops/heal-builder.ts";
-import { Healer, type HealPick, type HealerOptions } from "../src/ops/healer.ts";
+import { BuilderHealer, builderHealPrompt, failHealPublish, recordHealPublish } from "../src/ops/heal-builder.ts";
+import { Healer, pickCandidates, type HealPick, type HealerOptions } from "../src/ops/healer.ts";
 import { failureSignature, healSignature } from "../src/ops/heal-verdict.ts";
+import { healCandidates } from "../src/ops/heal.ts";
+import { redactSecrets } from "../src/ops/events.ts";
+import { captureBuilderSpend } from "../src/ops/spend.ts";
+import { Versions } from "../src/app/versions.ts";
 import { Schedules } from "../src/app/schedules.ts";
 import { transaction } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -301,15 +305,15 @@ test("a shadow signature does not consume the live signature or daily attempt", 
   assert.equal((await db.query("select count(*)::int n from heal_attempts")).rows[0].n, 2);
 });
 
-test("a published version must have the original live version as its parent", async () => {
+test("reconciliation cannot undo a recorded publish even if its parent is unexpected", async () => {
   const f = setup();
   const id = await f.live.start(pick);
   await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 3, '', '{}', 2)");
   await recordHealPublish(db, "builder-owner", f.prompts[0].requestId, "b-heal", 3);
   await f.live.reconcile();
   const row = (await db.query("select state, reason from heal_attempts where id = $1", [id])).rows[0];
-  assert.equal(row.state, "declined");
-  assert.match(row.reason, /not based on the live version/);
+  assert.equal(row.state, "published");
+  assert.equal(row.reason, "Builder published a new version");
 });
 
 test("recurrence uses the same redaction and clipping as candidate signatures", async () => {
@@ -365,4 +369,68 @@ test("idle and budget skips do not ensure a builder", async () => {
   f.spent(9.9);
   assert.equal(await f.live.start(pick), null);
   assert.equal(ensured, 0);
+});
+
+
+test("URL-query candidates and observation use the same signature", async () => {
+  const raw = "fetch failed: https://api.example.com/v1/x?key=abc 500";
+  const redacted = redactSecrets(raw);
+  assert.equal(redacted, "fetch failed: https://api.example.com/v1/x?[query removed] 500");
+  assert.equal(redactSecrets(redacted), redacted);
+  await db.query("update bot_events set error = $1", [raw]);
+  const { candidates } = await healCandidates(db, 86400);
+  // Fetch failures are not automatically eligible; exercise selection independently of that policy.
+  const [selected] = pickCandidates(candidates.map(c => ({ ...c, eligible: true })), new Set(), new Set());
+  assert.equal(selected.signature, healSignature("b-heal", selected.candidate.kind, raw));
+  const f = setup();
+  const id = await f.live.start(selected);
+  assert.ok(id);
+  await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 2, '', '{}', 1)");
+  await recordHealPublish(db, "builder-owner", f.prompts[0].requestId, "b-heal", 2);
+  f.record({ state: "completed", status: "completed" });
+  await f.live.reconcile();
+  await db.query("insert into bot_events (bot, version, kind, ok, error, reason, wall_ms, node) values ('b-heal', 2, 'command', false, $1, 'code', 1, 'test')", [raw]);
+  await f.live.reconcile();
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "failed");
+});
+
+for (const outcome of ["completed", "failed", "missing"] as const) {
+  test(`a publish after reconciliation reads the row survives a ${outcome} request`, async () => {
+    const f = setup();
+    const id = await f.live.start(pick);
+    await db.query("update heal_attempts set started_at = now() - interval '2 hours' where id = $1", [id]);
+    await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 2, '', '{}', 1)");
+    const live = new BuilderHealer(db, f.builder, {
+      prompt: async () => ({} as any),
+      requestOrNull: async () => {
+        await recordHealPublish(db, "builder-owner", f.prompts[0].requestId, "b-heal", 2);
+        return outcome === "missing" ? null : { state: "completed", status: outcome } as any;
+      },
+    });
+    await live.reconcile();
+    await failHealPublish(db, id!, "b-heal", "late failure");
+    const row = (await db.query("select * from heal_attempts where id = $1", [id])).rows[0];
+    assert.equal(row.state, "published");
+    assert.equal(row.fixed_version, 2);
+    assert.ok(row.finished_at);
+  });
+}
+
+test("the watcher captures builder spend when only a heal turn was sent", async () => {
+  const f = setup();
+  await f.live.start(pick);
+  await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = agent, spend_before = 0");
+  assert.deepEqual(await captureBuilderSpend(db, async () => 0.25), { closed: 0, read: 1, failed: 0 });
+  assert.equal(Number((await db.query("select usd from builder_spend_daily where owner = 'owner'")).rows[0].usd), 0.25);
+});
+
+test("heal release conditionally updates only the expected live base", async () => {
+  const versions = new Versions(db);
+  await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 2, '', '{}', 1), ('b-heal', 3, '', '{}', 1)");
+  await transaction(db, sql => versions.release("b-heal", 2, sql, 1));
+  await assert.rejects(transaction(db, async sql => {
+    await versions.release("b-heal", 3, sql, 1);
+    await new Schedules(db).sync("b-heal", {}, sql);
+  }), /heal base is no longer live/);
+  assert.equal((await versions.released("b-heal"))?.version, 2);
 });

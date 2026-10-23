@@ -702,7 +702,7 @@ export class Builder {
   /** Claim and send an operations turn only while the owner is idle. Uses the normal builder admission and credits. */
   async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string, sql: Sql, idleCheckedAt: Date) => Promise<T>): Promise<T | null> {
     const { db } = this.config;
-    const idleCheckedAt = new Date();
+    const { rows: [{ idle_checked_at: idleCheckedAt }] } = await db.query("select now() as idle_checked_at");
     const idle = async (sql: Sql | Db) => {
       const { rows: [live] } = await sql.query(`select r.version,
           v.source_hash is not null and b.saved_hash = v.source_hash as saved_is_live,

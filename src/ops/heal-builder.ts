@@ -160,9 +160,10 @@ export class BuilderHealer {
 
   private async finish(a: PendingHeal, state: string, reason: string) {
     const { rows: [ended] } = await this.db.query(`update heal_attempts set
-      state = $2,
-      reason = $3, finished_at = now() where id = $1 returning state`, [a.id, state, reason]);
-    if (ended.state === "declined" || ended.state === "failed") await this.log("heal_declined", a.bot, a.id);
+      state = case when fixed_version is not null then 'published' else $2 end,
+      reason = case when fixed_version is not null then 'Builder published a new version' else $3 end,
+      finished_at = now() where id = $1 and state in ('prompted', 'published') returning state`, [a.id, state, reason]);
+    if (ended?.state === "declined" || ended?.state === "failed") await this.log("heal_declined", a.bot, a.id);
   }
 
   /** A fixed verdict needs traffic through the affected handlers, not just silence on an unused bot. */
@@ -197,7 +198,8 @@ export async function healPublishAttempt(db: Db, agent: string, request: string 
 }
 
 export async function failHealPublish(db: Db, id: string, bot: string, reason: string): Promise<void> {
-  await db.query("update heal_attempts set state = 'failed', reason = $2, finished_at = now() where id = $1", [id, reason]);
+  const { rowCount } = await db.query("update heal_attempts set state = 'failed', reason = $2, finished_at = now() where id = $1 and state = 'prompted' and fixed_version is null", [id, reason]);
+  if (!rowCount) return;
   console.log(JSON.stringify({ type: "heal_declined", bot, attempt: id, reason }));
   await opsEvent(db, "heal_declined", bot, { attempt: id, reason });
 }

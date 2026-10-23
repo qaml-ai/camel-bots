@@ -451,7 +451,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (!result.ran && !result.skipped) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
 
-  const release = async (bot: string, version: number) => {
+  const release = async (bot: string, version: number, healBase?: number) => {
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.
@@ -461,7 +461,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
     const prepared = await agents.prepare(bot, profile.name, stored.manifest);
     await transaction(db, async sql => {
-      await versions.release(bot, version, sql);
+      await versions.release(bot, version, sql, healBase);
       await schedules.sync(bot, stored.manifest, sql);
     });
     await releaseBot(admin, bot, stored.manifest);

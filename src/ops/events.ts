@@ -112,7 +112,7 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
   [/\b(?:gh[pousr]_|github_pat_|xox[abposr]-|AKIA|ASIA|AIza|cb[a-z]_)[\w-]{12,}/g, "[key removed]"],
   [/\b(token|secret|password|passwd|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/gi, (_, name, separator) => `${name}${separator}[removed]`],
   // A link's or a path's query (an OAuth code or state, an idea's id, a page's search): its address stays.
-  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]*)\?[^\s#"'<>]+/gi, "$1?[query removed]"],
+  [/(\bhttps?:\/\/[^\s?#"'<>]+|(?<![\w/.])\/[\w./%~-]*)\?(?!\[query removed\])[^\s#"'<>]+/gi, "$1?[query removed]"],
 ];
 
 /**

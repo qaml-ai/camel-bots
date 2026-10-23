@@ -46,7 +46,14 @@ export class Versions {
   }
 
   /** Point the bot at `version`, in `client`'s transaction when given (the release syncs schedules in the same one). */
-  async release(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion> {
+  async release(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db, healBase?: number): Promise<BotVersion> {
+    if (healBase !== undefined) {
+      const { rowCount } = await client.query(`update bot_releases set version = $2, released_at = now()
+        where bot = $1 and version = $3 and exists
+          (select 1 from bot_versions where bot = $1 and version = $2 and parent_version = $3)`, [bot, version, healBase]);
+      if (!rowCount) throw new Error("The heal base is no longer live");
+      return (await this.get(bot, version, client))!;
+    }
     const { rowCount } = await client.query(`
       insert into bot_releases (bot, version) select bot, version from bot_versions where bot = $1 and version = $2
       on conflict (bot) do update set version = excluded.version, released_at = now()`, [bot, version]);

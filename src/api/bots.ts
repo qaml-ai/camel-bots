@@ -141,7 +141,7 @@ export interface BotsDeps {
   versions: Versions;
   dispatcher: Dispatcher;
   /** The node's release: point the bot at a version, sync schedules, then its manifest and commands. */
-  release(bot: string, version: number): Promise<void>;
+  release(bot: string, version: number, healBase?: number): Promise<void>;
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
@@ -1681,13 +1681,13 @@ export class Bots {
       const { rows: [created] } = await this.deps.db.query("select parent_version from bot_versions where bot = $1 and version = $2", [bot, number]);
       if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
-    await this.publish(bot, number);
+    await this.publish(bot, number, healBase);
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
   }
 
-  private async publish(bot: string, version: number) {
-    try { await this.deps.release(bot, version); }
+  private async publish(bot: string, version: number, healBase?: number) {
+    try { await this.deps.release(bot, version, healBase); }
     catch (error) {
       if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
       // camelRun's tenant is at its limit of agent definitions (issue #311): ours, said plainly, never "something went wrong".

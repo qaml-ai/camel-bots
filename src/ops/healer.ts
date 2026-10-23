@@ -8,7 +8,7 @@ import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
 import { replayEvents } from "./heal-replay.ts";
-import { HEAL_LIMITS, diffFiles, healDiffReason, healSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
+import { HEAL_LIMITS, diffFiles, healDiffReason, failureSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
 
 /**
  * Self-healing bots, phase 1 in shadow mode (docs/operations/self-heal.md). Each watcher round on the lease's node
@@ -91,7 +91,8 @@ export function pickCandidates(candidates: HealCandidate[], tried: Set<string>, 
   for (const candidate of candidates) {
     if (picked.length >= perRound) break;
     if (!candidate.eligible || bots.has(candidate.bot)) continue;
-    const signature = healSignature(candidate.bot, candidate.kind, candidate.example);
+    // Candidates already contain the same redacted, clipped example used by healSignature.
+    const signature = failureSignature(candidate.bot, candidate.kind, candidate.example);
     if (tried.has(`${candidate.bot}\n${signature}`)) continue;
     bots.add(candidate.bot);
     picked.push({ candidate, signature });
