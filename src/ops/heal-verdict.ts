@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { clip, redactSecrets } from "./events.ts";
 
 /**
  * Self-healing, phase 1's pure parts (docs/operations/self-heal.md): the mode, the limits, a failure's signature, a
@@ -27,6 +28,9 @@ export const HEAL_LIMITS = Object.freeze({
   dailyUsd: 20,
   /** Attempts started per watcher round (each runs to its end before the next round's). */
   perRound: 1,
+  /** Maximum source files and added plus removed lines in a fix. */
+  filesChanged: 5,
+  linesChanged: 200,
   /** How far back failures are looked at. */
   sinceHours: 24,
   /** Failed events replayed on the live version and on the fix (an AI timeout's take ~30 s each, so fewer). */
@@ -60,6 +64,9 @@ export type HealState = (typeof HEAL_STATES)[number];
  * A failure's signature: the bot, its `class:kind` and its error's first line with numbers and ids folded, so the same
  * failure on a later version or with other values is the same one, and is attempted once.
  */
+export const healExample = (error: string) => clip(redactSecrets(error.split("\n")[0]), 200);
+export const healSignature = (bot: string, kind: string, error: string) => failureSignature(bot, kind, healExample(error));
+
 export function failureSignature(bot: string, kind: string, error: string): string {
   const line = (error.split("\n")[0] ?? "").replace(/\d+/g, "N").replace(/\s+/g, " ").trim().slice(0, 300);
   return createHash("sha256").update(`${bot}\n${kind}\n${line}`).digest("hex").slice(0, 32);
@@ -167,4 +174,11 @@ export function healVerdict(kind: string, replay: ReplayResults): { state: "veri
   }
   const coverage = replay.successOld.length ? `${baseline.length} of ${replay.successOld.length} sampled successes passed on live; none regressed` : "no sampled successes available";
   return { state: "verified", reason: `check passed; ${again.length} of ${replay.failedOld.length} failed events reproduced on the live version, and all pass on the fix; ${coverage}` };
+}
+
+/** The same small-fix boundary for shadow and live healing. */
+export function healDiffReason(diff: DiffStats): string | null {
+  if (!diff.files.length) return "the heal worker changed nothing";
+  if (diff.files.length > HEAL_LIMITS.filesChanged || diff.added + diff.removed > HEAL_LIMITS.linesChanged) return "The heal exceeds the diff-size limit";
+  return null;
 }

@@ -667,7 +667,7 @@ async function silentBots(db: Db): Promise<Finding[]> {
     select c.bot, c.name, c.last_at, s.n, s.lull_s,
       exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = c.bot
         and (u.last_seen_at > now() - interval '72 hours'
-          or exists (select 1 from builder_sends bs where bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
+          or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
       exists (
         select 1 from bot_events o join bot_channels ch on ch.channel = o.channel
         where o.at > greatest(c.last_at, now() - interval '24 hours') and o.bot <> c.bot and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
@@ -923,7 +923,7 @@ async function funnel(db: Db): Promise<Finding[]> {
       -- camel-builder from anywhere: the web, Discord DMs (builder_dm_turns) or the ChatGPT app (MCP); builder_sends
       -- holds every message let through (Builder.admit) for a day, and predates ops_events' builder_send.
       and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = u.id)
-      and not exists (select 1 from builder_sends s where s.owner = u.id)
+      and not exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = u.id)
       and not exists (select 1 from builder_dm_turns t where t.owner = u.id)
       and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin, [...CREATE_FLOW_STEPS]]);
   return rows.map(row => {

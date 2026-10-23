@@ -17,7 +17,7 @@ import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
 import { failureGroups } from "../ops/heal.ts";
-import { recordHealPublish } from "../ops/heal-builder.ts";
+import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
@@ -700,30 +700,46 @@ export class Builder {
   }
 
   /** Claim and send an operations turn only while the owner is idle. Uses the normal builder admission and credits. */
-  async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string) => Promise<T>): Promise<T | null> {
-    const agent = await this.ensureAgent(owner);
-    return this.forOwner(owner, async sql => {
+  async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string, sql: Sql, idleCheckedAt: Date) => Promise<T>): Promise<T | null> {
+    const { db } = this.config;
+    const idleCheckedAt = new Date();
+    const idle = async (sql: Sql | Db) => {
       const { rows: [live] } = await sql.query(`select r.version,
+          v.source_hash is not null and b.saved_hash = v.source_hash as saved_is_live,
           greatest(b.updated_at, b.saved_at, w.started_at,
             (select max(at) from builder_sends where owner = $2),
             (select max(at) from preview_runs where bot = $1)) > now() - interval '30 minutes' as active,
-          exists (select 1 from heal_attempts where bot = $1 and started_at > now() - interval '24 hours') as attempted
-        from app_bots b join bot_releases r using (bot) left join bot_workers w using (bot)
-        where b.bot = $1 and b.owner = $2`, [bot, owner]);
-      if (!live || live.version !== version || live.active || live.attempted) return null;
-      if (await this.workers.busy(agent) || (await this.pendingInputs(agent)).length) return null;
-      const { rows: workers } = await sql.query(`select agent, started_at,
-        started_at > now() - make_interval(secs => $2) as starting from bot_workers
-        where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
-      for (const worker of workers) if (await this.workers.busy(worker.agent, worker.starting ? worker.started_at : undefined)) return null;
-      const { rows: drafts } = await sql.query("select bot from app_bots where owner = $1", [owner]);
-      for (const draft of drafts) if (await this.drafts.unsaved(draft.bot)) return null;
-      // An unreadable budget fails closed. Leave room for useful work: 10% of the allowance, at least $0.50.
-      const budget = await this.budget(owner);
-      if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
-      if (await this.admit(owner, agent, "heal")) return null;
-      return send(agent);
+          exists (select 1 from heal_attempts where bot = $1 and version = $3 and mode = 'on' and started_at > now() - interval '24 hours') as attempted,
+          exists (select 1 from builder_dm_turns where owner = $2 and state = 'running') as running
+        from app_bots b join bot_releases r using (bot)
+        join bot_versions v on v.bot = r.bot and v.version = r.version left join bot_workers w on w.bot = b.bot
+        where b.bot = $1 and b.owner = $2`, [bot, owner, version]);
+      return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
+    };
+    if (!await idle(db)) return null;
+    const existing = (await db.query("select agent from builder_agents where owner = $1", [owner])).rows[0]?.agent;
+    if (existing && (await this.workers.busy(existing) || (await this.pendingInputs(existing)).length)) return null;
+    const { rows: workers } = await db.query(`select agent, started_at,
+      started_at > now() - make_interval(secs => $2) as starting from bot_workers
+      where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
+    for (const worker of workers) if (await this.workers.busy(worker.agent, worker.starting ? worker.started_at : undefined)) return null;
+    const { rows: drafts } = await db.query("select bot from app_bots where owner = $1", [owner]);
+    for (const draft of drafts) if (await this.drafts.unsaved(draft.bot)) return null;
+    const budget = await this.budget(owner);
+    if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
+    const agent = await this.ensureAgent(owner);
+    if (await this.admit(owner, agent, "heal", false)) return null;
+    return this.forOwner(owner, async sql => {
+      if (!await idle(sql)) return null;
+      const { rows: [changed] } = await sql.query(`select exists
+        (select 1 from builder_sends where owner = $1 and at > $2) as chatted`, [owner, idleCheckedAt]);
+      if (changed.chatted) return null;
+      return send(agent, sql, idleCheckedAt);
     });
+  }
+
+  async checkHealPublish(bot: string, version: number): Promise<string | null> {
+    return this.config.bots.checkHealPublish(bot, version);
   }
 
   /**
@@ -1031,7 +1047,7 @@ export class Builder {
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
    * fails lets the message through (camelRun still refuses it if it must).
    */
-  async admit(owner: string, agent: string, source: BuilderSource | "heal"): Promise<string | null> {
+  async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true): Promise<string | null> {
     const { db } = this.config;
     const { messages, windowMs } = this.limits;
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
@@ -1044,7 +1060,7 @@ export class Builder {
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_credit_read_failed", owner, status: (error as { status?: number }).status ?? null, error: clipError(error, 200) }));
-      return this.counted(owner, source);
+      return count ? this.counted(owner, source) : null;
     }
     const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
     // The day and agent the dashboard's reading is for (recordBuilderSpend keeps it only while they are these).
@@ -1057,17 +1073,19 @@ export class Builder {
       void previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined);
     }
     if (exhausted(user, BUILDER_BUCKET)) return this.overBudget(owner, dailyUsd);
-    return this.counted(owner, source);
+    return count ? this.counted(owner, source) : null;
   }
 
   /** A message let through: it counts towards the rate. */
   private async counted(owner: string, source: BuilderSource | "heal"): Promise<null> {
     const { db } = this.config;
-    await db.query("insert into builder_sends (owner) values ($1)", [owner]);
+    await db.query("insert into builder_sends (owner, source) values ($1, $2)", [owner, source]);
     // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends; and by UTC day and source for good
     // (builder_daily, src/ops/activity.ts). A system heal turn isn't a person active in the product.
-    void opsEvent(db, "builder_send", owner);
-    if (source !== "heal") void recordBuilderMessage(db, owner, source);
+    if (source !== "heal") {
+      void opsEvent(db, "builder_send", owner);
+      void recordBuilderMessage(db, owner, source);
+    }
     this.pruneSends();
     return null;
   }
@@ -2838,7 +2856,16 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "publish_bot",
             async () => {
-              const { version, warnings } = await bots.release(found.id, args.version, caller.owner);
+              const heal = await healPublishAttempt(this.config.db, caller.agent, context.identity?.requestId, found.id);
+              let released;
+              try {
+                if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
+                released = await bots.release(found.id, args.version, caller.owner, heal?.version);
+              } catch (error) {
+                if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
+                throw error;
+              }
+              const { version, warnings } = released;
               return { bot: found, version, ...(warnings ? { warnings } : {}) };
             },
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).

@@ -8,7 +8,7 @@ import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
 import { replayEvents } from "./heal-replay.ts";
-import { HEAL_LIMITS, diffFiles, failureSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
+import { HEAL_LIMITS, diffFiles, healDiffReason, healSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
 
 /**
  * Self-healing bots, phase 1 in shadow mode (docs/operations/self-heal.md). Each watcher round on the lease's node
@@ -91,7 +91,7 @@ export function pickCandidates(candidates: HealCandidate[], tried: Set<string>, 
   for (const candidate of candidates) {
     if (picked.length >= perRound) break;
     if (!candidate.eligible || bots.has(candidate.bot)) continue;
-    const signature = failureSignature(candidate.bot, candidate.kind, candidate.example);
+    const signature = healSignature(candidate.bot, candidate.kind, candidate.example);
     if (tried.has(`${candidate.bot}\n${signature}`)) continue;
     bots.add(candidate.bot);
     picked.push({ candidate, signature });
@@ -160,8 +160,10 @@ export class Healer {
     const eligible = candidates.filter(candidate => candidate.eligible);
     if (!eligible.length) return { mode, attempted: 0, skipped: "no eligible candidates" };
     const { rows } = await db.query(`
-      select bot, signature, started_at > now() - interval '24 hours' as recent from heal_attempts where bot = any($1)`, [[...new Set(eligible.map(candidate => candidate.bot))]]);
-    const tried = new Set(rows.map(row => `${row.bot}\n${row.signature}`));
+      select bot, signature, started_at > now() - interval '24 hours'
+        and ($2 <> 'on' or version = (select version from bot_releases r where r.bot = heal_attempts.bot)) as recent
+      from heal_attempts where bot = any($1) and mode = $2`, [[...new Set(eligible.map(candidate => candidate.bot))], mode]);
+    const tried = new Set((mode === "on" ? [] : rows).map(row => `${row.bot}\n${row.signature}`));
     const recent = new Set(rows.filter(row => row.recent).map(row => row.bot as string));
     let attempted = 0;
     for (const pick of pickCandidates(eligible, tried, recent, mode === "on" ? eligible.length : this.limits.perRound)) {
@@ -191,7 +193,7 @@ export class Healer {
     const prompt = healPrompt(candidate);
     const { rows: [row] } = await db.query(`
       insert into heal_attempts (bot, version, class, kind, signature, mode, event_ids, prompt) values ($1, $2, $3, $4, $5, $6, $7::bigint[], $8)
-      on conflict (bot, signature) do nothing returning id::text`,
+      on conflict (bot, signature, mode) do nothing returning id::text`,
       [candidate.bot, candidate.version, candidate.class, candidate.kind, signature, this.options.mode === "shadow" ? "shadow" : "on", candidate.eventIds, prompt]);
     if (!row) return null;
     const id = row.id as string;
@@ -270,7 +272,8 @@ export class Healer {
       const diff = diffFiles(codeOf(sources), codeOf(fixed));
       const notes: string[] = [];
       const base = { costUsd: meter.spent, ...(summary ? { summary } : {}), diff };
-      if (!diff.files.length) return { ...base, state: "fix_failed", reason: "the heal worker changed nothing" };
+      const scope = healDiffReason(diff);
+      if (scope) return { ...base, state: "fix_failed", reason: scope };
       const checked = await this.options.check(fixed);
       const check = problemText(checked.problems);
       if (!checked.ok) return { ...base, state: "fix_failed", reason: `check failed: ${check.join("; ")}`, checkOk: false, replay: { check, notes } };

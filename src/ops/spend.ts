@@ -112,7 +112,7 @@ export async function captureBuilderSpend(db: Db, read: (owner: string, signal?:
     select a.owner, a.spend_agent as agent, to_char(a.spend_day, 'YYYY-MM-DD') as day, a.spend_before
     from builder_agents a
     where a.spend_agent is not null and a.spend_day = ${UTC_TODAY}
-      and exists (select 1 from builder_sends s where s.owner = a.owner and s.at > now() - make_interval(secs => $2))
+      and exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = a.owner and s.at > now() - make_interval(secs => $2))
     order by a.owner limit $1`, [Math.max(0, perRound - over.length), SPEND_LIMITS.activeMs / 1000]);
   for (const row of over) {
     if (options.signal?.aborted) break;

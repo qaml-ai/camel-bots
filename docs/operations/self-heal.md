@@ -163,18 +163,21 @@ A production setting, so the operator's: add `HEAL_MODE = "shadow"` to `var.app_
 
 ## Phase 1b: prompt the owner's builder (`HEAL_MODE=on`)
 
-The healer picks candidates with the same eligibility rules, once-per-signature ledger, one attempt per bot per
-24 hours, and one prompt per watcher round. It asks the owner's existing camel-builder to fix the bot in their
-normal chat, with its history and normal tools. It makes no scratch copy and has no separate release path.
-The system message names the bot, failing live version, signature, count, first failure time, and example event kinds
-and names. It contains no event payloads or error text. The builder can investigate with `logs` and `failures`.
+The healer picks candidates with the same eligibility rules, a per-mode signature ledger, one attempt per live bot
+version per 24 hours, and one prompt per watcher round. It asks the owner's existing camel-builder to fix the bot
+in their normal chat, with its history and normal tools. It makes no scratch copy and has no separate release path.
+The system message names the bot, failing live version, signature, count, first failure time, and example event
+kinds and names. It contains no event payloads or error text. The builder can investigate with `logs` and
+`failures`.
 
-Before sending, the builder takes its normal owner lock and checks the live version again. It skips if the bot or
-builder chat was active in the last 30 minutes, any of the owner's drafts has unsaved changes, the builder is running
-or has a queued turn, pending input or running worker, or that bot already has an attempt in the last 24 hours. An unreadable budget
-also skips. The owner must have at least 10% of their daily builder allowance remaining, with a $0.50 minimum. Normal
-builder admission still applies, including its message rate limit. A skip creates no attempt and can be tried in a
-later round while the failures are within the 24-hour candidate window.
+Before sending, the builder checks that the saved code equals the live source. It runs slow idle and budget reads
+before taking its normal owner lock, then checks database activity and the live version again. It skips if the bot
+or builder chat was active in the last 30 minutes, any of the owner's drafts has unsaved changes, the builder is
+running or has a queued turn, pending input or running worker, or that bot's live version already has an attempt in
+the last 24 hours. An unreadable budget also skips. The owner must have at least 10% of their daily builder
+allowance remaining, with a $0.50 minimum. Normal builder admission still applies, including its message rate
+limit. A skip creates no attempt and can be tried in a later round while the failures are within the 24-hour
+candidate window.
 
 The owner pays from their normal `builder` credit bucket. The prompt does not set a budget override. The builder's
 ordinary turn and daily limits apply to its work and previews. Shadow's $0.50 attempt and $20 daily caps remain
@@ -184,8 +187,11 @@ The message asks the builder to work directly in this turn, investigate, fix onl
 and replay failed events if a tool supports it. If it verifies the fix confidently, it saves and calls the normal
 `publish_bot`. The healer answers that turn's publish approval only for this bot and only for a new version; other
 questions and approvals are declined. If the owner has since chatted or the live version changed, it declines the
-publish too. The normal publish tool bundles, checks, releases and resumes paused schedules. Undo remains the
-builder's normal `rollback_bot`, with its normal approval. No new undo action or release implementation exists.
+publish too. The fix must pass check and change at most 5 source files and 200 added or removed lines, the same
+limits as shadow mode. The publish tool checks these again against the exact saved files before release and records
+the parent live version. A failed guard leaves the old version live and records `failed` and `heal_declined`. The
+normal publish tool bundles, checks, releases and resumes paused schedules. Undo remains the builder's normal
+`rollback_bot`, with its normal approval. No new undo action or release implementation exists.
 
 The builder leaves a one-line note explaining what failed, what changed, and that the owner can say "undo" to return
 to the original version. When it cannot verify a fix, it explains why in the chat and does not publish. These
@@ -201,3 +207,13 @@ After publication, matching failures on the new version change it to `failed`. I
 without that signature and successful live events through every affected kind/name. No traffic leaves it `published`.
 Logs and `ops_events` include `heal_prompted`, `heal_published`, and `heal_declined`. Shadow's records and logs are
 unchanged. Changing the production mode is an operator action; this implementation does not change Terraform.
+
+
+A declined or failed live attempt suppresses the same bot and failure kind until the live version changes or seven
+days pass. A prompt still without an outcome after 24 hours becomes declined with reason "no outcome". Heal sends
+are tagged in `builder_sends`: they block another heal for 30 minutes but never count as owner activity or emit
+`builder_send`. Owner activity is compared with the idle-check time, including messages sent before the prompt.
+
+Roll out this code with `HEAL_MODE=shadow`. Switch to `on` only after every node runs the new code. Old-code
+`BotWorkers.remove` deletes agents named in `heal_attempts`; in live mode that is the owner's builder. New code
+only deletes shadow agents and explicitly excludes agents named by live-mode rows.

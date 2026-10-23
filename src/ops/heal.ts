@@ -1,3 +1,4 @@
+import { healExample } from "./heal-verdict.ts";
 import type { Db } from "../db.ts";
 import type { BotEvent, Json } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
@@ -250,7 +251,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
     return {
       bot: entry.bot, name: fact.name ?? null, owner: fact.owner ?? null, ownerName: fact.owner_name ?? null,
       kind: kindKey(entry.found), class: entry.found.class, version: entry.version, liveVersion: fact.live_version ?? null,
-      count: entry.count, captured: entry.captured, firstAt: entry.firstAt.toISOString(), lastAt: entry.lastAt.toISOString(), example: clip(redactSecrets(entry.example.split("\n")[0]), 200),
+      count: entry.count, captured: entry.captured, firstAt: entry.firstAt.toISOString(), lastAt: entry.lastAt.toISOString(), example: healExample(entry.example),
       ownerIdleMin, eligible: reasons.length === 0, reasons, eventIds: entry.ids,
     };
   });

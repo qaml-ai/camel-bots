@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import {
@@ -1634,16 +1635,30 @@ export class Bots {
     return rows.map(row => versionView(row));
   }
 
-  /**
-   * Release `version`, or a new version from the saved code once it checks clean: its sources (notes included) are
-   * stored with it, as read for the bundle.
-   */
-  async release(bot: string, version?: number, user?: string) {
+  /** Check the exact saved fix against its previous live code before a heal is approved or released. */
+  async checkHealPublish(bot: string, base: number, files?: Record<string, string>): Promise<string | null> {
+    const live = await this.deps.versions.released(bot);
+    if (live?.version !== base) return "The heal base is no longer live";
+    const before = await this.deps.drafts.version(bot, base);
+    if (!before) return "The live sources are unavailable";
+    const after = files ?? (await this.deps.drafts.saved(bot)).files;
+    const reason = healDiffReason(diffFiles(codeOf(before), codeOf(after)));
+    if (reason) return reason;
+    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] });
+    return checked.ok ? null : "The heal check failed";
+  }
+
+  /** Release saved code once it checks clean, or an existing version. A heal also checks its scope and live base. */
+  async release(bot: string, version?: number, user?: string, healBase?: number) {
     let number = version;
     let warnings: string[];
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.deps.drafts.saved(bot);
+      if (healBase !== undefined) {
+        const reason = await this.checkHealPublish(bot, healBase, saved.files);
+        if (reason) throw new Error(reason);
+      }
       const sources = codeOf(saved.files);
       const bundled = await this.bundle(bot, sources);
       // Typechecked once it bundles, as check does.
@@ -1661,6 +1676,10 @@ export class Bots {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
+    }
+    if (healBase !== undefined) {
+      const { rows: [created] } = await this.deps.db.query("select parent_version from bot_versions where bot = $1 and version = $2", [bot, number]);
+      if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
     await this.publish(bot, number);
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;

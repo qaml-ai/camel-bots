@@ -55,7 +55,7 @@ export const AFTER_SIGNUP_COLUMNS = (steps: string) => `
     or exists (select 1 from builder_daily d where d.owner = u.id and d.source = 'mcp')) as mcp_connected,
   (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
   ${flowStepSql(steps)} as flow_step,
-  (exists (select 1 from builder_daily d where d.owner = u.id) or exists (select 1 from builder_sends s where s.owner = u.id)
+  (exists (select 1 from builder_daily d where d.owner = u.id) or exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = u.id)
     or exists (select 1 from builder_dm_turns t where t.owner = u.id) or exists (select 1 from app_bots b where b.owner = u.id)) as built`;
 
 /** A row with AFTER_SIGNUP_COLUMNS as AfterSignup. */
