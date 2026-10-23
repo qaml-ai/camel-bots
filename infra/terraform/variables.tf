@@ -174,7 +174,7 @@ variable "app_env" {
     AI_DAILY_USD       = "5"
     BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash-1017"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
-    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     HEAL_MODE          = "on"
