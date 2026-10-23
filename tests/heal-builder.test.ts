@@ -1,0 +1,217 @@
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { Builder, resumeId } from "../src/api/builder.ts";
+import { BuilderHealer, builderHealPrompt, recordHealPublish } from "../src/ops/heal-builder.ts";
+import { Healer, type HealPick, type HealerOptions } from "../src/ops/healer.ts";
+import { failureSignature } from "../src/ops/heal-verdict.ts";
+import { Schedules } from "../src/app/schedules.ts";
+import { transaction } from "../src/db.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const { pool } = await testDatabase();
+const db = pool();
+const error = "Error: invalid message: content too long";
+const pick: HealPick = { signature: failureSignature("b-heal", "validation:invalid_message", error), candidate: {
+  bot: "b-heal", name: "helper", owner: "owner", ownerName: "Owner", kind: "validation:invalid_message", class: "validation",
+  version: 1, liveVersion: 1, count: 2, captured: 0, lastAt: new Date().toISOString(), example: error,
+  eligible: true, reasons: [], ownerIdleMin: 60, eventIds: [],
+} };
+
+beforeEach(async () => {
+  await db.query("delete from heal_attempts; delete from builder_sends; delete from bot_workers; delete from ops_events; delete from bot_events; delete from bot_schedule_pauses; delete from bot_releases; delete from bot_versions; delete from app_bots; delete from discord_bots; delete from builder_agents; delete from users");
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into discord_bots (bot, name, manifest) values ('b-heal', 'helper', '{}')");
+  await db.query("insert into app_bots (bot, owner, updated_at) values ('b-heal', 'owner', now() - interval '2 hours')");
+  await db.query("insert into bot_versions (bot, version, script, manifest, created_at) values ('b-heal', 1, '', '{}', now() - interval '2 hours')");
+  await db.query("insert into bot_releases (bot, version) values ('b-heal', 1)");
+  await db.query("insert into builder_agents (owner, agent, setup) values ('owner', 'builder-owner', 'test')");
+  const { rows } = await db.query(`insert into bot_events (bot, version, kind, name, ok, error, reason, wall_ms, node, at)
+    select 'b-heal', 1, 'command', 'hello', false, $1, 'code', 1, 'test', now() - interval '1 hour' from generate_series(1,2) returning id::text`, [error]);
+  pick.candidate.eventIds = rows.map(row => row.id);
+});
+
+/** Real admission and owner lock, faking only camelRun's state, volume and credit APIs. */
+function setup() {
+  let busy = false, workerBusy = false, unsaved = false, pending = false, spent = 0, unreadable = false;
+  const credits: Array<[string, string[]]> = [];
+  const builder = Object.create(Builder.prototype) as Builder;
+  Object.assign(builder, {
+    config: { db, credits: { async today(owner: string, buckets: string[]) {
+      credits.push([owner, buckets]);
+      if (unreadable) throw new Error("credit unavailable");
+      return { id: owner, available: 0, today: { buckets: [{ bucket: "builder", allowance: 10_000_000, allowanceSpent: spent * 1e6, paidSpent: 0, allowanceLeft: (10 - spent) * 1e6 }] } };
+    } } },
+    limits: { dailyUsd: 10, messages: 50, windowMs: 60_000 },
+    ownerQueues: new Map(), workers: { busy: async (agent: string) => agent === "active-worker" ? workerBusy : busy }, drafts: { unsaved: async () => unsaved },
+    ensureAgent: async () => "builder-owner", pendingInputs: async () => pending ? [{ id: "question" }] : [],
+    // budget's accounting reads are irrelevant here; admission uses the real credits.today path below.
+    budget: async () => { if (unreadable) throw new Error("credit unavailable"); return { dailyUsd: 10, spentUsd: spent }; },
+  });
+  const prompts: any[] = [], answers: any[] = [];
+  let record: any = null;
+  let inputs: any[] = [];
+  builder.pendingInputs = async () => pending ? [{ id: "question" }] as any : inputs;
+  builder.answerInput = async (...args: any[]) => { answers.push(args); inputs = []; return {} as any; };
+  const runtime = {
+    prompt: async (agent: string, input: any) => { prompts.push({ agent, ...input }); return {} as any; },
+    requestOrNull: async (_agent: string, request: string) => record && { id: request, ...record },
+  };
+  const live = new BuilderHealer(db, builder, runtime);
+  return { live, builder, prompts, answers, credits,
+    busy: (v: boolean) => { busy = v; }, workerBusy: (v: boolean) => { workerBusy = v; }, unsaved: (v: boolean) => { unsaved = v; }, pending: (v: boolean) => { pending = v; },
+    spent: (v: number) => { spent = v; }, unreadable: (v: boolean) => { unreadable = v; },
+    record: (v: any) => { record = v; }, inputs: (v: any[]) => { inputs = v; },
+  };
+}
+
+for (const reason of ["active bot", "recent chat", "running turn", "running worker", "pending input", "unsaved draft", "near budget", "over budget", "budget unreadable", "changed version", "missing owner", "rate limit"] as const) {
+  test(`live healing skips ${reason} without consuming the signature`, async () => {
+    const f = setup();
+    if (reason === "active bot") await db.query("update app_bots set updated_at = now()");
+    if (reason === "recent chat") await db.query("insert into builder_sends (owner) values ('owner')");
+    if (reason === "running turn") f.busy(true);
+    if (reason === "running worker") {
+      await db.query("insert into bot_workers (bot, owner, agent, started_at) values ('b-heal', 'owner', 'active-worker', now() - interval '1 hour')");
+      f.workerBusy(true);
+    }
+    if (reason === "pending input") f.pending(true);
+    if (reason === "unsaved draft") f.unsaved(true);
+    if (reason === "near budget") f.spent(9.1);
+    if (reason === "over budget") f.spent(10);
+    if (reason === "budget unreadable") f.unreadable(true);
+    if (reason === "changed version") {
+      await db.query("insert into bot_versions (bot, version, script, manifest) values ('b-heal', 2, '', '{}')");
+      await db.query("update bot_releases set version = 2");
+    }
+    if (reason === "rate limit") await db.query("insert into builder_sends (owner, at) select 'owner', now() - interval '31 minutes' from generate_series(1,50)");
+    if (reason === "rate limit") Object.assign(f.builder.limits, { windowMs: 3600_000 });
+    const attempt = await f.live.start(reason === "missing owner" ? { ...pick, candidate: { ...pick.candidate, owner: null } } : pick);
+    assert.equal(attempt, null);
+    assert.equal(f.prompts.length, 0);
+    assert.equal((await db.query("select count(*)::int as n from heal_attempts")).rows[0].n, 0);
+    // It can try in a later round after activity / budget has changed.
+  });
+}
+
+test("eligible live turn uses owner's builder admission and budget, visible history, once per signature and bot per day", async () => {
+  const f = setup();
+  const id = await f.live.start(pick);
+  assert.ok(id);
+  assert.equal(f.prompts[0].agent, "builder-owner");
+  assert.equal(f.prompts[0].from.id, "ops:self-heal");
+  assert.equal(f.prompts[0].history, undefined);
+  assert.equal(f.prompts[0].bucket, undefined, "agent's owner builder bucket is inherited");
+  assert.equal(f.prompts[0].spendLimit, undefined, "no heal cap or bypass");
+  assert.deepEqual(f.credits, [["owner", ["builder"]]]);
+  assert.equal((await db.query("select count(*)::int n from builder_sends where owner = 'owner'")).rows[0].n, 1);
+  assert.equal(await f.live.start(pick), null);
+  assert.equal(await f.live.start({ ...pick, signature: "another-signature" }), null);
+  assert.equal(f.prompts.length, 1);
+});
+
+test("prompt includes failure metadata and ordinary verification, publish and undo; never error text or payload", () => {
+  const text = builderHealPrompt({ ...pick, candidate: { ...pick.candidate, example: "PRIVATE USER CONTENT" } }, "2026-10-23T00:00:00Z", [{ kind: "command", name: "hello" }]);
+  for (const expected of [pick.signature, "2 events since 2026-10-23", '"command"', '"hello"', "check and preview", "replay", "publish_bot", '"undo"', "automatically resumes", "do not publish"]) assert.ok(text.includes(expected), expected);
+  assert.ok(!text.includes("PRIVATE USER CONTENT"));
+});
+
+test("reconciles declined / failed turns and records cost only once", async () => {
+  for (const failed of [false, true]) {
+    await db.query("delete from heal_attempts; delete from builder_sends");
+    const f = setup();
+    const id = await f.live.start(pick);
+    f.record({ state: "completed", status: failed ? "failed" : "completed", outcome: { result: { reply: "Cannot verify confidently.", usage: { costUsd: 0.12 }, ...(failed ? { error: "stopped" } : {}) } } });
+    await f.live.reconcile();
+    await f.live.reconcile();
+    const { rows: [row] } = await db.query("select * from heal_attempts where id = $1", [id]);
+    assert.equal(row.state, failed ? "failed" : "declined");
+    assert.equal(Number(row.cost_usd), 0.12);
+  }
+});
+
+test("only this turn's target publish is accepted; normal publish recorded, schedule resumed, then live traffic verifies", async () => {
+  const f = setup();
+  const id = await f.live.start(pick);
+  const request = f.prompts[0].requestId;
+  f.record({ state: "completed", status: "input_required", outcome: { result: { usage: { costUsd: 0.1 } } } });
+  f.inputs([{ id: "publish", agent: "builder-owner", requestId: request, kind: "approval", detail: { source: "bot", tool: "bot__publish_bot", arguments: { bot: "b-heal" } } }]);
+  await f.live.reconcile();
+  assert.equal(f.answers[0][2].action, "accept");
+  await recordHealPublish(db, "builder-owner", "unrelated-request", "b-heal", 2);
+  assert.equal((await db.query("select fixed_version from heal_attempts where id = $1", [id])).rows[0].fixed_version, null);
+  await db.query("insert into bot_schedule_pauses (bot, name, reason, signature, failures) values ('b-heal', 'refresh', 'invalid message', $1, 50)", [pick.signature]);
+  // Normal publishing uses Schedules.replace in its release transaction; no healing-specific release operation.
+  await transaction(db, sql => new Schedules(db).sync("b-heal", {}, sql));
+  assert.ok((await db.query("select resumed_at from bot_schedule_pauses")).rows[0].resumed_at);
+  await recordHealPublish(db, "builder-owner", resumeId(request), "b-heal", 2);
+  f.record({ state: "completed", status: "completed", outcome: { result: { reply: 'Fixed message length; say "undo" to roll back.', usage: { costUsd: 0.2 } } } });
+  await f.live.reconcile();
+  let row = (await db.query("select * from heal_attempts where id = $1", [id])).rows[0];
+  assert.equal(row.state, "published");
+  assert.equal(Number(row.cost_usd), 0.3);
+  assert.equal(row.fixed_version, 2);
+  await db.query("update heal_attempts set finished_at = now() - interval '2 hours' where id = $1", [id]);
+  await f.live.reconcile();
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "published", "silence is not evidence");
+  await db.query("insert into bot_events (bot, version, kind, name, ok, wall_ms, node) values ('b-heal', 2, 'command', 'hello', true, 1, 'test')");
+  await f.live.reconcile();
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "fixed");
+});
+
+test("unrelated approvals and a publish after owner activity are declined", async () => {
+  for (const kind of ["wrong bot", "rollback", "owner active"]) {
+    await db.query("delete from heal_attempts; delete from builder_sends");
+    const f = setup();
+    await f.live.start(pick);
+    const requestId = f.prompts[0].requestId;
+    if (kind === "owner active") await db.query("insert into builder_sends (owner) values ('owner')");
+    f.record({ state: "completed", status: "input_required" });
+    f.inputs([{ id: "input", requestId, kind: "approval", detail: { source: "bot", tool: kind === "rollback" ? "bot__rollback_bot" : "bot__publish_bot", arguments: { bot: kind === "wrong bot" ? "someone-else" : "b-heal" } } }]);
+    await f.live.reconcile();
+    assert.equal(f.answers[0][2].action, "decline");
+  }
+});
+
+test("a recurring signature marks the published attempt failed", async () => {
+  const f = setup();
+  const id = await f.live.start(pick);
+  await recordHealPublish(db, "builder-owner", f.prompts[0].requestId, "b-heal", 2);
+  f.record({ state: "completed", status: "completed" });
+  await f.live.reconcile();
+  await db.query("insert into bot_events (bot, version, kind, name, ok, error, reason, wall_ms, node) values ('b-heal', 2, 'command', 'hello', false, $1, 'code', 1, 'test')", [error]);
+  await f.live.reconcile();
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "failed");
+});
+
+test("on ignores shadow spend cap and scratch worker, but keeps candidate and per-round rules", async () => {
+  const f = setup();
+  const healer = new Healer({ db, mode: "on", builder: f.live, limits: { dailyUsd: 0 },
+    scratch: async () => { throw new Error("must not run scratch worker"); },
+  } as unknown as HealerOptions);
+  try { assert.equal((await healer.round()).attempted, 1); }
+  finally { await healer.close(); }
+});
+
+
+test("a resumed normal builder admission still refuses exhausted owner credits", async () => {
+  const f = setup();
+  f.spent(10);
+  f.builder.budget = async () => ({ dailyUsd: 10, spentUsd: 0, previewsUsd: 0 });
+  assert.equal(await f.live.start(pick), null);
+  assert.equal(f.prompts.length, 0);
+  assert.deepEqual(f.credits, [["owner", ["builder"]]]);
+});
+
+test("a restart follows an accepted prompt after its response was lost, without sending again", async () => {
+  const f = setup();
+  let sent = 0;
+  const first = new BuilderHealer(db, f.builder, {
+    prompt: async () => { sent++; throw new Error("connection lost"); }, requestOrNull: async () => null,
+  });
+  const id = await first.start(pick);
+  assert.ok(id);
+  f.record({ state: "completed", status: "completed", outcome: { result: { reply: "Cannot verify", usage: { costUsd: 0.2 } } } });
+  await f.live.reconcile();
+  assert.equal(sent, 1);
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "declined");
+});

@@ -17,6 +17,7 @@ import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
 import { failureGroups } from "../ops/heal.ts";
+import { recordHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
@@ -698,6 +699,33 @@ export class Builder {
     return turn;
   }
 
+  /** Claim and send an operations turn only while the owner is idle. Uses the normal builder admission and credits. */
+  async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string) => Promise<T>): Promise<T | null> {
+    const agent = await this.ensureAgent(owner);
+    return this.forOwner(owner, async sql => {
+      const { rows: [live] } = await sql.query(`select r.version,
+          greatest(b.updated_at, b.saved_at, w.started_at,
+            (select max(at) from builder_sends where owner = $2),
+            (select max(at) from preview_runs where bot = $1)) > now() - interval '30 minutes' as active,
+          exists (select 1 from heal_attempts where bot = $1 and started_at > now() - interval '24 hours') as attempted
+        from app_bots b join bot_releases r using (bot) left join bot_workers w using (bot)
+        where b.bot = $1 and b.owner = $2`, [bot, owner]);
+      if (!live || live.version !== version || live.active || live.attempted) return null;
+      if (await this.workers.busy(agent) || (await this.pendingInputs(agent)).length) return null;
+      const { rows: workers } = await sql.query(`select agent, started_at,
+        started_at > now() - make_interval(secs => $2) as starting from bot_workers
+        where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
+      for (const worker of workers) if (await this.workers.busy(worker.agent, worker.starting ? worker.started_at : undefined)) return null;
+      const { rows: drafts } = await sql.query("select bot from app_bots where owner = $1", [owner]);
+      for (const draft of drafts) if (await this.drafts.unsaved(draft.bot)) return null;
+      // An unreadable budget fails closed. Leave room for useful work: 10% of the allowance, at least $0.50.
+      const budget = await this.budget(owner);
+      if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
+      if (await this.admit(owner, agent, "heal")) return null;
+      return send(agent);
+    });
+  }
+
   /**
    * camelRun's mounts routes for what runs under an owner's lock: each call made once, with a short deadline (the SDK's
    * own retries and waits would hold the lock, and its connection, for up to a minute).
@@ -1003,7 +1031,7 @@ export class Builder {
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
    * fails lets the message through (camelRun still refuses it if it must).
    */
-  async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
+  async admit(owner: string, agent: string, source: BuilderSource | "heal"): Promise<string | null> {
     const { db } = this.config;
     const { messages, windowMs } = this.limits;
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
@@ -1033,13 +1061,13 @@ export class Builder {
   }
 
   /** A message let through: it counts towards the rate. */
-  private async counted(owner: string, source: BuilderSource): Promise<null> {
+  private async counted(owner: string, source: BuilderSource | "heal"): Promise<null> {
     const { db } = this.config;
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
     // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends; and by UTC day and source for good
-    // (builder_daily, src/ops/activity.ts). Neither is waited for.
+    // (builder_daily, src/ops/activity.ts). A system heal turn isn't a person active in the product.
     void opsEvent(db, "builder_send", owner);
-    void recordBuilderMessage(db, owner, source);
+    if (source !== "heal") void recordBuilderMessage(db, owner, source);
     this.pruneSends();
     return null;
   }
@@ -2814,10 +2842,13 @@ export class Builder {
               return { bot: found, version, ...(warnings ? { warnings } : {}) };
             },
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
-            async kept => ({
-              bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
-              ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
-            }));
+            async kept => {
+              await recordHealPublish(this.config.db, caller.agent, context.identity?.requestId, kept.bot.id, kept.version);
+              return {
+                bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
+                ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
+              };
+            });
         },
       }),
       rollback_bot: tool({

@@ -10,7 +10,7 @@ owner a quiet line in camel-builder's chat with Undo. No click, no email. It shi
 | Phase | What |
 |---|---|
 | 0 | Capture failed events' payloads and a sample of successful ones; classify failures; `scripts/ops.ts heal --dry` lists candidates; tell owners about Missing Permissions (owner-notices.md). Nothing is ever attempted. |
-| 1 (shadow mode: this) | Validation errors, AI timeouts and missing SQL schema: the bot's worker fixes a scratch copy of the released version; `check` and a replay of failed events and sampled successes; every attempt recorded. `HEAL_MODE=shadow`: nothing is released. |
+| 1 (shadow mode) | Validation errors, AI timeouts and missing SQL schema: the bot's worker fixes a scratch copy of the released version; `check` and a replay of failed events and sampled successes; every attempt recorded. `HEAL_MODE=shadow`: nothing is released. |
 | 1b | Auto-release of a verified fix, auto-rollback, the chat line with Undo. After shadow mode's results. |
 | 2 | A preview mode that places events in the bot's real channels, so placement errors reproduce. |
 
@@ -81,7 +81,7 @@ It reads only. Nothing is attempted in phase 0, and `heal` without `--dry` refus
 ## Phase 1: attempts in shadow mode (`HEAL_MODE`)
 
 `HEAL_MODE` (src/app/main.ts): `off`, the default, attempts nothing; `shadow` attempts, verifies and records, and
-**never releases, saves or touches the owner's draft**. Any other value stops the node (`on` comes with phase 1b). It
+**never releases, saves or touches the owner's draft**. `on` prompts the owner's builder (phase 1b below). Any other value stops the node. It
 runs only on a node with the web API.
 
 ### When an attempt is made (src/ops/healer.ts `Healer.round`)
@@ -158,5 +158,46 @@ those that ended.
 
 A production setting, so the operator's: add `HEAL_MODE = "shadow"` to `var.app_env` in infra/terraform/variables.tf
 (production's default) in a PR, merge it, apply it with `infra/apply.sh`, and roll the services (operations README,
-"Model settings"). Off again: remove it and apply. Watch `heal --attempts` and the day's spend; phase 1b waits for three
-days of results.
+"Model settings"). Off again: remove it and apply. Watch `heal --attempts` and the day's spend.
+
+
+## Phase 1b: prompt the owner's builder (`HEAL_MODE=on`)
+
+The healer picks candidates with the same eligibility rules, once-per-signature ledger, one attempt per bot per
+24 hours, and one prompt per watcher round. It asks the owner's existing camel-builder to fix the bot in their
+normal chat, with its history and normal tools. It makes no scratch copy and has no separate release path.
+The system message names the bot, failing live version, signature, count, first failure time, and example event kinds
+and names. It contains no event payloads or error text. The builder can investigate with `logs` and `failures`.
+
+Before sending, the builder takes its normal owner lock and checks the live version again. It skips if the bot or
+builder chat was active in the last 30 minutes, any of the owner's drafts has unsaved changes, the builder is running
+or has a queued turn, pending input or running worker, or that bot already has an attempt in the last 24 hours. An unreadable budget
+also skips. The owner must have at least 10% of their daily builder allowance remaining, with a $0.50 minimum. Normal
+builder admission still applies, including its message rate limit. A skip creates no attempt and can be tried in a
+later round while the failures are within the 24-hour candidate window.
+
+The owner pays from their normal `builder` credit bucket. The prompt does not set a budget override. The builder's
+ordinary turn and daily limits apply to its work and previews. Shadow's $0.50 attempt and $20 daily caps remain
+unchanged and apply only to shadow; live mode has no platform heal budget.
+
+The message asks the builder to work directly in this turn, investigate, fix only this failure, check and preview,
+and replay failed events if a tool supports it. If it verifies the fix confidently, it saves and calls the normal
+`publish_bot`. The healer answers that turn's publish approval only for this bot and only for a new version; other
+questions and approvals are declined. If the owner has since chatted or the live version changed, it declines the
+publish too. The normal publish tool bundles, checks, releases and resumes paused schedules. Undo remains the
+builder's normal `rollback_bot`, with its normal approval. No new undo action or release implementation exists.
+
+The builder leaves a one-line note explaining what failed, what changed, and that the owner can say "undo" to return
+to the original version. When it cannot verify a fix, it explains why in the chat and does not publish. These
+instructions live in the system-originated turn message, not in the builder's system prompt.
+
+`heal_attempts` records `prompted`, the current request ID, the answer and accumulated request cost. Later watcher
+rounds follow that request and its approval continuations, including after a node restart. The ordinary publish tool
+records `published` and `fixed_version` only when its authenticated builder and request match the attempt. A finished
+turn without a publish becomes `declined`; a failed turn becomes `failed`. An uncertain prompt response is followed
+by its original request ID, never sent again; if the request remains absent for an hour, it becomes `failed`.
+
+After publication, matching failures on the new version change it to `failed`. It becomes `fixed` only after an hour
+without that signature and successful live events through every affected kind/name. No traffic leaves it `published`.
+Logs and `ops_events` include `heal_prompted`, `heal_published`, and `heal_declined`. Shadow's records and logs are
+unchanged. Changing the production mode is an operator action; this implementation does not change Terraform.

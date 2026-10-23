@@ -9,14 +9,14 @@ import { createHash } from "node:crypto";
 export const HEAL_SUBJECT = "camel-heal";
 export const HEAL_BUCKET = "heal";
 
-/** HEAL_MODE: `off` (the default) attempts nothing; `shadow` attempts and verifies, records, and never releases. */
-export type HealMode = "off" | "shadow";
+/** HEAL_MODE: off attempts nothing; shadow verifies scratch fixes; on prompts the owner's normal builder. */
+export type HealMode = "off" | "shadow" | "on";
 
-/** HEAL_MODE's value, or an error naming what it may be (`on` comes with phase 1b's release path). */
+/** HEAL_MODE's value, or an error naming the accepted modes. */
 export function healMode(value: string | undefined): HealMode {
   const mode = (value ?? "").trim() || "off";
-  if (mode === "off" || mode === "shadow") return mode;
-  throw new Error(`HEAL_MODE is "off" or "shadow", not ${JSON.stringify(value)}`);
+  if (mode === "off" || mode === "shadow" || mode === "on") return mode;
+  throw new Error(`HEAL_MODE is "off", "shadow" or "on", not ${JSON.stringify(value)}`);
 }
 
 /** Every limit of an attempt, in one place; docs/operations/self-heal.md explains each. */
@@ -53,7 +53,7 @@ export type HealLimits = { [K in keyof typeof HEAL_LIMITS]: number };
  * - over_budget: the attempt reached its own cap;
  * - error: ours (camelRun, the database, the bot's code unreadable).
  */
-export const HEAL_STATES = ["attempted", "not_reproduced", "fix_failed", "verified", "over_budget", "error"] as const;
+export const HEAL_STATES = ["attempted", "not_reproduced", "fix_failed", "verified", "over_budget", "error", "prompted", "published", "fixed", "declined", "failed"] as const;
 export type HealState = (typeof HEAL_STATES)[number];
 
 /**

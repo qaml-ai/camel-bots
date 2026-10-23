@@ -262,8 +262,12 @@ test("the chat's per-bot Stop stops that worker only, for its own person", async
   assert.equal((await api(ana, "POST", "/api/builder/workers/client_nope/stop")).status, 404);
 });
 
-test("deleting a bot deletes its worker", async () => {
+test("deleting a bot deletes its worker but preserves its owner's builder", async () => {
+  const builderAgent = (await db.query("select agent from builder_agents where owner = $1", [USERS.ana.id])).rows[0].agent;
+  await db.query(`insert into heal_attempts (bot, version, class, kind, signature, mode, agent, state)
+    values ($1, 1, 'validation', 'validation:invalid_message', 'live-heal', 'on', $2, 'declined')`, [dice, builderAgent]);
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
   assert.equal(camelRun.agent(diceWorker), undefined);
+  assert.ok(camelRun.agent(builderAgent), "the owner's chat is shared by all their bots");
   assert.equal((await db.query("select 1 from bot_workers where bot = $1", [dice])).rowCount, 0);
 });

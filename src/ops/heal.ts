@@ -176,6 +176,7 @@ export interface HealCandidate {
   count: number;
   /** The events' payloads captured (bot_event_payloads), of `count`. */
   captured: number;
+  firstAt?: string;
   lastAt: string;
   example: string;
   /** Minutes since the owner or their camel-builder last touched the bot; null when never. */
@@ -194,23 +195,24 @@ export interface HealCandidate {
 export async function healCandidates(db: Db, seconds: number, team: string[] = []): Promise<{ since: string; rules: typeof HEAL_RULES; candidates: HealCandidate[]; payloads: { failed: number; sampled: number } }> {
   const { rows: groups } = await db.query(`
     select e.bot, e.version, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind, count(*)::int as n,
-      count(p.event_id)::int as captured, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example,
+      count(p.event_id)::int as captured, min(e.at) as first_at, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example,
       (array_agg(e.id::text order by e.id desc))[1:20] as ids
     from bot_events e left join bot_event_payloads p on p.event_id = e.id
     where not e.ok and e.at > now() - make_interval(secs => $1)
     group by 1, 2, 3, 4 order by n desc limit 2000`, [seconds]);
   // Groups of one bot, version and class:kind merge (their texts differ only in ids the SQL didn't fold).
-  const merged = new Map<string, { bot: string; version: number; found: FailureClass; count: number; captured: number; lastAt: Date; example: string; ids: string[] }>();
+  const merged = new Map<string, { bot: string; version: number; found: FailureClass; count: number; captured: number; firstAt: Date; lastAt: Date; example: string; ids: string[] }>();
   for (const row of groups) {
     const found = classifyFailure(row.reason, row.example);
     const key = `${row.bot}\n${row.version}\n${kindKey(found)}`;
     const entry = merged.get(key);
     if (!entry) {
-      merged.set(key, { bot: row.bot, version: row.version, found, count: row.n, captured: row.captured, lastAt: row.last_at, example: row.example ?? row.reason, ids: row.ids });
+      merged.set(key, { bot: row.bot, version: row.version, found, count: row.n, captured: row.captured, firstAt: row.first_at, lastAt: row.last_at, example: row.example ?? row.reason, ids: row.ids });
       continue;
     }
     entry.count += row.n;
     entry.captured += row.captured;
+    if (row.first_at < entry.firstAt) entry.firstAt = row.first_at;
     if (row.last_at > entry.lastAt) entry.lastAt = row.last_at;
     entry.ids = [...entry.ids, ...row.ids].slice(0, 20);
   }
@@ -248,7 +250,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
     return {
       bot: entry.bot, name: fact.name ?? null, owner: fact.owner ?? null, ownerName: fact.owner_name ?? null,
       kind: kindKey(entry.found), class: entry.found.class, version: entry.version, liveVersion: fact.live_version ?? null,
-      count: entry.count, captured: entry.captured, lastAt: entry.lastAt.toISOString(), example: clip(redactSecrets(entry.example.split("\n")[0]), 200),
+      count: entry.count, captured: entry.captured, firstAt: entry.firstAt.toISOString(), lastAt: entry.lastAt.toISOString(), example: clip(redactSecrets(entry.example.split("\n")[0]), 200),
       ownerIdleMin, eligible: reasons.length === 0, reasons, eventIds: entry.ids,
     };
   });

@@ -25,11 +25,13 @@ import { HEAL_LIMITS, diffFiles, failureSignature, healVerdict, type DiffStats, 
  *    events and up to 10 sampled successes on the live version and on the fix, for the verdict (healVerdict).
  *
  * Every attempt is a heal_attempts row: the prompt, the worker's answer, the diff, the check, the replay, the cost.
- * Nothing is ever released or saved. Phase 1b (auto-release with Undo, the owner's chat line) comes once shadow mode's
- * results are in.
+ * Shadow never releases or saves. In live mode, BuilderHealer prompts the owner's normal builder instead of running
+ * these scratch steps; the normal builder handles verification, publishing and rollback.
  */
 export interface HealerOptions {
   db: Db;
+  /** Live mode uses the owner's normal builder; shadow retains the scratch worker. */
+  builder?: { start(pick: HealPick): Promise<string | null>; reconcile(): Promise<void> };
   mode: HealMode;
   /** The team's Discord user ids (OPS_MCP_USERS): their bots are never attempted. */
   team?: string[];
@@ -151,8 +153,9 @@ export class Healer {
   async round(signal: AbortSignal = new AbortController().signal): Promise<{ mode: HealMode; attempted: number; skipped?: string }> {
     const { db, mode } = this.options;
     if (mode === "off") return { mode, attempted: 0, skipped: "off" };
-    const spentToday = await this.spentToday();
-    if (!dayHasRoom(spentToday, this.limits)) return { mode, attempted: 0, skipped: `the day's $${this.limits.dailyUsd} is spent ($${spentToday.toFixed(2)})` };
+    if (mode === "on") await this.options.builder?.reconcile();
+    const spentToday = mode === "shadow" ? await this.spentToday() : 0;
+    if (mode === "shadow" && !dayHasRoom(spentToday, this.limits)) return { mode, attempted: 0, skipped: `the day's $${this.limits.dailyUsd} is spent ($${spentToday.toFixed(2)})` };
     const { candidates } = await healCandidates(db, this.limits.sinceHours * 3600, this.options.team ?? []);
     const eligible = candidates.filter(candidate => candidate.eligible);
     if (!eligible.length) return { mode, attempted: 0, skipped: "no eligible candidates" };
@@ -161,8 +164,8 @@ export class Healer {
     const tried = new Set(rows.map(row => `${row.bot}\n${row.signature}`));
     const recent = new Set(rows.filter(row => row.recent).map(row => row.bot as string));
     let attempted = 0;
-    for (const pick of pickCandidates(eligible, tried, recent, this.limits.perRound)) {
-      if (signal.aborted || !dayHasRoom(await this.spentToday(), this.limits)) break;
+    for (const pick of pickCandidates(eligible, tried, recent, mode === "on" ? eligible.length : this.limits.perRound)) {
+      if (signal.aborted || attempted >= this.limits.perRound || (mode === "shadow" && !dayHasRoom(await this.spentToday(), this.limits))) break;
       if (await this.attempt(pick, signal)) attempted++;
     }
     return { mode, attempted };
@@ -170,7 +173,7 @@ export class Healer {
 
   private async spentToday(): Promise<number> {
     const { rows: [row] } = await this.options.db.query(`
-      select coalesce(sum(cost_usd), 0)::float8 as usd from heal_attempts where started_at >= (now() at time zone 'utc')::date at time zone 'utc'`);
+      select coalesce(sum(cost_usd), 0)::float8 as usd from heal_attempts where mode = 'shadow' and started_at >= (now() at time zone 'utc')::date at time zone 'utc'`);
     return Number(row.usd);
   }
 
@@ -180,6 +183,10 @@ export class Healer {
    * then its row goes, so a later round tries again).
    */
   async attempt({ candidate, signature }: HealPick, signal: AbortSignal): Promise<string | null> {
+    if (this.options.mode === "on") {
+      if (!this.options.builder) throw new Error("Live healing needs the owner builder");
+      return this.options.builder.start({ candidate, signature });
+    }
     const { db } = this.options;
     const prompt = healPrompt(candidate);
     const { rows: [row] } = await db.query(`

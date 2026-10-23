@@ -43,7 +43,7 @@ export type OpsEventKind =
   // holdout) and the bot. A person's are written once each, so they need no limit of their own.
   | "community_card_eligible" | "community_card_shown" | "community_card_join_clicked" | "community_card_dismissed"
   // A self-healing attempt began, and how it ended (src/ops/healer.ts): verified, or failed with its state and reason.
-  | "heal_attempted" | "heal_verified" | "heal_failed"
+  | "heal_attempted" | "heal_verified" | "heal_failed" | "heal_prompted" | "heal_published" | "heal_declined"
   // Announcements above the chat's message box (src/api/announcements.ts): each once per person and announcement, with
   // its id. Written once each, so they need no limit of their own.
   | "announcement_shown" | "announcement_tried" | "announcement_dismissed"

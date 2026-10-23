@@ -35,7 +35,7 @@ test("HEAL_MODE: off by default, shadow when asked, anything else refused", () =
   assert.equal(healMode(undefined), "off");
   assert.equal(healMode(""), "off");
   assert.equal(healMode(" shadow "), "shadow");
-  assert.throws(() => healMode("on"), /HEAL_MODE is "off" or "shadow"/);
+  assert.equal(healMode("on"), "on");
   assert.throws(() => healMode("yes"), /HEAL_MODE/);
 });
 

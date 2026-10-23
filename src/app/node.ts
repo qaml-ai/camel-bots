@@ -1,3 +1,4 @@
+import { BuilderHealer } from "../ops/heal-builder.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
@@ -656,13 +657,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
-    // Self-healing in shadow mode (HEAL_MODE=shadow): each bot's heal worker on a scratch copy; its draft, versions and
-    // data are only read.
+    // Self-healing: shadow uses a scratch worker; on prompts the owner's normal builder.
     if (config.heal && config.heal.mode !== "off") {
       const healCamelRun = new CamelRun(camelRunConfig);
       const workers = builder.workers;
       healer = new Healer({
         db, mode: config.heal.mode, team, node: config.node, pool, ai,
+        builder: new BuilderHealer(db, builder, healCamelRun, config.node),
         sources: (bot, version) => drafts.version(bot, version),
         scratch: (bot, attempt, files) => drafts.scratch(bot, attempt, files),
         worker: (bot, scratch) => workers.ensureHeal(bot, scratch),

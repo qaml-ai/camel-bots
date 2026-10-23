@@ -118,7 +118,8 @@ const bioTest = bioTestFromEnv(env.BIO_TEST);
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 // HEAL_MODE: self-healing (docs/operations/self-heal.md). `off` (the default) attempts nothing; `shadow` attempts and
 // verifies fixes of live bots' failures on the watcher's rounds and records them (scripts/ops.ts heal --attempts),
-// never releasing one. Anything else stops the node. The bots' heal workers use camel-builder's model (BUILDER_MODEL).
+// never releasing one. `on` prompts the owner's normal builder in their chat, on their builder budget.
+// Anything else stops the node. The bots' heal workers use camel-builder's model (BUILDER_MODEL).
 const heal = { mode: healMode(env.HEAL_MODE) };
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),

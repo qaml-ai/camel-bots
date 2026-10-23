@@ -213,7 +213,7 @@ export class BotWorkers {
 
   /** A bot is being deleted: its worker (and heal worker) goes, in camelRun and here. */
   async remove(bot: string) {
-    const { rows: heal } = await this.config.db.query("select distinct agent from heal_attempts where bot = $1 and agent is not null", [bot]);
+    const { rows: heal } = await this.config.db.query("select distinct agent from heal_attempts where bot = $1 and mode = 'shadow' and agent is not null", [bot]);
     for (const { agent } of heal) {
       try { await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "delete the heal worker"); }
       catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
