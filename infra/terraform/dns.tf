@@ -58,17 +58,3 @@ moved {
   from = cloudflare_dns_record.main
   to   = cloudflare_dns_record.app["bots-next.camelai.com"]
 }
-
-# The cutover (2026-10-08): bots.camelai.com and its ACM validation record were made by hand for the old deployment
-# (camel-bots-production ALB). Adopted here, the CNAME is repointed at this ALB in place, so the name never goes
-# away. ACM gives every certificate for a name in this account the same validation record, so that one is unchanged.
-# These blocks can go once applied.
-import {
-  to = cloudflare_dns_record.app["bots.camelai.com"]
-  id = "28430f60fad05000f54916dd3b0b0596/987b75eb93c982bc03cbd97194152b79"
-}
-
-import {
-  to = cloudflare_dns_record.cert_validation["bots.camelai.com"]
-  id = "28430f60fad05000f54916dd3b0b0596/c714cd4ebe6003e7d2e74c5e5b15c56e"
-}
