@@ -267,7 +267,16 @@ resource "aws_ecs_service" "app" {
     container_port   = local.app_port
   }
 
-  depends_on = [aws_lb_listener.https, aws_iam_role_policy.task_execution_secrets]
+  dynamic "load_balancer" {
+    for_each = var.origin_mtls_parallel_attach ? [aws_lb_target_group.origin_mtls_parallel[0].arn] : []
+    content {
+      target_group_arn = load_balancer.value
+      container_name   = local.container_name
+      container_port   = local.app_port
+    }
+  }
+
+  depends_on = [aws_lb_listener.origin_mtls_parallel, aws_lb_listener.https, aws_iam_role_policy.task_execution_secrets]
 
   lifecycle {
     # Deploys roll new task definition revisions.
