@@ -20,6 +20,10 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `mail.tf` | the nodes' email: the task's SES send permission and its settings, and the route of its bounces and complaints to support |
 | `github-deploy.tf` | the role GitHub Actions deploys with |
 
+## Custom origin authentication
+
+See [origin-mtls.md](origin-mtls.md) for the staged custom Cloudflare Authenticated Origin Pulls rollout, validation and rollback. It is off by default; an IP allowlist alone does not identify our Cloudflare account.
+
 ## Prerequisites
 
 - OpenTofu >= 1.11 (ephemeral resources and write-only attributes). Run `tofu init`. The provider lock file is committed.
