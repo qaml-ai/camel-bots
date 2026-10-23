@@ -58,8 +58,9 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   lists as "may train" (for DeepSeek V4.1 Flash 1017, DeepSeek's own endpoint). It does not exclude providers that retain
   prompts for a time (abuse monitoring, say): that is each provider's policy, shown on OpenRouter's
   [provider data policies](https://openrouter.ai/docs/features/privacy-and-logging), and OpenRouter calls its tags its
-  best knowledge, not a definitive source. Each model's hosts are also limited to camelRun's list for it
-  (`provider.only`, its OPENROUTER_HOSTS).
+  best knowledge, not a definitive source. DeepSeek V4.1 Flash 1017 (the bots' and camel-builder's model) has no host
+  list since 2026-10-23: OpenRouter routes it among all its hosts that pass that filter. A model camelRun lists hosts
+  for is limited to them (`provider.only`, its OPENROUTER_HOSTS).
 - **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
 
 ## Deletion
