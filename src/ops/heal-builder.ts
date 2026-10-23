@@ -75,7 +75,8 @@ export class BuilderHealer {
       await sql.query("insert into builder_sends (owner, source) values ($1, 'heal')", [c.owner]);
       try {
         // Same agent, history and budget as its owner's ordinary chat. No spendLimit or platform bucket.
-        await this.runtime.prompt(agent, { text: prompt, requestId, from: { id: "ops:self-heal", name: "camelBots self-healing" }, metadata: { heal: attempt.id } }, AbortSignal.timeout(5_000));
+        // camelRun restricts the turn's inputs to its sender. Use the owner, who also approves the publish.
+        await this.runtime.prompt(agent, { text: prompt, requestId, from: { id: c.owner!, name: "camelBots self-healing" }, metadata: { heal: attempt.id } }, AbortSignal.timeout(5_000));
       } catch {
         // A lost response can still mean an accepted request. Keep following its durable id; never send a second turn.
         await sql.query("update heal_attempts set reason = 'Prompt acceptance uncertain; following request' where id = $1", [attempt.id]);
@@ -148,7 +149,17 @@ export class BuilderHealer {
               await this.finish(a, "failed", reason);
             }
           }
-          await this.builder.answerInput(a.agent, input.id, { action: publish ? "accept" : "decline" }, { id: a.owner, name: "camelBots self-healing" });
+          try {
+            await this.builder.answerInput(a.agent, input.id, { action: publish ? "accept" : "decline" }, { id: a.owner, name: "camelBots self-healing" });
+          } catch (error) {
+            const status = (error as { status?: number }).status;
+            if (status !== undefined && status >= 400 && status < 500) {
+              // A refused answer leaves the input for the owner; don't retry it every round.
+              await this.finish(a, "failed", clip(error, 1000));
+              return;
+            }
+            throw error;
+          }
         }
         await this.db.query("update heal_attempts set request_id = $2, request_cost_usd = 0 where id = $1", [a.id, next]);
       }

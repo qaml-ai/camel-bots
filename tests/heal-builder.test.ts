@@ -111,7 +111,7 @@ test("eligible live turn uses owner's builder admission and budget, visible hist
   const id = await f.live.start(pick);
   assert.ok(id);
   assert.equal(f.prompts[0].agent, "builder-owner");
-  assert.equal(f.prompts[0].from.id, "ops:self-heal");
+  assert.equal(f.prompts[0].from.id, "owner");
   assert.equal(f.prompts[0].history, undefined);
   assert.equal(f.prompts[0].bucket, undefined, "agent's owner builder bucket is inherited");
   assert.equal(f.prompts[0].spendLimit, undefined, "no heal cap or bypass");
@@ -150,6 +150,7 @@ test("only this turn's target publish is accepted; normal publish recorded, sche
   f.inputs([{ id: "publish", agent: "builder-owner", requestId: request, kind: "approval", detail: { source: "bot", tool: "bot__publish_bot", arguments: { bot: "b-heal" } } }]);
   await f.live.reconcile();
   assert.equal(f.answers[0][2].action, "accept");
+  assert.equal(f.answers[0][3].id, "owner");
   await recordHealPublish(db, "builder-owner", "unrelated-request", "b-heal", 2);
   assert.equal((await db.query("select fixed_version from heal_attempts where id = $1", [id])).rows[0].fixed_version, null);
   await db.query("insert into bot_schedule_pauses (bot, name, reason, signature, failures) values ('b-heal', 'refresh', 'invalid message', $1, 50)", [pick.signature]);
@@ -185,6 +186,60 @@ test("unrelated approvals and a publish after owner activity are declined", asyn
     assert.equal(f.answers[0][2].action, "decline");
   }
 });
+
+for (const status of [200, 400, 403, 404, 409, 422, 500]) {
+  test(`heal approval uses the owner's identity over REST; answer status ${status}`, async () => {
+    const f = setup();
+    const id = await f.live.start(pick);
+    const requestId = f.prompts[0].requestId;
+    const input = { id: "publish", requestId, kind: "approval", detail: { source: "bot", tool: "publish_bot", arguments: { bot: "b-heal" } } };
+    f.record({ state: "completed", status: "input_required" });
+    f.inputs([input]);
+    const calls: unknown[] = [];
+    const refusal = "This person may not answer this input";
+    Object.assign(f.builder, { config: { db, bots: f.bots, camelRun: {
+      url: "https://camelrun.invalid", apiKey: "test-key",
+      fetch: async (url: URL, init: RequestInit) => {
+        assert.equal(url.pathname, "/v1/agents/builder-owner/inputs/publish");
+        assert.equal(init.method, "POST");
+        const body = JSON.parse(String(init.body));
+        calls.push(body);
+        assert.deepEqual(body, { action: "accept", from: { id: "owner", name: "camelBots self-healing" } });
+        assert.equal(body.from.id, f.prompts[0].from.id, "the input audience and answer name the same owner");
+        return Response.json(status === 200 ? { input } : { error: refusal }, { status });
+      },
+    } } });
+    f.builder.answerInput = Builder.prototype.answerInput;
+    const errors: unknown[] = [];
+    const originalError = console.error;
+    console.error = (...args) => { errors.push(args); };
+    try {
+      await f.live.reconcile();
+      if (status === 200) {
+        const row = (await db.query("select state, request_id from heal_attempts where id = $1", [id])).rows[0];
+        assert.deepEqual(row, { state: "prompted", request_id: resumeId(requestId) });
+      } else {
+        await f.live.reconcile();
+        const row = (await db.query("select state, reason, finished_at, request_id from heal_attempts where id = $1", [id])).rows[0];
+        assert.equal(row.request_id, requestId, "a refused answer does not advance the request");
+        if (status < 500) {
+          assert.equal(row.state, "failed");
+          assert.ok(row.finished_at);
+          assert.match(row.reason, new RegExp(`${status}: ${refusal}`));
+          assert.equal(calls.length, 1, "terminal refusal is not sent again");
+          assert.equal(errors.length, 0, "terminal refusal does not log heal_follow_failed");
+          assert.deepEqual(await f.builder.pendingInputs("builder-owner"), [input], "approval remains pending for the owner");
+          assert.equal((await db.query("select count(*)::int n from ops_events where kind = 'heal_declined'")).rows[0].n, 1);
+        } else {
+          assert.equal(row.state, "prompted");
+          assert.equal(row.finished_at, null);
+          assert.equal(calls.length, 2, "server failures remain retryable");
+          assert.equal(errors.length, 2);
+        }
+      }
+    } finally { console.error = originalError; }
+  });
+}
 
 test("a recurring signature marks the published attempt failed", async () => {
   const f = setup();
