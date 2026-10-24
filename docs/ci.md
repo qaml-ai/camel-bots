@@ -130,6 +130,18 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/src/api/mock/ops.test.ts and tests/discord-apps.test.ts (main runs 40047518351 and 40035225558,
+  2026-10-23/24): the web mock records bot activity from four UTC days ago, but groups go-live dates by Monday.
+  On Saturday and Sunday every cohort can start before recording, so requiring a non-minimum row was wrong.
+  The tests now freeze Date before the cached mock rows are built; a date matrix checks Friday through Monday,
+  including both weekend midnights and the failing 00:57 UTC time. The mock is unchanged. The node failure was a
+  race, not a date boundary: a ready app's token probe got a 401, whose background marking could finish after
+  checkGone and start a second lookup. The explicit probe now has no background 401 callback; checkGone owns its
+  result. Holding that callback until after checkDue reproduced the duplicate lookup before the fix. The node
+  tests freeze Date and SQL now() at five dates, cross midnight by two minutes without a recheck, and advance
+  25 hours to make the daily check due; the normal clock case stays.
+  Web: 11/11; node file: 29/29, with Postgres and no skips; both typechecks passed.
+
 - web/e2e/discord-create-app.spec.ts, "the preview plays the four scenes once, rests on Commands, and a clicked tab
   plays its scene" (found on origin/main 822b8f8f, 2026-10-21: 21 of 24 runs at 12 workers beside 160 busy loops):
   `page.clock.install()` leaves the page's clock following real time, and `runFor` only adds to it. So step 2's preview

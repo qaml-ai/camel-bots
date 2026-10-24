@@ -766,7 +766,9 @@ export class DiscordApps {
       return error instanceof AppUnavailable ? true : null;
     }
     try {
-      await client.rest.get("/users/@me", { retries: 0 });
+      // checkGone owns this probe's result. The regular client's 401 callback can finish marking after this
+      // check ends, then start a second lookup. Use a probe without that background callback.
+      await this.#rest(client.token).get("/users/@me", { retries: 0 });
       return false;
     } catch (error) {
       return error instanceof DiscordApiError && error.status === 401 ? true : null;

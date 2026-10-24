@@ -1,10 +1,19 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { opsActiveDaySchema, opsBlockersSchema, opsBotCohortSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
 
-// The mock's person on the team (`?mockOps=team`), read when the module loads.
-vi.stubGlobal("window", { location: { search: "?mockOps=team" } });
-const { mockOps } = await import("./ops");
-const ops = mockOps(async () => {});
+let ops: ReturnType<typeof import("./ops").mockOps>;
+beforeEach(async () => {
+  // Friday has cohorts on both sides of the four-day recording cutoff. On weekends all can be minimums.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-23T12:00:00Z") });
+  vi.stubGlobal("window", { location: { search: "?mockOps=team" } });
+  vi.resetModules(); // The mock caches rows built from the clock on its first request.
+  const { mockOps } = await import("./ops");
+  ops = mockOps(async () => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("profiles the mock's published bots as bot_insights answers them: every category, and a rare needs-a-look", async () => {
   const insights = opsBotInsightsSchema.parse(await ops.botInsights());
@@ -126,4 +135,30 @@ it("answers bot_cohorts as the tool does: go-live weeks from week 0, some bots n
   const four = await ops.botCohorts(4);
   expect(new Set(four.map((row) => row.cohort)).size).toBeLessThanOrEqual(4);
   expect(four.every((row) => row.week < 4)).toBe(true);
+});
+
+// The rolling recording cutoff can precede every cohort's first day, especially late in the UTC week.
+it.each([
+  { at: "2026-10-23T22:42:00Z", hasRecorded: true },
+  { at: "2026-10-24T00:00:01Z", hasRecorded: false },
+  { at: "2026-10-24T00:57:00Z", hasRecorded: false },
+  { at: "2026-10-25T00:00:01Z", hasRecorded: false },
+  { at: "2026-10-26T00:00:01Z", hasRecorded: true },
+])("marks cohort minimums relative to their first day at $at", async ({ at, hasRecorded }) => {
+  vi.setSystemTime(new Date(at));
+  const rows = (await ops.botCohorts(12)).map((row) => opsBotCohortSchema.parse(row));
+  const today = Date.parse(at.slice(0, 10));
+  const day = 86_400_000;
+  const tracked = today - 4 * day;
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.some((row) => row.minimum)).toBe(true);
+  expect(rows.some((row) => !row.minimum)).toBe(hasRecorded);
+  for (const row of rows) {
+    // If the whole go-live week is before/after the cutoff, its minimum flag is unambiguous.
+    const start = Date.parse(row.cohort) + row.week * 7 * day;
+    if (start + 7 * day <= tracked) expect(row.minimum).toBe(true);
+    if (start >= tracked) expect(row.minimum).toBe(false);
+    expect(row.active <= row.reached && row.reached <= row.size).toBe(true);
+  }
+  expect((await ops.actives(1))[0].day).toBe(at.slice(0, 10));
 });

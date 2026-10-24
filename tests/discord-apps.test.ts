@@ -364,34 +364,79 @@ test("the limit counts only apps not deleted on Discord; at the limit, connectin
   assert.equal((await d.connect(ANA, fakes.add({ owner: ANA }).token)).status, "ready");
 });
 
-test("checkDue: apps whose token was refused and ready ones with no bot, each once per interval; deleted ones found, then looked up daily", { skip }, async () => {
+for (const at of [
+  null, "2026-10-23T22:42:00Z", "2026-10-23T23:59:59Z", "2026-10-24T00:00:01Z",
+  "2026-10-25T00:00:01Z", "2026-10-26T00:00:01Z",
+]) {
+  test(`checkDue: apps whose token was refused and ready ones with no bot, each once per interval; deleted ones found, then looked up daily${at ? ` at ${at}` : ""}`, { skip }, async (t) => {
+    if (at) {
+      t.mock.timers.enable({ apis: ["Date"], now: new Date(at) });
+      // checkDue and its writes use Postgres's now(), not JS time. Freeze those explicit calls too.
+      const query = pg!.db.query.bind(pg!.db);
+      t.mock.method(pg!.db, "query", (sql: string, values?: unknown[]) =>
+        query(sql.replaceAll("now()", `'${new Date().toISOString()}'::timestamptz`), values));
+    }
+    const d = apps();
+    const served = fakes.add({ owner: ANA });
+    const idle = fakes.add({ owner: ANA });
+    const refused = fakes.add({ owner: ANA });
+    for (const app of [served, idle, refused]) await d.connect(ANA, app.token);
+    await pg!.db.query("insert into discord_bots (bot, name, app) values ('mochi', 'mochi', $1)", [served.id]);
+    await pg!.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [refused.id]);
+    for (const app of [served, idle, refused]) fakes.deleteApp(app);
+    const looked = () => rest.requests.filter(request => request.path.endsWith("/rpc")).map(request => request.path.split("/")[2]).sort();
+    rest.requests.length = 0;
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 2);
+    assert.deepEqual(looked(), [idle.id, refused.id].sort(), "a ready app that runs a bot is its gateway's to check");
+    assert.deepEqual([(await d.find(idle.id))!.status, (await d.find(refused.id))!.status, (await d.find(served.id))!.status], ["deleted", "deleted", "ready"]);
+    // Deleted ones are looked at again only after the interval.
+    rest.requests.length = 0;
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0);
+    if (at) t.mock.timers.setTime(Date.parse(at) + 2 * 60_000);
+    else await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '2 minutes'");
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0, "a deleted app is looked up again once a day, not every interval");
+    // With a fixed clock, advance across UTC midnight without editing the last-check timestamps.
+    if (at) t.mock.timers.setTime(Date.parse(at) + 25 * 3_600_000);
+    else await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '25 hours'");
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 1 }), 1, "at most `limit` at a time");
+    // Its token refused (the gateway's check): due at once.
+    await pg!.db.query("update discord_apps set gone_checked_at = now()");
+    assert.equal(await d.markNeedsToken(served.id, 1, "refused"), true);
+    rest.requests.length = 0;
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
+    assert.deepEqual(looked(), [served.id]);
+    assert.equal((await d.find(served.id))!.status, "deleted");
+  });
+}
+
+// A 401's background marking can finish after the explicit deletion check has already ended.
+test("checkDue: a late token-refusal callback does not look up a deleted app twice", { skip }, async (t) => {
   const d = apps();
-  const served = fakes.add({ owner: ANA });
-  const idle = fakes.add({ owner: ANA });
-  const refused = fakes.add({ owner: ANA });
-  for (const app of [served, idle, refused]) await d.connect(ANA, app.token);
-  await pg!.db.query("insert into discord_bots (bot, name, app) values ('mochi', 'mochi', $1)", [served.id]);
-  await pg!.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [refused.id]);
-  for (const app of [served, idle, refused]) fakes.deleteApp(app);
-  const looked = () => rest.requests.filter(request => request.path.endsWith("/rpc")).map(request => request.path.split("/")[2]).sort();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  fakes.deleteApp(app);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const marking = d.markNeedsToken.bind(d);
+  const pending: Promise<boolean>[] = [];
+  t.mock.method(d, "markNeedsToken", (...args: Parameters<typeof marking>) => {
+    const result = marking(...args).then(async marked => { await held; return marked; });
+    pending.push(result);
+    return result;
+  });
+  const lookup = t.mock.method(d, "checkGone");
   rest.requests.length = 0;
-  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 2);
-  assert.deepEqual(looked(), [idle.id, refused.id].sort(), "a ready app that runs a bot is its gateway's to check");
-  assert.deepEqual([(await d.find(idle.id))!.status, (await d.find(refused.id))!.status, (await d.find(served.id))!.status], ["deleted", "deleted", "ready"]);
-  // Deleted ones are looked at again only after the interval.
-  rest.requests.length = 0;
-  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0);
-  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '2 minutes'");
-  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0, "a deleted app is looked up again once a day, not every interval");
-  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '25 hours'");
-  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 1 }), 1, "at most `limit` at a time");
-  // Its token refused (the gateway's check): due at once.
-  await pg!.db.query("update discord_apps set gone_checked_at = now()");
-  assert.equal(await d.markNeedsToken(served.id, 1, "refused"), true);
-  rest.requests.length = 0;
-  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
-  assert.deepEqual(looked(), [served.id]);
-  assert.equal((await d.find(served.id))!.status, "deleted");
+  try {
+    assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
+  } finally {
+    release();
+    await Promise.all(pending);
+    await new Promise(resolve => setImmediate(resolve));
+    await Promise.all(lookup.mock.calls.map(call => call.result));
+  }
+  assert.equal(lookup.mock.callCount(), 1, "the explicit check owns the 401; no background recheck");
+  assert.equal(rest.requests.filter(request => request.path === `/applications/${app.id}/rpc`).length, 1);
+  assert.equal((await d.find(app.id))!.status, "deleted");
 });
 
 test("checkDue: a token refused in the last minutes is looked up every minute, since Discord may still find a just-deleted app", { skip }, async () => {
