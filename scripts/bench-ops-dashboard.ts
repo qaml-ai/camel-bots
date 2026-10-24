@@ -54,7 +54,7 @@ try {
   const baseline = await import(baselinePath.href);
   const tools = (q: typeof current) => [
     ['bots',()=>q.dashboardBots(db,['u1'])], ['users',()=>q.dashboardUsers(db,['u1'])],
-    ['daily',()=>q.daily(db,['u1'],90)], ['events_day',()=>q.eventsHourly(db,['u1'],'day',30)],
+    ['daily',()=>q.daily(db,['u1'],90)], ['events_hour',()=>q.eventsHourly(db,['u1'],'hour',168)],
     ['signups',()=>q.signupsDaily(db,['u1'],30)], ['cohorts',()=>q.cohorts(db,['u1'],12)],
     ['actives',()=>q.actives(db,['u1'],90)], ['bot_cohorts',()=>q.botCohorts(db,['u1'],12)],
     ['health',()=>q.health(db)],
@@ -70,7 +70,7 @@ try {
     const {rollUpEventDays}=await import('../src/ops/event-rollup.ts');
     const start=performance.now();
     const backfill = await rollUpEventDays(db,{maxDays:100});
-    console.log(JSON.stringify({rollup_ms:Math.round(performance.now()-start), backfill, raw_tail: (await db.query("select count(*)::int as n from bot_events where at >= coalesce((select through from ops_event_days where day=(now() at time zone 'UTC')::date), date_trunc('day',now(),'UTC'))")).rows[0].n, sizes: await Promise.all(['days','counts','hours','people'].map(async name=>({name, rows:(await db.query(`select count(*) from ops_event_${name}`)).rows[0].count})))}));
+    console.log(JSON.stringify({rollup_ms:Math.round(performance.now()-start), backfill, raw_tail: (await db.query("select count(*)::int as n from bot_events where at >= coalesce((select through from ops_event_days where day=(now() at time zone 'UTC')::date), date_trunc('day',now(),'UTC'))")).rows[0].n, sizes: await Promise.all(['days','counts','hours','people','kind_hours'].map(async name=>({name, rows:(await db.query(`select count(*) from ops_event_${name}`)).rows[0].count})))}));
     await run('after',current);
     // Fixed transaction clock/snapshot: the entire mapped response must match on the large fixture too.
     if (process.env.BENCH_PARITY !== '0') {
@@ -80,13 +80,13 @@ try {
         const compareDb = { query: client.query.bind(client) } as unknown as Db;
         for (const [name, args] of [
           ['dashboardBots',[['u1']]], ['dashboardUsers',[['u1']]], ['daily',[['u1'],90]],
-          ['eventsHourly',[['u1'],'day',30]], ['actives',[['u1'],90]], ['botCohorts',[['u1'],12]],
+          ['eventsHourly',[['u1'],'day',30]], ['eventsHourly',[['u1'],'hour',168]], ['actives',[['u1'],90]], ['botCohorts',[['u1'],12]],
         ] as const) {
           // created_at ties have no promised order. Compare full rows in a canonical order.
           const canonical = (rows: unknown[]) => rows.map(row=>JSON.stringify(row)).sort();
           assert.deepEqual(canonical(await (current[name] as Function)(compareDb,...args)), canonical(await baseline[name](compareDb,...args)), name);
         }
-        console.log(JSON.stringify({parity:'all six changed tools, complete mapped responses'}));
+        console.log(JSON.stringify({parity:'all six changed tools including hourly and daily events, complete mapped responses'}));
       } finally { await client.query('rollback'); client.release(); }
     }
   }

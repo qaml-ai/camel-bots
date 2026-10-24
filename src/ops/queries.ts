@@ -1,4 +1,4 @@
-import { eventWindow } from "./event-sql.ts";
+import { eventHourWindow, eventWindow } from "./event-sql.ts";
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
@@ -606,19 +606,17 @@ export async function signupsDaily(db: Db, team: string[], days: number) {
  * today's so far included: how many succeeded and failed, and how many of the ones that succeeded were used, quiet, AI
  * work, heard and untracked (USAGE_SQL: used + quiet + ai + heard + untracked = ok; here `used` is the visible ones
  * alone, the usage figures' used + quiet), the team's and others'. `hour` is the hour's or the day's start (UTC
- * midnight, whatever the session's time zone). Days use maintained counts and the unrolled tail; hours read only
- * the requested range through bot_events_at.
+ * midnight, whatever the session's time zone). Both use maintained counts and the unrolled tail; hourly
+ * windows also read their first partial hour from raw events.
  */
 export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", count: number) {
   // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
   const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
   const { rows } = await db.query(`
-    with ${by === "day" ? `${eventWindow(since)},` : ""} counts as (
-      ${by === "day" ? `select c.day::timestamp at time zone 'UTC' as hour, c.kind,
+    with ${by === "day" ? eventWindow(since) : eventHourWindow(since)}, counts as (
+      select ${by === "day" ? "c.day::timestamp at time zone 'UTC'" : "c.hour"} as hour, c.kind,
         coalesce(${TEAM_SQL("b.owner")}, false) as team, c.usage, sum(c.n) as n
-      from event_counts c left join app_bots b using (bot) group by 1, 2, 3, 4` : `select date_trunc('hour', e.at, 'UTC') as hour, e.kind,
-        coalesce(${TEAM_SQL("b.owner")}, false) as team, ${USAGE_SQL("e")} as usage, count(*) as n
-      from bot_events e left join app_bots b using (bot) where e.at >= ${since} group by 1, 2, 3, 4`}
+      from ${by === "day" ? "event_counts" : "hour_counts"} c left join app_bots b using (bot) group by 1, 2, 3, 4
     )
     select hour, kind, team,
       coalesce(sum(n) filter (where usage <> 'failed'), 0)::int as ok,

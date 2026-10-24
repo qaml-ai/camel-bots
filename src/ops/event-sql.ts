@@ -51,3 +51,31 @@ export function eventWindow(since: string, rolling = false, future = true) {
     union all select day,bot,user_id from live_people
   )`;
 }
+
+/** Hourly charts preserve the exact start cutoff; only the first partial hour needs raw history. */
+export function eventHourWindow(since: string) {
+  const start = `((${since}) at time zone 'UTC')::date`;
+  const midnight = `(d.day::timestamp at time zone 'UTC')`;
+  return `hour_span as (
+    select ${start} + n as day, r.through
+    from generate_series(0, (now() at time zone 'UTC')::date - ${start}) n
+    left join ops_event_kind_days r on r.day = ${start} + n
+    where r.day is null or r.through < (r.day + 1)::timestamp at time zone 'UTC' or r.day = ${start}
+  ),
+  hour_counts as (
+    select h.hour, h.bot, h.kind, h.usage, h.n from ops_event_kind_hours h
+    where h.day >= ${start} and h.hour > date_trunc('hour', ${since}, 'UTC')
+    union all
+    select date_trunc('hour', e.at, 'UTC'), e.bot, e.kind, ${USAGE_SQL('e')}, count(*)
+    from hour_span d cross join lateral (
+      (select e.* from bot_events e
+      where e.at >= greatest(${midnight}, coalesce(d.through, ${midnight}), ${since})
+        and e.at < case when d.day = (now() at time zone 'UTC')::date then 'infinity'::timestamptz
+          else (d.day + 1)::timestamp at time zone 'UTC' end offset 0)
+      union all
+      (select e.* from bot_events e where d.day = ${start} and d.through is not null
+        and e.at >= ${since}
+        and e.at < least(date_trunc('hour', ${since}, 'UTC') + interval '1 hour', d.through) offset 0)
+    ) e group by 1,2,3,4
+  )`;
+}

@@ -13,6 +13,7 @@ test("event backfill resumes newest first, rolls back a failed day, refreshes ye
   `);
   assert.equal((await rollUpEventDays(db, { maxDays: 3 })).refreshed, 3);
   const count = async (table: string) => Number((await db.query(`select count(*) as n from ${table}`)).rows[0].n);
+  const beforeHours = await db.query('select * from ops_event_kind_days order by day');
   const before = await db.query('select * from ops_event_days order by day');
   assert.equal(before.rows.length, 3);
   assert.ok(before.rows[0].day > new Date(Date.now()-4*86400_000));
@@ -21,6 +22,8 @@ test("event backfill resumes newest first, rolls back a failed day, refreshes ye
     create trigger reject_counts before insert on ops_event_counts for each statement execute function reject_counts()`);
   await assert.rejects(rollUpEventDays(db), /test failure/);
   assert.deepEqual((await db.query('select * from ops_event_days order by day')).rows, before.rows);
+  assert.deepEqual((await db.query('select * from ops_event_kind_days order by day')).rows, beforeHours.rows);
+  assert.equal(await count('ops_event_kind_hours'), 3);
   assert.equal(await count('ops_event_counts'), 3);
   await db.query('drop trigger reject_counts on ops_event_counts');
   await rollUpEventDays(db, { maxDays: 100 });
@@ -37,5 +40,5 @@ test("event backfill resumes newest first, rolls back a failed day, refreshes ye
   const stop = new AbortController(); stop.abort();
   assert.equal((await rollUpEventDays(db, { signal: stop.signal })).refreshed, 0);
   await deleteBotEventHistory(db, 'orphan');
-  for (const table of ['bot_events','ops_event_counts','ops_event_hours','ops_event_people']) assert.equal(await count(table), 0, table);
+  for (const table of ['bot_events','ops_event_counts','ops_event_hours','ops_event_people','ops_event_kind_hours']) assert.equal(await count(table), 0, table);
 });

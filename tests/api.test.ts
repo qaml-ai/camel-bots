@@ -1084,7 +1084,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   // Its logs and events' rows go with it.
   assert.deepEqual((await db.query("select (select count(*)::int from bot_logs where bot = $1) as logs, (select count(*)::int from bot_events where bot = $1) as events", [bot.id])).rows[0], { logs: 0, events: 0 });
-  for (const table of ["ops_event_counts", "ops_event_hours", "ops_event_people"]) {
+  for (const table of ["ops_event_counts", "ops_event_hours", "ops_event_people", "ops_event_kind_hours"]) {
     assert.equal((await db.query(`select count(*)::int as n from ${table} where bot=$1`, [bot.id])).rows[0].n, 0, table);
   }
   // Its days in use and its life stay, for the team's retention figures: counts and days only, with its id and owner

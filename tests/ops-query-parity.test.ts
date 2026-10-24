@@ -30,6 +30,12 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
     select bot,1,'command',true,1,'test',now()-interval '7 days'+delta,null,null,person
     from (values ('a','person'),('a','same'),('b','same'),('orphan','same'),('c','same')) p(bot,person)
     cross join (values (interval '-1 second'),(interval '1 second'),(interval '30 minutes')) t(delta);
+    -- Today includes rolled rows and a live tail, with events on either side of an hourly boundary.
+    insert into bot_events(bot,version,kind,ok,wall_ms,node,at,acted,worked)
+    select bot,1,kind,ok,1,'test',at,false,true
+    from (values ('a','message',true),('c','command',true),('orphan','tool',false)) b(bot,kind,ok)
+    cross join (values (now()-interval '6 minutes'),(now()-interval '1 minute'),
+      (date_trunc('hour',now(),'UTC')-interval '1 second'),(date_trunc('hour',now(),'UTC'))) t(at);
     -- Highest event id deliberately has an older timestamp: last_event is by id, not max(at).
     insert into bot_events(bot,version,kind,ok,wall_ms,node,at) values ('a',1,'message',true,1,'test',now()-interval '80 days');
     insert into builder_daily(owner,day,source,messages) select id,(now() at time zone 'utc')::date-d,src,1+d%5
@@ -49,6 +55,8 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
         ["dashboardBots", [["team"]]], ["dashboardUsers", [["team"]]],
         ["daily", [["team"], 90]], ["daily", [["team"], 1]], ["daily", [[], 365]],
         ["eventsHourly", [["team"], "day", 90]], ["eventsHourly", [[], "hour", 24]],
+        ["eventsHourly", [["team"], "hour", 168]], ["eventsHourly", [["team"], "hour", 2000]],
+        ["eventsHourly", [["team"], "hour", 1]],
         ["actives", [["team"], 90]], ["botCohorts", [["team"], 13]],
       ] as const;
       for (const [name, args] of cases) {
@@ -72,6 +80,13 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
   await compare(); // Partial, resumable backfill.
   await rollUpEventDays(db, { maxDays: 100 });
   await compare(); // Fully rolled up, including the live tail.
+  // Migration 130 starts with daily coverage already populated, but no kind-hour coverage.
+  await db.query('truncate ops_event_kind_days cascade');
+  await compare();
+  await rollUpEventDays(db, { maxDays: 3 });
+  await compare(); // Older daily coverage must not hide missing hourly coverage.
+  await rollUpEventDays(db, { maxDays: 100 });
+  await compare();
   await rollUpEventDays(db, { maxDays: 100 });
   await compare(); // Repeating a round does not double count.
   await db.query("update app_bots set owner='team' where bot='b'");
