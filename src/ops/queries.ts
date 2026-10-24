@@ -1,3 +1,4 @@
+import { eventWindow } from "./event-sql.ts";
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
@@ -451,12 +452,11 @@ const UTC_TODAY = "(now() at time zone 'utc')::date";
  */
 export async function dashboardUsers(db: Db, team: string[]) {
   const { rows } = await db.query(`
-    with week as (
-      select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
-        count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard,
-        count(*) filter (where u.usage = 'untracked')::int as untracked
-      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
-      where e.at > now() - interval '7 days' group by e.bot
+    with ${eventWindow("now() - interval '7 days'", true)}, week as (
+      select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
+        sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
+        sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
+      from event_counts group by bot
     ),
     -- Aggregate the week once per owner; correlated sums rescan every bot for every account and metric.
     owned as (
@@ -469,8 +469,9 @@ export async function dashboardUsers(db: Db, team: string[]) {
       group by b.owner
     ),
     reached as (
-      select b.owner, count(distinct e.user_id)::int as people from bot_events e join app_bots b using (bot)
-      where e.at > now() - interval '7 days' and e.user_id is not null and ${USAGE_SQL("e")} = 'used' group by b.owner
+      select owner, count(*)::int as people from (
+        select b.owner, e.user_id from event_people e join app_bots b using (bot) group by b.owner, e.user_id
+      ) p group by owner
     ),
     builder as (
       select owner, sum(messages)::int as total,
@@ -527,15 +528,17 @@ export async function dashboardUsers(db: Db, team: string[]) {
  */
 export async function dashboardBots(db: Db, team: string[]) {
   const { rows } = await db.query(`
-    with week as (
-      select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
-        count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard,
-        count(*) filter (where u.usage = 'untracked')::int as untracked,
-        count(distinct e.user_id) filter (where u.usage = 'used')::int as people,
-        count(distinct e.user_id) filter (where u.usage = 'used' and e.user_id <> o.owner)::int as others
-      from bot_events e left join app_bots o using (bot) cross join lateral (select ${USAGE_SQL("e")} as usage) u
-      where e.at > now() - interval '7 days' group by e.bot
-    )
+    with ${eventWindow("now() - interval '7 days'", true)}, counts as (
+      select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
+        sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
+        sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
+      from event_counts group by bot
+    ), people as (
+      select e.bot, count(*)::int as people,
+        count(*) filter (where e.user_id <> b.owner)::int as others
+      from (select bot, user_id from event_people group by bot, user_id) e
+      left join app_bots b using (bot) group by e.bot
+    ), week as (select * from counts full join people using (bot))
     select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused,
       r.version as live_version, r.released_at, a.name as app_name,
       (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
@@ -603,20 +606,19 @@ export async function signupsDaily(db: Db, team: string[], days: number) {
  * today's so far included: how many succeeded and failed, and how many of the ones that succeeded were used, quiet, AI
  * work, heard and untracked (USAGE_SQL: used + quiet + ai + heard + untracked = ok; here `used` is the visible ones
  * alone, the usage figures' used + quiet), the team's and others'. `hour` is the hour's or the day's start (UTC
- * midnight, whatever the session's time zone). Reads only the requested range, aggregating by usage before
- * calculating the counters so the classifier is evaluated once per event.
+ * midnight, whatever the session's time zone). Days use maintained counts and the unrolled tail; hours read only
+ * the requested range through bot_events_at.
  */
 export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", count: number) {
   // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
   const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
   const { rows } = await db.query(`
-    -- Classify once per event, then sum the small set of hour/kind/team/usage groups.
-    with counts as (
-      select date_trunc('${by === "day" ? "day" : "hour"}', e.at, 'UTC') as hour, e.kind,
+    with ${by === "day" ? `${eventWindow(since)},` : ""} counts as (
+      ${by === "day" ? `select c.day::timestamp at time zone 'UTC' as hour, c.kind,
+        coalesce(${TEAM_SQL("b.owner")}, false) as team, c.usage, sum(c.n) as n
+      from event_counts c left join app_bots b using (bot) group by 1, 2, 3, 4` : `select date_trunc('hour', e.at, 'UTC') as hour, e.kind,
         coalesce(${TEAM_SQL("b.owner")}, false) as team, ${USAGE_SQL("e")} as usage, count(*) as n
-      from bot_events e left join app_bots b using (bot)
-      where e.at >= ${since}
-      group by 1, 2, 3, 4
+      from bot_events e left join app_bots b using (bot) where e.at >= ${since} group by 1, 2, 3, 4`}
     )
     select hour, kind, team,
       coalesce(sum(n) filter (where usage <> 'failed'), 0)::int as ok,
@@ -641,15 +643,15 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
  * quiet ones), bots_active (bots with one of those), people_reached (distinct Discord users with a visible one: quiet use
  * reaches nobody; a schedule's event has none), failed_events (every failed one), quiet (of events, the quiet ones), heard,
  * ai, and untracked_events (ones recorded before what bots did was, migrations/063: in no other count, so a day before
- * that release counts commands and buttons alone as used). Events are read a day at a time through the covering
- * time index, classifying each event once before grouping by bot and person. Each hash table covers only one day.
+ * that release counts commands and buttons alone as used). Covered days read maintained counts and exact people;
+ * missing days and the current tail use bot_events_at. Raw events are classified once.
  * An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
  */
 export async function daily(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
   const since = `(${first}::timestamp at time zone 'utc')`;
   const { rows } = await db.query(`
-    with span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
+    with ${eventWindow(since, false, false)}, span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
     team_bots as (select bot from app_bots b where ${TEAM_SQL("b.owner")}),
     signups as (
       select (u.created_at at time zone 'utc')::date as day, count(*)::int as n from users u
@@ -672,36 +674,34 @@ export async function daily(db: Db, team: string[], days: number) {
     versions as (
       select (v.created_at at time zone 'utc')::date as day, count(*)::int as n from bot_versions v
       where v.created_at >= ${since} and v.bot not in (select bot from team_bots) group by 1
+    ), bot_counts as (
+      select day, bot, coalesce(sum(n) filter (where usage in ('used','quiet')),0) as n,
+        coalesce(sum(n) filter (where usage='failed'),0) as failed,
+        coalesce(sum(n) filter (where usage='quiet'),0) as quiet,
+        coalesce(sum(n) filter (where usage='heard'),0) as heard,
+        coalesce(sum(n) filter (where usage='ai'),0) as ai,
+        coalesce(sum(n) filter (where usage='untracked'),0) as untracked
+      from event_counts where bot not in (select bot from team_bots) group by day,bot
+    ), event_days as (
+      select day, sum(n)::int as events, sum(failed)::int as failed_events, sum(quiet)::int as quiet,
+        sum(heard)::int as heard, sum(ai)::int as ai, sum(untracked)::int as untracked_events,
+        count(*) filter (where n>0)::int as bots_active from bot_counts group by day
+    ), people_days as (
+      -- The covering (day, user_id, bot) index keeps each day's exact distinct set ordered and small.
+      select s.day, p.people_reached from span s cross join lateral (
+        select count(distinct user_id)::int as people_reached from event_people
+        where day = s.day and bot not in (select bot from team_bots)
+      ) p
     )
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
-      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events,
+      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, coalesce(ev.bots_active, 0) as bots_active, coalesce(ev.events, 0) as events, coalesce(ev.failed_events, 0) as failed_events,
       -- Members are kept 90 days (forgetEventMembers): a day before that has no people reached to count.
-      case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else ev.people_reached end as people_reached,
-      ev.quiet, ev.heard, ev.ai, ev.untracked_events
+      case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else coalesce(ep.people_reached, 0) end as people_reached,
+      coalesce(ev.quiet, 0) as quiet, coalesce(ev.heard, 0) as heard, coalesce(ev.ai, 0) as ai, coalesce(ev.untracked_events, 0) as untracked_events
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
-      cross join lateral (
-        -- One row per bot (by_person 0) and one per person (1) that day; n counts its used events, quiet ones included,
-        -- and seen the visible ones alone (people reached).
-        select coalesce(sum(g.n) filter (where g.by_person = 0), 0)::int as events, coalesce(sum(g.failed) filter (where g.by_person = 0), 0)::int as failed_events,
-          coalesce(sum(g.quiet) filter (where g.by_person = 0), 0)::int as quiet, coalesce(sum(g.heard) filter (where g.by_person = 0), 0)::int as heard,
-          coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai, coalesce(sum(g.untracked) filter (where g.by_person = 0), 0)::int as untracked_events,
-          (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.seen > 0))::int as people_reached
-        from (
-          select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where e.usage in ('used', 'quiet')) as n,
-            count(*) filter (where e.usage = 'used') as seen, count(*) filter (where e.usage = 'quiet') as quiet, count(*) filter (where e.usage = 'failed') as failed,
-            count(*) filter (where e.usage = 'heard') as heard, count(*) filter (where e.usage = 'ai') as ai, count(*) filter (where e.usage = 'untracked') as untracked
-          from (
-            -- OFFSET 0 keeps this projection from being flattened: classify once, not once per counter.
-            select e.bot, e.user_id, ${USAGE_SQL("e")} as usage from bot_events e
-            where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc'
-              and e.bot not in (select bot from team_bots)
-            offset 0
-          ) e
-          group by grouping sets ((e.bot), (e.user_id))
-        ) g
-      ) ev
+      left join event_days ev using(day) left join people_days ep using(day)
     order by s.day`, [team, days]);
   return rows.map(row => ({
     day: row.day as string, signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
@@ -753,13 +753,15 @@ export async function cohorts(db: Db, team: string[], weeks: number, source?: st
 
 /**
  * `bot_days_now`, a CTE of bot, owner and day from `since` (a date, in SQL) on: bot_days, and today's and yesterday's
- * read from bot_events as the rollup reads them (BOT_DAYS_SQL, through the time index), so a bot used since the last
+ * from event counts plus their indexed raw tail (the same USAGE_SQL definition), so a bot used since the last
  * rollup (a watcher round, 5 minutes) is in already. A day both have is in it twice: count distinct. A deleted bot's
  * days are bot_days' alone. `materialized`: read once, for a query that looks it up per row.
  */
-const botDaysNow = (since: string, materialized = false) => `bot_days_now as ${materialized ? "materialized " : ""}(
+const botDaysNow = (since: string, materialized = false) => `${eventWindow(`greatest((${since}), ${UTC_TODAY} - 1)::timestamp at time zone 'UTC'`, false, false)},
+  bot_days_now as ${materialized ? "materialized " : ""}(
     select bot, owner, day from bot_days where day >= ${since}
-    union all select * from (${BOT_DAYS_SQL(`e.at >= ((${UTC_TODAY} - 1)::timestamp at time zone 'utc')`)}) live
+    union all select c.bot, b.owner, c.day from event_counts c join app_bots b using(bot)
+      where c.usage in ('used','quiet')
   )`;
 
 /**

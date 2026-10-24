@@ -1626,7 +1626,7 @@ export class OpsWatcher {
   private startBotRollup() {
     if (this.rolling) return;
     this.rolling = rollUpBots(this.options.db, { team: this.options.team, signal: this.stopping.signal })
-      .then(rollup => { if (rollup.days > 2 || rollup.anonymized || rollup.removed) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
+      .then(rollup => { if (rollup.days > 2 || rollup.eventDays > 2 || rollup.anonymized || rollup.removed) console.log(JSON.stringify({ type: "metric", name: "bot_rollup", ...rollup })); })
       .catch(error => console.error(JSON.stringify({ type: "bot_rollup_failed", error: clip(error, 200) })))
       .finally(() => { this.rolling = undefined; });
   }

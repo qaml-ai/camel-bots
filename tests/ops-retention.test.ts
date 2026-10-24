@@ -3,6 +3,7 @@
 // and the retention tools that read them with builder_daily (src/ops/queries.ts actives and botCohorts, as
 // src/ops/mcp.ts's tools answer them). Each test has its own schema. tests/api.test.ts deletes a real bot through the
 // API and checks what stays.
+import { deleteBotEventHistory } from "../src/ops/event-rollup.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BOT_ROLLUP_KEY, keepDeletedBot, rollUpBots } from "../src/ops/activity.ts";
@@ -50,7 +51,8 @@ async function rollUpAll(db: Db) {
 
 /** What Bots.remove does to the database once keepDeletedBot has run: its events, releases, versions and row go. */
 async function deleteRows(db: Db, bot: string) {
-  for (const table of ["bot_events", "bot_releases", "bot_versions", "app_bots"]) await db.query(`delete from ${table} where bot = $1`, [bot]);
+  await deleteBotEventHistory(db, bot);
+  for (const table of ["bot_releases", "bot_versions", "app_bots"]) await db.query(`delete from ${table} where bot = $1`, [bot]);
 }
 
 test("the bot rollup keeps bots' lives and days in use: used and quiet count; heard, failed, untracked and AI work don't; again, the same rows", async () => {

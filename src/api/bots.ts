@@ -37,6 +37,7 @@ import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discor
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
+import { deleteBotEventHistory } from "../ops/event-rollup.ts";
 import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
@@ -695,7 +696,7 @@ export class Bots {
     // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions
     // they come from go: a failure here fails the delete, which can be asked again. The next rollup anonymizes them.
     await keepDeletedBot(this.deps.db, bot);
-    await this.deps.db.query("delete from bot_events where bot = $1", [bot]);
+    await deleteBotEventHistory(this.deps.db, bot);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);

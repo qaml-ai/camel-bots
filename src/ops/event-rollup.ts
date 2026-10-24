@@ -1,0 +1,78 @@
+import { transaction, type Db, type Sql } from '../db.ts';
+import { USAGE_SQL } from './queries.ts';
+import { MEMBER_RETENTION_DAYS } from './events.ts';
+
+/** Same lock as bot_days and deletion: never resurrect a deleted bot's aggregates. */
+export const lockEventDays = (sql: Pick<Sql, "query">) => sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-bot-days:' || coalesce(current_schema(), '')))");
+
+/**
+ * The watcher's resumable backfill, one day per transaction, newest missing days first. Refresh today and yesterday
+ * each round; like bot_days allow five minutes for in-flight event inserts. Current-day readers overlay only the
+ * unrolled tail. The coverage watermark and all three aggregates share a snapshot and commit. Failure leaves the
+ * prior coverage intact. No event-table write locks. Backfill reads at most maxDays days per watcher round.
+ */
+export async function rollUpEventDays(db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}) {
+  const { rows: days } = await db.query<{ day: string; through: Date }>(`
+    with clock as (select now() - interval '5 minutes' as stop),
+    days as (select d::date as day, least((d::date + 1)::timestamp at time zone 'UTC', c.stop) as through
+      from clock c cross join lateral generate_series(
+        ((select min(at) from bot_events) at time zone 'UTC')::date, (c.stop at time zone 'UTC')::date, interval '1 day') d)
+    select to_char(d.day, 'YYYY-MM-DD') as day, d.through from days d left join ops_event_days r using(day)
+    where r.day is null or d.day >= (now() at time zone 'utc')::date - 1
+    order by d.day desc limit $1`, [options.maxDays ?? 7]);
+  let refreshed = 0, maxDayMs = 0;
+  for (const { day, through } of days) {
+    if (options.signal?.aborted) break;
+    const start = performance.now();
+    await transaction(db, async sql => {
+      await lockEventDays(sql);
+      await sql.query(`insert into ops_event_days(day,through) values ($1::date,$2)
+        on conflict (day) do update set through=excluded.through where ops_event_days.through <> excluded.through`, [day,through]);
+      // Events are immutable apart from member expiry and whole-bot deletion (handled below). Skip unchanged
+      // aggregates on refresh, especially yesterday's: no full-day delete/reinsert churn every five minutes.
+      // Materialize only this day's narrow projection once to compute hourly, daily and people rows
+      // without retaining the wide raw events, or reevaluating the classifier for every output counter.
+      await sql.query(`with events as materialized (
+        select bot, kind, ${USAGE_SQL('e')} as usage, date_trunc('hour', at, 'UTC') as hour, user_id, at
+        from bot_events e where at >= $1::date::timestamp at time zone 'UTC' and at < $2
+      ), counts as (
+        insert into ops_event_counts(day,bot,kind,usage,n)
+        select $1::date,bot,kind,usage,count(*) from events group by bot,kind,usage
+        on conflict (day,bot,kind,usage) do update set n=excluded.n where ops_event_counts.n <> excluded.n
+      ), hours as (
+        insert into ops_event_hours(day,hour,bot,usage,n)
+        select $1::date,hour,bot,usage,count(*) from events group by hour,bot,usage
+        on conflict (day,hour,bot,usage) do update set n=excluded.n where ops_event_hours.n <> excluded.n
+      )
+      insert into ops_event_people(day,bot,user_id,last_at)
+      select $1::date,bot,user_id,max(at) from events
+      where usage='used' and user_id is not null and at >= now() - interval '${MEMBER_RETENTION_DAYS} days'
+      group by bot,user_id
+      on conflict (day,bot,user_id) do update set last_at=excluded.last_at
+        where ops_event_people.last_at <> excluded.last_at`,[day,through]);
+    });
+    maxDayMs = Math.max(maxDayMs, Math.round(performance.now() - start));
+    refreshed++;
+  }
+  await db.query(`delete from ops_event_people where last_at < now() - interval '${MEMBER_RETENTION_DAYS} days'`);
+  // Publish useful statistics after backfill and keep the covering people's index usable without heap reads.
+  // Outside the day transactions: VACUUM never touches bot_events and does not block aggregate readers/writers.
+  if (refreshed) await db.query('vacuum (analyze) ops_event_days, ops_event_counts, ops_event_hours, ops_event_people');
+  return { refreshed, maxDayMs };
+}
+
+/** Caller holds lockEventDays. Also used when a node from before this release deleted a bot. */
+export async function deleteEventRollups(sql: Pick<Sql, "query">, bot: string): Promise<void> {
+  await sql.query(`with counts as (delete from ops_event_counts where bot = $1),
+    hours as (delete from ops_event_hours where bot = $1)
+    delete from ops_event_people where bot = $1`, [bot]);
+}
+
+/** Delete the raw history and its derived rows atomically, serialized with rollups. */
+export async function deleteBotEventHistory(db: Db, bot: string): Promise<void> {
+  await transaction(db, async sql => {
+    await lockEventDays(sql);
+    await deleteEventRollups(sql, bot);
+    await sql.query("delete from bot_events where bot = $1", [bot]);
+  });
+}

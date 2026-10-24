@@ -13,6 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
 import { USAGE_SQL } from "../src/ops/queries.ts";
+import { rollUpEventDays } from "../src/ops/event-rollup.ts";
 import { rollUpBots } from "../src/ops/activity.ts";
 import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
@@ -1068,7 +1069,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const paused = await node.dispatcher.dispatch({ kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: "tp" } });
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, 'log', 'someone said hi', now())", [bot.id]);
-  // No rollup has read its events yet (the watcher's first round is 5 minutes in): its days in use and first version.
+  // Give the event rollup a completed prefix, then verify real API deletion removes it too.
+  await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,at,user_id)
+    values ($1,1,'command',true,1,'test',now()-interval '10 minutes',$2)`, [bot.id, USERS.ana.id]);
+  await rollUpEventDays(db, { maxDays: 100 });
+  assert.ok((await db.query("select count(*)::int as n from ops_event_counts where bot=$1", [bot.id])).rows[0].n > 0);
+  // The retention rollup has not run yet: deletion itself keeps its days in use and first version.
   const { rows: [usedOn] } = await db.query(`
     select (select array_agg(day order by day) from (select distinct to_char((e.at at time zone 'utc')::date, 'YYYY-MM-DD') as day
         from bot_events e where e.bot = $1 and ${USAGE_SQL("e")} in ('used', 'quiet')) used) as days,
@@ -1078,6 +1084,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   // Its logs and events' rows go with it.
   assert.deepEqual((await db.query("select (select count(*)::int from bot_logs where bot = $1) as logs, (select count(*)::int from bot_events where bot = $1) as events", [bot.id])).rows[0], { logs: 0, events: 0 });
+  for (const table of ["ops_event_counts", "ops_event_hours", "ops_event_people"]) {
+    assert.equal((await db.query(`select count(*)::int as n from ${table} where bot=$1`, [bot.id])).rows[0].n, 0, table);
+  }
   // Its days in use and its life stay, for the team's retention figures: counts and days only, with its id and owner
   // until the next watcher round's rollup anonymizes them.
   assert.deepEqual((await db.query("select array_agg(to_char(day, 'YYYY-MM-DD') order by day) as days, min(owner) as owner from bot_days where bot = $1", [bot.id])).rows[0],

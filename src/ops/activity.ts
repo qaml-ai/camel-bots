@@ -1,3 +1,4 @@
+import { deleteEventRollups, rollUpEventDays } from "./event-rollup.ts";
 import { randomBytes } from "node:crypto";
 import { agentNotice } from "@camelai/run";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -347,7 +348,7 @@ const KEEP_LIFETIMES = `
  * removed (the team's, and any never kept in bot_lifetimes), bot_days rows added, UTC days of events read, and through
  * when.
  */
-export interface BotRollup { kept: number; anonymized: number; removed: number; added: number; days: number; through: string | null; caughtUp: boolean }
+export interface BotRollup { kept: number; anonymized: number; removed: number; added: number; days: number; through: string | null; caughtUp: boolean; eventDays: number; eventMaxDayMs: number }
 
 /**
  * Keep bot_lifetimes and bot_days up to date, from app_bots, bot_versions and bot_events: each watcher round, on the
@@ -360,7 +361,8 @@ export interface BotRollup { kept: number; anonymized: number; removed: number; 
  * after it the last few minutes. Every write is insert-or-nothing, under lockBotDays, so a rollup run twice, or on two
  * nodes at once in a lease handover, writes the same rows. A bot deleted between rollups keeps its days: Bots.remove
  * keeps them first (keepDeletedBot), and the next rollup anonymizes them. `signal` stops it between days, its progress
- * kept.
+ * kept. The same background round maintains the dashboard event aggregates (rollUpEventDays); its separate
+ * coverage rows make that backfill resumable without resetting bot_days history.
  */
 export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: number; signal?: AbortSignal } = {}): Promise<BotRollup> {
   const kept = await transaction(db, async sql => {
@@ -389,7 +391,8 @@ export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: n
       [BOT_ROLLUP_KEY, JSON.stringify({ at: through })]);
     from = to;
   }
-  return { kept, anonymized, removed, added, days, through, caughtUp: from >= clock.now };
+  const events = await rollUpEventDays(db, { maxDays: options.maxDays, signal: options.signal });
+  return { kept, anonymized, removed, added, days, through, caughtUp: from >= clock.now, eventDays: events.refreshed, eventMaxDayMs: events.maxDayMs };
 }
 
 /**
@@ -420,6 +423,9 @@ async function anonymizeDeletedBots(db: Db, team: string[]): Promise<{ anonymize
       await lockBotDays(sql);
       const { rows: [kept] } = await sql.query<{ team: boolean }>(`select ${TEAM_SQL("l.owner")} as team from bot_lifetimes l where l.bot = $2 and ${deleted} for update`, [team, bot]);
       if (!kept) return;
+      // A node from before the event-rollup release may have deleted the raw history without its aggregates.
+      // Keep genuine orphan events (no app_bots row) in the event figures, as the raw queries do.
+      if (!(await sql.query("select 1 from bot_events where bot = $1 limit 1", [bot])).rowCount) await deleteEventRollups(sql, bot);
       if (kept.team) {
         await sql.query("delete from bot_days where bot = $1", [bot]);
         await sql.query("delete from bot_lifetimes where bot = $1", [bot]);

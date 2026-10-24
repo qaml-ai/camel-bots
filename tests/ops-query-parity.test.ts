@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { rollUpBots } from "../src/ops/activity.ts";
+import { deleteBotEventHistory, rollUpEventDays } from "../src/ops/event-rollup.ts";
 import * as Q from "../src/ops/queries.ts";
 import type { Db } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -11,6 +13,9 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
   await db.query(`
     insert into users(id,name,created_at) values ('person','Person',now()-interval '60 days'), ('team','Team',now()), ('pw_internal','Internal',now()), ('empty','No bots',now());
     insert into app_bots(bot,owner) values ('a','person'),('b','person'),('c','team'),('d','pw_internal'),('empty','empty');
+    -- Unique sort keys: rows tied on created_at have no promised relative order.
+    update users set created_at = created_at - ascii(id) * interval '1 second';
+    update app_bots set created_at = created_at - ascii(bot) * interval '1 second';
     insert into bot_versions(bot,version,script,manifest,created_at) select bot,1,'','{}',now()-interval '55 days' from app_bots;
     insert into bot_releases(bot,version) select bot,1 from app_bots where bot <> 'empty';
     insert into bot_events(bot,version,kind,ok,wall_ms,node,at,acted,worked,user_id)
@@ -20,6 +25,11 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
       case when i%4=0 then null else i%4=1 end,case when i%3=0 then null else i%3=1 end,
       (array['person','someone','someone',null])[1+i%4]
     from generate_series(1,1600) i;
+    -- The rolling window's first partial hour, both sides of its strict cutoff, repeated people across days/bots.
+    insert into bot_events(bot,version,kind,ok,wall_ms,node,at,acted,worked,user_id)
+    select bot,1,'command',true,1,'test',now()-interval '7 days'+delta,null,null,person
+    from (values ('a','person'),('a','same'),('b','same'),('orphan','same'),('c','same')) p(bot,person)
+    cross join (values (interval '-1 second'),(interval '1 second'),(interval '30 minutes')) t(delta);
     -- Highest event id deliberately has an older timestamp: last_event is by id, not max(at).
     insert into bot_events(bot,version,kind,ok,wall_ms,node,at) values ('a',1,'message',true,1,'test',now()-interval '80 days');
     insert into builder_daily(owner,day,source,messages) select id,(now() at time zone 'utc')::date-d,src,1+d%5
@@ -30,29 +40,50 @@ test("dashboard queries preserve the original rows, including UTC boundaries, mi
     insert into bot_lifetimes(bot,owner,created_at,first_live_at) select bot,owner,created_at,now()-interval '55 days' from app_bots;
     insert into bot_lifetimes(bot,owner,created_at,first_live_at,deleted_at) values ('deleted',null,now()-interval '20 days',now()-interval '15 days',now());
   `);
-  const client = await db.connect();
-  try {
-    await client.query("begin isolation level repeatable read");
-    await client.query("set local timezone = 'America/Chicago'");
-    const cases = [
-      ["dashboardBots", [["team"]]], ["dashboardUsers", [["team"]]],
-      ["daily", [["team"], 90]], ["daily", [["team"], 1]], ["daily", [[], 365]],
-      ["eventsHourly", [["team"], "day", 90]], ["eventsHourly", [[], "hour", 24]],
-      ["actives", [["team"], 90]], ["botCohorts", [["team"], 13]],
-    ] as const;
-    for (const [name, args] of cases) {
-      // Compare the complete SQL rows, before mapping, so omitted columns cannot mask a regression.
-      const capture = { query: async (sql: string, params: unknown[]) => {
-        const result = await client.query(sql, params);
-        let reference = readFileSync(new URL(`fixtures/ops-queries/${name}.sql`, import.meta.url), "utf8");
-        if (name === "eventsHourly" && args[1] === "hour") {
-          reference = reference.replace("date_trunc('day', e.at", "date_trunc('hour', e.at")
-            .replace("date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))", "now() - make_interval(hours => $2)");
-        }
-        assert.deepEqual(result.rows, (await client.query(reference, params)).rows, name);
-        return result;
-      } } as unknown as Db;
-      await (Q[name] as (...args: any[]) => Promise<unknown>)(capture, ...args);
-    }
-  } finally { await client.query("rollback"); client.release(); }
+  const compare = async () => {
+    const client = await db.connect();
+    try {
+      await client.query("begin isolation level repeatable read");
+      await client.query("set local timezone = 'America/Chicago'");
+      const cases = [
+        ["dashboardBots", [["team"]]], ["dashboardUsers", [["team"]]],
+        ["daily", [["team"], 90]], ["daily", [["team"], 1]], ["daily", [[], 365]],
+        ["eventsHourly", [["team"], "day", 90]], ["eventsHourly", [[], "hour", 24]],
+        ["actives", [["team"], 90]], ["botCohorts", [["team"], 13]],
+      ] as const;
+      for (const [name, args] of cases) {
+        // Compare the complete SQL rows, before mapping, so omitted columns cannot mask a regression.
+        const capture = { query: async (sql: string, params: unknown[]) => {
+          const result = await client.query(sql, params);
+          let reference = readFileSync(new URL(`fixtures/ops-queries/${name}.sql`, import.meta.url), "utf8");
+          if (name === "eventsHourly" && args[1] === "hour") {
+            reference = reference.replace("date_trunc('day', e.at", "date_trunc('hour', e.at")
+              .replace("date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))", "now() - make_interval(hours => $2)");
+          }
+          assert.deepEqual(result.rows, (await client.query(reference, params)).rows, name);
+          return result;
+        } } as unknown as Db;
+        await (Q[name] as (...args: any[]) => Promise<unknown>)(capture, ...args);
+      }
+    } finally { await client.query("rollback"); client.release(); }
+  };
+  await compare(); // No coverage: deployment still answers from raw.
+  await rollUpEventDays(db, { maxDays: 3 });
+  await compare(); // Partial, resumable backfill.
+  await rollUpEventDays(db, { maxDays: 100 });
+  await compare(); // Fully rolled up, including the live tail.
+  await rollUpEventDays(db, { maxDays: 100 });
+  await compare(); // Repeating a round does not double count.
+  await db.query("update app_bots set owner='team' where bot='b'");
+  await compare(); // Team membership is read now, not frozen into the rollup.
+  await deleteBotEventHistory(db, 'a');
+  await db.query("delete from app_bots where bot='a'");
+  await compare(); // Counts disappear with raw history; anonymous bot_days still have separate semantics.
+  await rollUpEventDays(db, { maxDays: 100 });
+  await compare();
+  // Mixed-version deployment: an older node deleted raw events without knowing about these aggregates.
+  await db.query("delete from bot_events where bot='b'");
+  await db.query("delete from app_bots where bot='b'");
+  await rollUpBots(db, { maxDays: 100, team: ['team'] });
+  await compare();
 });
