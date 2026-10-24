@@ -458,6 +458,16 @@ export async function dashboardUsers(db: Db, team: string[]) {
       from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     ),
+    -- Aggregate the week once per owner; correlated sums rescan every bot for every account and metric.
+    owned as (
+      select b.owner, count(*)::int as bots, count(r.bot)::int as live_bots,
+        coalesce(sum(w.n), 0)::int as events_7d, coalesce(sum(w.quiet), 0)::int as quiet_7d,
+        coalesce(sum(w.failed), 0)::int as failed_7d, coalesce(sum(w.heard), 0)::int as heard_7d,
+        coalesce(sum(w.untracked), 0)::int as untracked_7d, max(last.at) as last_bot_event
+      from app_bots b left join week w using (bot) left join bot_releases r using (bot)
+      left join lateral (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) last on true
+      group by b.owner
+    ),
     reached as (
       select b.owner, count(distinct e.user_id)::int as people from bot_events e join app_bots b using (bot)
       where e.at > now() - interval '7 days' and e.user_id is not null and ${USAGE_SQL("e")} = 'used' group by b.owner
@@ -475,15 +485,12 @@ export async function dashboardUsers(db: Db, team: string[]) {
     versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
     select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
       (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
-      (select count(*)::int from app_bots b where b.owner = u.id) as bots,
-      (select count(*)::int from app_bots b join bot_releases r using (bot) where b.owner = u.id) as live_bots,
-      (select coalesce(sum(w.n), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as events_7d,
-      (select coalesce(sum(w.quiet), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as quiet_7d,
-      (select coalesce(sum(w.failed), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as failed_7d,
-      (select coalesce(sum(w.heard), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as heard_7d,
-      (select coalesce(sum(w.untracked), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as untracked_7d,
+      coalesce(o.bots, 0) as bots, coalesce(o.live_bots, 0) as live_bots,
+      coalesce(o.events_7d, 0) as events_7d, coalesce(o.quiet_7d, 0) as quiet_7d,
+      coalesce(o.failed_7d, 0) as failed_7d, coalesce(o.heard_7d, 0) as heard_7d,
+      coalesce(o.untracked_7d, 0) as untracked_7d,
       coalesce(p.people, 0) as people_reached_7d,
-      (select max(last.at) from app_bots b cross join lateral (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) last where b.owner = u.id) as last_bot_event,
+      o.last_bot_event,
       (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
       coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
@@ -495,7 +502,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
       coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
         (select min(d.day)::timestamptz from builder_daily d where d.owner = u.id and d.source = 'mcp')) as mcp_connected_at,
       (select coalesce(array_agg(distinct d.source order by d.source), '{}') from builder_daily d where d.owner = u.id) as builder_sources
-    from users u left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
+    from users u left join owned o on o.owner = u.id left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
       left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
     order by u.created_at desc`, [team]);
   return rows.map(row => ({
@@ -596,21 +603,30 @@ export async function signupsDaily(db: Db, team: string[], days: number) {
  * today's so far included: how many succeeded and failed, and how many of the ones that succeeded were used, quiet, AI
  * work, heard and untracked (USAGE_SQL: used + quiet + ai + heard + untracked = ok; here `used` is the visible ones
  * alone, the usage figures' used + quiet), the team's and others'. `hour` is the hour's or the day's start (UTC
- * midnight, whatever the session's time zone). By day it reads up to 90 days of bot_events: a scan of the range
- * (bot_events_at once the table holds much more than that), about 0.6 s for 1.5 million events in it.
+ * midnight, whatever the session's time zone). Reads only the requested range, aggregating by usage before
+ * calculating the counters so the classifier is evaluated once per event.
  */
 export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", count: number) {
   // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
   const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
   const { rows } = await db.query(`
-    select date_trunc('${by === "day" ? "day" : "hour"}', e.at, 'UTC') as hour, e.kind, coalesce(${TEAM_SQL("b.owner")}, false) as team,
-      count(*) filter (where e.ok)::int as ok, count(*) filter (where not e.ok)::int as failed,
-      count(*) filter (where u.usage = 'used')::int as used, count(*) filter (where u.usage = 'quiet')::int as quiet,
-      count(*) filter (where u.usage = 'ai')::int as ai, count(*) filter (where u.usage = 'heard')::int as heard,
-      count(*) filter (where u.usage = 'untracked')::int as untracked
-    from bot_events e left join app_bots b using (bot) cross join lateral (select ${USAGE_SQL("e")} as usage) u
-    where e.at >= ${since}
-    group by 1, 2, 3 order by 1, 2, 3`, [team, count]);
+    -- Classify once per event, then sum the small set of hour/kind/team/usage groups.
+    with counts as (
+      select date_trunc('${by === "day" ? "day" : "hour"}', e.at, 'UTC') as hour, e.kind,
+        coalesce(${TEAM_SQL("b.owner")}, false) as team, ${USAGE_SQL("e")} as usage, count(*) as n
+      from bot_events e left join app_bots b using (bot)
+      where e.at >= ${since}
+      group by 1, 2, 3, 4
+    )
+    select hour, kind, team,
+      coalesce(sum(n) filter (where usage <> 'failed'), 0)::int as ok,
+      coalesce(sum(n) filter (where usage = 'failed'), 0)::int as failed,
+      coalesce(sum(n) filter (where usage = 'used'), 0)::int as used,
+      coalesce(sum(n) filter (where usage = 'quiet'), 0)::int as quiet,
+      coalesce(sum(n) filter (where usage = 'ai'), 0)::int as ai,
+      coalesce(sum(n) filter (where usage = 'heard'), 0)::int as heard,
+      coalesce(sum(n) filter (where usage = 'untracked'), 0)::int as untracked
+    from counts group by 1, 2, 3 order by 1, 2, 3`, [team, count]);
   return rows.map(row => ({
     hour: iso(row.hour), kind: row.kind as string, ok: row.ok as number, failed: row.failed as number, used: row.used as number, quiet: row.quiet as number,
     ai: row.ai as number, heard: row.heard as number, untracked: row.untracked as number, team: row.team as boolean,
@@ -625,15 +641,15 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
  * quiet ones), bots_active (bots with one of those), people_reached (distinct Discord users with a visible one: quiet use
  * reaches nobody; a schedule's event has none), failed_events (every failed one), quiet (of events, the quiet ones), heard,
  * ai, and untracked_events (ones recorded before what bots did was, migrations/063: in no other count, so a day before
- * that release counts commands and buttons alone as used). Events are read a day at a time through bot_events_at, each
- * day hashed by bot and by person: a year of them is 365 index ranges, never one sort of the whole year (about 1.5 s for
- * 4 million events). An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
+ * that release counts commands and buttons alone as used). Events are read a day at a time through the covering
+ * time index, classifying each event once before grouping by bot and person. Each hash table covers only one day.
+ * An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
  */
 export async function daily(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
   const since = `(${first}::timestamp at time zone 'utc')`;
   const { rows } = await db.query(`
-    with span as (select d::date as day from generate_series(${first}, ${UTC_TODAY}, interval '1 day') d),
+    with span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
     team_bots as (select bot from app_bots b where ${TEAM_SQL("b.owner")}),
     signups as (
       select (u.created_at at time zone 'utc')::date as day, count(*)::int as n from users u
@@ -673,11 +689,16 @@ export async function daily(db: Db, team: string[], days: number) {
           coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai, coalesce(sum(g.untracked) filter (where g.by_person = 0), 0)::int as untracked_events,
           (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.seen > 0))::int as people_reached
         from (
-          select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where u.usage in ('used', 'quiet')) as n,
-            count(*) filter (where u.usage = 'used') as seen, count(*) filter (where u.usage = 'quiet') as quiet, count(*) filter (where u.usage = 'failed') as failed,
-            count(*) filter (where u.usage = 'heard') as heard, count(*) filter (where u.usage = 'ai') as ai, count(*) filter (where u.usage = 'untracked') as untracked
-          from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
-          where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc' and e.bot not in (select bot from team_bots)
+          select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where e.usage in ('used', 'quiet')) as n,
+            count(*) filter (where e.usage = 'used') as seen, count(*) filter (where e.usage = 'quiet') as quiet, count(*) filter (where e.usage = 'failed') as failed,
+            count(*) filter (where e.usage = 'heard') as heard, count(*) filter (where e.usage = 'ai') as ai, count(*) filter (where e.usage = 'untracked') as untracked
+          from (
+            -- OFFSET 0 keeps this projection from being flattened: classify once, not once per counter.
+            select e.bot, e.user_id, ${USAGE_SQL("e")} as usage from bot_events e
+            where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc'
+              and e.bot not in (select bot from team_bots)
+            offset 0
+          ) e
           group by grouping sets ((e.bot), (e.user_id))
         ) g
       ) ev
@@ -732,7 +753,7 @@ export async function cohorts(db: Db, team: string[], weeks: number, source?: st
 
 /**
  * `bot_days_now`, a CTE of bot, owner and day from `since` (a date, in SQL) on: bot_days, and today's and yesterday's
- * read from bot_events as the rollup reads them (BOT_DAYS_SQL, through bot_events_at), so a bot used since the last
+ * read from bot_events as the rollup reads them (BOT_DAYS_SQL, through the time index), so a bot used since the last
  * rollup (a watcher round, 5 minutes) is in already. A day both have is in it twice: count distinct. A deleted bot's
  * days are bot_days' alone. `materialized`: read once, for a query that looks it up per row.
  */
@@ -747,16 +768,20 @@ const botDaysNow = (since: string, materialized = false) => `bot_days_now as ${m
  * in SQL of its id. Counted as sliding windows, never one row per id and day: an id is in a window of `width` days
  * ending d while one of its days is in it, so each active day a holds it from a until a + width or its next active day,
  * whichever comes first (`gap`, 31 at most), and a running sum of those starts and ends is how many ids the window holds
- * each day. `n` (width 1: that day), `n_7d`, `n_30d`; returning = in the 7 days and the 7 before (the 7 days ending
+ * each day. The ordered stream is shared by the first-day and gap calculations to avoid sorting it twice.
+ * `n` (width 1: that day), `n_7d`, `n_30d`; returning = in the 7 days and the 7 before (the 7 days ending
  * d - 7): n_7d + that - n_14d; lost = n_14d - n_7d; new: ids whose first day ever is in the 7 days. back, the rest of
  * n_7d, is the caller's subtraction. Linear in active rows: lead() over them, then a group by day and gap.
  */
 const activeSeries = (name: string, active: string, first: (id: string) => string) => `
-  ${name}_days as (select distinct id, day from (${active}) a),
-  ${name}_first as (select d.id, least(min(d.day), ${first("d.id")}) as day from ${name}_days d group by d.id),
+  ${name}_ordered as materialized (
+    select id, day, lead(day) over days as next, row_number() over days as position
+    from (select distinct id, day from (${active}) a) d
+    window days as (partition by id order by day)
+  ),
+  ${name}_first as (select d.id, least(d.day, ${first("d.id")}) as day from ${name}_ordered d where position = 1),
   ${name}_gaps as (
-    select day, least(next - day, 31) as gap, count(*) as n
-    from (select day, lead(day) over (partition by id order by day) as next from ${name}_days) d group by 1, 2
+    select day, least(next - day, 31) as gap, count(*) as n from ${name}_ordered group by 1, 2
   ),
   ${name}_marks as (
     select g.day as at, w.width, sum(g.n) as delta from ${name}_gaps g cross join (values (1), (7), (14), (30)) w (width) group by 1, 2
@@ -786,8 +811,7 @@ const activeSeries = (name: string, active: string, first: (id: string) => strin
  * some time earlier): new + returning + back = the 7 days'; and lost: active in the 7 before, not in the 7.
  * activeSeries says how. One statement, so both read one today. Reads builder_daily and bot_days by day from 29 days
  * before the first row (its 30 days, and the 7 before its 7), each id's first day by its primary key, and bot_events
- * for today and yesterday: about 1.5 s for 90 days of 7,000 bots and 900 builders active a day on a laptop (daily: 3 s
- * for the same). A day before migrations/063 counts commands and buttons alone as a bot's use (bot_days is rolled up
+ * for today and yesterday. A day before migrations/063 counts commands and buttons alone as a bot's use (bot_days is rolled up
  * from the events as they were recorded).
  */
 export async function actives(db: Db, team: string[], days: number) {

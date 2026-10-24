@@ -57,6 +57,22 @@ test("the session lookup is part of the read: a failed one is asked again too", 
   assert.equal(calls.session, 3);
 });
 
+test("ops timing includes session retries and records the final 503 once", async () => {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+  try {
+    const { calls, request } = api({ session: async () => { throw lost(); } });
+    assert.equal((await request("GET", "/api/ops/health"))!.status, 503);
+    assert.equal(calls.session, 3);
+    const timings = lines.map(line => JSON.parse(line)).filter(line => line.type === "ops_tool");
+    assert.equal(timings.length, 1);
+    assert.equal(timings[0].tool, "health");
+    assert.equal(timings[0].status, 503);
+    assert.ok(timings[0].ms >= 0);
+  } finally { console.log = original; }
+});
+
 test("a write is not asked again: one try, then a 503", async () => {
   const { calls, request } = api({ session: async () => { throw reset(); } });
   const response = (await request("POST", "/api/me/create-flow", { step: "describe" }))!;

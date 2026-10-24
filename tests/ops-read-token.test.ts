@@ -175,6 +175,9 @@ test("each use is logged by the token's id, route, status and time; never the to
     await get("/api/ops/users", bearer(`x${READ}`));
     await get("/api/ops/spend", bearer(READ));
     await get("/api/ops/users", { cookie: miguel });
+    await get("/api/ops/daily?days=invalid", { cookie: miguel });
+    await get("/api/ops/users", { cookie: eve });
+    await get("/api/ops/users");
   });
   const expected = createHash("sha256").update(READ).digest("hex").slice(0, 6);
   assert.equal(tokenId(READ), expected);
@@ -182,6 +185,14 @@ test("each use is logged by the token's id, route, status and time; never the to
     [expected, "/api/ops/health", 200], [tokenId(ROTATED), "/api/ops/nope", 404], [null, "/api/ops/users", 401], [expected, "/api/ops/spend", 403],
   ]);
   assert.ok(lines.every(line => typeof line.ms === "number" && line.ms >= 0));
+  const timings = raw.split("\n").flatMap(line => {
+    try { const value = JSON.parse(line); return value.type === "ops_tool" ? [value] : []; } catch { return []; }
+  });
+  assert.deepEqual(timings.map(line => [line.tool, line.status]), [
+    ["health", 200], ["nope", 404], ["users", 401], ["spend", 403], ["users", 200],
+    ["daily", 400], ["users", 403], ["users", 401],
+  ]);
+  assert.ok(timings.every(line => typeof line.ms === "number" && line.ms >= 0));
   for (const token of [READ, ROTATED]) assert.ok(!raw.includes(token));
 });
 

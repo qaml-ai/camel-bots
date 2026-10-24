@@ -1091,7 +1091,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const match = matcher(routes);
   const mutation = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
-  return async request => {
+  const handleRequest = async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     const path = url.pathname;
     // First-party telemetry endpoints are separate from the public product API.
@@ -1157,6 +1157,21 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
       console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
+    }
+  };
+
+  return async request => {
+    const tool = request.method === "GET" && /^\/api\/ops\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
+    if (!tool) return handleRequest(request);
+    // Include session lookup and database retries, and emit the final HTTP status once per request.
+    const started = Date.now();
+    let status = 500;
+    try {
+      const response = await handleRequest(request);
+      status = response?.status ?? 404;
+      return response;
+    } finally {
+      console.log(JSON.stringify({ type: "ops_tool", tool: tool.slice(0, 40), status, ms: Date.now() - started }));
     }
   };
 }
