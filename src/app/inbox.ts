@@ -136,7 +136,7 @@ export class Inbox {
       catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
       if (result.ran) continue;
       if (result.retry) retry ??= result.reason;
-      else if (!result.skipped) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
+      else if (!result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
     }
     try {
       if (retry === undefined) {

@@ -66,7 +66,7 @@ export class BotDatabase implements BotStorage, BotSql {
   private snapshotSeq = 0;
   private bytesSinceSnapshot = 0;
   private event?: EventState;
-  private turn: Promise<void> = Promise.resolve();
+  private waiting: Array<{ lane: "interactive" | "background" | "barrier"; start: () => void }> = [];
   private endTurn?: () => void;
   private turns = 0;
   /** Set when the local file may not match the log (an append failed, the worker died): rebuilt before the next event. */
@@ -134,14 +134,20 @@ export class BotDatabase implements BotStorage, BotSql {
   /** Events running or waiting their turn (`beginEvent`): how many a new one would wait behind. */
   get queued() { return this.turns; }
 
-  /** Start an event: waits for the one before to finish, then opens its transaction. */
-  async beginEvent(): Promise<void> {
-    const previous = this.turn;
-    let endTurn!: () => void;
-    this.turn = new Promise(resolve => { endTurn = resolve; });
-    this.turns++;
-    await previous;
-    this.endTurn = () => { this.turns--; endTurn(); };
+  /** Waiting only; `queued` also includes the running event. */
+  get backlog() { return Math.max(0, this.turns - 1); }
+
+  /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
+  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier"): Promise<void> {
+    const previous = this.turns++;
+    if (previous) await new Promise<void>(start => { this.waiting.push({ lane, start }); });
+    this.endTurn = () => {
+      this.turns--;
+      const barrier = this.waiting.findIndex(turn => turn.lane === "barrier");
+      const interactive = this.waiting.findIndex((turn, i) => turn.lane === "interactive" && (barrier < 0 || i < barrier));
+      const next = this.waiting.splice(interactive < 0 ? 0 : interactive, 1)[0];
+      next?.start();
+    };
     try {
       this.owned();
       // A bot whose statements keep hitting their deadline moves to a worker of its own (worker-pool.ts).

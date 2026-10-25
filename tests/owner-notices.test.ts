@@ -632,3 +632,22 @@ test("a schedule pause survives dispatch, Resume is authenticated and scoped, an
   assert.ok(fired.ran && fired.outcome.ok);
   assert.equal((await db.query("select 1 from bot_schedules where bot = $1 and name = 'later'", [id])).rowCount, 0);
 });
+
+test("flood notices are claimed once per bot per cooldown, including by concurrent senders", async () => {
+  await reset();
+  await db.query("update users set notify_offline = true where id = $1", [USERS.ana.id]);
+  const { bot } = await downApp("ana", 0, "ready", "connected");
+  await db.query("insert into bot_overloads (bot, dropped) values ($1, 17)", [bot]);
+  assert.equal((await Promise.all([notices.deliverOverloads(), notices.deliverOverloads()])).reduce((a, b) => a + b), 2);
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text!, /some messages were skipped/);
+  await db.query("update bot_overloads set last_at = now(), dropped = dropped + 1 where bot = $1", [bot]);
+  assert.equal(await notices.deliverOverloads(), 0);
+  await db.query("update bot_overloads set notified_at = now() - interval '31 minutes' where bot = $1", [bot]);
+  assert.equal(await notices.deliverOverloads(), 2);
+  assert.equal(dmsTo(USERS.ana.id).length, 2);
+  await db.query("update bot_overloads set notified_at = now() - interval '31 minutes', last_at = now() - interval '32 minutes' where bot = $1", [bot]);
+  assert.equal(await notices.deliverOverloads(), 0, "no new drops since the notice");
+  await db.query("delete from bot_overloads");
+});

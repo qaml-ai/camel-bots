@@ -862,7 +862,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -956,6 +956,41 @@ export class OwnerNotices {
         }
       }
       await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
+    }
+    return sent;
+  }
+
+  /** Flood notices use the breaker's claim-before-send and 30-minute cooldown, including after a restart. */
+  async deliverOverloads(): Promise<number> {
+    const { db, publicUrl, mail } = this.options;
+    const { rows } = await db.query(`
+      update bot_overloads m set notified_at = now()
+      from discord_bots d, app_bots b, users u
+      where m.last_at > now() - interval '1 day' and (m.notified_at is null or
+        (m.last_at > m.notified_at and m.notified_at < now() - make_interval(mins => $1)))
+        and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
+      returning m.bot, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`, [BREAKER_DEFAULTS.cooloffMin]);
+    let sent = 0;
+    for (const row of rows) {
+      const subject = `@${row.name} was flooded`;
+      const text = `Your bot @${row.name} received more events than it could handle, so some messages were skipped. Commands and buttons still get priority. See your bot: ${new URL(`/bots/${row.bot}`, publicUrl)}. To stop these notices, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+      const results: string[] = [];
+      for (const channel of ["dm", "email"] as const) {
+        if (channel === "email" && (!row.email || !mail)) continue;
+        if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
+        try {
+          if (channel === "dm") await this.dm(row.owner, text);
+          else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject, text: `${text}\n`,
+            html: userEmail({ title: subject, preheader: "Some messages were skipped.", publicUrl, body: [paragraph(text)], footer: noticeFooter(row.name, publicUrl) }) }, AbortSignal.timeout(15_000));
+          results.push(`${channel}: sent`);
+          sent++;
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "bot_overloaded", channel }));
+        } catch (error) {
+          results.push(`${channel}: ${clip(error, 120)}`);
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "bot_overloaded", channel, error: clip(error, 200) }));
+        }
+      }
+      await db.query("update bot_overloads set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
     }
     return sent;
   }

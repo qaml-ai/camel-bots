@@ -236,3 +236,17 @@ test("camelRun's caps seen coming (#311): definitions at 80% and 95% of the tena
   assert.equal((await find("camelrun_busy_refused"))[0]?.severity, "critical");
   await db.query("delete from ops_events where kind = 'busy_agent_limit'");
 });
+
+test("overload counts stay per-bot product signals and resolve when shedding stops", async () => {
+  await db.query("insert into bot_overloads (bot, dropped) values ($1, 700), ($2, 9)", BOTS.slice(0, 2));
+  const found = await find("bot_overloaded");
+  assert.equal(found.length, 2);
+  assert.deepEqual(found.map(f => f.detail?.dropped).sort((a, b) => Number(a) - Number(b)), [9, 700]);
+  for (const f of found) {
+    assert.equal(f.severity, "warn");
+    assert.equal(classOf(f), "product_signal");
+    assert.equal(f.key, `bot_overloaded:${f.detail?.bot}`);
+  }
+  await db.query("update bot_overloads set last_at = now() - interval '61 minutes'");
+  assert.deepEqual(await find("bot_overloaded"), []);
+});

@@ -6,9 +6,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { INBOX_LIMITS } from "../src/app/inbox.ts";
+import { BACKLOG_CAP, shedAtBacklog } from "../src/app/dispatcher.ts";
+import { Inbox, INBOX_LIMITS } from "../src/app/inbox.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { MemoryObjectStore } from "../src/storage/index.ts";
+import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
 import type { InteractionEvent, MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -101,4 +102,57 @@ test("an interaction that waited for its turn past the inbox's deadline is not r
   assert.equal((late as { retry?: boolean }).retry, undefined);
   assert.equal((await node.dispatcher.dispatch(click("recent", madeAgo(60_000)))).ran, true);
   assert.deepEqual(await runs(), ["recent"]);
+});
+
+test("the cap sheds background events, while interactions jump the backlog and schedules still run", { skip, timeout: 60_000 }, async () => {
+  const { node, message, click, runs } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const store = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const db = await store.open(BOT_ID);
+  await db.beginEvent();
+  // Fill the real serial queue without asking the sandbox to run 201 handlers.
+  const waiting = Array.from({ length: BACKLOG_CAP + 1 }, () => db.beginEvent("background").then(() => db.commitEvent()));
+  assert.equal(db.backlog, BACKLOG_CAP + 1);
+  for (const kind of ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"] as const) {
+    assert.deepEqual(await node.dispatcher.dispatch({ ...message("private"), kind } as any),
+      { ran: false, reason: "bot_overloaded", recorded: true });
+  }
+  const inbox = new Inbox({ db: node.db, node: "node-a", session: () => "test", dispatch: event => node.dispatcher.dispatch(event) });
+  await inbox.submit("overloaded-row", [message("private inbox content")]);
+  const { rows: [delivery] } = await node.db.query("select done_at, dropped, events from event_inbox where key = 'overloaded-row'");
+  assert.ok(delivery.done_at);
+  assert.equal(delivery.dropped, null);
+  assert.deepEqual(delivery.events, [{ bot: BOT_ID, kind: "message" }]);
+  assert.equal(await inbox.submit("overloaded-row", [message("retry")]), false);
+  const clicked = node.dispatcher.dispatch(click("priority", snowflake()));
+  const scheduled = node.dispatcher.dispatch({ kind: "schedule", bot: BOT_ID, name: "tick", guild: null, channel: null, user: null,
+    at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });
+  // Wait for both dispatches to reach beginEvent, without using timing to establish ordering.
+  await waitFor(() => db.backlog === BACKLOG_CAP + 3);
+  await db.commitEvent();
+  assert.equal((await clicked).ran, true);
+  await Promise.all(waiting);
+  assert.equal((await scheduled).ran, true);
+  assert.deepEqual(await runs(), ["first", "priority"]);
+  const { rows: [row] } = await node.db.query("select dropped from bot_overloads where bot = $1", [BOT_ID]);
+  assert.equal(Number(row.dropped), 7);
+});
+
+async function waitFor(check: () => boolean) {
+  const deadline = Date.now() + 5_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("dispatches did not reach the event queue");
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+test("cap boundary and protected event kinds", () => {
+  for (const kind of ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"]) {
+    assert.equal(shedAtBacklog({ kind } as any, BACKLOG_CAP), false);
+    assert.equal(shedAtBacklog({ kind } as any, BACKLOG_CAP + 1), true);
+  }
+  for (const kind of ["command", "interaction", "authorized", "schedule", "agent", "tool", "speech", "voice", "boost"]) {
+    assert.equal(shedAtBacklog({ kind } as any, 10_000), false);
+  }
+  assert.equal(shedAtBacklog({ kind: "message", interaction: { id: "1" } } as any, 10_000), false);
 });

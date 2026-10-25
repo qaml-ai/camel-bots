@@ -47,6 +47,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   inbox_backlog: "platform_fault",
   inbox_retries: "platform_fault",
   inbox_dropped: "platform_fault",
+  bot_overloaded: "product_signal",
   http_5xx: "platform_fault",
   /** Sign-in broken: ours (our client secret, our save) or Discord's, and nobody gets in. */
   signin_failures: "platform_fault",
@@ -346,7 +347,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
   return results.flat();
 }
 
@@ -761,6 +762,15 @@ async function gateway(db: Db, now: Date): Promise<Finding[]> {
     await db.query("delete from ops_state where key = 'gateway_missing_since'");
   }
   return findings;
+}
+
+/** Recent shedding, counted per bot; a flood is a product signal, never a platform page. */
+async function overloads(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`select o.*, d.name from bot_overloads o left join discord_bots d using (bot)
+    where o.last_at > now() - interval '1 hour'`);
+  return rows.map(row => ({ key: `bot_overloaded:${row.bot}`, check: "bot_overloaded", severity: "warn",
+    summary: `@${row.name ?? row.bot}: ${row.dropped} events skipped during a flood`,
+    detail: { bot: row.bot, dropped: Number(row.dropped), since: row.first_at, lastAt: row.last_at } }));
 }
 
 /**
@@ -1315,7 +1325,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;

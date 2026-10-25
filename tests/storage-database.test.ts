@@ -370,3 +370,24 @@ test("wrote: whether the event's own statements changed rows its commit kept (bo
     assert.equal((await copy.query("select count(*) as n from _camel_deliveries", []))[0].n, delivered);
   });
 });
+
+test("interactive events pass background work FIFO without passing default callers", async () => {
+  const { a } = await single();
+  const db = await a.store.open("priority");
+  await db.beginEvent();
+  const order: string[] = [];
+  const queue = (name: string, lane: "interactive" | "background" | "barrier") => (async () => {
+    await db.beginEvent(lane);
+    order.push(name);
+    await db.commitEvent();
+  })();
+  const waiting = [queue("message1", "background"), queue("message2", "background"),
+    queue("click1", "interactive"), queue("click2", "interactive"), queue("tool", "barrier"),
+    queue("message3", "background"), queue("click3", "interactive"), queue("agent", "barrier")];
+  assert.equal(db.backlog, 8);
+  await db.commitEvent();
+  await Promise.all(waiting);
+  assert.deepEqual(order, ["click1", "click2", "message1", "message2", "tool", "click3", "message3", "agent"]);
+  assert.equal(db.queued, 0);
+  assert.equal(db.backlog, 0);
+});

@@ -43,6 +43,19 @@ const MAX_HOPS = 2;
 export const FORWARD_WAIT_MS = 30_000;
 /** An event that waited longer than this for its bot's turn (its events before it, its database) is logged, once a minute per bot at most. */
 export const TURN_WAIT_LOG_MS = 10_000;
+/** More than this many waiting events: shed new gateway background work. */
+export const BACKLOG_CAP = 200;
+
+export function eventLane(event: BotEvent): "interactive" | "background" | "barrier" {
+  if (event.kind === "agent" || event.kind === "tool") return "barrier";
+  return event.kind === "command" || event.kind === "interaction" || event.kind === "authorized" || ("interaction" in event && !!event.interaction)
+    ? "interactive" : "background";
+}
+
+export function shedAtBacklog(event: BotEvent, waiting: number): boolean {
+  return waiting > BACKLOG_CAP && eventLane(event) === "background"
+    && ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"].includes(event.kind);
+}
 
 /** The owner a forward went to is draining or gone: worth asking again where the bot is. */
 class OwnerAway extends Error {}
@@ -115,9 +128,10 @@ const NOT_IN_VOICE = "you're not in a voice channel in this server: join one fir
 
 /**
  * `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay.
+ * `recorded`: the owner already logged this refusal.
  * `skipped`: nothing of the bot's would have run it (a message to a bot without a message handler): not a drop.
  */
-export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?: true } | { ran: true; node: string; outcome: EventOutcome };
+export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?: true; recorded?: true } | { ran: true; node: string; outcome: EventOutcome };
 
 /**
  * A draft's event run against the bot's preview database (`store`), never its live one. Its AI is paid from `owner`'s
@@ -471,7 +485,16 @@ export class Dispatcher {
       log: () => {},
     };
     const waiting = database.queued, asked = Date.now();
-    await database.beginEvent();
+    if (shedAtBacklog(event, database.backlog)) {
+      await this.options.db.query(`insert into bot_overloads (bot) values ($1)
+        on conflict (bot) do update set
+          dropped = case when bot_overloads.last_at < now() - interval '1 hour' then 1 else bot_overloads.dropped + 1 end,
+          first_at = case when bot_overloads.last_at < now() - interval '1 hour' then now() else bot_overloads.first_at end,
+          last_at = now()`, [event.bot]);
+      console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
+      return { ran: false, reason: "bot_overloaded", recorded: true };
+    }
+    await database.beginEvent(eventLane(event));
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.

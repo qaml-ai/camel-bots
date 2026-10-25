@@ -29,3 +29,25 @@ test("the sweep leaves a live-held old row alone and expires old unheld and dead
     assert.equal(row.attempts, 2, row.key);
   }
 });
+
+test("shed events finish their inbox row, strip content and are neither retried nor inbox drops", async () => {
+  let dispatched = 0, givenUp = 0;
+  const inbox = new Inbox({ db, node: "shedder", session: () => "shed-session", dispatch: async () => {
+    dispatched++;
+    return { ran: false, reason: "bot_overloaded", recorded: true };
+  }, onGiveUp: async () => { givenUp++; } });
+  const events = [{ kind: "message", bot: "flooded", message: { content: "private message" } }] as any;
+  assert.equal(await inbox.submit("shed", events), true);
+  const { rows: [row] } = await db.query("select done_at, dropped, node, session, events, attempts from event_inbox where key = 'shed'");
+  assert.ok(row.done_at);
+  assert.equal(row.dropped, null);
+  assert.equal(row.node, null);
+  assert.equal(row.session, null);
+  assert.deepEqual(row.events, [{ kind: "message", bot: "flooded" }]);
+  assert.equal(row.attempts, 1);
+  assert.equal(await inbox.submit("shed", events), false);
+  await inbox.sweep();
+  await Promise.all([...inbox.running]);
+  assert.equal(dispatched, 1);
+  assert.equal(givenUp, 0);
+});
