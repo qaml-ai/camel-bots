@@ -97,6 +97,8 @@ export class Inbox {
         from (
           select key from event_inbox e where done_at is null and (
             (session is null and (created_at < now() - $4 * interval '1 millisecond' or due_at <= now()))
+            -- A backstop: a row a live session has held four times maxAgeMs is one it lost.
+            or created_at < now() - 4 * $4 * interval '1 millisecond'
             or (session is not null and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
           order by due_at limit $3 for update skip locked
         ) due
