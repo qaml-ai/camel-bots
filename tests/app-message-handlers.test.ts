@@ -186,14 +186,14 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
 
   // Released since the dispatcher routed it (its first read saw v1): the owner reads it again, and runs nothing.
   await db.query("update bot_releases set version = 2 where bot = 'chatter'");
-  const released = versions.released.bind(versions);
+  const released = versions.releasedMetadata.bind(versions);
   let stale = true;
-  versions.released = async bot => bot === "chatter" && stale ? (stale = false, versions.get("chatter", 1)) : released(bot);
+  versions.releasedMetadata = async bot => bot === "chatter" && stale ? (stale = false, { version: 1, handlers: ["message"] }) : released(bot);
   const late = await dispatcher.dispatch({
     kind: "message", bot: "chatter", guild: GUILD, channel: SHARED, user: { id: USER.id, name: "Ana" }, at: Date.now(),
     message: { id: snowflake(), content: "late", mentionsBot: false },
   });
-  versions.released = released;
+  versions.releasedMetadata = released;
   assert.deepEqual([late, stale], [{ ran: false, reason: "the bot has no message handler", skipped: true }, false]);
   assert.deepEqual(await ran("chatter"), [...chatted3, "message"], "no Activity row");
 });

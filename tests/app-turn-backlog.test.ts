@@ -94,6 +94,36 @@ test("a retry of a delivery still running or waiting its turn joins that run: th
   assert.deepEqual(await node.dispatcher.dispatch({ ...original }), { ran: false, reason: "the event was delivered already" });
 });
 
+test("concurrent owner events share one script load and one immutable version", { skip, timeout: 60_000 }, async () => {
+  const { node, message } = await setup();
+  const get = node.versions.get.bind(node.versions), shared = node.versions.shared.bind(node.versions);
+  let release!: () => void, arrived!: () => void, loads = 0, requests = 0;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const allArrived = new Promise<void>(resolve => { arrived = resolve; });
+  const versions: unknown[] = [];
+  node.versions.get = async (...args) => { loads++; await held; return get(...args); };
+  node.versions.shared = async (...args) => {
+    const value = shared(...args);
+    if (++requests === 10) arrived();
+    const version = await value;
+    versions.push(version);
+    return version;
+  };
+  const runs = Array.from({ length: 10 }, (_, i) => node.dispatcher.dispatch(message(`event-${i}`)));
+  try {
+    await allArrived;
+    assert.equal(loads, 1);
+    release();
+    assert.ok((await Promise.all(runs)).every(result => result.ran));
+    assert.ok(versions.every(version => version === versions[0]));
+  } finally {
+    release();
+    await Promise.allSettled(runs);
+    node.versions.get = get;
+    node.versions.shared = shared;
+  }
+});
+
 test("an interaction that waited for its turn past the inbox's deadline is not run late; a recent one is", { skip, timeout: 60_000 }, async () => {
   const { node, click, runs } = await setup();
   const late = await node.dispatcher.dispatch(click("late", madeAgo(INBOX_LIMITS.maxAgeMs + 30_000)));
@@ -113,6 +143,8 @@ test("the cap sheds background events, while interactions jump the backlog and s
   // Fill the real serial queue without asking the sandbox to run 201 handlers.
   const waiting = Array.from({ length: BACKLOG_CAP + 1 }, () => db.beginEvent("background").then(() => db.commitEvent()));
   assert.equal(db.backlog, BACKLOG_CAP + 1);
+  const shared = node.versions.shared.bind(node.versions);
+  node.versions.shared = async () => { throw new Error("shed events must not load scripts"); };
   for (const kind of ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"] as const) {
     assert.deepEqual(await node.dispatcher.dispatch({ ...message("private"), kind } as any),
       { ran: false, reason: "bot_overloaded", recorded: true });
@@ -124,6 +156,7 @@ test("the cap sheds background events, while interactions jump the backlog and s
   assert.equal(delivery.dropped, null);
   assert.deepEqual(delivery.events, [{ bot: BOT_ID, kind: "message" }]);
   assert.equal(await inbox.submit("overloaded-row", [message("retry")]), false);
+  node.versions.shared = shared;
   const clicked = node.dispatcher.dispatch(click("priority", snowflake()));
   const scheduled = node.dispatcher.dispatch({ kind: "schedule", bot: BOT_ID, name: "tick", guild: null, channel: null, user: null,
     at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });

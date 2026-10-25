@@ -21,7 +21,49 @@ export interface VersionSource {
  */
 export class Versions {
   private readonly db: pg.Pool;
-  constructor(db: pg.Pool) { this.db = db; }
+  // Immutable bundles are shared to bound heap use during raids; the release pointer is always read fresh.
+  private readonly bundles = new Map<string, { value: BotVersion; bytes: number }>();
+  private readonly loading = new Map<string, Promise<BotVersion | null>>();
+  private bytes = 0;
+  private readonly maxBytes: number;
+  constructor(db: pg.Pool, maxBytes = 64 * 1024 * 1024) { this.db = db; this.maxBytes = maxBytes; }
+
+  /** Routing needs no script or manifest, even while a forward waits on another node. */
+  async releasedMetadata(bot: string): Promise<Pick<BotVersion, "version" | "handlers"> | null> {
+    const { rows } = await this.db.query(`select v.version, v.handlers from bot_releases r
+      join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+    return rows[0] ? { version: rows[0].version, ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
+  }
+
+  /** One load per bundle at a time; LRU bounds retained UTF-16 payload and entry overhead. */
+  shared(bot: string, version: number): Promise<BotVersion | null> {
+    const key = `${bot}/${version}`;
+    const cached = this.bundles.get(key);
+    if (cached) {
+      this.bundles.delete(key);
+      this.bundles.set(key, cached);
+      return Promise.resolve(cached.value);
+    }
+    const pending = this.loading.get(key);
+    if (pending) return pending;
+    const load = this.get(bot, version).then(value => {
+      if (!value) return null;
+      freeze(value);
+      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length);
+      if (bytes <= this.maxBytes) {
+        while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
+          const [oldest, entry] = this.bundles.entries().next().value!;
+          this.bundles.delete(oldest);
+          this.bytes -= entry.bytes;
+        }
+        this.bundles.set(key, { value, bytes });
+        this.bytes += bytes;
+      }
+      return value;
+    }).finally(() => this.loading.delete(key));
+    this.loading.set(key, load);
+    return load;
+  }
 
   /**
    * Store a new version (the next number for the bot), with what it was built from when known: the hash of its sources,
@@ -73,4 +115,9 @@ export class Versions {
     const { rows } = await this.db.query("select version from bot_releases where bot = $1", [bot]);
     return rows[0] ? this.get(bot, rows[0].version) : null;
   }
+}
+
+function freeze(value: object): void {
+  for (const child of Object.values(value)) if (child && typeof child === "object") freeze(child);
+  Object.freeze(value);
 }

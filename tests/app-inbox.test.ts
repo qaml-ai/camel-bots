@@ -51,3 +51,74 @@ test("shed events finish their inbox row, strip content and are neither retried 
   assert.equal(dispatched, 1);
   assert.equal(givenUp, 0);
 });
+
+test("takeover paces a 500-row bot backlog, leaves room for other bots, and counts running rows", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into nodes (node, session, expires_at) values ('new-owner', 'live', now() + interval '1 hour')");
+  await db.query(`insert into event_inbox (key, events, node, session)
+    select 'raid-' || n, '[{"bot":"raid","kind":"message"}]'::jsonb, 'dead', 'gone' from generate_series(1, 500) n`);
+  await db.query(`insert into event_inbox (key, events, node, session, due_at) values
+    ('other', '[{"bot":"other","kind":"message"}]', 'dead', 'gone', now() + interval '1 second'),
+    ('multi', '[{"bot":"raid","kind":"message"},{"bot":"other","kind":"message"}]', 'dead', 'gone', now() + interval '2 seconds')`);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const claimed: string[] = [];
+  const inbox = new Inbox({ db, node: "new-owner", session: () => "live", dispatch: async event => {
+    claimed.push(event.bot);
+    await held;
+    return { ran: false, reason: "done", skipped: true };
+  } });
+  try {
+    await Promise.all([inbox.sweep(), inbox.sweep()]);
+    assert.equal(claimed.filter(bot => bot === "raid").length, 20);
+    assert.equal(claimed.filter(bot => bot === "other").length, 1);
+    await inbox.sweep();
+    assert.equal(claimed.length, 21, "running rows consume the next sweep's allowance");
+    assert.equal((await db.query("select count(*)::int as n from event_inbox where node = 'dead' and done_at is null")).rows[0].n, 481);
+    release();
+    await Promise.all([...inbox.running]);
+    await inbox.sweep();
+    await Promise.all([...inbox.running]);
+    assert.equal(claimed.filter(bot => bot === "raid").length, 40, "completed rows release capacity");
+  } finally {
+    release();
+    await Promise.all([...inbox.running]);
+  }
+});
+
+test("takeover skips locked rows and admits at most K rows for every bot in a multi-bot row", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into nodes (node, session, expires_at) values ('takeover', 'live', now() + interval '1 hour')");
+  await db.query(`insert into event_inbox (key, events) values
+    ('a', '[{"bot":"a","kind":"message"},{"bot":"b","kind":"message"}]'),
+    ('b', '[{"bot":"b","kind":"message"}]'),
+    ('c', '[{"bot":"c","kind":"message"}]')`);
+  const lock = await db.connect();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const claimed: string[] = [];
+  const inbox = new Inbox({ db, node: "takeover", session: () => "live", limits: { perBot: 1 }, dispatch: async event => {
+    claimed.push(event.bot);
+    await held;
+    return { ran: false, reason: "done", skipped: true };
+  } });
+  try {
+    await lock.query("begin");
+    await lock.query("select key from event_inbox where key = 'c' for update");
+    await inbox.sweep();
+    assert.deepEqual(claimed, ["a"]);
+    await lock.query("rollback");
+    await inbox.sweep();
+    assert.deepEqual(claimed, ["a", "c"]);
+    release();
+    await Promise.all([...inbox.running]);
+    assert.deepEqual(claimed, ["a", "c", "b"]);
+  } finally {
+    await lock.query("rollback");
+    lock.release();
+    release();
+    await Promise.all([...inbox.running]);
+  }
+});

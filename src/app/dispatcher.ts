@@ -215,7 +215,7 @@ export class Dispatcher {
 
   private async route(event: BotEvent, hops: number): Promise<Dispatched> {
     const { versions, db } = this.options;
-    const version = await versions.released(event.bot);
+    const version = await versions.releasedMetadata(event.bot);
     if (!version) {
       await this.countDm(event, "not_run");
       return { ran: false, reason: "the bot has no released version" };
@@ -437,19 +437,25 @@ export class Dispatcher {
   private async runHere(event: BotEvent): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     const database = await store.open(event.bot);
-    // Read again here: a release may have landed since routing, and the owner runs what is current.
-    const version = await versions.released(event.bot);
-    if (!version) return { ran: false, reason: "the bot has no released version" };
-    if (event.kind === "message") {
-      // Released since routing, without a message handler: nothing to run, and no Activity row for it.
-      if (!hearsMessages(version)) {
-        await this.countDm(event, "skipped");
-        return { ran: false, reason: "the bot has no message handler", skipped: true };
-      }
-      // A version made before handlers were kept: this message runs as it always did, and its handlers are worked out
-      // beside it (not waited for), so the next is routed by them.
-      if (!version.handlers) void this.learnHandlers(version);
+    if (shedAtBacklog(event, database.backlog)) {
+      await this.options.db.query(`insert into bot_overloads (bot) values ($1)
+        on conflict (bot) do update set
+          dropped = case when bot_overloads.last_at < now() - interval '1 hour' then 1 else bot_overloads.dropped + 1 end,
+          first_at = case when bot_overloads.last_at < now() - interval '1 hour' then now() else bot_overloads.first_at end,
+          last_at = now()`, [event.bot]);
+      console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
+      return { ran: false, reason: "bot_overloaded", recorded: true };
     }
+    // Read again here: a release may have landed since routing, and the owner runs what is current.
+    const metadata = await versions.releasedMetadata(event.bot);
+    if (!metadata) return { ran: false, reason: "the bot has no released version" };
+    if (event.kind === "message" && !hearsMessages(metadata)) {
+      await this.countDm(event, "skipped");
+      return { ran: false, reason: "the bot has no message handler", skipped: true };
+    }
+    const version = await versions.shared(event.bot, metadata.version);
+    if (!version) return { ran: false, reason: "the bot has no released version" };
+    if (event.kind === "message" && !metadata.handlers) void this.learnHandlers(version);
     const hostLogs: EventOutcome["logs"] = [];
     const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
@@ -485,15 +491,6 @@ export class Dispatcher {
       log: () => {},
     };
     const waiting = database.queued, asked = Date.now();
-    if (shedAtBacklog(event, database.backlog)) {
-      await this.options.db.query(`insert into bot_overloads (bot) values ($1)
-        on conflict (bot) do update set
-          dropped = case when bot_overloads.last_at < now() - interval '1 hour' then 1 else bot_overloads.dropped + 1 end,
-          first_at = case when bot_overloads.last_at < now() - interval '1 hour' then now() else bot_overloads.first_at end,
-          last_at = now()`, [event.bot]);
-      console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
-      return { ran: false, reason: "bot_overloaded", recorded: true };
-    }
     await database.beginEvent(eventLane(event));
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event

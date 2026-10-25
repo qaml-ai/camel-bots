@@ -16,7 +16,9 @@ import type pg from "pg";
 import type { BotEvent } from "../types.ts";
 import type { Dispatched } from "./dispatcher.ts";
 
-export const INBOX_LIMITS = Object.freeze({ attempts: 20, maxAgeMs: 14 * 60_000, backoffMs: 1_000, maxBackoffMs: 15_000, batch: 50 });
+export const INBOX_LIMITS = Object.freeze({ attempts: 20, maxAgeMs: 14 * 60_000, backoffMs: 1_000, maxBackoffMs: 15_000, batch: 50, perBot: 20 });
+
+type InboxLimits = { [K in keyof typeof INBOX_LIMITS]: number };
 
 export interface InboxOptions {
   db: pg.Pool;
@@ -29,7 +31,7 @@ export interface InboxOptions {
   onGiveUp?: (event: BotEvent) => Promise<void>;
   /** How often this node looks for rows to retry (1 s). */
   tickMs?: number;
-  limits?: Partial<typeof INBOX_LIMITS>;
+  limits?: Partial<InboxLimits>;
 }
 
 /** A done row's events: who each went to and what kind, never what it said (message content, options, attachments). */
@@ -41,7 +43,7 @@ export class Inbox {
   /** Submissions and retries under way here, for drain. */
   readonly running = new Set<Promise<unknown>>();
   readonly #options: InboxOptions;
-  readonly #limits: typeof INBOX_LIMITS;
+  readonly #limits: InboxLimits;
   #timer?: ReturnType<typeof setInterval>;
   #sweeping?: Promise<void>;
 
@@ -76,7 +78,7 @@ export class Inbox {
   }
 
   start() {
-    this.#timer ??= setInterval(() => { this.#sweeping ??= this.sweep().finally(() => { this.#sweeping = undefined; }); }, this.#options.tickMs ?? 1_000);
+    this.#timer ??= setInterval(() => { void this.sweep(); }, this.#options.tickMs ?? 1_000);
     this.#timer.unref();
   }
 
@@ -87,24 +89,47 @@ export class Inbox {
   }
 
   /** Take rows that are due again, or whose node died running them, and run them (or give them up). */
-  async sweep(): Promise<void> {
+  sweep(): Promise<void> {
+    return this.#sweeping ??= this.#sweep().finally(() => { this.#sweeping = undefined; });
+  }
+
+  async #sweep(): Promise<void> {
     const { db, node, session } = this.#options;
     const limits = this.#limits;
     let rows: Row[];
     try {
+      // Count each row against every bot it carries, including work this node already holds.
       ({ rows } = await db.query<Row>(`
-        update event_inbox i set node = $1, session = $2, attempts = i.attempts + 1
-        from (
-          select key from event_inbox e where done_at is null and (
+        with eligible as materialized (
+          select e.key, e.events, e.due_at, e.attempts from event_inbox e where done_at is null and (
             (session is null and (created_at < now() - $4 * interval '1 millisecond' or due_at <= now()))
             -- A backstop: a row a live session has held four times maxAgeMs is one it lost.
             or created_at < now() - 4 * $4 * interval '1 millisecond'
             or (session is not null and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
-          order by due_at limit $3 for update skip locked
+        ), held as (
+          select b.bot, count(*) as running from event_inbox e
+          cross join lateral (select distinct event->>'bot' as bot from jsonb_array_elements(e.events) event) b
+          where e.done_at is null and e.node = $1 and e.session = $2
+            and not exists (select 1 from eligible where eligible.key = e.key)
+          group by b.bot
+        ), ranked as (
+          select e.key, b.bot, row_number() over (partition by b.bot order by e.due_at, e.key) as position
+          from eligible e left join lateral
+            (select distinct event->>'bot' as bot from jsonb_array_elements(e.events) event) b on true
+        ), allowed as (
+          select r.key from ranked r left join held h on h.bot = r.bot
+          group by r.key having bool_and(r.position + coalesce(h.running, 0) <= $5)
+        )
+        update event_inbox i set node = $1, session = $2, attempts = i.attempts + 1
+        from (
+          select e.key from event_inbox e join allowed a on a.key = e.key
+          join eligible ready on ready.key = e.key and ready.attempts = e.attempts
+          where e.done_at is null
+          order by e.due_at, e.key limit $3 for update of e skip locked
         ) due
         where i.key = due.key
         returning i.key, i.events, i.attempts, i.created_at < now() - $4 * interval '1 millisecond' as expired`,
-      [node, session(), limits.batch, limits.maxAgeMs]));
+      [node, session(), limits.batch, limits.maxAgeMs, limits.perBot]));
     } catch (error) {
       console.error(JSON.stringify({ type: "inbox_sweep_failed", error: (error as Error).message }));
       return;
