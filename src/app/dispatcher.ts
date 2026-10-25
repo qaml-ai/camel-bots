@@ -438,11 +438,12 @@ export class Dispatcher {
     const { store, versions, outbound, ai, schedules } = this.options;
     const database = await store.open(event.bot);
     if (shedAtBacklog(event, database.backlog)) {
+      // Counting it must not turn the shed into a retry: a raid's database hiccup would re-send what was shed.
       await this.options.db.query(`insert into bot_overloads (bot) values ($1)
         on conflict (bot) do update set
           dropped = case when bot_overloads.last_at < now() - interval '1 hour' then 1 else bot_overloads.dropped + 1 end,
           first_at = case when bot_overloads.last_at < now() - interval '1 hour' then now() else bot_overloads.first_at end,
-          last_at = now()`, [event.bot]);
+          last_at = now()`, [event.bot]).catch(error => console.error(JSON.stringify({ type: "bot_overload_count_failed", bot: event.bot, error: (error as Error).message })));
       console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
       return { ran: false, reason: "bot_overloaded", recorded: true };
     }
@@ -536,7 +537,7 @@ export class Dispatcher {
     // run again.
     if (!outcome.ok && delivery) {
       try {
-        await database.beginEvent();
+        await database.beginEvent(eventLane(event));
         await database.commitEvent({ delivery });
       } catch (error) { console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
     }

@@ -101,11 +101,14 @@ export class Inbox {
       // Count each row against every bot it carries, including work this node already holds.
       ({ rows } = await db.query<Row>(`
         with eligible as materialized (
-          select e.key, e.events, e.due_at, e.attempts from event_inbox e where done_at is null and (
+          select e.key, e.due_at, e.attempts, array(select distinct event->>'bot' from jsonb_array_elements(e.events) event) as bots
+          from event_inbox e where done_at is null and (
             (session is null and (created_at < now() - $4 * interval '1 millisecond' or due_at <= now()))
             -- A backstop: a row a live session has held four times maxAgeMs is one it lost.
             or created_at < now() - 4 * $4 * interval '1 millisecond'
             or (session is not null and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
+          -- Bounded: a sweep ranks the oldest due rows, not every pending one, each second on every node.
+          order by e.due_at limit 1000
         ), held as (
           select b.bot, count(*) as running from event_inbox e
           cross join lateral (select distinct event->>'bot' as bot from jsonb_array_elements(e.events) event) b
@@ -114,8 +117,7 @@ export class Inbox {
           group by b.bot
         ), ranked as (
           select e.key, b.bot, row_number() over (partition by b.bot order by e.due_at, e.key) as position
-          from eligible e left join lateral
-            (select distinct event->>'bot' as bot from jsonb_array_elements(e.events) event) b on true
+          from eligible e left join lateral unnest(e.bots) b(bot) on true
         ), allowed as (
           select r.key from ranked r left join held h on h.bot = r.bot
           group by r.key having bool_and(r.position + coalesce(h.running, 0) <= $5)
