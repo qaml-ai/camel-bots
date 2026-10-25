@@ -15,6 +15,7 @@ import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
+import { releaseSha } from "./release.ts";
 
 const env = process.env;
 const required = (name: string) => {
@@ -38,7 +39,7 @@ function shards(value = "all") {
 
 /** On ECS (Fargate), this container's metadata: its networks, and its image. */
 const ecsMetadata = env.ECS_CONTAINER_METADATA_URI_V4
-  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; Networks?: { IPv4Addresses?: string[] }[]; Labels?: Record<string, string> }
+  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; ImageID?: string; Networks?: { IPv4Addresses?: string[] }[]; Labels?: Record<string, string> }
   : undefined;
 
 /** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
@@ -53,10 +54,10 @@ function ecsInternalUrl(port: number) {
 const dir = resolve(env.DATA_DIR ?? "data");
 const port = Number(env.PORT ?? 8080);
 const internalUrl = env.INTERNAL_URL || ecsInternalUrl(port);
-// What this node runs: GIT_SHA, or on ECS its image's tag (the commit's first 12 characters, infra/ecs-deploy.sh).
+// What this node runs: GIT_SHA, an ECS image tag or revision label, else its short digest (infra/ecs-deploy.sh).
 const release = {
   version: (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version,
-  sha: env.GIT_SHA || ecsMetadata?.Image?.split(":").pop() || null,
+  sha: releaseSha(env.GIT_SHA, ecsMetadata),
 };
 // What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
 // or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars

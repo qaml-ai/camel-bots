@@ -320,7 +320,7 @@ test("the watcher emails platform faults once, resolves long incidents, and supp
   await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
 });
 
-test("#198: the inbox's drops of a bot whose own app is down are its app's problem (app_status), not a platform fault; anyone else's still page", async () => {
+test("#198: the inbox's drops of a bot whose own app is down are its app's problem (app_status), not a platform fault; shared-app drops are counted", async () => {
   // As on 2026-10-14: Discord refused one bot's own token (4004: needs_token), and its 5-minute schedule was retried 20
   // times and given up on, again and again. Ana's app is needs_token here, so her bot is that bot.
   const keys: string[] = [];
@@ -337,13 +337,57 @@ test("#198: the inbox's drops of a bot whose own app is down are its app's probl
   const app = (await detect(db)).find(finding => finding.key === "app_status:600000000000000001")!;
   assert.deepEqual([app.check, classOf(app), app.detail?.status], ["app_status", "user_fault", "needs_token"], "the app's own finding is the owner's, as it was");
 
-  // A bot on the shared app (or our database or nodes failing for everyone): critical and ours, as before.
+  // A single bot on the shared app is counted, but its drops alone are a per-bot signal.
   await row("schedule:bshared000000000001:tick:1760400000000", "bshared000000000001", true);
   await row("app:600000000000000777:MESSAGE_CREATE:1", "bshared000000000002", false);
   const found = await inbox();
-  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["inbox:retries", "warn", "platform_fault"], ["inbox:dropped", "critical", "platform_fault"]]);
-  assert.deepEqual(found.map(finding => finding.detail), [{ retrying: 1, maxAttempts: 7, oldest: found[0]!.detail!.oldest, ownAppDown: 7 }, { dropped: 1, ownAppDown: 7 }]);
+  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["inbox:retries", "warn", "platform_fault"], ["inbox:dropped:bshared000000000001", "warn", "product_signal"]]);
+  assert.deepEqual(found.map(finding => finding.detail), [{ retrying: 1, maxAttempts: 7, oldest: found[0]!.detail!.oldest, ownAppDown: 7 }, { bot: "bshared000000000001", dropped: 1, total: 1, remainder: 0, ownAppDown: 7 }]);
   await db.query("delete from event_inbox where key = any($1)", [keys]);
+});
+
+test("inbox concentration names a hot bot; spread or a threshold-sized remainder still pages", async () => {
+  await db.query("insert into discord_bots (bot, name, manifest) values ('inbox-hot', 'anti-raid', '{}')");
+  const findings = async () => (await detect(db)).filter(f => f.check === "inbox_backlog" || f.check === "inbox_dropped");
+  const seed = async (hot: number, other: number, dropped = false, mixed = false) => {
+    await db.query("delete from event_inbox where key like 'concentration:%'");
+    // A live session holds these rows, as in the raid: the background sweep must leave them alone.
+    await db.query(`insert into event_inbox (key, events, node, session, created_at, done_at, dropped)
+      select 'concentration:' || n, case when $4 then '[{"bot":"inbox-hot"},{"bot":"inbox-other"}]'::jsonb
+        else jsonb_build_array(jsonb_build_object('bot', case when n <= $1 then 'inbox-hot' else 'inbox-other' end)) end,
+        node, session, now() - interval '3 minutes', case when $3 then now() end, case when $3 then 'expired' end
+      from nodes cross join generate_series(1, $1::int + $2::int) n where node = 'ops-node'`, [hot, other, dropped, mixed]);
+  };
+  try {
+    await seed(80, 19);
+    let found = await findings();
+    assert.equal(found.length, 1);
+    assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:backlog:inbox-hot", "warn", "product_signal"]);
+    assert.match(found[0].summary, /@anti-raid: 80 events/);
+    assert.equal(found[0].detail?.remainder, 19);
+    assert.equal(found[0].confirmMs, 5 * 60_000);
+    await seed(76, 19); // Exactly 80%.
+    assert.equal((await findings())[0].key, "inbox:backlog:inbox-hot");
+    await seed(75, 19); // Under 80%, even though the remainder is below 20.
+    assert.equal((await findings())[0].key, "inbox:backlog");
+    await seed(80, 20); // Exactly 80%, but the remainder reaches the platform threshold.
+    found = await findings();
+    assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:backlog", "critical", "platform_fault"]);
+    await seed(10, 10);
+    assert.equal((await findings())[0].key, "inbox:backlog");
+    await seed(20, 0, false, true);
+    assert.equal((await findings())[0].key, "inbox:backlog", "multi-bot rows cannot be attributed to one bot");
+    await seed(10, 0, true);
+    found = await findings();
+    assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:dropped:inbox-hot", "warn", "product_signal"]);
+    assert.match(found[0].summary, /@anti-raid: 10 events/);
+    await seed(10, 1, true);
+    found = await findings();
+    assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:dropped", "critical", "platform_fault"]);
+  } finally {
+    await db.query("delete from event_inbox where key like 'concentration:%'");
+    await db.query("delete from discord_bots where bot = 'inbox-hot'");
+  }
 });
 
 test("every check has a class; a finding's own class wins; bot failures the runtime caused are a platform fault", async () => {

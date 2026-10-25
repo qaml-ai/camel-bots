@@ -767,17 +767,26 @@ async function gateway(db: Db, now: Date): Promise<Finding[]> {
  * The inbox's health. Events of bots whose own Discord app can't be used now (needs a new token, disabled, deleted)
  * are left out of every count: they fail because of that app, which app_status reports as the owner's to fix, and the
  * dispatcher no longer retries them (src/app/dispatcher.ts); how many there were is in the detail. Everything else, a
- * database or a node of ours failing included, counts as before.
+ * database or a node of ours failing included, counts. A single hot bot is a product signal while the remainder
+ * stays below the platform threshold.
  */
 async function inbox(db: Db): Promise<Finding[]> {
   const { stale, confirmMin, attempts } = THRESHOLDS.inbox;
   const { rows: [row] } = await db.query(`
     with recent as (
-      select i.*, exists (
+      select i.*, case when not exists (
+        select 1 from jsonb_array_elements(i.events) e where e->>'bot' is distinct from i.events->0->>'bot'
+      ) then i.events->0->>'bot' end as bot, exists (
         select 1 from discord_bots d join discord_apps a on a.application_id = d.app
         where d.bot = i.events->0->>'bot' and a.status <> 'ready') as app_down
-      from event_inbox i where done_at is null or done_at > now() - interval '1 hour')
-    select count(*) filter (where not app_down and done_at is null and created_at < now() - interval '2 minutes')::int as stale,
+      from event_inbox i where done_at is null or done_at > now() - interval '1 hour'),
+    per_bot as (
+      select bot, count(*) filter (where done_at is null and created_at < now() - interval '2 minutes')::int as stale,
+        count(*) filter (where dropped is not null and done_at > now() - interval '1 hour')::int as dropped
+      from recent where not app_down and bot is not null group by bot)
+    select (select coalesce(jsonb_agg(jsonb_build_object('bot', p.bot, 'name', d.name, 'stale', p.stale, 'dropped', p.dropped)), '[]'::jsonb)
+      from per_bot p left join discord_bots d on d.bot = p.bot) as bots,
+      count(*) filter (where not app_down and done_at is null and created_at < now() - interval '2 minutes')::int as stale,
       count(*) filter (where not app_down and done_at is null and attempts >= $1)::int as retrying,
       coalesce(max(attempts) filter (where not app_down and done_at is null), 0)::int as max_attempts,
       count(*) filter (where not app_down and dropped is not null and done_at > now() - interval '1 hour')::int as dropped,
@@ -787,9 +796,23 @@ async function inbox(db: Db): Promise<Finding[]> {
   const findings: Finding[] = [];
   const oldest = row.oldest ? (row.oldest as Date).toISOString() : null;
   const left = row.own_app_down ? { ownAppDown: row.own_app_down } : {};
-  if (row.stale >= stale) findings.push({ key: "inbox:backlog", check: "inbox_backlog", severity: "critical", confirmMs: confirmMin * 60_000, summary: `Event inbox: ${row.stale} events pending over 2 minutes`, detail: { stale: row.stale, oldest, ...left } });
+  // A hot bot is a product signal only while the rest stays below the platform threshold. Multi-bot rows stay platform-wide.
+  const dominant = (field: "stale" | "dropped", threshold: number) =>
+    (row.bots as { bot: string; name: string | null; stale: number; dropped: number }[])
+      .find(bot => bot[field] >= row[field] * 0.8 && row[field] - bot[field] < threshold);
+  if (row.stale >= stale) {
+    const bot = dominant("stale", stale);
+    findings.push(bot
+      ? { key: `inbox:backlog:${bot.bot}`, check: "inbox_backlog", severity: "warn", class: "product_signal", confirmMs: confirmMin * 60_000, summary: `@${bot.name ?? bot.bot}: ${bot.stale} events pending over 2 minutes`, detail: { bot: bot.bot, stale: bot.stale, total: row.stale, remainder: row.stale - bot.stale, oldest, ...left } }
+      : { key: "inbox:backlog", check: "inbox_backlog", severity: "critical", confirmMs: confirmMin * 60_000, summary: `Event inbox: ${row.stale} events pending over 2 minutes`, detail: { stale: row.stale, oldest, ...left } });
+  }
   if (row.retrying > 0) findings.push({ key: "inbox:retries", check: "inbox_retries", severity: "warn", summary: `Event inbox: ${row.retrying} events retried ${attempts}+ times (max ${row.max_attempts})`, detail: { retrying: row.retrying, maxAttempts: row.max_attempts, oldest, ...left } });
-  if (row.dropped > 0) findings.push({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped, ...left } });
+  if (row.dropped > 0) {
+    const bot = dominant("dropped", 1);
+    findings.push(bot
+      ? { key: `inbox:dropped:${bot.bot}`, check: "inbox_dropped", severity: "warn", class: "product_signal", summary: `@${bot.name ?? bot.bot}: ${bot.dropped} events given up on in the last hour`, detail: { bot: bot.bot, dropped: bot.dropped, total: row.dropped, remainder: row.dropped - bot.dropped, ...left } }
+      : { key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped, ...left } });
+  }
   return findings;
 }
 

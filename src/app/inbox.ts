@@ -6,7 +6,7 @@
  * draining node, a forwarding error), the row is let go and retried after a backoff; when the node running it dies (its
  * heartbeat in `nodes` expires), another node's sweep runs it again. Every event carries its key as `delivery`, which the
  * owner records in the bot's database with the handler's writes (Dispatcher), so a retry of an event that committed
- * does nothing. Rows out of attempts or past `maxAgeMs` (inside an interaction token's 15 minutes) are given up on.
+ * does nothing. Rows no live session holds are given up on when out of attempts or past `maxAgeMs` (14 minutes).
  *
  * Message content is kept no longer than delivery needs (docs/operations/data-handling.md): once its events ran, a row
  * keeps only each event's bot and kind (`events` then names who it went to, nothing it said), its key for de-duplication
@@ -96,8 +96,7 @@ export class Inbox {
         update event_inbox i set node = $1, session = $2, attempts = i.attempts + 1
         from (
           select key from event_inbox e where done_at is null and (
-            created_at < now() - $4 * interval '1 millisecond'
-            or (session is null and due_at <= now())
+            (session is null and (created_at < now() - $4 * interval '1 millisecond' or due_at <= now()))
             or (session is not null and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
           order by due_at limit $3 for update skip locked
         ) due
@@ -146,7 +145,7 @@ export class Inbox {
       console.error(JSON.stringify({ type: "event_retry", key, attempts, delayMs, reason: retry }));
       await db.query("update event_inbox set node = null, session = null, due_at = now() + $2 * interval '1 millisecond' where key = $1 and done_at is null", [key, delayMs]);
     } catch (error) {
-      // The row stays this node's: past maxAgeMs a sweep gives it up (or, should this node die, runs it again).
+      // The row stays this node's until its session dies; a sweep then retries it or gives it up if expired.
       console.error(JSON.stringify({ type: "inbox_update_failed", key, error: (error as Error).message }));
     }
   }
