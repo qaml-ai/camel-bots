@@ -51,15 +51,16 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     return undefined;
   };
   const keys = ed25519();
-  const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
   const v8 = new V8Exec({ prespawn: 2 });
   const nodes: BotsNode[] = [];
+  // Before anything that can fail: a server left listening keeps this file's process alive, and the run waits on it.
   after(async () => {
     for (const node of nodes) await node.crash().catch(() => {});
     v8.close();
     await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
   });
+  const { pool } = await testDatabase();
   const dirs = new Map<string, string>();
   const start = async (name: string, withGateway: boolean) => {
     dirs.set(name, tempDir());
@@ -215,8 +216,14 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
     if (req.method === "GET" && /\/guilds\/\d+\/commands$/.test(req.path)) return { body: [] };
     return apps.handle(req);
   };
-  const { pool } = await testDatabase();
   const v8 = new V8Exec({ prespawn: 1 });
+  const nodes: BotsNode[] = [];
+  after(async () => {
+    for (const node of nodes) await node.crash().catch(() => {});
+    v8.close();
+    await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
+  });
+  const { pool } = await testDatabase();
   const vault = new LocalTokenVault(randomBytes(32));
   const node = await createNode({
     node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
@@ -227,11 +234,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
     apps: { vault },
     schedulerTickMs: 50,
   });
-  after(async () => {
-    await node.crash().catch(() => {});
-    v8.close();
-    await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
-  });
+  nodes.push(node);
 
   // The owner connects their app. Discord checks the endpoint with a signed PING, which the node answers.
   await node.db.query("insert into users (id, name) values ($1, 'Ana')", [USER.id]);

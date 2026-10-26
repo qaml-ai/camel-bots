@@ -83,16 +83,17 @@ async function cluster() {
     return undefined;
   };
   const keys = ed25519();
-  const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
   const v8 = new V8Exec({ prespawn: 2 });
   const nodes: BotsNode[] = [];
+  // Before anything that can fail: a server left listening keeps this file's process alive, and the run waits on it.
   after(async () => {
     hold.openAll();
     for (const node of nodes) await node.crash().catch(() => {});
     v8.close();
     await Promise.all([rest.stop(), gateway.stop(), hold.close()]);
   });
+  const { pool } = await testDatabase();
   const start = async (name: string, options: { gateway?: boolean; ttlMs?: number } = {}) => {
     const node = await createNode({
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,

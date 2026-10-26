@@ -296,6 +296,18 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
 export async function createNode(config: NodeConfig): Promise<BotsNode> {
+  // A boot that fails part way stops what it started (its server and Discord connections keep a process alive), so a
+  // process that boots several nodes, as a test file does, can still end.
+  const started: Array<() => void> = [];
+  try {
+    return await bootNode(config, started);
+  } catch (error) {
+    for (const stop of started.reverse()) { try { stop(); } catch {} }
+    throw error;
+  }
+}
+
+async function bootNode(config: NodeConfig, started: Array<() => void>): Promise<BotsNode> {
   const bootStarted = Date.now();
   const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
   // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
@@ -306,6 +318,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   bootPhase("migrated");
   const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
   await ownership.start();
+  started.push(() => ownership.stop());
   bootPhase("ownership_started");
   // Every node runs it; the one holding its lease collects.
   const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
@@ -773,6 +786,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
   server.headersTimeout = HTTP_KEEP_ALIVE_MS + 1_000;
   await new Promise<void>(resolve => server.listen(config.port, config.host ?? "127.0.0.1", resolve));
+  started.push(() => { server.close(); server.closeAllConnections(); });
   bootPhase("http_listening");
   const { port } = server.address() as AddressInfo;
   // Bound to every interface, peers reach it by the machine's name; set internalUrl where that does not resolve.
@@ -815,6 +829,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
   let sharedTick: Promise<void> | undefined;
   let sharedTimer: NodeJS.Timeout | undefined;
+  started.push(() => {
+    accepting = false;
+    clearTimeout(sharedTimer);
+    for (const shared of sharedGateways.values()) shared.stop();
+  });
   if (config.discord.gateway !== false) {
     const { leased: _leased, ...shards } = config.discord.gateway ?? {};
     // Message Content and Server Members only while Discord lets the camel app have them (its flags): asking without
@@ -950,6 +969,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(voice ? { voice: { dispatch: (app: string, type: string, data: unknown) => voice.dispatch(app, type, data), identified: (app: string) => voice.identified(app) } } : {}) });
     voice?.attachApps(appGateways);
     appGateways.start();
+    started.push(() => appGateways!.stop());
   }
   // Where other nodes send their bots' joins: the Discord connections this node holds.
   await voice?.register();

@@ -39,9 +39,16 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
   const vault = new LocalTokenVault(randomBytes(32));
   const camelRun = await fakeAgentRuntime();
   const keys = ed25519();
-  const { pool } = await testDatabase();
   const v8 = new V8Exec({ prespawn: 2 });
   const nodes: BotsNode[] = [];
+  // Registered before anything that can fail: a server left listening keeps this file's process alive, and the run
+  // waits on it.
+  after(async () => {
+    for (const node of nodes) await node.crash().catch(() => {});
+    v8.close();
+    await Promise.all([rest.stop(), camelRun.close()]);
+  });
+  const { pool } = await testDatabase();
   const start = async (name: string, botModel = options.botModel) => {
     const node = await createNode({
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
@@ -98,11 +105,6 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
       return (edit ?? posts[index]).body.content as string;
     });
   };
-  const cleanup = async () => {
-    for (const node of nodes) await node.crash().catch(() => {});
-    v8.close();
-    await Promise.all([rest.stop(), camelRun.close()]);
-  };
   /** Move `bot` to an own app of Ana's (with `apps`): connected as its owner does, then the bot set on it. */
   const ownApp = async (bot: string, username: string) => {
     const own = options.apps!.add({ owner: USER.id, username });
@@ -111,7 +113,7 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
     await a.directory.setApp(bot, own.id);
     return own;
   };
-  return { rest, camelRun, a, start, message, interact, ask, turnRows, delivered, shown, nodes, cleanup, pool, version, v8, ownApp };
+  return { rest, camelRun, a, start, message, interact, ask, turnRows, delivered, shown, nodes, pool, version, v8, ownApp };
 }
 
 test("splitting: at line breaks, under the size, and a code block cut in two is closed and reopened", () => {
@@ -193,7 +195,6 @@ test("how a turn reads: its end from the request's record, its text and status f
 
 test("a support agent turn: streamed into a reply, a bot tool through MCP, the agent handler once, its cost", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
 
   // The release set up one definition: the bot's tools at its MCP URL, web search, the time limit.
@@ -278,7 +279,6 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
 
 test("a shared-app bot's agent answering a DM: each message starts with the bot's name line, and is counted; the last gets its button once it is finished", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   const DM = "200000000000000099";
   // It chats in DMs (it answered someone in a DM before dmChat: carried over).
@@ -318,7 +318,6 @@ test("dispatched DMs: a shared-app bot's reply has its name line, shortened to f
   const apps = new FakeApps();
   apps.pingEndpoint = true;
   const env = await setup({ apps });
-  after(env.cleanup);
   const { camelRun, rest, a, v8 } = env;
   const DM = "200000000000000099";
   // A bot that clips its answers at Discord's 2,000.
@@ -368,7 +367,6 @@ test("dispatched DMs: a shared-app bot's reply has its name line, shortened to f
 
 test("voice is realtime: an agent answering a transcript writes in the voice chat, never spoken; a call's realtime brain asks the bot's first agent, one per server", { skip, timeout: 120_000 }, async () => {
   const env = await setup({ voice: true });
-  after(env.cleanup);
   const { camelRun, rest, a, v8 } = env;
   const VOICE = "200000000000000009";
   const source = `
@@ -411,7 +409,6 @@ test("voice is realtime: an agent answering a transcript writes in the voice cha
 
 test("a voice message: camelRun transcribes it, its transcript leads the turn's text, and its cost counts on the bot's day", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   camelRun.state.script = async turn => { await turn.say("Order A-1001 has shipped."); return { reply: "Order A-1001 has shipped.", costUsd: 0.002 }; };
   const voice = env.message("");
@@ -442,7 +439,6 @@ test("a voice message: camelRun transcribes it, its transcript leads the turn's 
 
 test("pictures for an agent: a message's by link and bytes inline, as the turn's files; alone, with a few words for camelRun; ctx.ai's limits, else refused before a turn", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   // The support example, sending a message's pictures along (and a dot of bytes when asked about one, or two halves of 4 MiB).
   const example = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8");
@@ -517,7 +513,6 @@ test("pictures for an agent: a message's by link and bytes inline, as the turn's
 
 test("an agent with images: generate_image in its definition, presented images attached to its streamed answer, their cost on the day", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web", "images"],`);
   const next = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: env.v8 });
@@ -570,7 +565,6 @@ test("an agent with images: generate_image in its definition, presented images a
 
 test("a command's answer streams into its response, past 2,000 characters in follow-ups; reset forgets the agent", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   const long = Array.from({ length: 60 }, (_, i) => `Line ${i}: ${"keyboards are great ".repeat(4)}`).join("\n");
   camelRun.state.script = async turn => { await turn.say(long, 4); return { reply: long, costUsd: 0.002 }; };
@@ -609,7 +603,6 @@ test("a command's answer streams into its response, past 2,000 characters in fol
 
 test("limits: turns at once, the day's budget, camelRun's refusals, and how a stopped or failed turn reads", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   const failure = async (content: string) => {
     const dispatched = await a.dispatcher.dispatch(env.message(content));
@@ -671,7 +664,6 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
 
 test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   await a.db.query("insert into users (id, name) values ('ana', 'Ana')");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'ana') on conflict (bot) do update set owner = excluded.owner", [BOT]);
@@ -712,7 +704,6 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
 
 test("the post-deploy smoke: one real agent turn of the bot, never its turn, and ctx.ai; once per release; a failure is a critical finding, as are agent turns failing across bots", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   const ai = new CamelRunAi({ db: a.db, url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 });
   const smoke = (release: string) => runSmoke({ db: a.db, agents: a.agents, ai, bot: BOT, release, node: "node-a" });
@@ -757,7 +748,6 @@ test("the post-deploy smoke: one real agent turn of the bot, never its turn, and
 
 test("the tool endpoint: only this bot's agents, in this tenant, for its owner, its released tools, while not paused", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   const results: Array<{ status: number; result?: any }> = [];
   camelRun.state.script = async turn => {
@@ -808,7 +798,6 @@ test("the tool endpoint: only this bot's agents, in this tenant, for its owner, 
 
 test("every bot's agents run on the bots' model; a new one reaches them at their next send; one camelRun refuses isn't named", { skip, timeout: 120_000 }, async () => {
   const env = await setup({ botModel: "bots/model-a" });
-  after(env.cleanup);
   const { camelRun, a } = env;
   // The bot's agent's definition (its key: cb-<bot>-<name>-<environment>).
   const live = () => [...camelRun.definitions.entries()].find(([key]) => key.startsWith(`cb-${BOT}-support-`) && !key.includes("-preview-"))![1];
@@ -874,7 +863,6 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
 
 test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -913,7 +901,6 @@ test("another node takes a turn whose node died, finishes its stream, and the ha
 
 test("a turn whose agent is deleted under it ends failed (agent_gone) and is delivered once, not watched again lease after lease", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   const gate = new Promise<void>(() => {});
   camelRun.state.script = async turn => { await turn.say("Thinking"); await gate; return { reply: "never", costUsd: 0 }; };
@@ -944,7 +931,6 @@ test("a turn whose agent is deleted under it ends failed (agent_gone) and is del
 test("a turn still running long past the longest time limit ends failed (overdue), freeing its place", { skip, timeout: 120_000 }, async () => {
   // Ticks by hand (none of its own for an hour), so a tick never falls between the row's changes.
   const env = await setup({ turnsTickMs: 3_600_000 });
-  after(env.cleanup);
   const { camelRun, rest, a } = env;
   const gate = new Promise<void>(() => {});
   camelRun.state.script = async turn => { await turn.say("Thinking"); await gate; return { reply: "never", costUsd: 0 }; };
@@ -976,7 +962,6 @@ test("a turn still running long past the longest time limit ends failed (overdue
 
 test("a bot's own model is ignored; a changed release reaches its live agents; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
@@ -1016,7 +1001,6 @@ test("a bot's own model is ignored; a changed release reaches its live agents; d
 
 test("an agent gone from the manifest loses its definition and agents; the definitions sweep; camelRun's definition limit said plainly (#311)", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
@@ -1071,7 +1055,6 @@ test("an agent gone from the manifest loses its definition and agents; the defin
 
 test("a preview runs a draft's tool, and records agent sends without starting turns", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
-  after(env.cleanup);
   const { a, camelRun } = env;
   const { script, manifest } = (await a.versions.released(BOT))!;
   const base = { bot: BOT, guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now() };
