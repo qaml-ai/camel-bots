@@ -160,6 +160,12 @@ variable "node_cpu_target" {
   default     = 60
 }
 
+variable "node_memory_target" {
+  description = "The nodes service's average memory (percent) that autoscaling keeps it at."
+  type        = number
+  default     = 70
+}
+
 variable "ephemeral_storage_gib" {
   description = "Each task's disk (21 to 200 GiB): the SQLite files of the bots it owns, under /data."
   type        = number

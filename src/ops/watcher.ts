@@ -807,9 +807,10 @@ async function inbox(db: Db): Promise<Finding[]> {
   const oldest = row.oldest ? (row.oldest as Date).toISOString() : null;
   const left = row.own_app_down ? { ownAppDown: row.own_app_down } : {};
   // A hot bot is a product signal only while the rest stays below the platform threshold. Multi-bot rows stay platform-wide.
-  const dominant = (field: "stale" | "dropped", threshold: number) =>
+  // A flood, not a stray drop: one event of ours given up on is still a platform fault (#198).
+  const dominant = (field: "stale" | "dropped", threshold: number, floor = 0) =>
     (row.bots as { bot: string; name: string | null; stale: number; dropped: number }[])
-      .find(bot => bot[field] >= row[field] * 0.8 && row[field] - bot[field] < threshold);
+      .find(bot => bot[field] >= Math.max(floor, row[field] * 0.8) && row[field] - bot[field] < threshold);
   if (row.stale >= stale) {
     const bot = dominant("stale", stale);
     findings.push(bot
@@ -818,7 +819,7 @@ async function inbox(db: Db): Promise<Finding[]> {
   }
   if (row.retrying > 0) findings.push({ key: "inbox:retries", check: "inbox_retries", severity: "warn", summary: `Event inbox: ${row.retrying} events retried ${attempts}+ times (max ${row.max_attempts})`, detail: { retrying: row.retrying, maxAttempts: row.max_attempts, oldest, ...left } });
   if (row.dropped > 0) {
-    const bot = dominant("dropped", 1);
+    const bot = dominant("dropped", 1, 20);
     findings.push(bot
       ? { key: `inbox:dropped:${bot.bot}`, check: "inbox_dropped", severity: "warn", class: "product_signal", summary: `@${bot.name ?? bot.bot}: ${bot.dropped} events given up on in the last hour`, detail: { bot: bot.bot, dropped: bot.dropped, total: row.dropped, remainder: row.dropped - bot.dropped, ...left } }
       : { key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped, ...left } });

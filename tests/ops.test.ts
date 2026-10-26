@@ -337,12 +337,12 @@ test("#198: the inbox's drops of a bot whose own app is down are its app's probl
   const app = (await detect(db)).find(finding => finding.key === "app_status:600000000000000001")!;
   assert.deepEqual([app.check, classOf(app), app.detail?.status], ["app_status", "user_fault", "needs_token"], "the app's own finding is the owner's, as it was");
 
-  // A single bot on the shared app is counted, but its drops alone are a per-bot signal.
+  // A single bot on the shared app is counted, and one stray drop is still ours to page on.
   await row("schedule:bshared000000000001:tick:1760400000000", "bshared000000000001", true);
   await row("app:600000000000000777:MESSAGE_CREATE:1", "bshared000000000002", false);
   const found = await inbox();
-  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["inbox:retries", "warn", "platform_fault"], ["inbox:dropped:bshared000000000001", "warn", "product_signal"]]);
-  assert.deepEqual(found.map(finding => finding.detail), [{ retrying: 1, maxAttempts: 7, oldest: found[0]!.detail!.oldest, ownAppDown: 7 }, { bot: "bshared000000000001", dropped: 1, total: 1, remainder: 0, ownAppDown: 7 }]);
+  assert.deepEqual(found.map(finding => [finding.key, finding.severity, classOf(finding)]), [["inbox:retries", "warn", "platform_fault"], ["inbox:dropped", "critical", "platform_fault"]]);
+  assert.deepEqual(found.map(finding => finding.detail), [{ retrying: 1, maxAttempts: 7, oldest: found[0]!.detail!.oldest, ownAppDown: 7 }, { dropped: 1, ownAppDown: 7 }]);
   await db.query("delete from event_inbox where key = any($1)", [keys]);
 });
 
@@ -378,10 +378,12 @@ test("inbox concentration names a hot bot; spread or a threshold-sized remainder
     await seed(20, 0, false, true);
     assert.equal((await findings())[0].key, "inbox:backlog", "multi-bot rows cannot be attributed to one bot");
     await seed(10, 0, true);
+    assert.equal((await findings())[0].key, "inbox:dropped", "under the flood floor, a bot's drops still page");
+    await seed(25, 0, true);
     found = await findings();
     assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:dropped:inbox-hot", "warn", "product_signal"]);
-    assert.match(found[0].summary, /@anti-raid: 10 events/);
-    await seed(10, 1, true);
+    assert.match(found[0].summary, /@anti-raid: 25 events/);
+    await seed(25, 1, true);
     found = await findings();
     assert.deepEqual([found[0].key, found[0].severity, classOf(found[0])], ["inbox:dropped", "critical", "platform_fault"]);
   } finally {

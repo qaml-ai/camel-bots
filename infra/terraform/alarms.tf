@@ -90,6 +90,7 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx_rate" {
   }
 }
 
+# One-minute periods: on 2026-10-26 nodes went from normal to out of memory within a few minutes.
 resource "aws_cloudwatch_metric_alarm" "memory" {
   for_each            = aws_ecs_service.app
   alarm_name          = "${each.value.name}-memory"
@@ -98,8 +99,9 @@ resource "aws_cloudwatch_metric_alarm" "memory" {
   metric_name         = "MemoryUtilization"
   dimensions          = { ClusterName = aws_ecs_cluster.main.name, ServiceName = each.value.name }
   statistic           = "Maximum"
-  period              = 300
-  evaluation_periods  = 2
+  period              = 60
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
   threshold           = 85
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
