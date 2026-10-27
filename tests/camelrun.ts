@@ -116,6 +116,8 @@ const INLINE_BYTES = 4 * 1024 * 1024;
 export function promptRefusal(body: any): { status: number; code: string; error: string } | undefined {
   const invalid = (error: string) => ({ status: 400, code: "invalid_request", error });
   if (body?.text !== undefined && typeof body.text !== "string") return invalid(SEND_TEXT);
+  // camelRun dropped `history: "none"` (stateless work goes to /v1/runs): the fake refuses it so nothing sends it again.
+  if (body?.history !== undefined) return invalid("history is not accepted");
   const files: unknown = body?.files;
   if (files !== undefined) {
     if (!Array.isArray(files)) return invalid("files must be an array");
@@ -569,17 +571,17 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [202, { id: body.requestId, state: "running" }];
       }
       // Schedules, as camelRun validates them (camelai-run src/api-schemas.ts ScheduleInput): exactly one of text or
-      // code, history only on a text one, repeats at least a minute apart.
+      // code, repeats at least a minute apart; `history` is refused (camelRun dropped it). Schedules made before keep theirs.
       if (rest === "schedules" && method === "GET") return [200, agent.schedules ?? []];
       if (rest === "schedules" && method === "POST") {
         if ((typeof body?.text === "string") === (typeof body?.code === "string")) refuse(400, "invalid_request", "Give exactly one of text or code");
-        if (body.history !== undefined && (body.code !== undefined || !["full", "none"].includes(body.history))) refuse(400, "invalid_request", "history is full or none, on a text schedule");
+        if (body.history !== undefined) refuse(400, "invalid_request", "history is not accepted");
         if (body.everySeconds !== undefined && !(Number.isInteger(body.everySeconds) && body.everySeconds >= 60)) refuse(400, "invalid_request", "everySeconds is at least 60");
         const dueAt = body.at !== undefined ? new Date(body.at).getTime() : Date.now() + (body.inSeconds ?? body.everySeconds ?? 0) * 1000;
         if (!Number.isFinite(dueAt)) refuse(400, "invalid_request", "at is an ISO time or epoch milliseconds");
         const schedule = {
           id: `sch_${randomBytes(6).toString("hex")}`, agent: agent.id, ...(body.text !== undefined ? { text: body.text } : { code: body.code }),
-          ...(body.history === "none" ? { history: "none" as const } : {}), dueAt, ...(body.everySeconds ? { everySeconds: body.everySeconds } : {}), createdAt: Date.now(),
+          dueAt, ...(body.everySeconds ? { everySeconds: body.everySeconds } : {}), createdAt: Date.now(),
         };
         (agent.schedules ??= []).push(schedule);
         return [201, schedule];

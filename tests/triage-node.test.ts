@@ -139,8 +139,8 @@ test("the script: one definition, one agent, three schedules, however often it r
   const schedules = () => agent.schedules!.map(entry => ({ text: entry.text, code: entry.code, everySeconds: entry.everySeconds, history: entry.history }));
   assert.deepEqual(schedules(), [
     { text: undefined, code: TICK_CODE, everySeconds: 900, history: undefined },
-    { text: RECONCILE_TEXT, code: undefined, everySeconds: 21_600, history: "none" },
-    { text: DIGEST_TEXT, code: undefined, everySeconds: 86_400, history: "none" },
+    { text: RECONCILE_TEXT, code: undefined, everySeconds: 21_600, history: undefined },
+    { text: DIGEST_TEXT, code: undefined, everySeconds: 86_400, history: undefined },
   ]);
   assert.equal(TICK_CODE, "await tools.triage__tick({});");
   assert.equal(new Date(agent.schedules![2]!.dueAt).toISOString(), "2026-10-14T13:00:00.000Z", "the digest's first run is the next 13:00 UTC");
@@ -159,15 +159,18 @@ test("the script: one definition, one agent, three schedules, however often it r
   }
   assert.equal(camelRun.agents.get(key)!.id, first.agent.id);
 
-  // A limit someone changed is put back; an old repeating schedule goes, a one-off wake-up (a run the tick started) stays.
+  // A limit someone changed is put back; an old repeating schedule goes, a one-off wake-up (a run the tick started) stays,
+  // and one made with the old `history: "none"` is made again without it.
   agent.spendLimit = { usd: 50, spent: 1 };
+  agent.schedules![2]!.history = "none";
   agent.schedules!.push({ id: "sch_old", agent: agent.id, text: "TRIAGE every minute", everySeconds: 60, dueAt: Date.now(), createdAt: Date.now() });
   agent.schedules!.push({ id: "sch_once", agent: agent.id, text: "TRIAGE once", dueAt: Date.now(), createdAt: Date.now() });
   agent.schedules!.splice(1, 1);
   const repaired = await setupTriage({ camelRun: runtime, publicUrl });
   assert.equal(repaired.agent.spendLimit, "set");
   assert.deepEqual(agent.spendLimit, { usd: 10, spent: 0 });
-  assert.deepEqual(repaired.schedules.map(entry => [entry.name, entry.did]), [["tick", "kept"], ["reconcile", "created"], ["digest", "kept"], ["TRIAGE every minute", "removed"]]);
+  assert.deepEqual(repaired.schedules.map(entry => [entry.name, entry.did]), [["tick", "kept"], ["reconcile", "created"], ["digest", "created"], ["DIGEST", "removed"], ["TRIAGE every minute", "removed"]]);
+  assert.ok(agent.schedules!.every(entry => entry.history === undefined));
   assert.deepEqual(agent.schedules!.map(entry => entry.text?.split("\n")[0] ?? "code").sort(), ["DIGEST", "RECONCILE", "TRIAGE once", "code"]);
 
   // Another model: a new revision of the same definition, the same agent.
@@ -195,11 +198,13 @@ test("the script as an update: the agent production has (revision 1, the first s
   const agent = await call("POST", "/v1/agents", { mcp: { tools: [] }, ...plan.agent, definition: old.id }, key);
   const olds = [
     { code: TICK_CODE, everySeconds: 900 },
-    { text: "RECONCILE\nCompare the open triage issues (list_issues) with the watcher's findings (findings) and fix drift.", everySeconds: 21_600, history: "none" },
-    { text: "DIGEST\nSend today's digest with send_digest: read list_issues, findings, health and reports (1 day) first.", everySeconds: 86_400, history: "none", at: "2026-10-14T13:00:00.000Z" },
+    { text: "RECONCILE\nCompare the open triage issues (list_issues) with the watcher's findings (findings) and fix drift.", everySeconds: 21_600, history: "none" as const },
+    { text: "DIGEST\nSend today's digest with send_digest: read list_issues, findings, health and reports (1 day) first.", everySeconds: 86_400, history: "none" as const, at: "2026-10-14T13:00:00.000Z" },
   ];
-  for (const schedule of olds) await call("POST", `/v1/agents/${agent.id}/schedules`, schedule);
+  // The old ones were made with `history: "none"`, which camelRun no longer takes: put in as camelRun lists them.
   const made = camelRun.agents.get(key)!;
+  made.schedules = olds.map((schedule, index) => ({ id: `sch_old${index}`, agent: agent.id, text: schedule.text, code: schedule.code, everySeconds: schedule.everySeconds,
+    ...(schedule.history ? { history: "none" as const } : {}), dueAt: schedule.at ? new Date(schedule.at).getTime() : Date.now(), createdAt: Date.now() }));
   made.spendLimit = { usd: 10, spent: 3.1 };
   const tick = made.schedules![0]!.id;
 
@@ -232,7 +237,7 @@ test("the script's command line: prints its plan and calls nothing unless told t
     assert.match(printed.stdout, /definition {2}camel-triage /);
     assert.match(printed.stdout, /"audience": "urn:camelrun:<tenant>:camel-triage"/);
     assert.match(printed.stdout, /tick {7}every 900 s: code, no model: await tools\.triage__tick\(\{\}\);/);
-    assert.match(printed.stdout, /digest {5}every 86400 s, first at \d{4}-\d\d-\d\dT13:00:00\.000Z, history none/);
+    assert.match(printed.stdout, /digest {5}every 86400 s, first at \d{4}-\d\d-\d\dT13:00:00\.000Z: "DIGEST"/);
     assert.ok(!printed.stdout.includes(camelRun.apiKey));
   }
   const json = JSON.parse((await node(["--json", "--public-url", "https://cli.triage.example"])).stdout);

@@ -166,8 +166,8 @@ export function triageAgent(definition: string) {
  * No model runs for a tick with nothing new.
  */
 export const TICK_CODE = `await tools.${TRIAGE_SOURCE}__tick({});`;
-export const RECONCILE_TEXT = "RECONCILE\nRead list_problems and findings. First, every row whose next says set_status, in the order given: look, and record it with set_status (then the note and the close, if it shipped). Then every row whose next says draft_requester_note. Then fix drift, as your instructions say. You start with no memory of earlier runs: list_problems is the state.";
-export const DIGEST_TEXT = "DIGEST\nSend today's digest with send_digest, as your instructions say: read list_problems, findings, health and reports (1 day) first. You start with no memory of earlier runs.";
+export const RECONCILE_TEXT = "RECONCILE\nRead list_problems and findings. First, every row whose next says set_status, in the order given: look, and record it with set_status (then the note and the close, if it shipped). Then every row whose next says draft_requester_note. Then fix drift, as your instructions say. Earlier runs may be in your history, but they can be stale: list_problems is the state.";
+export const DIGEST_TEXT = "DIGEST\nSend today's digest with send_digest, as your instructions say: read list_problems, findings, health and reports (1 day) first, even if an earlier run read them.";
 
 export interface TriageSchedule {
   /** For people (the script's output): camelRun's schedules have no names. */
@@ -175,35 +175,36 @@ export interface TriageSchedule {
   text?: string;
   code?: string;
   everySeconds: number;
-  history?: "none";
   /** The first occurrence, for the one that runs at a time of day. */
   at?: string;
 }
 
 /**
- * The agent's three repeating schedules. Text ones run with `history: "none"`: each wakes it with the system prompt and
- * the text alone, so a periodic agent never reads an ever longer history. `now`: the digest's first run is the next
- * 13:00 UTC after it.
+ * The agent's three repeating schedules. Text ones run with the agent's history (camelRun's compaction bounds it);
+ * list_problems stays the state. `now`: the digest's first run is the next 13:00 UTC after it.
  */
 export function triageSchedules(now = new Date()): TriageSchedule[] {
   const digest = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 13));
   if (digest.getTime() <= now.getTime()) digest.setUTCDate(digest.getUTCDate() + 1);
   return [
     { name: "tick", code: TICK_CODE, everySeconds: 900 },
-    { name: "reconcile", text: RECONCILE_TEXT, everySeconds: 6 * 3600, history: "none" },
-    { name: "digest", text: DIGEST_TEXT, everySeconds: 86_400, history: "none", at: digest.toISOString() },
+    { name: "reconcile", text: RECONCILE_TEXT, everySeconds: 6 * 3600 },
+    { name: "digest", text: DIGEST_TEXT, everySeconds: 86_400, at: digest.toISOString() },
   ];
 }
 
-/** Whether a schedule camelRun lists is `wanted`: the same text or code, repeat and history (its time of day is left as it is). */
+/**
+ * Whether a schedule camelRun lists is `wanted`: the same text or code and repeat (its time of day is left as it is).
+ * One made with the old `history: "none"` is never the same: it is replaced by one without.
+ */
 export function sameSchedule(listed: { text?: string; code?: string; everySeconds?: number; history?: string }, wanted: TriageSchedule): boolean {
   return (listed.text ?? null) === (wanted.text ?? null) && (listed.code ?? null) === (wanted.code ?? null)
-    && listed.everySeconds === wanted.everySeconds && (listed.history ?? null) === (wanted.history ?? null);
+    && listed.everySeconds === wanted.everySeconds && listed.history !== "none";
 }
 
 /** The text of the run a tick starts: what changed, as keys and counts only (the agent reads the rest with its tools). */
 export function triagePrompt(changes: Record<string, unknown>): string {
-  return `TRIAGE\nWhat there is to decide since the last run (keys and counts from the watcher; read list_problems, findings and reports for the rest):\n${JSON.stringify(changes)}\nYou start with no memory of earlier runs: list_problems is the state.`;
+  return `TRIAGE\nWhat there is to decide since the last run (keys and counts from the watcher; read list_problems, findings and reports for the rest):\n${JSON.stringify(changes)}\nEarlier runs may be in your history, but they can be stale: list_problems is the state.`;
 }
 
 export interface TriageSetupOptions {
@@ -246,7 +247,7 @@ export function triagePlan(options: { publicUrl: string; model?: string; tenant?
  * Make, or bring up to date, the triage agent in camelRun: its definition (a new revision only when it changed, applied
  * to the agent), its agent (made once; its subject and context never change), its spend limit (set when the agent is
  * made, or when the amount differs: setting it counts from zero again, so an unchanged one is left alone) and its three
- * schedules (one listed with the same text or code, repeat and history is kept; a repeating one that is none of
+ * schedules (one listed with the same text or code and repeat, not made with `history: "none"`, is kept; a repeating one that is none of
  * them is removed; one-off wake-ups are left). Running it twice changes nothing the second time.
  */
 export async function setupTriage(options: TriageSetupOptions): Promise<TriageSetupResult> {

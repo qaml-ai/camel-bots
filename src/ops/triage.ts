@@ -1670,7 +1670,7 @@ export class Triage {
       // The change's own id: the same for a tick tried again after a failure, a new one once a tick was kept.
       const requestId = `triage-${sha(JSON.stringify([seen, state.ticked_at])).slice(0, 24)}`;
       // A failure here throws: what was seen is not kept, so the next tick sees the same change and tries again.
-      await camelRun.prompt(call.agent, { text: triagePrompt(changes), requestId, history: "none", spendLimit: { usd: TRIAGE_RUN_USD }, metadata: { triage: "tick" } }, AbortSignal.timeout(20_000));
+      await camelRun.prompt(call.agent, { text: triagePrompt(changes), requestId, spendLimit: { usd: TRIAGE_RUN_USD }, metadata: { triage: "tick" } }, AbortSignal.timeout(20_000));
       await sql.query("insert into triage_writes (action, key, dry, outcome, run, detail) values ('prompt', 'tick', $1, 'done', $2, $3)", [this.dry, requestId, JSON.stringify(changes)]);
       await keep();
       this.log("prompt", "tick", "done", call, { request: requestId, open: news.open.length, changed: news.changed.length, closable: news.closable.length, drafts: news.drafts.length, replies: news.replies.length, reports: newReports });

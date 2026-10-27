@@ -893,13 +893,13 @@ test("tick: a run is started only when there is something new to decide, once pe
   assert.deepEqual((await w.call("tick")).data, { changed: false });
   assert.equal(w.agent.prompts.length, 0);
 
-  // A critical finding opens: exactly one run, with what changed, no history and its own budget.
+  // A critical finding opens: exactly one run, with what changed and its own budget (and the agent's history).
   const critical = await w.finding("critical");
   const first = await w.call("tick");
   assert.deepEqual({ changed: first.data.changed, prompted: first.data.prompted }, { changed: true, prompted: true });
   assert.equal(w.agent.prompts.length, 1);
   const prompt = w.agent.prompts[0] as any;
-  assert.deepEqual({ history: prompt.history, spendLimit: prompt.spendLimit, metadata: prompt.metadata, requestId: prompt.requestId }, { history: "none", spendLimit: { usd: 0.75 }, metadata: { triage: "tick" }, requestId: first.data.requestId });
+  assert.deepEqual({ history: prompt.history, spendLimit: prompt.spendLimit, metadata: prompt.metadata, requestId: prompt.requestId }, { history: undefined, spendLimit: { usd: 0.75 }, metadata: { triage: "tick" }, requestId: first.data.requestId });
   assert.match(prompt.text, /^TRIAGE\n/);
   assert.ok(prompt.text.includes("\"problems_needing_an_issue\":{\"keys\":[\"gateway_missing\"]}"));
   assert.doesNotMatch(prompt.text, /no node holds/i, "keys and counts only: the finding's words are read with the tools");

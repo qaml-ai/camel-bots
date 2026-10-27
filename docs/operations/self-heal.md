@@ -110,7 +110,7 @@ The limits are `HEAL_LIMITS` in src/ops/heal-verdict.ts.
    and their own worker are never touched.
 2. **A short prompt** (`healPrompt`): which bot, that /bot is a scratch copy of v*N*, what failed (one line), "read them
    with `failures`; fix the code so those events work, change nothing else; run `check`; you can't save". camelRun runs
-   it with no history and the attempt's spend limit; the server waits for it (15 minutes at most).
+   it with the heal worker's history (earlier attempts on that bot, bounded by compaction) and the attempt's spend limit; the server waits for it (15 minutes at most).
 3. **What it left.** The scratch copy is read back: the diff against the live version's code (notes left out); `check`
    (bundle and typecheck); and, when it checks, a light **replay** (src/ops/heal-replay.ts) of up to 5 captured failed
    events (3 for an AI timeout) and up to 10 most recent captured successful events for that bot on the live version

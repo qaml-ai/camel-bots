@@ -111,7 +111,7 @@ export function healPrompt(candidate: Pick<HealCandidate, "name" | "bot" | "vers
   const name = candidate.name ?? candidate.bot;
   return [
     `Your bot: ${name} (pass bot: "${name}"). This task is from camelBots' self-healing, not from a person: nobody will answer questions.`,
-    `/bot holds a scratch copy of its live version, v${candidate.version}, not its draft. These events keep failing on it (${candidate.count} times, ${candidate.kind}): ${candidate.example}`,
+    `/bot holds a fresh scratch copy of its live version, v${candidate.version}, not its draft (earlier attempts in your history worked on other copies). These events keep failing on it (${candidate.count} times, ${candidate.kind}): ${candidate.example}`,
     ...(candidate.kind === "state:sql_schema" ? [HEAL_SCHEMA_INSTRUCTIONS] : []),
     `Read them with \`failures\` (their errors and inputs), and \`logs\` if it helps. Fix the code in /bot so those events work, and change nothing else: no new features, no refactors, no manifest changes, and leave NOTES.md as it is. Run \`check\` until it passes. You can't save or preview: leave the fix in /bot. Answer in one sentence: what you changed, or why the code can't fix it.`,
   ].join("\n\n");

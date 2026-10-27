@@ -111,7 +111,7 @@ test("healVerdict: verified when the failure reproduced on the live version and 
 test("healPrompt: short, the scratch copy and what failed, the failures tool for the rest, nothing else changed, no save", () => {
   const text = healPrompt({ name: "stats", bot: "b-stats", version: 3, kind: KIND, count: 46, example: FIELD });
   assert.match(text, /^Your bot: stats \(pass bot: "stats"\)\. This task is from camelBots' self-healing/);
-  assert.match(text, /scratch copy of its live version, v3, not its draft\. These events keep failing on it \(46 times, validation:invalid_message\): Error: invalid message/);
+  assert.match(text, /scratch copy of its live version, v3, not its draft \(earlier attempts in your history worked on other copies\)\. These events keep failing on it \(46 times, validation:invalid_message\): Error: invalid message/);
   assert.match(text, /`failures`/);
   assert.match(text, /change nothing else/);
   assert.match(text, /You can't save or preview/);

@@ -680,7 +680,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         sources: (bot, version) => drafts.version(bot, version),
         scratch: (bot, attempt, files) => drafts.scratch(bot, attempt, files),
         worker: (bot, scratch) => workers.ensureHeal(bot, scratch),
-        prompt: async (agent, input) => { await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, history: "none", spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000)); },
+        prompt: async (agent, input) => { await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000)); },
         request: (agent, requestId) => healCamelRun.requestOrNull(agent, requestId, AbortSignal.timeout(30_000)),
         abort: async agent => { await healCamelRun.abort(agent); },
         bundle: files => bots.bundle("", Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")))),

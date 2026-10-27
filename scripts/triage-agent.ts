@@ -47,7 +47,7 @@ if (!apply) {
   console.log(JSON.stringify(plan.agent, null, 2));
   console.log(`\nschedules${flag("--remove-schedules") ? "  (--remove-schedules: these would be removed, and none made)" : ""}`);
   for (const schedule of plan.schedules) {
-    console.log(`  ${schedule.name.padEnd(10)} every ${schedule.everySeconds} s${schedule.at ? `, first at ${schedule.at}` : ""}${schedule.history ? ", history none" : ""}: ${schedule.code ? `code, no model: ${schedule.code}` : JSON.stringify(schedule.text!.split("\n")[0])}`);
+    console.log(`  ${schedule.name.padEnd(10)} every ${schedule.everySeconds} s${schedule.at ? `, first at ${schedule.at}` : ""}: ${schedule.code ? `code, no model: ${schedule.code}` : JSON.stringify(schedule.text!.split("\n")[0])}`);
   }
   process.exit(0);
 }

@@ -154,8 +154,6 @@ export class CamelRun {
     /** The bucket of the agent's subject's end-user credit (src/app/credits.ts) this run spends from, instead of the agent's. */
     bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
-    /** none: the model sees the system prompt and this text only, none of the agent's history (the run is still recorded). */
-    history?: "none";
   }, signal?: AbortSignal) {
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;

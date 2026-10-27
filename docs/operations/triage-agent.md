@@ -166,9 +166,13 @@ gives it with each row (`problem`), so the agent never invents one.
 
 | Schedule | Every | What runs |
 |---|---|---|
-| tick | 15 min | Code, no model: `await tools.triage__tick({});`. The server brings the occurrences in step with the watcher and rewrites each open issue's title and table if they changed. Then it looks for something to decide: a problem past its line with no open issue, one that got worse or twice as wide, an issue whose occurrences all stayed resolved, an occurrence below the line with no draft, a new report. Only when one of those is new does it start a run: a `TRIAGE` prompt naming the keys, `history: "none"`, with the run's own $0.75 limit. A quiet tick costs no model call. |
-| reconcile | 6 h | `RECONCILE`, `history: "none"`: read `list_problems` and findings; first each theme or report whose `next` is `set_status` (its status is due), then fix drift. |
-| digest | daily, 13:00 UTC | `DIGEST`, `history: "none"`: one `send_digest`. |
+| tick | 15 min | Code, no model: `await tools.triage__tick({});`. The server brings the occurrences in step with the watcher and rewrites each open issue's title and table if they changed. Then it looks for something to decide: a problem past its line with no open issue, one that got worse or twice as wide, an issue whose occurrences all stayed resolved, an occurrence below the line with no draft, a new report. Only when one of those is new does it start a run: a `TRIAGE` prompt naming the keys, with the run's own $0.75 limit. A quiet tick costs no model call. |
+| reconcile | 6 h | `RECONCILE`: read `list_problems` and findings; first each theme or report whose `next` is `set_status` (its status is due), then fix drift. |
+| digest | daily, 13:00 UTC | `DIGEST`: one `send_digest`. |
+
+Every run sees the agent's history (earlier runs), which camelRun's compaction keeps bounded; each prompt says earlier
+runs can be stale and `list_problems` is the state. Until 2026-10-27 the runs were sent with `history: "none"`, which
+camelRun dropped; schedules made with it are replaced by the script's next `--apply`.
 
 **Spend.** $10 a UTC day. camelRun's spend limit counts from when it is set, not by the day, so the nodes set the
 agent's limit afresh once each UTC day (`triage_spend_reset` in the log; `triage_state.spend_day`). Each run is also
@@ -473,7 +477,7 @@ CAMELRUN_API_KEY=… node --experimental-strip-types scripts/triage-agent.ts --a
 
 It saves a new revision of the same definition, which camelRun applies to the existing agent (`applyOnUpdate`); the
 agent, its history and its spend limit stay. A schedule whose text or code is unchanged is `kept`; one whose text
-changed is made anew and the old one removed. Between the deploy and this, the agent still has its old instructions
+changed, or that was made with the old `history: "none"`, is made anew and the old one removed. Between the deploy and this, the agent still has its old instructions
 and may name a tool that is gone: its calls are refused and nothing is written.
 
 Migration 068 (issues as problems) cleared the dry run's pretend issues, which were one per finding, and the tick's
@@ -631,5 +635,5 @@ Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dry
 - Stage 2 (draft pull requests).
 
 Seen on the real runtime on 2026-10-13 (the first dry run): saving the definition reached the tool server; the code
-schedule ran `await tools.triage__tick({});` as written; the tick's prompt (`history: "none"`, its own spend limit)
+schedule ran `await tools.triage__tick({});` as written; the tick's prompt (then `history: "none"`, its own spend limit)
 was accepted.
