@@ -78,9 +78,12 @@ Measured on this machine (tests/templates.test.ts prints them): typecheck in a w
 | core + tickets | 28 | 128 KB | 86 KB | 0.57 s / 0.16 s | 394 of 8,000 |
 | core + welcome | 26 | 113 KB | 75 KB | 0.56 s / 0.14 s | 389 of 8,000 |
 | core + tickets + welcome + leveling | 45 | 181 KB | 124 KB | 0.62 s / 0.19 s | 963 of 8,000 |
+| core + moderation | 30 | 146 KB | 97 KB | 0.62 s / 0.17 s | 721 of 8,000 |
+| core + moderation + leveling | 39 | 173 KB | 118 KB | 0.66 s / 0.20 s | 1,107 of 8,000 |
 
 `satisfies` in bot.ts costs about 10 ms of a typecheck. The check's limits: 15 s, 384 MB, 2 workers a node.
 
 A message event in a core + leveling bot runs three queries (core's migration check, the server's settings, leveling's
-XP upsert) and no Discord call, unless someone levels up. With hearBots set by any module, every module's message
+XP upsert) and no Discord call, unless someone levels up. With moderation first, a clean message runs four (its
+repeats row) and one `ctx.decide` (its AI check), and no Discord call unless a rule catches it. With hearBots set by any module, every module's message
 handler gets bots' messages too (`event.message.fromBot`): skip them unless the module wants them.
