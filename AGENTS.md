@@ -17,6 +17,8 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
   instructions (these are prompts, not docs for you).
 - [docs/agents.md](docs/agents.md) (bots' own camelRun agents), [docs/storage.md](docs/storage.md),
   [docs/source-in-camelrun.md](docs/source-in-camelrun.md), [docs/discord-ui.md](docs/discord-ui.md).
+- [docs/pre-screening.md](docs/pre-screening.md): deciding a moderation bot's `ctx.decide` questions before its turn
+  (a design, not built).
 - docs/operations/: [README.md](docs/operations/README.md) (the operations index: access, alerts, deploys,
   settings, secrets, models, budgets, log queries), [observability.md](docs/operations/observability.md) (the ops CLI, the watcher, alerts),
   [triage-agent.md](docs/operations/triage-agent.md) (the alert-triage agent's runbook),

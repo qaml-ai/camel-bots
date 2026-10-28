@@ -369,3 +369,25 @@ test("an own app's bot hears every message in a channel it made, as in a bound o
   assert.equal((await routeAppMessage(d, bot, "600000000000000009", message("my order", { channel_id: TICKET }))).length, 1);
   assert.equal((await routeAppMessage(d, bot, "600000000000000009", message("elsewhere"))).length, 0);
 });
+
+test("a bot whose manifest takes only messages addressed to it gets those, and nothing else its channels say", async () => {
+  const d = await directory();
+  await d.bind("rex1", GUILD, [GENERAL]);
+  await d.setManifest("rex1", { messageEvents: "addressed" });
+  // Nobody's, or another bot's: mochi hears its channel as ever; rex gets nothing, not even as another bot's.
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("hello all", { channel_id: GENERAL }))), ["mochi1"]);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("m!roll", { channel_id: GENERAL }))), ["mochi1*"]);
+  // Its own, by name, prefix or reply, in its channel or out of it: as before.
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("rex, sit", { channel_id: GENERAL }))), ["mochi1-", "rex1*"]);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("r!sit", { channel_id: OTHER }))), ["rex1*"]);
+  const sent = snowflake();
+  await d.recordSent("rex1", GENERAL, sent);
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("good dog", { channel_id: GENERAL, message_reference: { message_id: sent } }))), ["mochi1-", "rex1*"]);
+  // A DM is addressed to the bot it goes to.
+  await d.setManifest("rex1", { messageEvents: "addressed", dmChat: true });
+  await d.switchDm("300000000000000001", "rex1");
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" }))), ["rex1*"]);
+  // "all", the default: every message it sees.
+  await d.setManifest("rex1", { messageEvents: "all" });
+  assert.deepEqual(marks(await routeMessage(d, APP_USER, message("hello all", { channel_id: GENERAL }))), ["mochi1", "rex1"]);
+});

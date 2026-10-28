@@ -1,16 +1,18 @@
 // A bot's events wait their turn on its owner (BotDatabase.beginEvent). When they wait long (a burst of clicks), the
 // sender's forward times out and the inbox retries the event while it still waits there (2026-10-19's backlog): the
 // retry joins the waiting run rather than queueing again (Dispatcher.runOnce), and an interaction that waited past the
-// inbox's deadline, given up on already, is not run late. On a real node over Postgres, v8-exec and SQLite.
+// inbox's deadline, given up on already, is not run late. A bot's events queue in the order they came (bot-order.ts);
+// messages addressed to it pass background work, and are shed only past their own cap; a background event's Discord
+// call doesn't wait long on a rate limit while its bot is backlogged. On a real node over Postgres, v8-exec and SQLite.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { BACKLOG_CAP, shedAtBacklog } from "../src/app/dispatcher.ts";
+import { ADDRESSED_CAP, BACKLOG_CAP, BACKLOGGED, shedAtBacklog, type Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox, INBOX_LIMITS } from "../src/app/inbox.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
-import type { InteractionEvent, MessageEvent } from "../src/types.ts";
+import type { EventOutcome, InteractionEvent, MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -26,6 +28,7 @@ const BOT = `
     async message(event, ctx) {
       await ctx.sql.exec("create table if not exists runs (id integer primary key, what text not null)");
       await ctx.sql.exec("insert into runs (what) values (?)", event.message.content);
+      if (event.message.content === "post") await ctx.discord.send(event.channel, "hi");
     },
     async interaction(event, ctx) {
       await ctx.sql.exec("create table if not exists runs (id integer primary key, what text not null)");
@@ -56,16 +59,18 @@ async function setup() {
   await node.directory.upsertBot({ id: BOT_ID, name: BOT_ID, description: "Records its runs" });
   await node.directory.bind(BOT_ID, GUILD, [CHANNEL]);
   await node.release(BOT_ID, (await node.versions.create(BOT_ID, script, manifest)).version);
-  const message = (content: string, delivery = `inbox:${snowflake()}`): MessageEvent => ({
+  /** A message in the bot's channel: addressed to it (its name, a mention), or not (`mentionsBot` false: background work). */
+  const message = (content: string, delivery = `inbox:${snowflake()}`, mentionsBot = true): MessageEvent => ({
     kind: "message", bot: BOT_ID, guild: GUILD, channel: CHANNEL, user: { id: "300000000000000001", name: "ana" }, at: Date.now(),
-    message: { id: snowflake(), content, mentionsBot: true }, delivery,
+    message: { id: snowflake(), content, mentionsBot }, delivery,
   });
   const click = (customId: string, id: string): InteractionEvent => ({
     kind: "interaction", bot: BOT_ID, guild: GUILD, channel: CHANNEL, user: { id: "300000000000000001", name: "ana" }, at: Date.now(),
     customId, interaction: { id, token: "token" }, delivery: `interaction:${id}`,
   });
   const runs = async () => (await node.dispatcher.previewQuery({ store: BOT_ID, sql: "select what from runs order by id" })).rows.map(([what]) => what);
-  return { node, message, click, runs };
+  const store = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  return { node, rest, store, v8, message, click, runs };
 }
 
 test("a retry of a delivery still running or waiting its turn joins that run: the handler runs once, and both are told it ran", { skip, timeout: 60_000 }, async () => {
@@ -146,16 +151,16 @@ test("the cap sheds background events, while interactions jump the backlog and s
   const shared = node.versions.shared.bind(node.versions);
   node.versions.shared = async () => { throw new Error("shed events must not load scripts"); };
   for (const kind of ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"] as const) {
-    assert.deepEqual(await node.dispatcher.dispatch({ ...message("private"), kind } as any),
+    assert.deepEqual(await node.dispatcher.dispatch({ ...message("private", undefined, false), kind } as any),
       { ran: false, reason: "bot_overloaded", recorded: true });
   }
   const inbox = new Inbox({ db: node.db, node: "node-a", session: () => "test", dispatch: event => node.dispatcher.dispatch(event) });
-  await inbox.submit("overloaded-row", [message("private inbox content")]);
+  await inbox.submit("overloaded-row", [message("private inbox content", undefined, false)]);
   const { rows: [delivery] } = await node.db.query("select done_at, dropped, events from event_inbox where key = 'overloaded-row'");
   assert.ok(delivery.done_at);
   assert.equal(delivery.dropped, null);
   assert.deepEqual(delivery.events, [{ bot: BOT_ID, kind: "message" }]);
-  assert.equal(await inbox.submit("overloaded-row", [message("retry")]), false);
+  assert.equal(await inbox.submit("overloaded-row", [message("retry", undefined, false)]), false);
   node.versions.shared = shared;
   const clicked = node.dispatcher.dispatch(click("priority", snowflake()));
   const scheduled = node.dispatcher.dispatch({ kind: "schedule", bot: BOT_ID, name: "tick", guild: null, channel: null, user: null,
@@ -185,7 +190,87 @@ test("cap boundary and protected event kinds", () => {
     assert.equal(shedAtBacklog({ kind } as any, BACKLOG_CAP + 1), true);
   }
   for (const kind of ["command", "interaction", "authorized", "schedule", "agent", "tool", "speech", "voice", "boost"]) {
-    assert.equal(shedAtBacklog({ kind } as any, 10_000), false);
+    assert.equal(shedAtBacklog({ kind } as any, 10_000, 10_000), false);
   }
-  assert.equal(shedAtBacklog({ kind: "message", interaction: { id: "1" } } as any, 10_000), false);
+  assert.equal(shedAtBacklog({ kind: "message", interaction: { id: "1" } } as any, 10_000, 10_000), false);
+  // A message addressed to the bot: never for background work ahead of it; past ADDRESSED_CAP of its own lane.
+  const addressed = { kind: "message", message: { mentionsBot: true } } as any;
+  assert.equal(shedAtBacklog(addressed, 10_000, ADDRESSED_CAP), false);
+  assert.equal(shedAtBacklog(addressed, 10_000, ADDRESSED_CAP + 1), true);
+  assert.equal(shedAtBacklog({ kind: "message", message: { mentionsBot: false } } as any, BACKLOG_CAP + 1, 0), true);
+});
+
+test("messages addressed to the bot pass its background work and aren't shed for it; past their own cap they are", { skip, timeout: 60_000 }, async () => {
+  const { node, store, message, click, runs } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const db = await store.open(BOT_ID);
+  await db.beginEvent();
+  const background = Array.from({ length: BACKLOG_CAP + 1 }, () => db.beginEvent("background").then(() => db.commitEvent()));
+  // A mention when the bot is past its background cap: queued, ahead of the background work.
+  const mention = node.dispatcher.dispatch(message("mention"));
+  await waitFor(() => db.waitingIn("interactive") === 1);
+  // A flood of them: past ADDRESSED_CAP waiting in its lane, the next is shed; a click never is.
+  const flood = Array.from({ length: ADDRESSED_CAP }, () => db.beginEvent("interactive").then(() => db.commitEvent()));
+  assert.deepEqual(await node.dispatcher.dispatch(message("one too many")), { ran: false, reason: "bot_overloaded", recorded: true });
+  const clicked = node.dispatcher.dispatch(click("priority", snowflake()));
+  await waitFor(() => db.waitingIn("interactive") === ADDRESSED_CAP + 2);
+  await db.commitEvent();
+  assert.equal((await mention).ran, true);
+  assert.equal((await clicked).ran, true);
+  await Promise.all([...flood, ...background]);
+  assert.deepEqual(await runs(), ["first", "mention", "priority"]);
+});
+
+test("a bot's messages queue in the order they came, though the first one's lookups took longest", { skip, timeout: 60_000 }, async () => {
+  const { node, message, runs } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const released = node.versions.releasedMetadata.bind(node.versions);
+  let asked = 0;
+  // The first one's release lookup is slow (a Postgres hiccup): before, the others queued, and ran, ahead of it.
+  node.versions.releasedMetadata = async bot => {
+    if (++asked === 1) await new Promise(resolve => setTimeout(resolve, 200));
+    return released(bot);
+  };
+  let results: Dispatched[];
+  try {
+    results = await Promise.all(["one", "two", "three"].map(content => node.dispatcher.dispatch(message(content, undefined, false))));
+  } finally {
+    node.versions.releasedMetadata = released;
+  }
+  assert.ok(results.every(result => result.ran), JSON.stringify(results));
+  assert.deepEqual(await runs(), ["first", "one", "two", "three"]);
+  assert.equal(node.dispatcher.order.lines, 0, "every place let go");
+});
+
+test("while its bot is backlogged, a background event's Discord call that would wait on a rate limit fails at once", { skip, timeout: 60_000 }, async () => {
+  const { node, rest, store, message } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const db = await store.open(BOT_ID);
+  const posts = () => rest.requests.filter(req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`).length;
+  // Discord makes the post wait 5 s.
+  rest.handler = req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`
+    ? { status: 429, body: { message: "You are being rate limited.", retry_after: 5, global: false } }
+    : req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : { body: {} };
+  const posting = node.dispatcher.dispatch(message("post", undefined, false));
+  await waitFor(() => posts() === 1);
+  // Then the bot falls behind: BACKLOGGED events wait behind the one posting.
+  const started = Date.now();
+  const waiting = Array.from({ length: BACKLOGGED }, () => db.beginEvent("background").then(() => db.commitEvent()));
+  const result = await posting;
+  assert.ok(Date.now() - started < 2_000, `held ${Date.now() - started} ms, not Discord's 5 s`);
+  assert.equal(result.ran, true);
+  const { outcome } = result as { outcome: EventOutcome };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.error ?? "", /rate limited for \d+ ms: not waited for, as the bot's other events are waiting their turn/);
+  assert.equal(posts(), 1, "not sent again");
+  await Promise.all(waiting);
+});
+
+test("a release that takes only messages addressed to it skips one routed to it before, as a retry would bring it", { skip, timeout: 60_000 }, async () => {
+  const { node, v8, message, runs } = await setup();
+  const { script, manifest } = await bundleBot({ "bot.ts": `export const manifest = { messageEvents: "addressed" };\n${BOT}` }, "bot.ts", { pool: v8 });
+  await node.release(BOT_ID, (await node.versions.create(BOT_ID, script, manifest)).version);
+  assert.deepEqual(await node.dispatcher.dispatch(message("chatter", undefined, false)), { ran: false, reason: "the bot takes only messages addressed to it", skipped: true });
+  assert.equal((await node.dispatcher.dispatch(message("hello"))).ran, true);
+  assert.deepEqual(await runs(), ["hello"]);
 });

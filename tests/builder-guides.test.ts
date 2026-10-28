@@ -96,7 +96,7 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
     assert.ok(text.startsWith(`# ${topic}\n\n## `), topic);
     assert.ok(text.length > 200 && text.length < 4_000, `${topic}: ${text.length}`);
   }
-  assert.match(readGuide("messages"), /if \(!event\.message\.mentionsBot\) return;/);
+  assert.match(readGuide("messages"), /sets `messageEvents: "addressed"`: only those come \(`mentionsBot`/);
   assert.match(readGuide("storage"), /a table without a `PRIMARY KEY`/);
   assert.match(readGuide("ai"), /`ctx\.ai`, `ctx\.transcribe`/);
   assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
@@ -139,11 +139,27 @@ const one = (files: Record<string, string>, pattern: RegExp) => {
   return warnings.find(warning => pattern.test(warning))!;
 };
 
+const ADDRESSED = 'export const manifest = { messageEvents: "addressed" };';
+
+test("check suggests messageEvents \"addressed\" for a message handler that returns at once unless addressed", () => {
+  const guarded = bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`);
+  assert.match(one(guarded, /messageEvents/), /^bot\.ts:4: The `message` handler returns at once unless `event\.message\.mentionsBot`: add `messageEvents: "addressed"` to the manifest/);
+  // After other guards, in braces or parentheses.
+  assert.match(one(bot(`    if (event.message.fromBot) return;\n    if (!(event.message.mentionsBot)) { return; }\n    await ctx.reply("hi");`), /messageEvents/), /^bot\.ts:4: /);
+  // Quiet once the manifest says which messages it takes, either way.
+  for (const value of ["addressed", "all"]) assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply("hi");`, `export const manifest = { messageEvents: "${value}" };`)), []);
+  // Quiet for one that does something with every message first (XP, a log), or returns on a wider condition.
+  assert.deepEqual(warned(bot(`    await ctx.kv.set("last", event.at);\n    if (!event.message.mentionsBot) return;\n    await ctx.reply("hi");`)), []);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot && !event.message.replyTo) return;\n    await ctx.reply("hi");`)), []);
+});
+
 test("check warns of a message handler that answers without checking mentionsBot", () => {
   const warning = one(bot(`    const { text } = await ctx.ai(event.message.content);\n    await ctx.reply(text);`), /mentionsBot/);
   assert.match(warning, /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`\. In a channel the bot is added to it gets every message/);
   assert.match(one(bot(`    await ctx.agent(event.channel).send(event.message.content, { stream: true });`), /mentionsBot/), /if \(!event\.message\.mentionsBot\) return;/);
-  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`)), []);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`, ADDRESSED)), []);
+  // Or no check at all, once the manifest takes only messages addressed to it.
+  assert.deepEqual(warned(bot(`    await ctx.reply((await ctx.ai(event.message.content)).text);`, ADDRESSED)), []);
   // A chat bot for its whole channel skips other camel bots' messages (bot-authoring.md's forOtherBot): on purpose.
   assert.deepEqual(warned(bot(`    if (event.message.forOtherBot) return;\n    await ctx.agent(event.channel).send(event.message.content, { stream: true });`)), []);
   assert.match(readGuide("messages"), /if \(event\.message\.forOtherBot\) return;/);
@@ -247,7 +263,7 @@ export default {
   assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;
     const member = await ctx.discord.fetchMember(event.guild!, event.user.id);
     if (!member?.roles.includes("123")) return;
-    await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`)), []);
+    await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`, ADDRESSED)), []);
   // Deleting one message (a filter) is no moderation of a member.
   assert.deepEqual(warned(bot("    if (/spam/.test(event.message.content)) await ctx.discord.deleteMessage(event.message.id);")), []);
 });

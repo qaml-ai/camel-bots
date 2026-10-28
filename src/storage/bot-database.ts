@@ -137,6 +137,13 @@ export class BotDatabase implements BotStorage, BotSql {
   /** Waiting only; `queued` also includes the running event. */
   get backlog() { return Math.max(0, this.turns - 1); }
 
+  /** Waiting in `lane` (`backlog` counts every lane). */
+  waitingIn(lane: "interactive" | "background" | "barrier"): number {
+    let count = 0;
+    for (const turn of this.waiting) if (turn.lane === lane) count++;
+    return count;
+  }
+
   /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
   async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier"): Promise<void> {
     const previous = this.turns++;

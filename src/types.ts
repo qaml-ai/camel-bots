@@ -890,6 +890,12 @@ export interface BotManifest {
    */
   hearBots?: boolean | "camel";
   /**
+   * Which messages reach its message handler: every one it sees (`"all"`, the default), or only those addressed to it
+   * (`"addressed"`: its mention, name or prefix first, a reply to it, a DM): the rest make no event at all, so no inbox
+   * row, no turn and no Activity row (src/discord/messages.ts `addressedOnly`).
+   */
+  messageEvents?: "all" | "addressed";
+  /**
    * It chats in DMs with the shared camel app (needs a message handler): people can talk to it there, and their DMs
    * reach its message handler (src/discord/messages.ts dmRoute). Not the per-command `dms`; an own app's bot ignores it
    * (every DM to its own app is its). Left out: what migrations/111 carried over (a bot that answered in a DM in its
