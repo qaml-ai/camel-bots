@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { CUT_SHORT, DAILY_LIMIT_MESSAGE, cardKind, chatRows, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { CUT_SHORT, DAILY_LIMIT_MESSAGE, FREE_AI_CAP_MESSAGE, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 import { NO_ANSWER_MESSAGE } from "./refusal";
 
 const bots = [
@@ -203,6 +203,18 @@ describe("a turn the model provider refused", () => {
   it("says a turn camelRun's end-user credit stopped is the daily limit, not camelRun's words", () => {
     const message = { ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), parts: [text("t1", "Half of it")] };
     expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Half of it", DAILY_LIMIT_MESSAGE]);
+  });
+
+  it("with paid credits on: the free AI's words with a link to buy credits; holding credits, the day's cap (newest message only)", () => {
+    const store = "https://discord.com/application-directory/1/store";
+    const stopped = (id: string) => ({ ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), id, parts: [text(`${id}-t`, "Half of it")] });
+    const said = (messages: AssistantChatMessage[], credits: { balance: number | null; store: string }) =>
+      blocks(chatRows(messages, bots, credits)).flatMap((block) => (block.kind === "text" && block.key.endsWith("-limit") ? [block.text] : []));
+    const buy = `camel-builder's free AI for today is used up. It comes back at midnight UTC, or [buy credits](${store}) to keep going.`;
+    expect(said([stopped("a1")], { balance: 0, store })).toEqual([buy]);
+    expect(said([stopped("a1")], { balance: null, store })).toEqual([buy]);
+    expect(said([stopped("a1"), stopped("a2")], { balance: 40, store })).toEqual([buy, FREE_AI_CAP_MESSAGE]);
+    expect(freeAiUsedMessage({ balance: 40, store }, false)).toBe(buy);
   });
 });
 

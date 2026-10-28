@@ -300,8 +300,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     })), 90);
   },
   async notices() {
-    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], tips = [] } = await get("notices");
-    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, schedulePauses, notAdded, tips }, null, 2));
+    const { sending, sendingTips = sending, sendingWinBack = false, notices, permissions = [], hidden = [], placement = [], schedulePauses = [], notAdded = [], freeAi, tips = [] } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, sendingTips, sendingWinBack, notices, permissions, hidden, placement, schedulePauses, notAdded, ...(freeAi ? { freeAi } : {}), tips }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES=off)"}. Nothing is sent by this command.`);
     table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
@@ -340,6 +340,13 @@ const commands: Record<string, () => Promise<void> | void> = {
         user: notice.user.id, bot: `@${notice.bot.name}`, since: ago(notice.since), dm: notice.dm.state, email: notice.email.state,
       })), 90);
       if (entries[0]) console.log(`\n${label} — ${entries[0].message.subject}\n${entries[0].message.text}`);
+    }
+    // Paid credits on (docs/paid-credits.md): bots that used their free AI today. Absent while they are off.
+    if (freeAi) {
+      table(`Free AI used today: ${freeAi.length} notices due (once a bot a day; owners holding credits skipped)`, freeAi.map((notice: any) => ({
+        user: notice.user.id, bot: `@${notice.bot.name}`, credits: notice.credits ?? "unread", dm: `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`, email: notice.email.state,
+      })), 90);
+      if (freeAi[0]) console.log(`\nFree AI used — ${freeAi[0].message.subject}\n${freeAi[0].message.text}`);
     }
     if (sending && !sendingTips) console.log("\nFirst-real-users tips: off (OWNER_TIPS=off).");
     table(`${tips.length} first-real-users tips due in the next day (the day-3 follow-up at the owner's usual hour; the first user besides the owner, held in their quiet hours; one a day per owner)`, tips.map((tip: any) => ({

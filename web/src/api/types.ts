@@ -62,14 +62,31 @@ export const meSchema = z
      * doesn't know (a later node's) are left out; a node from before them sends none.
      */
     announcements: z.array(z.string()).optional().catch([]),
+    /**
+     * Paid AI credits (the server's docs/paid-credits.md), for the account menu and what the chat says when camel-builder's
+     * free AI is used up: whole credits held (null: not read just now), the monthly plan, and the store's link. Absent
+     * while paid credits are off (and from a server from before them): null.
+     */
+    credits: z
+      .object({
+        balance: z.number().nullable(),
+        plan: z.object({ left: z.number(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() }).nullable(),
+        store: z.string(),
+      })
+      .nullable()
+      .optional()
+      .catch(null),
   })
-  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, ...me }) => ({
+  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, credits, ...me }) => ({
     ...me,
     email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
     termsAgreed: termsAgreed ?? true,
     termsChanged: termsChanged ?? false,
     announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
+    credits: credits ?? null,
   }));
+/** A person's credits as /api/me says them (null while paid credits are off). */
+export type MeCredits = Me["credits"];
 export type Me = z.infer<typeof meSchema>;
 /** /api/me as the server sends it (the mock answers it so too). */
 export type MeResponse = z.input<typeof meSchema>;

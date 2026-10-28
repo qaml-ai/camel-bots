@@ -1177,6 +1177,22 @@ export interface components {
             } | null;
             /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
             announcements: "voice-2026-10"[];
+            /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
+            credits?: {
+                /** @description Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down) */
+                balance: number | null;
+                /** @description Their monthly plan while it lasts; null: none, or not read just now */
+                plan: {
+                    /** @description This month's plan credits left */
+                    left: number;
+                    /** @description When the next month's credits come (ISO time); null when the plan ends instead */
+                    renewsAt: string | null;
+                    /** @description When the plan ends (ISO time), once cancelled */
+                    endsAt: string | null;
+                } | null;
+                /** @description camelBot's store in Discord's App Directory, where credits are bought */
+                store: string;
+            };
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */

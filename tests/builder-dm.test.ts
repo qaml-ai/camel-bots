@@ -19,6 +19,7 @@ import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { buyRow, parseCreditSkus, type PaidCredits } from "../src/app/credit-skus.ts";
 
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
@@ -66,6 +67,8 @@ const USERS = {
   ze: { id: "300000000000000034", username: "ze", global_name: "Ze", avatar: null },
   zf: { id: "300000000000000035", username: "zf", global_name: "Zf", avatar: null },
   zg: { id: "300000000000000036", username: "zg", global_name: "Zg", avatar: null },
+  // Paid credits'.
+  pc: { id: "300000000000000038", username: "pc", global_name: "Pc", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -76,10 +79,10 @@ const DMS: Record<Who, string> = {
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
-  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037",
+  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg"];
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1780,6 +1783,42 @@ test("a held DM picked for camel-builder by someone who hasn't agreed to the Ter
   assert.equal(agentOf("yy"), undefined);
   assert.deepEqual(await agree("yy"), agreedCard);
   await prompted("yy", "can you make me a bot?");
+});
+
+test("paid credits on: camel-builder's day used up says so in the free AI's words with Discord's buy buttons, stopped mid-way or refused", async () => {
+  const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
+  const paidCredits: PaidCredits = { skus, applicationId: APP, wallet: async () => ({ credits: 0, plan: null }) };
+  // Switched on in this node's camelBot DMs and its camel-builder (node.ts leaves the real one to CREDIT_SKUS).
+  const options = (node.builderDm as unknown as { options: { paidCredits?: PaidCredits; builder: { config: { paidCredits?: PaidCredits } } } }).options;
+  options.paidCredits = options.builder.config.paidCredits = paidCredits;
+  const words = /^camel-builder's free AI for today is used up\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.$/;
+  const told = () => posts("pc").filter(post => words.test(post.body.content ?? ""));
+  try {
+    // Stopped mid-way for credit: what it wrote stays, marked stopped; the words and the buttons follow.
+    dm("pc", "make me a dice bot");
+    const prompt = await prompted("pc", "make me a dice bot");
+    await camelRun.say(agentOf("pc")!.id, prompt.requestId, "Half of it");
+    camelRun.end(agentOf("pc")!.id, prompt.requestId, { reply: "Half of it", stopped: "spend_limit", code: "end_user_credit", reason: "balance" });
+    await until(() => told().length === 1, 8000);
+    assert.deepEqual(told()[0]!.body.components, [buyRow(skus)]);
+    await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+    const answer = (await turnOf(prompt.requestId)).stream.messages[0].id;
+    assert.equal(edits("pc").filter(edit => edit.path.endsWith(`/${answer}`)).at(-1)!.body.content, "Half of it\n\n-# stopped before it finished");
+    assert.ok(!posts("pc").some(post => /Something went wrong|own daily limit/.test(post.body.content ?? "")));
+
+    // The day used up before camelRun runs anything: the same words and buttons; the web chat's refusal has its own code.
+    camelRun.endUser(USERS.pc.id).spent.builder = 5_000_000;
+    dm("pc", "hello again");
+    await until(() => told().length === 2, 5000);
+    assert.deepEqual(told()[1]!.body.components, [buyRow(skus)]);
+    const web = await call(await signIn("pc"), "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
+    assert.equal(web.status, 429);
+    assert.match(JSON.stringify(web.body), /free_ai_used/);
+  } finally {
+    delete options.paidCredits;
+    delete options.builder.config.paidCredits;
+    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+  }
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

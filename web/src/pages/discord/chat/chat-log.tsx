@@ -391,7 +391,8 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
 
 /** The chat so far, laid out as Discord does. */
 export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; onMention: (bot: Bot) => void }) {
-  const rows = useMemo(() => chatRows(messages, bots), [messages, bots]);
+  const credits = me.credits;
+  const rows = useMemo(() => chatRows(messages, bots, credits), [messages, bots, credits]);
   const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
   const anchors = useMemo(() => releaseAnchors(messages, bots), [messages, bots]);
   /** The app's card after a row holding a bot's newest save or release. */

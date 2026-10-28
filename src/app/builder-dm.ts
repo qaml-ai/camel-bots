@@ -32,10 +32,11 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
-import type { AgentInput } from "@camelai/run";
+import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, capReached, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
+import { buyRow, type PaidCredits } from "./credit-skus.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
@@ -45,7 +46,7 @@ import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
-import { creditRefused } from "./credits.ts";
+import { creditRefused, creditStopped, refusedAtStart } from "./credits.ts";
 import { shownReply } from "./reply-text.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { transaction } from "../db.ts";
@@ -473,6 +474,11 @@ export interface BuilderDmOptions {
   gatherMaxMs?: number;
   /** How text files sent along are read (Discord's attachment links). */
   fetch?: typeof fetch;
+  /**
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up camel-builder day says so in
+   * the free AI's words, with Discord's buy buttons (buyRow) unless the day's cap is what stopped it. Absent, as before.
+   */
+  paidCredits?: PaidCredits;
 }
 
 const NONE = { parse: [] as string[] };
@@ -498,6 +504,16 @@ export class BuilderDm {
   private prunedWaitingAt = 0;
 
   constructor(options: BuilderDmOptions) { this.options = options; }
+
+  /**
+   * camel-builder's day used up, for camelRun's `reason`: its words, and with paid credits on Discord's buy buttons
+   * (none at the day's cap, when buying doesn't help until midnight UTC).
+   */
+  private dayUsed(reason: string | null | undefined): { text: string; components?: Component[] } {
+    const { paidCredits, builder } = this.options;
+    const text = builderDayUsed(paidCredits, reason, builder.limits.dailyUsd);
+    return paidCredits && !capReached(reason) ? { text, components: [buyRow(paidCredits.skus)] } : { text };
+  }
 
   // --- Messages ---
 
@@ -713,7 +729,8 @@ export class BuilderDm {
     const text = masked.text;
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
-    if (refused) return void await this.say(channel, refused);
+    // The day used up: with paid credits on, the buy buttons go with it.
+    if (refused) return void await this.say(channel, refused.text, refused.credit ? this.dayUsed(refused.credit).components : undefined);
     if (masked.hidden.length) {
       console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
       await this.say(channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
@@ -796,8 +813,12 @@ export class BuilderDm {
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(this.options.db, "busy_agent_limit", author.id, { where: "builder_dm" }, this.options.node).catch(() => undefined);
-      return void await this.say(channel, creditRefused(error) ? dailyBuilderLimit(builder.limits.dailyUsd)
-        : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+      // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
+      if (creditRefused(error)) {
+        const used = this.dayUsed(endUserCredit(error)?.reason);
+        return void await this.say(channel, used.text, used.components);
+      }
+      return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
         : "camel-builder couldn't be reached. Try again in a minute.");
@@ -1573,7 +1594,7 @@ export class BuilderDm {
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
       if (worker.message) {
-        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { body: { content: BuilderDm.workerStatus(worker.bot, record), allowed_mentions: NONE } })
+        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { body: { content: BuilderDm.workerStatus(worker.bot, record, !!this.options.paidCredits), allowed_mentions: NONE } })
           .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_line_failed", turn: turn.id, error: (error as Error).message })));
       }
     }
@@ -1593,12 +1614,16 @@ export class BuilderDm {
     return false;
   }
 
-  /** A worker's status line once its run ended: how, and what it did (its output, docs/bot-worker.md). */
-  static workerStatus(bot: string, record: RequestRecord): string {
+  /**
+   * A worker's status line once its run ended: how, and what it did (its output, docs/bot-worker.md). `paid`: paid
+   * credits are on, so a run stopped for credit says camel-builder's AI for today is used up.
+   */
+  static workerStatus(bot: string, record: RequestRecord, paid = false): string {
     const result = record.outcome?.result;
     const output = (result?.output ?? {}) as { checks?: string; saved?: boolean };
     const stopped = result?.stopped ?? record.stopped;
     if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return `⏹ **@${bot}**: stopped`;
+    if (paid && (stopped === "spend_limit" || result?.code === "spend_limit" || creditStopped(result))) return `⏹ **@${bot}**: stopped, camel-builder's AI for today is used up`;
     if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, camel-builder's own daily limit is used up`;
     if (record.status === "failed" || record.outcome?.error || result?.error) return `❌ **@${bot}**: couldn't finish`;
     const done = [output.checks === "passed" ? "checks passed" : output.checks === "failed" ? "checks failed" : null, output.saved ? "saved" : null].filter(Boolean);
@@ -1621,7 +1646,15 @@ export class BuilderDm {
     // As shown: no closing "publish it?" when the Publish card follows (a save), no tables.
     const text = shownReply(result?.reply || streamed, { publishCard: saved });
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
-    const shown = stopped === "spend_limit" || result?.code === "spend_limit"
+    const { paidCredits } = this.options;
+    // camelRun's end-user credit stopped it: with paid credits on, however camelRun says so (refused as it started, or
+    // stopped mid-way: never "Something went wrong").
+    const creditStop = stopped === "spend_limit" || result?.code === "spend_limit"
+      || (!!paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget"));
+    // With paid credits on, the free AI's words and Discord's buy buttons are a message of their own, after what it wrote.
+    const used = paidCredits && creditStop ? this.dayUsed(endUserCredit(result)?.reason) : null;
+    const shown = used ? { text, note: text || stream.messages.length ? "stopped before it finished" : "" }
+      : creditStop
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }
       : stopped === "turn_limit" || result?.code === "turn_limit" ? (text ? { text, note: `stopped: this answer reached its time limit. Say "continue" to go on.` } : { text: TURN_LIMIT_REPLY, note: "" })
       : result?.code === "aborted" || result?.code === "cancelled" ? { text, note: "Stopped." }
@@ -1629,12 +1662,16 @@ export class BuilderDm {
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
     // An answer may be the image it presented alone.
-    const written = shown.text.trim() || (shown.note || stream.hasFiles ? "" : NO_ANSWER_MESSAGE);
+    const written = shown.text.trim() || (shown.note || stream.hasFiles || used ? "" : NO_ANSWER_MESSAGE);
     await stream.finish(written, shown.note);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
-    if (!stream.messages.length && !stream.hasFiles) {
+    if (!stream.messages.length && !stream.hasFiles && (written || shown.note)) {
       await this.say(turn.channel, clipText([written, shown.note ? `-# ${shown.note}` : ""].filter(Boolean).join("\n\n"), 1_900))
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
+    }
+    if (used) {
+      await this.say(turn.channel, used.text, used.components)
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
     }
     turn.state = "ended";

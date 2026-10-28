@@ -41,6 +41,15 @@ export const Me = z.object({
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
   announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
+  credits: z.object({
+    balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down)"),
+    plan: z.object({
+      left: z.number().int().describe("This month's plan credits left"),
+      renewsAt: z.string().nullable().describe("When the next month's credits come (ISO time); null when the plan ends instead"),
+      endsAt: z.string().nullable().describe("When the plan ends (ISO time), once cancelled"),
+    }).nullable().describe("Their monthly plan while it lasts; null: none, or not read just now"),
+    store: z.string().describe("camelBot's store in Discord's App Directory, where credits are bought"),
+  }).optional().describe("Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
