@@ -48,8 +48,11 @@ export interface Subscription {
 export const PURCHASE_EVENTS: readonly string[] = ["ENTITLEMENT_CREATE", "ENTITLEMENT_UPDATE", "ENTITLEMENT_DELETE", "SUBSCRIPTION_CREATE", "SUBSCRIPTION_UPDATE", "SUBSCRIPTION_DELETE"];
 /** Discord's entitlement type for Application Test Mode purchases: granted like any, recorded as tests. */
 export const TEST_MODE = 4;
-/** A subscription's status once it no longer pays for its period. */
-const INACTIVE = 2;
+/**
+ * A subscription's status once it no longer pays for its period. Discord's statuses are ACTIVE 0, INACTIVE 1, ENDING 2
+ * (ENDING: cancelled, still paid to its period's end); its docs had 1 and 2 swapped until their changelog fixed them.
+ */
+const INACTIVE = 1;
 /** The SKU type each product must have in Discord: consumable for packs, subscription for the plan. */
 export const SKU_TYPE: Readonly<Record<CreditProduct, number>> = Object.freeze({ pack500: 3, pack1000: 3, pack2500: 3, plan: 5 });
 /** What each sells at in Discord, in USD (docs/paid-credits.md): the ops tool's gross. */
