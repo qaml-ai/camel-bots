@@ -42,6 +42,19 @@ resource "aws_iam_role_policy" "github_deploy" {
         ]
         Resource = aws_ecr_repository.app.arn
       },
+      # The build's base images, through the pull-through cache (ecr.tf). The first pull of a tag creates its
+      # repository and imports the image.
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:BatchImportUpstreamImage", "ecr:CreateRepository",
+          "ecr:GetDownloadUrlForLayer",
+        ]
+        Resource = "arn:aws:ecr:${var.region}:${var.account_id}:repository/${aws_ecr_pull_through_cache_rule.ecr_public.ecr_repository_prefix}/*"
+      },
+      # Authenticated pulls straight from public.ecr.aws (aws ecr-public get-login-password), far above the anonymous
+      # limit: a fallback if the cache is ever unavailable.
+      { Effect = "Allow", Action = ["ecr-public:GetAuthorizationToken", "sts:GetServiceBearerToken"], Resource = "*" },
       # Task definitions can't be scoped by family for these two actions.
       { Effect = "Allow", Action = ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"], Resource = "*" },
       {

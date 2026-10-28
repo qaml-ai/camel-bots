@@ -13,7 +13,7 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `ecs.tf` | cluster, the two services and their task definitions, roles, task security group, log groups |
 | `rds.tf` | Postgres 16, its subnet group and security group, and the database secrets |
 | `s3.tf` | snapshots bucket and the task's statements for it |
-| `ecr.tf` | image repository |
+| `ecr.tf` | image repository, and the pull-through cache of ECR Public for the build's base images |
 | `secrets.tf` | Secrets Manager entries the tasks get as environment variables |
 | `kms.tf` | the key that seals bring-your-own Discord apps' bot tokens, and the task's statement for it |
 | `alarms.tf` | alarms and their SNS topic |
