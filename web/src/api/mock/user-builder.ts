@@ -52,6 +52,8 @@ export const failNextAnswers = (count: number) => {
 /** Token requests a call waits on (`/connect/<id>`): answering one goes on with its call. */
 const tokenWaits = new Map<string, () => void>();
 export const tokenWaiting = (id: string) => tokenWaits.has(id);
+/** A token request camel-builder waits on in a Discord DM (`?mock=dm-token`): answering it goes on there, not here. */
+export const waitInDm = (id: string) => tokenWaits.set(id, () => {});
 /**
  * The server answers the url input itself once the token is in (`POST /api/builder/token-requests/{id}`): false when
  * that fails (a failing answer, as `failNextAnswers` sets), and the page answers it instead.

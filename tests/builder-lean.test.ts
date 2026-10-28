@@ -98,7 +98,8 @@ export default {
   assert.match(saved.text, /mentionsBot/);
 
   // Fixed: quiet.
-  await writeDraft(bot, `import type { Bot } from "camel-bots";
+  await writeDraft(bot, `import type { Bot, Manifest } from "camel-bots";
+export const manifest = { messageEvents: "addressed" } satisfies Manifest;
 export default {
   async message(event, ctx) {
     if (!event.message.mentionsBot) return;

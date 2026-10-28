@@ -5,10 +5,10 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 ## Messages
 
 - A bot hears ordinary messages only with a `message` handler; slash commands, buttons and forms come without one.
-- In a channel it is added to (and its threads) it gets **every** message, not just those for it. A bot that should
-  answer only when addressed starts with `if (!event.message.mentionsBot) return;` (true for its mention, name or
-  prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
-  the whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
+- In its channels (and their threads) it gets **every** message, not just those for it. A bot that should answer only
+  when addressed sets `messageEvents: "addressed"`: only those come (`mentionsBot`: its mention, name or prefix, a
+  reply to it, a DM), and the rest cost nothing. Answering everything (a filter, a counter, XP, a chat bot for the
+  whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
 - Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
   only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
   bots that work together (a game master and a dice bot) or react to another app's posts; skip what it shouldn't
@@ -27,8 +27,8 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   have it on until set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: every channel and thread its app can view in a server, voice channels' text chat and channels
-  made later too; ones its role can't view stay unheard. It reads every message there (any AI on them counts toward
-  its daily AI budget), so it answers only what it must (`mentionsBot`, `forOtherBot`). **An own-app bot starts in
+  made later too; ones its role can't view stay unheard. It reads every message there (AI on them costs its budget),
+  so it answers only what it must (`messageEvents`, `forOtherBot`). **An own-app bot starts in
   All channels in each server that adds its app** (its invite link) unless it has channels there, so it works there
   with no setup; channels picked there replace that. Else only when the person asks (a moderation bot, a logger;
   Manage Server): own app, `add_all_channels` (they approve a card); camel app, `request_install` with `allChannels`;

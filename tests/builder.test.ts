@@ -183,9 +183,10 @@ test("the definition has web_search and web_fetch by default; BUILDER_WEB=off le
   assert.equal(off.systemPrompt, builderInstructions(false));
 });
 
-test("the builder and its workers are told a bot gets every message in its channels, and to check mentionsBot", () => {
-  // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot.
-  const said = /In its channels it gets every message: one answering only when addressed checks `event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
+test("the builder and its workers are told a bot gets every message in its channels, and to take only those addressed to it", () => {
+  // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot. Since
+  // 2026-10-28 a bot can leave the rest out altogether (messageEvents), which also spares big servers' queues.
+  const said = /In its channels it gets every message; one answering only when addressed sets `messageEvents: "addressed"` and gets only those \(`mentionsBot`: its mention, name or prefix, a reply to it, a DM\)\./;
   assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), said);
   assert.match(WORKER_INSTRUCTIONS.replace(/\s+/g, " "), said);
 });

@@ -8,7 +8,7 @@ import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { mockSetMadeWith } from "./made-with";
-import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
+import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe } from "./help";
 import { mockOps, onTeam } from "./ops";
@@ -36,6 +36,7 @@ import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kin
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+for (const id of state.dmTokenRequests ?? []) waitInDm(id);
 /** Ideas from links (`/new?idea=<id>`): the server's bot_ideas. `mockIdea` adds one. */
 const ideas = new Map<string, { prompt: string; botId: string | null }>();
 export function mockIdea(prompt: string): string {

@@ -784,10 +784,11 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, token, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
-    // A client secret: its page, never pasted into Discord.
+    // A client secret and a bot token: their pages, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
+    { kind: "url", message: "Connect your Discord app for @dice: add its bot token", detail: { url: `${publicUrl}/connect/t1` } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__uninstall", arguments: { bot: "b0000000000000001", guild: "100000000000000002", channel: "200000000000000002" } } },
     // Its look: its own card, not "Allow set_bot_profile to run?".
     { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
@@ -796,6 +797,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
+  await carded(prompt.requestId, token.id);
   await carded(prompt.requestId, uninstall.id);
   await carded(prompt.requestId, look.id);
   await carded(prompt.requestId, again.id);
@@ -804,6 +806,8 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   const secretCard = posts("ed").find(request => request.body.content?.startsWith("**Add Tally's client secret**"))!;
   assert.deepEqual(secretCard.body.components[0].components[0], { type: 2, label: "Add the client secret", style: 5, url: `${publicUrl}/client-secret/s1` });
+  const tokenCard = posts("ed").find(request => request.body.content?.startsWith("**Connect your Discord app for @dice"))!;
+  assert.deepEqual(tokenCard.body.components[0].components[0], { type: 2, label: "Add the bot token", style: 5, url: `${publicUrl}/connect/t1` });
   const uninstallCard = posts("ed").find(request => request.body.content?.startsWith("**Remove this bot?**"))!;
   assert.match(uninstallCard.body.content, /From <#200000000000000002>: it stops reading and answering there\./);
   assert.deepEqual(uninstallCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Remove it", 4], ["Keep it", 2]]);

@@ -101,6 +101,12 @@ export interface DiscordHostOptions {
   createLimiter?: SendLimiter;
   /** When the event's handler is stopped (epoch ms): a create waits for room until a few seconds before it. */
   deadline?: number;
+  /**
+   * How long a Discord call may wait now, on Discord's rate limits or the bot's create rate (ms; Infinity: as long as
+   * it otherwise would), asked again as it waits: a background event's is short while its bot is backlogged
+   * (src/app/dispatcher.ts), so the call fails rather than hold up the bot's other events. Unset: no limit of its own.
+   */
+  rateWaitMs?: () => number;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
   moderationLimiter?: SendLimiter;
   /** The node's caps on a bot's deletes of others' messages and its DMs (MANAGE_LIMITS.deletesPerMinute, dmsPerMinute). */
@@ -217,6 +223,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   readonly #deadline: number | null;
+  readonly #rateWaitMs: () => number;
   readonly #moderationLimiter: SendLimiter;
   readonly #deleteLimiter: SendLimiter;
   readonly #dmLimiter: SendLimiter;
@@ -242,7 +249,7 @@ export class DiscordBotHost implements DiscordHost {
   #acted = false;
 
   constructor(options: DiscordHostOptions) {
-    this.#rest = options.rest;
+    this.#rest = options.rateWaitMs ? options.rest.patient(options.rateWaitMs) : options.rest;
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -255,6 +262,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = options.deadline ?? null;
+    this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#deleteLimiter = options.deleteLimiter ?? deleteLimiter();
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
@@ -337,10 +345,13 @@ export class DiscordBotHost implements DiscordHost {
     this.#limiter.take(this.#bot);
   }
 
-  /** Room for one more create: at once, or once the bot's creates' window lets it while the handler has time (5 s kept for the rest). */
+  /**
+   * Room for one more create: at once, or once the bot's creates' window lets it while the handler has time (5 s kept
+   * for the rest), and as long as `rateWaitMs` lets it wait.
+   */
   async #roomToCreate(): Promise<void> {
     const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
-    await this.#createLimiter.wait(this.#bot, Math.max(0, left));
+    await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())));
   }
 
   /**

@@ -414,7 +414,7 @@ function resultText(run: PreviewRun): string {
   }
   // Discord refused someone the command (as it should): the bot didn't run.
   if (!outcome.ok && outcome.reason === "refused") return `refused by Discord, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
-  // A bot's message live routing wouldn't deliver (hearBots, the chain's depth, the breaker).
+  // A message live routing wouldn't deliver (a bot's: hearBots, the chain's depth, the breaker; messageEvents "addressed").
   if (!outcome.ok && outcome.reason === "not_delivered") return `not delivered, as live (not an error; the bot didn't run): ${clip(outcome.error ?? "", 300)}`;
   // What it did before it failed happened, as live.
   if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}${done.length ? `; before it failed: ${done.join("; ")}` : ""}`;

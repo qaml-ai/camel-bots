@@ -117,6 +117,8 @@ export interface BindOptions {
 /** A bring-your-own app's bot, with the handlers of the version it runs as `GuildBot` has them: what its gateway routes by. */
 export interface AppBot extends BotProfile {
   handlers?: HandlerName[];
+  /** Its released manifest's, when it takes only messages addressed to it (messages.ts `addressedOnly`). */
+  messageEvents?: "addressed";
 }
 
 export interface BotDirectory extends CreatedChannels, ModerationActions {
@@ -434,7 +436,7 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
     const bot = [...this.#bots.values()].find((b) => b.app === app);
-    return bot ? { ...bot, ...this.#handlersOf(bot.id) } : null;
+    return bot ? { ...bot, ...this.#handlersOf(bot.id), ...(this.#manifests.get(bot.id)?.messageEvents === "addressed" ? { messageEvents: "addressed" as const } : {}) } : null;
   }
 
   #handlersOf(bot: string): { handlers?: HandlerName[] } {

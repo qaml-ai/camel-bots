@@ -14,6 +14,7 @@
  */
 import type pg from "pg";
 import type { BotEvent } from "../types.ts";
+import type { Place } from "./bot-order.ts";
 import type { Dispatched } from "./dispatcher.ts";
 
 export const INBOX_LIMITS = Object.freeze({ attempts: 20, maxAgeMs: 14 * 60_000, backoffMs: 1_000, maxBackoffMs: 15_000, batch: 50, perBot: 20 });
@@ -25,8 +26,13 @@ export interface InboxOptions {
   /** This node, and its heartbeat's session (Ownership.sessionId): rows name both while this node runs them. */
   node: string;
   session: () => string;
-  /** Run an event on its bot's owner (Dispatcher.dispatch). */
-  dispatch: (event: BotEvent) => Promise<Dispatched>;
+  /** Run an event on its bot's owner (Dispatcher.dispatch), in its place in its bot's line when it has one. */
+  dispatch: (event: BotEvent, place?: Place) => Promise<Dispatched>;
+  /**
+   * A place in a bot's line (Dispatcher.order, bot-order.ts): each event takes one as it is submitted, before its row is
+   * written, so a bot's events queue in the order they came. Without it, in the order they are dispatched.
+   */
+  order?: (bot: string) => Place;
   /** An event given up on: tell whoever waits for it (an interaction's "thinking…"). */
   onGiveUp?: (event: BotEvent) => Promise<void>;
   /** How often this node looks for rows to retry (1 s). */
@@ -54,12 +60,10 @@ export class Inbox {
 
   /** Write `events` under `key` and run them; false (nothing run) when `key` was submitted before. */
   submit(key: string, events: BotEvent[]): Promise<boolean> {
+    const places = this.#places(events);
     return this.#track((async () => {
-      const { db, node, session } = this.#options;
-      const { rowCount } = await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
-        [key, JSON.stringify(events), node, session()]);
-      if (!rowCount) return false;
-      await this.#run(key, events, 1);
+      if (!(await this.#write(key, events, places))) return false;
+      await this.#run(key, events, 1, places);
       return true;
     })());
   }
@@ -69,12 +73,30 @@ export class Inbox {
    * caller that must answer soon, as a webhook must. A node lost before they run leaves the row for another to retry.
    */
   async accept(key: string, events: BotEvent[]): Promise<boolean> {
-    const { db, node, session } = this.#options;
-    const { rowCount } = await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
-      [key, JSON.stringify(events), node, session()]);
-    if (!rowCount) return false;
-    void this.#track(this.#run(key, events, 1));
+    const places = this.#places(events);
+    if (!(await this.#write(key, events, places))) return false;
+    void this.#track(this.#run(key, events, 1, places));
     return true;
+  }
+
+  /** Each event's place in its bot's line, taken as it arrives (`order`). */
+  #places(events: BotEvent[]): Array<Place | undefined> {
+    const { order } = this.#options;
+    return events.map(event => order?.(event.bot));
+  }
+
+  /** Write the row: false when `key` was written before. Places of events that won't run are let go. */
+  async #write(key: string, events: BotEvent[], places: Array<Place | undefined>): Promise<boolean> {
+    const { db, node, session } = this.#options;
+    let written = false;
+    try {
+      const { rowCount } = await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
+        [key, JSON.stringify(events), node, session()]);
+      written = !!rowCount;
+      return written;
+    } finally {
+      if (!written) for (const place of places) place?.go();
+    }
   }
 
   start() {
@@ -153,17 +175,24 @@ export class Inbox {
     return promise;
   }
 
-  /** Dispatch each event (with its delivery id); then done, or let go to be retried when an owner could not be reached. */
-  async #run(key: string, events: BotEvent[], attempts: number): Promise<void> {
+  /**
+   * Dispatch the events (each with its delivery id) to their bots side by side; then done, or let go to be retried when
+   * an owner could not be reached. Before (2026-10-28), one bot after another: a chat bot's mention waited for every
+   * bot before it in the channel to run it, a slow moderation bot's whole queue included.
+   */
+  async #run(key: string, events: BotEvent[], attempts: number, places: Array<Place | undefined> = []): Promise<void> {
     const { db, dispatch } = this.#options;
+    const results = await Promise.all(events.map(async (event, i): Promise<Dispatched> => {
+      const place = places[i];
+      try { return await dispatch({ ...event, delivery: key } as BotEvent, place); }
+      catch (error) { return { ran: false, reason: (error as Error).message, retry: true }; }
+      finally { place?.go(); }
+    }));
     let retry: string | undefined;
-    for (const event of events) {
-      let result: Dispatched;
-      try { result = await dispatch({ ...event, delivery: key } as BotEvent); }
-      catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
+    for (const [i, result] of results.entries()) {
       if (result.ran) continue;
       if (result.retry) retry ??= result.reason;
-      else if (!result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
+      else if (!result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: events[i]!.bot, kind: events[i]!.kind, reason: result.reason }));
     }
     try {
       if (retry === undefined) {

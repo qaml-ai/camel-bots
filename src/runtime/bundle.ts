@@ -87,6 +87,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   messages: z.boolean().optional(),
   edits: z.boolean().optional(),
   hearBots: z.union([z.boolean(), z.literal("camel")]).optional(),
+  messageEvents: z.enum(["all", "addressed"]).optional(),
   dmChat: z.boolean().optional(),
   voice: z.boolean().optional(),
   boosts: z.boolean().optional(),

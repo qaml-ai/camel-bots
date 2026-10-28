@@ -17,11 +17,12 @@
  *
  * Who a message is for is decided as above whatever their code; then a bot whose released code has no message handler
  * (`hearsMessages`) gets no event, so a channel's chat costs a bot of slash commands nothing: no inbox row, no run, no
- * Activity row. In a DM, a bot that chats there has a message handler (`BotDirectory.dmChats`); the dispatcher checks
+ * Activity row. Likewise a bot whose manifest takes only messages addressed to it (`addressedOnly`) gets only those
+ * (`mentionsBot`). In a DM, a bot that chats there has a message handler (`BotDirectory.dmChats`); the dispatcher checks
  * again for a release since (src/app/dispatcher.ts).
  */
 
-import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
+import type { Attachment, BotManifest, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { person, snowflakeTime, type RawMessage } from "./api.ts";
 import { hears, type BotDirectory, type BotProfile, type DmTalk, type GuildBot } from "./directory.ts";
 import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
@@ -65,6 +66,13 @@ export function addressesOwnBot(bot: BotProfile, content: string, appName?: stri
  * before they were kept), when it gets every message it would have before.
  */
 export const hearsMessages = (bot: { handlers?: HandlerName[] }) => !bot.handlers || bot.handlers.includes("message");
+
+/**
+ * Whether a bot's manifest takes only messages addressed to it (`messageEvents: "addressed"`): its mention, name or
+ * prefix, a reply to it, a DM. It gets no event for any other message, so a busy channel costs it nothing: no inbox
+ * row, no turn, no Activity row.
+ */
+export const addressedOnly = (manifest: Pick<BotManifest, "messageEvents"> | null | undefined) => manifest?.messageEvents === "addressed";
 
 const IS_VOICE_MESSAGE = 1 << 13;
 
@@ -248,7 +256,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   for (const guildBot of bots) {
     const { bot } = guildBot;
     const mentionsBot = addressed.has(bot.id);
-    if ((mentionsBot || where(guildBot)) && takes(guildBot)) events.push(event(bot.id, mentionsBot, !mentionsBot && addressed.size > 0));
+    if ((mentionsBot || (where(guildBot) && !addressedOnly(guildBot.manifest))) && takes(guildBot)) events.push(event(bot.id, mentionsBot, !mentionsBot && addressed.size > 0));
   }
   return admitted(message, author, events, options.breaker ?? defaultBreaker());
 }

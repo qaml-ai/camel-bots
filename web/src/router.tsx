@@ -213,6 +213,25 @@ const clientSecret = createRoute({
   },
 });
 
+// A bot token camel-builder asked for (request_bot_token), on a page of its own: where a DM's link goes.
+const TokenRequestPage = lazy(() => import("@/pages/token-request-page").then((module) => ({ default: module.TokenRequestPage })));
+const tokenRequest = createRoute({
+  getParentRoute: () => root,
+  path: "/connect/$requestId",
+  component: function TokenRequest() {
+    const { requestId } = tokenRequest.useParams();
+    return (
+      <RequireMe>
+        {() => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <TokenRequestPage requestId={requestId} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
 // The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
 const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
 const ops = createRoute({
@@ -277,7 +296,7 @@ const mockAppInstall = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, ownApp, clientSecret, ops, mockInstall, mockAppInstall] : [index, create, botRoute, ownApp, clientSecret, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

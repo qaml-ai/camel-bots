@@ -11,9 +11,9 @@ text. Await each call before the next: they run one at a time.
 
 - Each handler run is one event, and all its SQL one unit: saved when the handler returns, none when it throws.
   Transactions don't nest.
-- Messages reach a bot only with a `message` handler. In its channels it gets every message: one answering only when
-  addressed checks `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM). A server's staff can
-  add it to all channels there: then every channel and thread its app can view is one of its channels.
+- Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
+  addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
+  to it, a DM). A server's staff can add it to all channels there: every channel and thread its app can view.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or

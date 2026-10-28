@@ -489,7 +489,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   // Events from outside (gateway messages, interactions, repeating schedules): written before their bots run, retried
   // until an owner runs them, once into each bot (docs/operations/deploy-safety.md).
-  const inbox = new Inbox({ db, node: config.node, session: () => ownership.sessionId, dispatch: event => dispatcher.dispatch(event), onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}) });
+  // Each event takes its place in its bot's line as it is submitted (src/app/bot-order.ts), so a bot's events queue in
+  // the order they came.
+  const inbox = new Inbox({
+    db, node: config.node, session: () => ownership.sessionId, dispatch: (event, place) => dispatcher.dispatch(event, 0, place), order: bot => dispatcher.order.take(bot),
+    onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}),
+  });
   const interactionInbox = (event: CommandEvent | InteractionEvent) => inbox.submit(`interaction:${event.interaction.id}`, [event]).then(() => {});
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran && !result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
