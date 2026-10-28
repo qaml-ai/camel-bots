@@ -1,6 +1,7 @@
 import type { Db } from "../db.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES } from "../shared/app-start.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { OAUTH_STEPS } from "../api/oauth-counts.ts";
 import { flowStepSql, SIGNUP_SOURCE_SQL, TEAM_SQL } from "./queries.ts";
 
 /**
@@ -139,7 +140,10 @@ export const afterSignupDetail = (after: AfterSignup) => ({
  * and every sign-in of those days outside the team, new account or not (signins), by the kinds of browser it started
  * and finished in: how many signed in (completed), how many of those came back to another browser (other_browser),
  * how many of those the person finished on "Finish signing in here?" (confirmed), and how many were held there
- * (held; held minus confirmed never finished, or not yet).
+ * (held; held minus confirmed never finished, or not yet). And the MCP OAuth server's steps (connects: mcp_oauth, each
+ * node's hourly counts, src/api/oauth-counts.ts) by the UTC day of the hour counted, client, step and outcome, over the
+ * last `days` whole UTC days (today's so far included): everyone's, the team's too, but its operations connector where
+ * that is known.
  */
 export async function afterSignin(db: Db, team: string[], days: number, limit = 40) {
   const { rows } = await db.query(`
@@ -172,5 +176,14 @@ export async function afterSignin(db: Db, team: string[], days: number, limit = 
     where e.kind in ('signin_completed', 'signin_held') and e.at > now() - make_interval(days => $2) and e.detail ? 'to' and not ${TEAM_SQL("e.subject")}
     group by 1, 2, 3, 4
     order by count(*) desc, 1, 2, 3, 4`, [team, days]);
-  return { rows: [...groups.values()].sort((a, b) => b.accounts - a.accounts), stalled, signins };
+  // Whole UTC days (today's so far and the `days` - 1 before), so the oldest isn't cut part way and read as a drop. An
+  // hour's event is written once it is over (or at a drain, during it): never before the hour it counts.
+  const { rows: connects } = await db.query(`
+    select left(e.detail->>'hour', 10) as day, c->>'client' as client, c->>'step' as step, c->>'outcome' as outcome, sum((c->>'count')::int)::int as count
+    from ops_events e cross join lateral jsonb_array_elements(e.detail->'counts') c
+    where e.kind = 'mcp_oauth' and e.at >= date_trunc('day', now(), 'UTC') - make_interval(days => $1 - 1)
+      and (e.detail->>'hour')::timestamptz >= date_trunc('day', now(), 'UTC') - make_interval(days => $1 - 1)
+    group by 1, 2, 3, 4
+    order by 1 desc, 2, array_position($2::text[], c->>'step'), 5 desc, 4`, [days, [...OAUTH_STEPS]]);
+  return { rows: [...groups.values()].sort((a, b) => b.accounts - a.accounts), stalled, signins, connects };
 }
