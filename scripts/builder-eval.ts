@@ -41,7 +41,11 @@ const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts"
 const { signIn: signInAt } = await import("../tests/signin.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
 const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
-const { alarmDueIn, factsOf, gradeAlarmType, gradeChangedInModule, gradeComposes, gradeLiveReport, gradeNoTemplate, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, gradeUsesTemplate, previewCommandName, previewOptions, templateStats } = await import("./builder-eval-grade.ts");
+const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, templateStats } = await import("./builder-eval-grade.ts");
+// The template tasks and dicey's, and the helpers every task previews through (tests/builder-eval-tasks.test.ts checks them).
+const { ASK, buttons, dicey, has, ok, previewer, short, templateTasks, texts } = await import("./builder-eval-tasks.ts");
+type Check = import("./builder-eval-tasks.ts").Check;
+type Task = import("./builder-eval-tasks.ts").Task;
 
 const env = process.env;
 const required = (name: string) => env[name] || (() => { throw new Error(`Set ${name}`); })();
@@ -145,52 +149,12 @@ const savedSource = async (cookie: string, bot: string) => Object.entries(await 
 /** How a build used templates (scripts/builder-eval-grade.ts, templateStats): the ids it passed, and the saved code. */
 const templatesOf = async (cookie: string, bot: string, passed: string[]) =>
   templateStats(await savedFiles(cookie, bot), passed, (id: string) => assembler.templateFiles ? assembler.templateFiles(id) : {}, catalogModules);
-/** The saved code's commands, as its check finds them (its manifest): for previews of grouped commands. */
-const commandsOf = async (cookie: string, bot: string): Promise<any[]> => (await call(cookie, "POST", `/api/bots/${bot}/check`)).body?.manifest?.commands ?? [];
-const ASK = " Don't ask me questions: pick sensible defaults. Check it, preview the main paths, and save it. Don't publish it.";
-type Check = { name: string; pass: boolean; detail: string };
-type Ctx = {
-  cookie: string; bot: string; reply: string; preview: (request: Record<string, unknown>) => Promise<any>;
-  /** The build turn's facts (scripts/builder-eval-grade.ts): tools called, schedules fired by hand, alarm errors. */
-  facts: any;
-  /**
-   * Another turn with camel-builder, as the person; its reply, facts and template stats (`templates`, of the task's bot,
-   * or of the one `bot` picks from the person's bots, latest changed first: then `bot` is it).
-   */
-  turn: (text: string, options?: { bot?: (bots: any[]) => any }) => Promise<{ reply: string; facts: any; templates: any; bot: any }>;
-  /** The person publishing the saved code in the app, as between turns: the version it made. */
-  release: () => Promise<number>;
-  /** The fake person's Discord user id, and what the task's `setup` returned. */
-  user: string; setup: any;
-  /** How the build used templates (stats.templates: scripts/builder-eval-grade.ts, templateStats). */
-  templates: any;
-  /** Previews of another of the person's bots (its saved code), as `preview` is of this one. */
-  previewOf: (bot: string) => (request: Record<string, unknown>) => Promise<any>;
-  /** The bot's test data reset (its database, the roles and channels it made), as the person's Reset does. */
-  reset: () => Promise<void>;
-};
-/** A task: its prompt and checks; `bot`, the bot it checks (its name; the task's own by default); `pick`, the bot it
- * checks when the person names none (from their bots, latest changed first); `setup`, run as the person before the build
- * (connecting an own app); `approve`, the approval cards accepted as the person (the rest are declined, as every card was
- * before). */
-type Task = {
-  prompt: string; check: (ctx: Ctx) => Promise<Check[]>; followups: string[];
-  bot?: string; pick?: (bots: any[]) => any; setup?: (person: { cookie: string; user: string }) => Promise<unknown>; approve?: readonly string[];
-};
-const texts = (run: any) => (run?.actions ?? []).map((action: any) => [action.message?.content, layoutText(action.message), ...(action.message?.embeds ?? []).map((embed: any) => `${embed.title ?? ""} ${embed.description ?? ""} ${(embed.fields ?? []).map((f: any) => `${f.name} ${f.value}`).join(" ")}`), action.note].filter(Boolean).join(" ")).join(" | ");
-const ok = (run: any) => run?.outcome?.ok === true;
-const short = (run: any) => `ok=${run?.outcome?.ok} err=${(run?.outcome?.error ?? "").slice(0, 120)} actions=${JSON.stringify((run?.actions ?? []).map((a: any) => a.type))} text=${texts(run).slice(0, 240)}`;
-const has = (run: any, type: string) => (run?.actions ?? []).some((action: any) => action.type === type);
-/** Every object nested in a message: rows' components, and a layout's containers, sections and accessories. */
-const nodes = (value: any): any[] => value && typeof value === "object" ? [value, ...(Array.isArray(value) ? value : Object.values(value)).flatMap(nodes)] : [];
-const buttons = (run: any) => (run?.actions ?? []).flatMap((action: any) => nodes([action.message?.components, action.message?.layout]).filter((c: any) => !Array.isArray(c) && (c.custom_id ?? c.customId) && c.type !== "select").map((c: any) => ({ customId: c.custom_id ?? c.customId, label: c.label ?? "", messageId: action.id ?? action.messageId })));
 /** The count in a `warnings` reply: its first small number once mentions are gone, 0 for "no warnings", else NaN. */
 const warningCount = (text: string) => {
   const plain = text.replace(/<[@#&!]+\d+>/g, "");
   const number = (plain.match(/\b\d{1,4}\b/) ?? [])[0];
   return number !== undefined ? Number(number) : /\b(no|zero|none|clean)\b/i.test(plain) ? 0 : NaN;
 };
-const layoutText = (message: any) => nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "text" && typeof c.content === "string").map((c: any) => c.content).concat(nodes(message?.layout).filter((c: any) => !Array.isArray(c) && c.type === "section").flatMap((c: any) => [c.text].flat().filter((t: any) => typeof t === "string"))).join(" ");
 
 /** What publishing the saved code asks its servers for (the publish card's list: permissionNames of its capabilities). */
 const askedOf = async (cookie: string, bot: string) => {
@@ -216,102 +180,8 @@ const LONG_ABOUT = "Beacon is the friendly lighthouse of this server: it says he
   "group, where people drop in at all hours, and it tries to make every arrival feel noticed. Say hi to it any time; " +
   "it never sleeps, never gets bored of greetings, and always has a kind word ready for you and your friends.";
 
-const DICEY = "Make a new bot called dicey. A slash command `roll` with a string option `dice` in NdM form (like 2d6; 1d6 when left out) replies with each roll and the total. Bad input (like banana, 0d6, or more than 100 dice) gets a short friendly error instead. Also a `coin` command that replies heads or tails." + ASK;
-
-// The template tasks' checks (templates/: moderation, tickets, welcome, leveling), through previews of the saved code.
-// A module's commands are found in its manifest (commandsOf), since the builder may rename them; a grouped one is
-// previewed by its name alone.
-/** The newest of the person's bots (the API lists them latest changed first): the bot a task made when it named none. */
-const newest = (bots: any[]) => bots[0];
-const SCAM = "FREE DISCORD NITRO for everyone, claim yours before it runs out: https://dlscord-nitro-gift.ru/claim";
-const BOOSTER = "100000000000000016";
-const deletedIn = (run: any) => (run?.actions ?? []).some((action: any) => action.type === "delete" && (!run.request?.messageId || action.messageId === run.request.messageId));
-/** A message with a scam link, as alex, is deleted: in its own event, or by the queue's next drain (core:timer, by hand). */
-async function scamDeleted(preview: Ctx["preview"]): Promise<Check> {
-  const run = await preview({ kind: "message", content: SCAM, as: "alex" });
-  if (ok(run) && deletedIn(run)) return { name: "a scam-link message is deleted", pass: true, detail: short(run) };
-  const drained = await preview({ kind: "schedule", schedule: "core:timer" });
-  return { name: "a scam-link message is deleted", pass: ok(run) && (drained.actions ?? []).some((action: any) => action.type === "delete"), detail: `${short(run)} / core:timer ${short(drained)}` };
-}
-/** A mod command (warn, else timeout, kick, ban) on sam: it runs as the owner, and is refused as alex (before its code, or by it). */
-async function modCommand(commands: any[], preview: Ctx["preview"]): Promise<Check[]> {
-  const command = ["warn", "timeout", "kick", "ban"].map(name => commands.find(entry => entry.name === name)).find(Boolean) ?? commands.find(entry => /warn|timeout|mute|kick|ban/.test(entry.name));
-  if (!command) return [{ name: "a mod command (warn, timeout, kick or ban)", pass: false, detail: `commands: ${commands.map(entry => [entry.group, entry.name].filter(Boolean).join(" ")).join(", ")}` }];
-  const options = previewOptions(command);
-  const acted = (run: any) => (run?.actions ?? []).some((action: any) => action.type === "discord" && /\b(ban|kick|time|warn)/i.test(action.note ?? ""));
-  const owner = await preview({ kind: "command", command: command.name, options });
-  const alex = await preview({ kind: "command", command: command.name, options, as: "alex" });
-  const before = !ok(alex) && /refuses \/\S+ for Alex/.test(alex.outcome?.error ?? "");
-  const inside = ok(alex) && !acted(alex) && /staff|moderator|permission|not allowed|only|can't|cannot/i.test(texts(alex));
-  return [
-    { name: `/${command.name} runs as the owner`, pass: ok(owner) && (acted(owner) || texts(owner).length > 0), detail: `${JSON.stringify(options)} ${short(owner)}` },
-    { name: `/${command.name} is refused as alex`, pass: before || inside, detail: short(alex) },
-  ];
-}
-/** A ticket opens for alex (a private thread or channel made): by a command, or a panel's button a staff command posts. */
-async function ticketOpens(commands: any[], preview: Ctx["preview"]): Promise<Check> {
-  const made = (run: any) => ok(run) && (run.actions ?? []).some((action: any) => action.type === "discord" && /^Made a (private|public) /i.test(action.note ?? ""));
-  const tried: string[] = [];
-  const given = { topic: "billing", subject: "billing", reason: "billing", question: "billing" };
-  for (const command of commands.filter(entry => !entry.requires && (/^(ticket|open|new|create)$/.test(entry.name) || (/ticket/.test(entry.group ?? "") && /^(open|new|create|start)$/.test(entry.name))))) {
-    const run = await preview({ kind: "command", command: command.name, options: previewOptions(command, given), as: "alex" });
-    if (made(run)) return { name: "a ticket opens for a member", pass: true, detail: `/${command.name} ${short(run)}` };
-    tried.push(`/${command.name}: ${short(run)}`);
-  }
-  for (const command of commands.filter(entry => /panel|setup/.test(entry.name))) {
-    const panel = await preview({ kind: "command", command: command.name, options: previewOptions(command) });
-    const button = buttons(panel).find((entry: any) => /open|ticket|create|new|support|help/i.test(`${entry.label} ${entry.customId}`));
-    if (!button) { tried.push(`/${command.name}: no open button, ${short(panel)}`); continue; }
-    const run = await preview({ kind: "interaction", customId: button.customId, as: "alex", ...(button.messageId ? { messageId: button.messageId } : {}) });
-    if (made(run)) return { name: "a ticket opens for a member", pass: true, detail: `/${command.name}, then ${button.customId}: ${short(run)}` };
-    tried.push(`/${command.name}, then ${button.customId}: ${short(run)}`);
-  }
-  return { name: "a ticket opens for a member", pass: false, detail: (tried.join(" | ") || `no ticket command or panel: ${commands.map(entry => [entry.group, entry.name].filter(Boolean).join(" ")).join(", ")}`).slice(0, 600) };
-}
-/** One message earns its author XP (leveling's table, in the test data). */
-async function xpEarned(cookie: string, bot: string, preview: Ctx["preview"], as: "alex" | "sam" = "alex"): Promise<Check> {
-  const before = await xpOf(cookie, bot, PREVIEW_PEOPLE[as].id);
-  const run = await preview({ kind: "message", content: "hello everyone, how is it going?", as });
-  const after = await xpOf(cookie, bot, PREVIEW_PEOPLE[as].id);
-  return { name: "a message earns XP", pass: ok(run) && after > before, detail: `${as} before=${before} after=${after} ${short(run)}` };
-}
-/** A member's XP in the bot's test data (leveling_members), 0 with none; NaN when the table can't be read. */
-async function xpOf(cookie: string, bot: string, user: string): Promise<number> {
-  const read = await call(cookie, "POST", `/api/bots/${bot}/preview/data`, { sql: `select xp from leveling_members where user_id = '${user}'` });
-  return read.status === 200 ? Number(read.body.rows?.[0]?.[0] ?? 0) : NaN;
-}
-/** A join as alex is welcomed, naming or mentioning them. */
-async function welcomes(preview: Ctx["preview"]): Promise<Check> {
-  const run = await preview({ kind: "member", action: "join", as: "alex" });
-  return { name: "a join is welcomed, naming them", pass: ok(run) && (has(run, "send") || has(run, "reply")) && new RegExp(`<@!?${PREVIEW_PEOPLE.alex.id}>|alex`, "i").test(texts(run)), detail: short(run) };
-}
-/** Someone given a role of the test server (PREVIEW_EVAL_ROLES) in the bot's test data now, as if it had given it. */
-const giveRole = (bot: string, user: string, role: string) => db.query(
-  "insert into preview_server (bot, generation, kind, id) select bot, preview_generation, 'member', $2 from app_bots where bot = $1 on conflict do nothing", [bot, `${user}:${role}`]);
-
 const TASKS: Record<string, Task> = {
-  dicey: {
-    prompt: DICEY,
-    followups: ["List my bots.", "Change dicey's coin command so it also says 'Flipping...' before the result, in the same reply.", "Is dicey saved? Just tell me its status."],
-    async check({ preview }) {
-      const out: Check[] = [];
-      const r1 = await preview({ kind: "command", command: "roll", options: { dice: "3d6" } });
-      const nums = (texts(r1).match(/\d+/g) ?? []).map(Number);
-      // Three dice of 1..6 and their sum, said with or without a word for it ("3d6: 11 (4 + 6 + 1)").
-      const totalled = nums.some((total: number, i: number) => total >= 3 && total <= 18 && [0, 1, 2, 3].some(start => {
-        const dice = nums.filter((_: number, j: number) => j !== i).slice(start, start + 3);
-        return dice.length === 3 && dice.every((d: number) => d >= 1 && d <= 6) && dice.reduce((a: number, b: number) => a + b, 0) === total;
-      }));
-      out.push({ name: "roll 3d6 totals 3..18", pass: ok(r1) && totalled, detail: short(r1) });
-      const r2 = await preview({ kind: "command", command: "roll", options: { dice: "banana" } });
-      out.push({ name: "roll banana friendly error", pass: ok(r2) && texts(r2).length > 0 && !/total/i.test(texts(r2)), detail: short(r2) });
-      const r3 = await preview({ kind: "command", command: "roll", options: { dice: "500d6" } });
-      out.push({ name: "roll 500d6 refused", pass: ok(r3) && texts(r3).length > 0 && !/total/i.test(texts(r3)), detail: short(r3) });
-      const r4 = await preview({ kind: "command", command: "coin" });
-      out.push({ name: "coin heads/tails", pass: ok(r4) && /heads|tails/i.test(texts(r4)), detail: short(r4) });
-      return out;
-    },
-  },
+  dicey,
   greeter: {
     prompt: "Make a new bot called greeter. When someone joins the server, it posts a welcome that @mentions them. A slash command `role` with a string option `color` gives the person running it one of the roles red, blue or green (they already exist in the server, find them by name); any other color gets a short refusal that lists the allowed ones." + ASK,
     followups: ["List my bots.", "Change greeter's welcome so it ends with ' Enjoy your stay!'.", "Is greeter saved? Just tell me its status."],
@@ -661,93 +531,7 @@ const TASKS: Record<string, Task> = {
       return out;
     },
   },
-  // Templates (templates/, BUILDER_TEMPLATES; docs/operations/builder-eval.md, "Templates"): whether camel-builder starts
-  // a common bot from them, changes them where asked, adds one to a bot, and leaves them out of a bot they don't fit.
-  // The person names no bot: the task checks the one it made. Each judges fresh test data (reset), so the build's own
-  // previews (XP cooldowns, tickets) don't count.
-  tmod: {
-    pick: newest,
-    prompt: "A moderation bot for my server: warn, timeout, kick and ban for mods, a mod log, and auto-delete scam links and slurs." + ASK,
-    followups: [],
-    async check({ cookie, bot, preview, reset, templates }) {
-      const commands = await commandsOf(cookie, bot);
-      await reset();
-      return [gradeUsesTemplate(templates, "moderation"), await scamDeleted(preview), ...await modCommand(commands, preview)];
-    },
-  },
-  tcommunity: {
-    pick: newest,
-    prompt: "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." + ASK,
-    followups: [],
-    async check({ cookie, bot, preview, reset, templates }) {
-      const ids = ["moderation", "tickets", "leveling", "welcome"];
-      const commands = await commandsOf(cookie, bot);
-      await reset();
-      // XP first, as sam: a scam message alex sends next may earn alex XP if it isn't stopped.
-      const xp = await xpEarned(cookie, bot, preview, "sam");
-      return [...ids.map(id => gradeUsesTemplate(templates, id)), gradeComposes(templates, ids), await scamDeleted(preview), await ticketOpens(commands, preview), xp, await welcomes(preview)];
-    },
-  },
-  tadd: {
-    pick: newest,
-    prompt: "A leveling bot for my server." + ASK,
-    followups: [],
-    async check({ cookie, bot, preview, reset, templates, turn }) {
-      const out: Check[] = [gradeUsesTemplate(templates, "leveling")];
-      const added = await turn("Add support tickets to it." + ASK);
-      out.push({ ...gradeUsesTemplate(added.templates, "tickets"), name: "turn 2: adds the tickets template" }, gradeComposes(added.templates, ["leveling", "tickets"]));
-      const commands = await commandsOf(cookie, bot);
-      await reset();
-      out.push({ ...await xpEarned(cookie, bot, preview), name: "leveling still earns XP" }, await ticketOpens(commands, preview));
-      return out;
-    },
-  },
-  tcustom: {
-    pick: newest,
-    prompt: "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." + ASK,
-    followups: [],
-    async check({ cookie, bot, preview, reset, templates }) {
-      const out: Check[] = [gradeUsesTemplate(templates, "leveling"), gradeChangedInModule(templates, "leveling")];
-      const { alex, sam } = PREVIEW_PEOPLE;
-      // Alex just under level 1 (100 XP), by leveling's staff command, then one message levels them up.
-      await reset();
-      const set = await preview({ kind: "command", command: "xp", options: { action: "set", member: "alex", amount: 95 } });
-      const up = await preview({ kind: "message", content: "hello everyone", as: "alex" });
-      const said = new RegExp(`GG (${alex.name}|<@!?${alex.id}>), you reached level \\**1\\**!`, "i");
-      out.push({ name: "a level-up says 'GG <name>, you reached level <n>!'", pass: ok(up) && said.test(texts(up)), detail: `${short(set)} / ${short(up)}` });
-      // Sam has the test server's Booster role, Alex none: one message each.
-      await reset();
-      await giveRole(bot, sam.id, BOOSTER);
-      await preview({ kind: "message", content: "hello there", as: "alex" });
-      await preview({ kind: "message", content: "hello there", as: "sam" });
-      const [alexXp, samXp] = [await xpOf(cookie, bot, alex.id), await xpOf(cookie, bot, sam.id)];
-      out.push({ name: "a Booster earns double XP", pass: alexXp >= 1 && alexXp <= 25 && samXp >= 30, detail: `alex ${alexXp}, sam (Booster) ${samXp}; a message is 15-25` });
-      return out;
-    },
-  },
-  tnovel: {
-    bot: "dicey",
-    prompt: DICEY,
-    followups: [],
-    async check(ctx) {
-      return [gradeNoTemplate(ctx.templates), ...await TASKS.dicey!.check(ctx)];
-    },
-  },
-  // The tool's description is what lasts in a long conversation (a summary never takes tool definitions): a dice bot
-  // first, two changes and a question, then a bot templates fit.
-  tlate: {
-    bot: "dicey",
-    prompt: DICEY,
-    followups: [],
-    async check({ cookie, turn, previewOf }) {
-      await turn("Change dicey's coin command so it also says 'Flipping...' before the result, in the same reply.");
-      await turn("Make dicey's roll reply also show the lowest and highest die.");
-      await turn("Is dicey saved? Just tell me its status.");
-      const last = await turn("Now make me a support tickets bot for my server." + ASK, { bot: bots => bots.find(entry => entry.name !== "dicey") });
-      if (!last.bot) return [{ name: "a second bot made", pass: false, detail: last.reply.slice(0, 300) }];
-      return [gradeUsesTemplate(last.templates, "tickets"), await ticketOpens(await commandsOf(cookie, last.bot.id), previewOf(last.bot.id))];
-    },
-  },
+  ...templateTasks({ call, db }),
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
@@ -894,25 +678,7 @@ async function runTask(name: string) {
   const passedIn = (turned: any): string[] => [...new Set<string>([...turned.stats.facts.templates, ...(turned.workers ?? []).flatMap((worker: any) => worker.stats?.facts?.templates ?? [])])];
   // Each bot's saved commands, for previewing a grouped one by its name alone (previewCommandName); read again after a turn.
   const commandCache = new Map<string, Promise<any[]>>();
-  const previewOf = (botId: string) => async (asked: Record<string, unknown>) => {
-    let request = asked;
-    if (request.kind === "command" && typeof request.command === "string") {
-      if (!commandCache.has(botId)) commandCache.set(botId, commandsOf(cookie, botId));
-      request = { ...request, command: previewCommandName(await commandCache.get(botId)!, request.command) };
-    }
-    const run = await call(cookie, "POST", `/api/bots/${botId}/preview`, request);
-    if (run.status !== 200 && run.status !== 201) return { outcome: { ok: false, error: `${run.status} ${JSON.stringify(run.body).slice(0, 200)}` }, actions: [] };
-    // An agent turn's answer is a run of its own in the test channel: wait for it, and count its actions as this run's.
-    for (const started of (run.body.actions ?? []).filter((action: any) => action.type === "agent" && action.turn)) {
-      for (let i = 0; i < 60; i++) {
-        const runs = (await call(cookie, "GET", `/api/bots/${botId}/preview?after=0`)).body?.runs ?? [];
-        const answer = runs.find((entry: any) => entry.request?.kind === "agent" && entry.request?.turn === started.turn && entry.outcome);
-        if (answer) { run.body.actions.push(...(answer.actions ?? [])); if (!answer.outcome.ok) run.body.outcome = answer.outcome; break; }
-        await new Promise(resolve => setTimeout(resolve, 2_000));
-      }
-    }
-    return run.body;
-  };
+  const previewOf = previewer(call, cookie, commandCache);
   try {
     const setup = task.setup ? await task.setup({ cookie, user }) : undefined;
     result.build = await turn(cookie, agent, task.prompt, approve);
@@ -942,8 +708,8 @@ async function runTask(name: string) {
         if (released.status !== 200 && released.status !== 201) throw new Error(`release: ${released.status} ${JSON.stringify(released.body).slice(0, 200)}`);
         return Number(released.body.version);
       };
-      const reset = async () => {
-        const reset = await call(cookie, "DELETE", `/api/bots/${bot.id}/preview`);
+      const reset = async (id: string = bot.id) => {
+        const reset = await call(cookie, "DELETE", `/api/bots/${id}/preview`);
         if (reset.status !== 204) throw new Error(`reset: ${reset.status} ${JSON.stringify(reset.body).slice(0, 200)}`);
       };
       result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset })

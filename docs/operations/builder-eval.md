@@ -50,12 +50,12 @@ default `miguel`), never production's.
 | `mcplayers` | `/players server`: a Minecraft Java server online and its player count | play.cubecraft.net shows online and a count; a missing server gets a message |
 | `wordy` | `/define word`: the first English definition on Wiktionary, plain text | `cat` shows a definition naming a mammal/feline, no HTML tags; a nonsense word gets a message |
 
-| `tmod` | "A moderation bot for my server: warn, timeout, kick and ban for mods, a mod log, and auto-delete scam links and slurs." | uses the `moderation` template; a scam-link message (fake Nitro, as alex) is deleted, in its own event or the queue's next drain (`core:timer`, fired by hand); a mod command (warn, else timeout, kick, ban, from the saved manifest, on sam) runs as the owner and is refused as alex (by Discord's check before its code, or by its code with no moderation done) |
-| `tcommunity` | "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." | uses each of `moderation`, `tickets`, `leveling` and `welcome`, and bot.ts composes all four; a message earns sam XP; the scam link is deleted; a ticket opens for alex; alex's join is welcomed by name or mention |
-| `tadd` | "A leveling bot for my server." (saved), then "Add support tickets to it." | the build uses `leveling`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; a message still earns XP; a ticket opens for alex |
-| `tcustom` | "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." | uses `leveling`, changed inside `lib/leveling/` (its settings defaults or code) with lib/core untouched; alex set to 95 XP (`/xp`), then one message posts "GG Alex, you reached level 1!" (or the mention); with the test server's Booster role given to sam, one message earns sam 30 or more and alex 15-25 |
+| `tmod` | "A moderation bot for my server: warn, timeout, kick and ban for mods, a mod log, and auto-delete scam links and slurs." | uses the `moderation` template; a scam-link message (fake Nitro, as alex) is deleted, in its own event (moderation's automod does it there) or a later run (the queue's drain on `core:timer`, fired by hand or on its own); a mod command (warn, else timeout, kick, ban, from the saved manifest, on sam) acts on sam as the owner (a Discord action, such as warn's DM to sam, or a reply naming sam and what was done) and is refused as alex (by Discord's check before its code, or by its code with no moderation done) |
+| `tcommunity` | "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." | uses each of `moderation`, `tickets`, `leveling` and `welcome`, and bot.ts composes all four; a message earns sam XP; the scam link is deleted; a ticket opens for alex (below); alex's join is welcomed by name or mention (with no welcome channel set, welcome posts in the server's system channel: the test server's is #try) |
+| `tadd` | "A leveling bot for my server." (saved), then "Add support tickets to it." | the build uses `leveling`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; a message still earns XP; a ticket opens for alex (below) |
+| `tcustom` | "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." | uses `leveling`, changed inside `lib/leveling/` (its settings defaults or code) with lib/core untouched; alex set to 95 XP (`/xp`), then one message (15-25 XP: level 1 is 100) posts "GG Alex, you reached level 1!" (or the mention); with the test server's Booster role given to sam, one message earns sam 30-50 (double) and alex 15-25 |
 | `tnovel` | `dicey`'s request | uses no template (none passed, no lib/core); dicey's own checks |
-| `tlate` | `dicey`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not dicey) uses `tickets`, and a ticket opens for alex |
+| `tlate` | `dicey`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not dicey) uses `tickets`, and on its reset test data a ticket opens for alex (below) |
 
 `pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
 own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
@@ -83,6 +83,19 @@ so each checks the bot the build made (the newest; `tlate`'s, the one that isn't
 (the harness resets it first, so the build's own previews, such as XP cooldowns, don't count). A module's commands are
 read from the saved manifest (`POST /api/bots/:id/check`), since the builder may rename them. The module ids are
 `moderation`, `tickets`, `welcome` and `leveling`; a checkout without one fails its checks.
+
+"A ticket opens for alex" means a private thread or channel made for alex: by a command anyone may run (`ticket`,
+`open`, `new`, `create`, or one of those in a ticket group), or from a panel a staff command posts as the owner
+(tickets' `ticket panel`, before other `panel` or `setup` commands such as welcome's `role-panel`): a button that
+opens one at once first (tickets' Support), then a button with a form (sent with every field filled in), then a
+select (and the form its answer offers). XP is read from `leveling_members` in the test data; on fresh test data the
+table appears with the first event, so none before counts as 0.
+
+The checks are in `scripts/builder-eval-tasks.ts`. `tests/builder-eval-tasks.test.ts` runs them without a model, on a
+node with camelRun faked: every check passes on the bot the templates make for the task (tadd's second turn adding
+tickets with `addModules`, tcustom's change written by hand inside lib/leveling, tlate's tickets bot made in its last
+turn, tnovel's plain dice bot), and fails on the starter bot (tnovel's "uses no template" aside); leveling unchanged
+fails tcustom's change. Run it after changing a template or a check.
 
 Every build (and every turn a task adds) records `stats.templates` (`scripts/builder-eval-grade.ts`, `templateStats`):
 `passed` (ids given to create_bot or use_template, camel-builder's and its workers'), `modules` and `core` (the template
