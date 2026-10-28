@@ -169,6 +169,17 @@ export const BotApp = z.object({
   entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
+/** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */
+export const MadeWith = z.object({
+  shown: z.boolean().describe(`Its About me ends with "${MADE_WITH_LINE}" in Discord`),
+  why: z.enum(["plan", "paid", "shown", "short"]).describe("plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"),
+  until: z.string().nullable().describe("ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null"),
+  storeUrl: z.string().describe("Where credits and camelBot Plus are sold (Discord's store page)"),
+}).meta({ id: "MadeWith" });
+export const SetMadeWith = z.object({
+  shown: z.boolean().describe("false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund)"),
+}).meta({ id: "SetMadeWith" });
+
 export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
@@ -189,6 +200,7 @@ export const Bot = z.object({
   chatsInDms: z.boolean().describe("People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
+  madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 

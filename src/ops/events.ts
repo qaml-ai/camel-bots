@@ -16,6 +16,8 @@ export type OpsEventKind =
   | "signin_held"
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
   | "bot_profile_set"
+  // A bot's "Made with camelAI" line switched on or off by its owner (paid credits: src/app/made-with-off.ts): who, and which.
+  | "bot_made_with_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
   | "create_flow_step"
   // After a sign-up (src/shared/app-start.ts): the web app started for someone signed in (once an account), it

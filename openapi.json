@@ -1387,6 +1387,54 @@
         }
       }
     },
+    "/api/bots/{id}/made-with": {
+      "put": {
+        "summary": "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus (every bot of theirs is without it already); without the plan it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off",
+        "operationId": "putApiBotsBy_idMadewith",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMadeWith"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/profile": {
       "get": {
         "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)",
@@ -4183,6 +4231,52 @@
           "messages"
         ]
       },
+      "MadeWith": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": "boolean",
+            "description": "Its About me ends with \"Made with camelAI · bots.camelai.com\" in Discord"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "paid",
+              "shown",
+              "short"
+            ],
+            "description": "plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"
+          },
+          "until": {
+            "nullable": true,
+            "description": "ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null",
+            "type": "string"
+          },
+          "storeUrl": {
+            "type": "string",
+            "description": "Where credits and camelBot Plus are sold (Discord's store page)"
+          }
+        },
+        "required": [
+          "shown",
+          "why",
+          "until",
+          "storeUrl"
+        ]
+      },
+      "SetMadeWith": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": "boolean",
+            "description": "false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund)"
+          }
+        },
+        "required": [
+          "shown"
+        ]
+      },
       "Bot": {
         "type": "object",
         "properties": {
@@ -4361,6 +4455,14 @@
               "id"
             ],
             "additionalProperties": false
+          },
+          "madeWith": {
+            "description": "Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MadeWith"
+              }
+            ]
           },
           "updatedAt": {
             "type": "string",

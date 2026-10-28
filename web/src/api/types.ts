@@ -480,6 +480,18 @@ export const botAppSchema = z.object({
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
+/**
+ * A bot's "Made with camelAI" line (docs/paid-credits.md), while paid credits are on: whether it shows, and why. `until`:
+ * when paid, the paid 30 days' end; when shown, a paid period still running (switching off again is free until then).
+ */
+export const madeWithSchema = z.object({
+  shown: z.boolean(),
+  why: z.enum(["plan", "paid", "shown", "short"]),
+  until: z.string().nullable(),
+  storeUrl: z.string(),
+});
+export type MadeWith = z.output<typeof madeWithSchema>;
+
 export const botSchema = z.object({
   id: z.string(),
   /** Also its slash command in Discord (`/mochi`): lowercase letters, digits, - and _. */
@@ -515,6 +527,8 @@ export const botSchema = z.object({
     .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
     .optional()
     .transform((channels) => channels ?? []),
+  /** Its "Made with camelAI" line, in one bot's answers while paid credits are on; absent otherwise (no switch). */
+  madeWith: madeWithSchema.optional(),
 });
 export type Bot = z.output<typeof botSchema>;
 

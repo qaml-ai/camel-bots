@@ -1,5 +1,6 @@
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
+import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
@@ -175,6 +176,8 @@ export function botView(state: MockState, bot: StoredBot): Bot {
     ...shown, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [], pausedSchedules: bot.pausedSchedules ?? [],
     chatsInDms: !!dmChat && !bot.app && bot.releasedVersion !== null && bot.status !== "paused",
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
+    // Its "Made with camelAI" line with ?mockCredits (./made-with); the server sends it in one bot's answers only.
+    ...(mockMadeWith(bot.id) ? { madeWith: mockMadeWith(bot.id) } : {}),
   });
 }
 export const CHANNELS: Record<string, Channel[]> = {

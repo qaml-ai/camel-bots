@@ -24,7 +24,8 @@ import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } f
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
-import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, ownAboutMe } from "../shared/made-with.ts";
+import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, ownAboutMe, type MadeWithOptions } from "../shared/made-with.ts";
+import { LINE_OFF_SQL } from "./made-with-off.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -461,6 +462,13 @@ export function checkDescription(description: string): string {
 export type MadeWithRemoval = "removed" | "none" | "unreachable";
 
 /**
+ * How sending an app's About me again with or without the made-with line went (DiscordApps.matchMadeWith): `sent`,
+ * `same` (Discord had it so already, or it's too long for the line and stays as it is), `none` (no such app, or deleted
+ * on Discord: nothing to send), or `unreachable` (its token doesn't work now, or Discord didn't answer): to try again.
+ */
+export type MadeWithMatch = "sent" | "same" | "none" | "unreachable";
+
+/**
  * Whether a live node last started saying another made-with line than $1 (or none): DiscordApps' #madeWithLine. Each
  * node's latest start by time, which the (kind, at) index finds at once; by id, Postgres would walk back through every
  * event since it (they grow until the next deploy).
@@ -519,6 +527,11 @@ export interface DiscordAppsOptions {
   apiBase?: string;
   /** REST clients kept (one per app in use on this node); the least recently used goes past it. */
   maxClients?: number;
+  /**
+   * Paid credits are on (docs/paid-credits.md): an app whose bot goes without the made-with line
+   * (src/discord/made-with-off.ts) gets its About me without it. Off unless true: every app's has the line.
+   */
+  madeWithOff?: boolean;
 }
 
 export class DiscordApps {
@@ -885,7 +898,8 @@ export class DiscordApps {
    * (PATCH /applications/@me), and its presence: status and activity (the gateway sends it). Discord's refusals (a name taken or changed
    * too often) come back as they are, without retrying. The description Discord gets ends with the made-with line
    * (made-with.ts); a change to its name, avatar or banner adds the line when Discord's description hasn't it yet, or
-   * has an earlier one.
+   * has an earlier one. Its bot going without the line (`madeWithOff`), the description goes without it, and a change
+   * to its name, avatar or banner takes off one Discord still has.
    */
   async updateProfile(owner: string, applicationId: Snowflake, input: AppProfileInput): Promise<AppRecord> {
     const user: Record<string, unknown> = {};
@@ -928,8 +942,8 @@ export class DiscordApps {
         [applicationId, updated.username, updated.avatar ?? null, updated.banner ?? null]);
     }
     if (description !== undefined) {
-      const madeWith = await this.#madeWithLine(applicationId);
-      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp", { madeWith }) }, retries: 0 }).catch(fail("About me"));
+      const line = await this.#madeWithFor(applicationId);
+      await rest.patch<RawApplication>("/applications/@me", { body: { description: aboutMeForDiscord(description, "ownApp", line) }, retries: 0 }).catch(fail("About me"));
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [applicationId, description]);
     } else if (Object.keys(user).length) {
       // Its name, picture or banner saved (the presence alone goes by the gateway: no call for it).
@@ -948,7 +962,8 @@ export class DiscordApps {
   /**
    * Make sure the app's About me on Discord ends with the made-with line (made-with.ts), as a camel bot starts running
    * under it: made under it, or moved onto it. Returns whether it was sent. Only the owner acting does this: apps
-   * connected before the line get it at their next profile save, never in a batch.
+   * connected before the line get it at their next profile save, never in a batch. A bot that goes without the line
+   * (`madeWithOff`) gets its About me without it.
    */
   async addMadeWith(applicationId: Snowflake): Promise<boolean> {
     const app = await this.find(applicationId);
@@ -957,10 +972,28 @@ export class DiscordApps {
   }
 
   /**
+   * Send the app's About me again with or without the made-with line, as its bot's goes now: its owner switched the
+   * line off or on, their plan began or ended, or a renewal found too few credits (src/app/made-with-off.ts). One app,
+   * as its owner's choice or their plan changes, never a batch of every app; a token that doesn't work, a rate limit
+   * or Discord not answering is `unreachable`, for the caller to try again later. Never throws.
+   */
+  async matchMadeWith(applicationId: Snowflake): Promise<MadeWithMatch> {
+    const app = await this.find(applicationId);
+    if (!app || app.status === "deleted") return "none";
+    if (app.status !== "ready") return "unreachable";
+    try {
+      return await this.#addMadeWith((await this.client(applicationId)).rest, app) ? "sent" : "same";
+    } catch (error) {
+      console.error(JSON.stringify({ type: "app_made_with_match_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));
+      return "unreachable";
+    }
+  }
+
+  /**
    * Read the app's description from Discord, and send it again with the made-with line when it hasn't it (or has an
    * earlier one: it gets the current one). One too long for the line (from before it, or written in the developer
    * portal) is never cut: it's the owner's. It stays as it is, without the line, until they save one that fits
-   * (Settings says so).
+   * (Settings says so). Its bot going without the line, a line Discord has is taken off instead.
    */
   async #addMadeWith(rest: DiscordRest, app: AppRecord): Promise<boolean> {
     const shown = (await rest.get<RawApplication>("/applications/@me")).description ?? "";
@@ -969,7 +1002,7 @@ export class DiscordApps {
       if (own !== app.description) await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
       return false;
     }
-    const sent = aboutMeForDiscord(own, "ownApp", { madeWith: await this.#madeWithLine(app.applicationId) });
+    const sent = aboutMeForDiscord(own, "ownApp", await this.#madeWithFor(app.applicationId));
     if (shown !== sent) await rest.patch<RawApplication>("/applications/@me", { body: { description: sent }, retries: 0 });
     if (shown !== sent || own !== app.description) {
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [app.applicationId, own]);
@@ -991,6 +1024,19 @@ export class DiscordApps {
     if (!rows[0]?.older) return MADE_WITH_LINE;
     console.log(JSON.stringify({ type: "app_made_with_previous_line", app: applicationId }));
     return LEGACY_MADE_WITH_LINES[0]!;
+  }
+
+  /**
+   * How the app's About me goes to Discord now: without the line while the bot it runs goes without it (paid credits,
+   * `madeWithOff`: src/discord/made-with-off.ts), else with the line #madeWithLine says.
+   */
+  async #madeWithFor(applicationId: Snowflake): Promise<MadeWithOptions> {
+    if (this.#options.madeWithOff) {
+      const { rows } = await this.#options.db.query<{ off: boolean }>(
+        `select ${LINE_OFF_SQL("d.bot", "b.owner")} as off from discord_bots d join app_bots b using (bot) where d.app = $1`, [applicationId]);
+      if (rows.some(row => row.off)) return { line: false };
+    }
+    return { madeWith: await this.#madeWithLine(applicationId) };
   }
 
   /**

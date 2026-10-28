@@ -105,6 +105,23 @@ while off. A bot that used its free AI tells its owner once that day (docs/opera
 
 Discord does not sell Premium Apps on mobile yet: a person on a phone sees the buttons but may need a desktop to buy.
 
+## No "Made with camelAI" line: how it runs
+
+src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made-with-off.ts (migrations/135).
+
+- **The switch**: `PUT /api/bots/{id}/made-with` (`{ shown }`), and a bot's `madeWith` in one bot's answers (whether
+  it shows, why: `plan`, `paid` until a date, `short`, or `shown`, and the store link). Off without the plan spends 100
+  credits at once with the key `made-with:<bot>:<period start>`; too few is 402 `credits_short`, nothing taken. The
+  period's start is kept before the spend, so a retry or a second click spends the same key.
+- **Renewal**: a round every 5 minutes on the `credits:made-with` lease renews each switched-off bot 30 minutes before
+  its period ends: nothing with the plan, else the next 30 days from the end of this one. Too few, and it's switched
+  back on and its Settings say so.
+- **The plan** is read from the wallet when a bot's page loads, once a day for everyone with a bot whose About me shows
+  (a look on Camel's app, or an own app), and again once its renewal or end date has passed. `refreshOwner(owner)` reads
+  it at once: the code that grants or ends a plan can call it, so the line goes the moment the plan starts.
+- **Applying** re-sends what Discord shows: the bot's servers on Camel's app are queued (ServerProfiles), and an own
+  app's About me is sent at once, or each round until its token works again.
+
 ## Switching it on
 
 Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy first:

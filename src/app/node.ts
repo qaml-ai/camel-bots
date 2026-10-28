@@ -65,6 +65,7 @@ import { BotProfiler } from "../ops/profiler.ts";
 import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { MadeWithOff } from "./made-with-off.ts";
 import { FirstUsers, tipsStopUrl } from "../api/first-users.ts";
 import { FirstUserNotices, camelRunIdeas } from "../ops/first-user-notices.ts";
 import { channelAs, postAsBot } from "../discord/post-as.ts";
@@ -376,9 +377,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const nodesTimer = setInterval(publishRest, 5_000);
   nodesTimer.unref?.();
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
+  // Paid credits (docs/paid-credits.md; src/app/credit-skus.ts), only when CREDIT_SKUS is set. Off, every bot keeps its
+  // "Made with camelAI" line and nothing below changes.
+  const paidOn = config.paid !== undefined;
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
   const apps = config.apps && config.web
-    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) })
+    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
     : undefined;
   // People's authorizations of bots' own apps (ctx.discord.authorizeLink, addToServer): their state is signed as the
   // web's install links are, and Discord's screen comes back to the same install callback.
@@ -391,7 +395,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
@@ -417,6 +421,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(config.paid.tickMs ? { tickMs: config.paid.tickMs } : {}), ...(config.paid.reconcileMs ? { reconcileMs: config.paid.reconcileMs } : {}),
   }) : undefined;
   const paidCredits: PaidCredits | undefined = purchases;
+  // No "Made with camelAI" line for people who pay (src/app/made-with-off.ts): renewals on its own lease, and a plan's
+  // start or end seen at once (Purchases' onPlan).
+  const madeWithOff = paidCredits ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) }) : undefined;
+  if (purchases && madeWithOff) purchases.onPlan = owner => { void madeWithOff.refreshOwner(owner).catch(() => undefined); };
   const aiStats = new AiCallStats();
   // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
   const oauthCounts = new OAuthCounts({ db, node: config.node });
@@ -619,6 +627,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts,
       ...(voice ? { voice } : {}),
       firstUsers: hellos,
+      ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
@@ -629,6 +638,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.bioTest ? { bioTest: true } : {}),
+      ...(madeWithOff ? { madeWithOff: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
@@ -1050,6 +1060,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   if (config.paid?.watch !== false) purchases?.start();
+  madeWithOff?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
   // a timer; each email is claimed, so one node sends it.
   help?.start();
@@ -1104,6 +1115,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     profiler?.stop();
     ownerNotices?.stop();
     purchases?.stop();
+    madeWithOff?.stop();
     triage?.stop();
     accepting = false;
     dispatcher.draining = true;

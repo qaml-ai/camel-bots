@@ -120,6 +120,8 @@ export class Purchases implements PaidCredits {
   private running?: Promise<{ events: number } | undefined>;
   private timer?: NodeJS.Timeout;
   private reconciledAt = 0;
+  /** Told a person's plan started a month or ended (refunded too), so what follows the plan (src/app/made-with-off.ts) needn't wait. */
+  onPlan?: (owner: string) => void;
   private triedAt = 0;
   /** Products whose SKU Discord lists with the right type (checkSkus); the others are held. */
   private readonly confirmed = new Set<CreditProduct>();
@@ -390,6 +392,7 @@ export class Purchases implements PaidCredits {
     });
     await db.query("update credit_plan_months set granted_at = now() where subscription = $1 and period_start = $2 and granted_at is null", [s.id, start]);
     console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: amount, test: entitlement.test }));
+    this.onPlan?.(s.user_id);
   }
 
   /**
@@ -451,6 +454,7 @@ export class Purchases implements PaidCredits {
     for (const month of rows as MonthRow[]) await this.expireMonth(month);
     await db.query("update credit_purchases set ended_at = now() where entitlement = $1 and ended_at is null", [row.entitlement]);
     console.log(JSON.stringify({ type: "plan_ended", owner: row.owner, entitlement: row.entitlement, months: rows.length, test: row.test }));
+    this.onPlan?.(row.owner);
   }
 
   /**
@@ -493,6 +497,7 @@ export class Purchases implements PaidCredits {
     const line = { type: "purchase_refunded", owner: row.owner, entitlement: row.entitlement, product: row.product, test: row.test, credits: amount / CREDIT_MICRO_USD, unrecovered: unrecovered / CREDIT_MICRO_USD };
     if (unrecovered > 0) console.error(JSON.stringify({ ...line, reason: "the balance had less than was granted: the rest was spent" }));
     else console.log(JSON.stringify(line));
+    if (row.product === "plan") this.onPlan?.(row.owner);
   }
 
   /**

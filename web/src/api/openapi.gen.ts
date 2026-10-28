@@ -472,6 +472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/made-with": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus (every bot of theirs is without it already); without the plan it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off */
+        put: operations["putApiBotsBy_idMadewith"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/profile": {
         parameters: {
             query?: never;
@@ -1452,6 +1469,23 @@ export interface components {
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
         };
+        MadeWith: {
+            /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
+            shown: boolean;
+            /**
+             * @description plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on
+             * @enum {string}
+             */
+            why: "plan" | "paid" | "shown" | "short";
+            /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
+            until: string | null;
+            /** @description Where credits and camelBot Plus are sold (Discord's store page) */
+            storeUrl: string;
+        };
+        SetMadeWith: {
+            /** @description false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund) */
+            shown: boolean;
+        };
         Bot: {
             id: string;
             /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
@@ -1507,6 +1541,8 @@ export interface components {
                 /** Format: uri */
                 previewUrl?: string;
             };
+            /** @description Its "Made with camelAI" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list */
+            madeWith?: components["schemas"]["MadeWith"];
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -3465,6 +3501,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelloResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idMadewith: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMadeWith"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
                 };
             };
             /** @description An error */

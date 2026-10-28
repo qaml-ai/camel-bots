@@ -237,6 +237,7 @@ export const realApi: Api = {
   saveServerProfile: (id, patch) =>
     patch === null ? json(serverProfileSchema, "DELETE", `/api/bots/${enc(id)}/profile`) : json(serverProfileSchema, "PUT", `/api/bots/${enc(id)}/profile`, patch),
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
+  setMadeWith: (id, shown) => json(botSchema, "PUT", `/api/bots/${enc(id)}/made-with`, { shown }),
 
   ops: {
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
