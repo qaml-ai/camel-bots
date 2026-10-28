@@ -146,6 +146,21 @@ test("record writes a schedule's name, for its owner's Activity to say which one
   assert.deepEqual(rows.map(row => [row.name, row.ok, row.acted, row.guild]), [["morning-post", true, false, null]]);
 });
 
+test("record writes a grouped command by its group and name (\"verify setup\"), so two groups' setups stay apart", async () => {
+  const bot = "grouped";
+  await node.directory.upsertBot({ id: bot, name: "grouped", description: "Two setups" });
+  await node.release(bot, (await node.versions.create(bot, "/* scripted */", {})).version);
+  for (const group of ["mod", "verify", undefined]) {
+    const ran = await node.dispatcher.dispatch({
+      kind: "command", bot, guild: GUILD, channel: CHANNEL, user: { id: "300000000000000001", name: "ana" }, at: Date.now(), name: "setup",
+      ...(group ? { group } : {}), options: {}, interaction: { id: snowflake(), token: "t" },
+    });
+    assert.equal(ran.ran, true, JSON.stringify(ran));
+  }
+  const { rows } = await node.db.query("select name from bot_events where bot = $1 and kind = 'command' order by id", [bot]);
+  assert.deepEqual(rows.map(row => row.name), ["mod setup", "verify setup", "setup"]);
+});
+
 test("record keeps the event its handler got with every failure, and the first 2 successes a day per kind and name (bot_event_payloads)", async () => {
   const { rows } = await node.db.query(`
     select e.ok, p.kind, p.name, p.payload from bot_event_payloads p join bot_events e on e.id = p.event_id where p.bot = $1 order by p.event_id`, [BOT]);

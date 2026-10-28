@@ -451,6 +451,8 @@ test("safeInput: what a bot was asked, never who asked or a message's text", () 
   const file = { id: "400000000000000005", name: "map.png", url: "https://cdn.discordapp.com/x", contentType: "image/png", size: 2048 };
   const cmd: CommandEvent = { ...base, kind: "command", name: "roll", options: { sides: 20, file }, interaction: { id: "1", token: "t" } };
   assert.deepEqual(safeInput(capturePayload(cmd)), { kind: "command", command: "roll", options: { sides: 20, file: { file: "map.png", contentType: "image/png", size: 2048 } } });
+  // A grouped one with its group, as a preview takes it (two groups may each have a `setup`).
+  assert.deepEqual(safeInput(capturePayload({ ...cmd, name: "setup", group: "verify", options: {} })), { kind: "command", command: "verify setup", options: {} });
   const form: InteractionEvent = { ...base, kind: "interaction", customId: "signup", modal: "join", fields: { why: "fun" }, values: ["a"], interaction: { id: "2", token: "t" } };
   assert.deepEqual(safeInput(capturePayload(form)), { kind: "interaction", customId: "signup", values: ["a"], modal: "join", fields: { why: "fun" } });
   const message: MessageEvent = { ...base, kind: "message", message: { id: "3", content: "my secret plan", mentionsBot: true, attachments: [{ ...file, voice: { seconds: 4 } }] } };

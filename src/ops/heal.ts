@@ -326,7 +326,7 @@ export function safeInput(payload: Json): Record<string, Json> {
   if ("truncated" in event) return { kind: event.kind ?? null, truncated: true };
   switch (event.kind) {
     case "command":
-      return { kind: "command", command: event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
+      return { kind: "command", command: event.group ? `${event.group} ${event.name}` : event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
     case "interaction":
       return {
         kind: "interaction", customId: event.customId ?? null,

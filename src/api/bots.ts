@@ -1338,7 +1338,8 @@ export class Bots {
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
-        if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
+        // Its form submits with the command's name alone (unique, as a command with a form must be).
+        if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${spec.name}", fields)`);
         const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
