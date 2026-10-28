@@ -2,11 +2,14 @@
 // binary (npm run build:v8-exec); CI builds it, and fails rather than skips without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
+import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
@@ -666,7 +669,7 @@ test("a transaction commits, and rolls back when its function throws", { skip, t
   assert.equal(outcome.logs[0].message, "caught no");
 });
 
-test("transactions nest: an inner one's throw undoes only its writes; two side by side are refused; a handler stopped inside both rolls back both", { skip, timeout: 30_000 }, async () => {
+test("transactions nest: an inner one's throw undoes only its writes; one started side by side is refused; a handler stopped inside both rolls back both", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export const manifest = {};
     export default {
@@ -679,9 +682,12 @@ test("transactions nest: an inner one's throw undoes only its writes; two side b
           } catch (error) { ctx.log("caught", error.message); }
           await ctx.sql.transaction(async inner => { await inner.exec("insert into n values (3)"); });
         });
-        try {
-          await Promise.all([ctx.sql.transaction(async tx => { await tx.exec("insert into n values (4)"); }), ctx.sql.transaction(async tx => { await tx.query("select 1"); await tx.query("select 2"); })]);
-        } catch (error) { ctx.log(error.message); }
+        // Side by side: the second is refused at once; the first, awaited, commits.
+        const [first, second] = await Promise.allSettled([
+          ctx.sql.transaction(async tx => { await tx.exec("insert into n values (4)"); }),
+          ctx.sql.transaction(async tx => { await tx.exec("insert into n values (5)"); }),
+        ]);
+        ctx.log(first.status, second.status, second.reason?.message);
         const rows = await ctx.sql.query("select v from n order by v");
         await ctx.reply(rows.map(row => row.v).join());
       },
@@ -691,24 +697,81 @@ test("transactions nest: an inner one's throw undoes only its writes; two side b
       },
     };
   `);
-  // Savepoints, as the bot's database keeps them (src/storage/local-db.ts).
-  const nesting = () => {
-    const made = fakeHost();
-    let depth = 0;
-    made.host.sql.begin = async () => { made.db.exec(`savepoint s${depth++}`); };
-    made.host.sql.commit = async () => { made.db.exec(`release s${--depth}`); };
-    made.host.sql.rollback = async () => { depth--; made.db.exec(`rollback to s${depth}; release s${depth}`); };
-    return made;
-  };
   const { host, calls } = nesting();
   const outcome = await run(bot, events.message, host);
   assert.equal(outcome.ok, true, outcome.error);
-  assert.deepEqual(outcome.logs.map(log => log.message), ["caught inner", "ctx.sql.transaction: two ran side by side (a Promise.all?), and the first ended while the second was open: run them one after another"]);
-  // 4's ended first and was refused, so it is left open (still holding 4), and the event's end rolls it back.
+  assert.deepEqual(outcome.logs.map(log => log.message), ["caught inner", "fulfilled rejected ctx.sql.transaction: two started side by side (a Promise.all?): run them one after another, each awaited"]);
   assert.deepEqual(calls.at(-1), ["reply", "message", "1,3,4"]);
   const stopped = nesting();
   assert.equal((await run(bot, events.command, stopped.host, { cpuMs: 200 })).reason, "cpu");
   assert.deepEqual({ ...stopped.db.prepare("select count(*) as n from n").get() }, { n: 0 });
+});
+
+/** Savepoints, as the bot's database keeps them (src/storage/local-db.ts), each ended by its depth. */
+function nesting() {
+  const made = fakeHost();
+  let depth = 0;
+  made.host.sql.begin = async () => { made.db.exec(`savepoint s${depth++}`); return depth; };
+  made.host.sql.commit = async (at = depth) => { if (at !== depth) throw new Error("out of order"); made.db.exec(`release s${--depth}`); };
+  made.host.sql.rollback = async (at = depth) => { depth = at - 1; made.db.exec(`rollback to s${depth}; release s${depth}`); };
+  return made;
+}
+
+test("transactions on the bot's real database: a guarded part with a transaction left running fails the event loudly, never losing another part's writes in silence", { skip, timeout: 30_000 }, async () => {
+  // As lib/core/guard.ts: each module's part in a transaction, a throw logged and swallowed.
+  const guarded = (moduleA: string) => version(`
+    export const manifest = {};
+    export default {
+      async message(event, ctx) {
+        await ctx.sql.exec("create table if not exists n (v text primary key not null)");
+        const isolated = async fn => { try { await ctx.sql.transaction(fn); } catch (error) { ctx.log("guard caught: " + error.message); } };
+        await isolated(async () => { ${moduleA} });
+        await isolated(async () => { await ctx.sql.exec("insert into n values ('B')"); });
+        await ctx.sql.exec("insert into n values ('after')");
+        await ctx.reply("done");
+      },
+    };`);
+  const runOn = async (bot: BotVersion) => {
+    const dir = mkdtempSync(join(tmpdir(), "camel-savepoints-"));
+    const local = new LocalDatabase(join(dir, "bot.sqlite"), DEFAULT_LIMITS);
+    try {
+      local.restore({ rows: [] });
+      local.begin();
+      const { host } = fakeHost();
+      host.sql = {
+        exec: async (sql, params) => local.exec(sql, params), query: async (sql, params) => local.query(sql, params),
+        begin: async () => local.beginTransaction(), commit: async depth => local.commitTransaction(depth), rollback: async depth => local.rollbackTransaction(depth),
+      };
+      const outcome = await run(bot, events.message, host);
+      let kept: unknown[] = [];
+      try {
+        const prepared = outcome.ok ? local.prepareCommit() : null;
+        if (prepared) local.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+        else local.abort();
+      } catch { local.abort(); }
+      local.begin();
+      try { kept = local.query("select v from n order by v", []).map(row => row.v); } catch { kept = []; } finally { local.abort(); }
+      return { outcome, kept };
+    } finally { local.close(); rmSync(dir, { recursive: true, force: true }); }
+  };
+  // A's own transactions awaited one after another, then it throws: A undone, B and the rest kept.
+  const sequential = await runOn(await guarded(`
+    await ctx.sql.exec("insert into n values ('A before')");
+    await ctx.sql.transaction(async tx => { await tx.exec("insert into n values ('A1')"); });
+    throw new Error("A broke");`));
+  assert.equal(sequential.outcome.ok, true, sequential.outcome.error);
+  assert.deepEqual(sequential.kept, ["B", "after"]);
+  // A's two side by side (the review's proof): the second refused, the first left running as A's guard ends. Its
+  // savepoint is undone with the guard's; what it does next lands out of order, so the event fails and keeps nothing.
+  const sideBySide = await runOn(await guarded(`
+    await ctx.sql.exec("insert into n values ('A before')");
+    await Promise.all([
+      ctx.sql.transaction(async tx => { await tx.exec("insert into n values ('A1')"); }),
+      ctx.sql.transaction(async tx => { await tx.query("select 1"); await tx.query("select 2"); await tx.exec("insert into n values ('A2')"); }),
+    ]);`));
+  assert.equal(sideBySide.outcome.ok, false);
+  assert.match(sideBySide.outcome.error!, /a transaction ended out of order \(two ran side by side, or one wasn't awaited\), so this event's writes are undone/);
+  assert.deepEqual(sideBySide.kept, []);
 });
 
 test("SQL statements reach the host one at a time, in the order the bot made them", { skip, timeout: 30_000 }, async () => {

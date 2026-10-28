@@ -572,7 +572,8 @@ declare module "camel-bots" {
     query<T extends object = SqlRow>(sql: string, ...params: Array<SqlValue | boolean>): Promise<T[]>;
     /**
      * All or nothing: a throw inside rolls back what `fn` wrote. One inside another is a savepoint: its throw undoes
-     * only its own writes (8 deep at most). Run them one after another, not side by side (Promise.all).
+     * only its own writes (16 deep at most). Run them one after another, each awaited: two side by side (Promise.all)
+     * are refused, and one left running past the one around it fails the event.
      */
     transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   }

@@ -131,7 +131,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     // database, not this event's: what ran later would land in the bot's next event.
     await tools.end();
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
-    for (; transaction.open > 0; transaction.open--) await host.sql.rollback().catch(() => {});
+    if (transaction.open > 0) await host.sql.rollback(1).catch(() => {});
+    transaction.open = 0;
   }
 }
 
@@ -143,6 +144,11 @@ export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_del
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
   return value;
+};
+/** A transaction's depth, as the prelude names it (the innermost open when it doesn't). */
+const depthOf = (args: unknown, open: number) => {
+  const depth = (args as { depth?: unknown } | null)?.depth;
+  return typeof depth === "number" && Number.isInteger(depth) && depth >= 1 ? depth : open;
 };
 const optional = <T>(value: unknown, name: string, check: (value: unknown, name: string) => T) => value === undefined || value === null ? undefined : check(value, name);
 const record = (value: unknown, name: string) => {
@@ -442,10 +448,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, a
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(async () => (await host.sql.query(sql, params)).map(encodeRow));
     },
-    // Transactions nest (savepoints): `open` counts them, so a handler stopped inside them rolls back each.
-    sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open++; }),
-    sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open--; }),
-    sql_rollback: () => serial(async () => { transaction.open--; await host.sql.rollback(); }),
+    // Transactions nest (savepoints), each named by its depth: `open` is the innermost's, so a handler stopped inside
+    // them rolls back each.
+    sql_begin: () => serial(async () => { const depth = (await host.sql.begin()) ?? transaction.open + 1; transaction.open = depth; return depth; }),
+    sql_commit: args => serial(async () => { const depth = depthOf(args, transaction.open); await host.sql.commit(depth); transaction.open = depth - 1; }),
+    sql_rollback: args => serial(async () => { const depth = depthOf(args, transaction.open); transaction.open = Math.min(transaction.open, depth - 1); await host.sql.rollback(depth); }),
     fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);

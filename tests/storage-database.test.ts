@@ -70,17 +70,42 @@ test("savepoints: a bot's rollback undoes its rows and schema changes; commit ke
     await db.exec("insert into t (v) values ('inner of rolled back')");
     await db.commit();
     await db.rollback();
-    for (let depth = 0; depth < 8; depth++) await db.begin();
-    await assert.rejects(db.begin(), /nest 8 deep at most/);
-    // Left open (all eight): rolled back at the event's end.
+    // By depth: rolling back the outer one undoes the one inside it too.
+    assert.equal(await db.begin(), 1);
+    assert.equal(await db.begin(), 2);
+    await db.exec("insert into t (v) values ('inner of outer rolled back')");
+    await db.rollback(1);
+    for (let depth = 1; depth <= 16; depth++) assert.equal(await db.begin(), depth);
+    await assert.rejects(db.begin(), /nest 16 deep at most/);
+    // Left open (all sixteen): rolled back at the event's end.
     await db.exec("insert into t (v) values ('left open')");
   });
   const local = dump(file(a.dir, "bot"));
   assert.match(local, /kept/);
   assert.match(local, /outer kept[\s\S]*inner kept[\s\S]*outer after/);
-  assert.doesNotMatch(local, /rolled back|left open|"gone"|inner_gone|inner of rolled back/);
+  assert.doesNotMatch(local, /rolled back|left open|"gone"|inner_gone|inner of rolled back|inner of outer/);
   await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), local);
+});
+
+test("transactions ended out of order (by depth: not the innermost, or one already undone) fail the event: it can only abort", async () => {
+  const { a } = await single();
+  const db = await a.store.open("bot");
+  await event(db, async () => {
+    await db.exec("create table t (id integer primary key, v text)");
+  });
+  for (const misuse of [
+    async () => { await db.begin(); await db.begin(); await db.commit(1); },
+    async () => { await db.begin(); await db.begin(); await db.rollback(1); await db.rollback(2); },
+  ]) {
+    await assert.rejects(event(db, async () => {
+      await db.exec("insert into t (v) values ('lost')");
+      await misuse().catch(error => assert.match(String(error), /ended out of order/));
+      // Every later statement says so too, and the event can't commit.
+      await db.exec("insert into t (v) values ('after')");
+    }), /ended out of order/);
+  }
+  assert.doesNotMatch(dump(file(a.dir, "bot")), /lost|after/);
 });
 
 test("schema changes, triggers, foreign key actions and AUTOINCREMENT counters replay exactly", async () => {

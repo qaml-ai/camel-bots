@@ -538,10 +538,13 @@ export interface BotHost {
   sql: {
     exec(sql: string, params: SqlValue[]): Promise<{ changes: number; lastInsertRowid: number | null }>;
     query(sql: string, params: SqlValue[]): Promise<SqlRow[]>;
-    /** Opens a transaction for the rest of the handler's statements until `commit`/`rollback` (one at a time). */
-    begin(): Promise<void>;
-    commit(): Promise<void>;
-    rollback(): Promise<void>;
+    /**
+     * Opens a transaction for the rest of the handler's statements until `commit`/`rollback`, nested in the one open (a
+     * savepoint): its depth (1 the outermost), which they name. Ending one that isn't the innermost fails the event.
+     */
+    begin(): Promise<number | void>;
+    commit(depth?: number): Promise<void>;
+    rollback(depth?: number): Promise<void>;
   };
   /** `bytes`: a body that isn't text (a picture, a PDF), as it was; `body` is then "". */
   fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }>;

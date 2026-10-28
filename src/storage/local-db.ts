@@ -41,7 +41,9 @@ export interface Position { seq: number; hash: Uint8Array }
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
 /** How deep a bot's transactions nest (lib/core runs each module's part of an event in one, and modules nest theirs). */
-const MAX_TRANSACTIONS = 8;
+const MAX_TRANSACTIONS = 16;
+/** Why an event whose transactions ended out of order can only abort: what it wrote may be in the wrong one. */
+const OUT_OF_ORDER = "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
 
 interface EventState {
   steps: Step[];
@@ -241,28 +243,44 @@ export class LocalDatabase {
     });
   }
 
-  /** A transaction, or one inside the open one (a nested savepoint): MAX_TRANSACTIONS deep at most. */
-  beginTransaction() {
+  /** A transaction, or one inside the open one (a nested savepoint): its depth (1 the outermost), 16 at most. */
+  beginTransaction(): number {
     const event = this.current();
     if (event.transactions.length >= MAX_TRANSACTIONS) throw new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`);
     this.cut(event);
     this.open.trusted(db => db.exec(`savepoint bot_transaction_${event.transactions.length}`));
     event.transactions.push(event.steps.length);
     event.session = this.open.db.createSession();
+    return event.transactions.length;
   }
 
-  /** The innermost open transaction's writes join the one around it (or the event's). */
-  commitTransaction() {
+  /**
+   * The transaction at `depth` (the innermost when left out) ends: its writes join the one around it (or the event's).
+   * Only the innermost can: another depth means they ended out of order, and the event can only abort.
+   */
+  commitTransaction(depth?: number) {
     const event = this.current();
-    if (!event.transactions.length) throw new Error("No transaction is open");
+    if (!event.transactions.length && depth === undefined) throw new Error("No transaction is open");
+    if (depth !== undefined && depth !== event.transactions.length) this.outOfOrder(event);
     this.open.trusted(db => db.exec(`release bot_transaction_${event.transactions.length - 1}`));
     event.transactions.pop();
   }
 
-  rollbackTransaction() {
+  /**
+   * Undo the transaction at `depth` (the innermost when left out), with any still open inside it. One already undone
+   * (by one around it) means what it wrote since went elsewhere: the event can only abort.
+   */
+  rollbackTransaction(depth?: number) {
     const event = this.current();
-    if (!event.transactions.length) throw new Error("No transaction is open");
-    this.undo(event);
+    if (!event.transactions.length && depth === undefined) throw new Error("No transaction is open");
+    const level = depth ?? event.transactions.length;
+    if (level < 1 || level > event.transactions.length) this.outOfOrder(event);
+    while (event.transactions.length >= level) this.undo(event);
+  }
+
+  private outOfOrder(event: EventState): never {
+    event.broken = new SqlRefused(OUT_OF_ORDER);
+    throw event.broken;
   }
 
   /** Undo the innermost open transaction: its rows, its schema changes and its log steps. */
