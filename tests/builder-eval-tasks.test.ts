@@ -2,8 +2,8 @@
 // the builder's and not the check's. On a node with Discord and camelRun faked, as the eval runs one (its test server's
 // roles too: PREVIEW_EVAL_ROLES), each task's checks run as the eval runs them: against the bot the templates make for
 // the task, saved as a build saves it (tadd's second turn adding tickets with addModules, tcustom's change written by
-// hand inside lib/leveling, tlate's tickets bot made in its last turn), where every check passes; and against the
-// starter bot (src/api/bots.ts TEMPLATE), where each fails.
+// hand inside lib/leveling, tlate's tickets bot made in its last turn), where it checks clean as camel-builder sees it
+// and every check passes; and against the starter bot (src/api/bots.ts TEMPLATE), where each fails.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 process.env.PREVIEW_EVAL_ROLES = "1";
 const { createNode } = await import("../src/app/index.ts");
 const { sourceHash, TEMPLATE } = await import("../src/api/bots.ts");
+const { lintDraft } = await import("../src/api/draft-lint.ts");
 const { V8Exec, v8ExecBinary } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { addModules, assembleTemplate, readCatalog, templateFiles } = await import("../src/templates/assemble.ts");
@@ -87,6 +88,13 @@ async function save(bot: string, files: Record<string, string>) {
   }
   const snapshot = camelRun.snapshot(volume, files);
   await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
+}
+
+/** The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's). */
+async function checksClean(cookie: string, bot: string, files: Record<string, string>) {
+  const checked = (await call(cookie, "POST", `/api/bots/${bot}/check`)).body;
+  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  assert.deepEqual([checked.ok, checked.problems, checked.warnings ?? [], lintDraft(code, checked.handlers)], [true, [], [], []]);
 }
 
 /** What a task's check gets from the eval (scripts/builder-eval.ts, runTask), for a bot already built; `turn` as given. */
@@ -176,7 +184,9 @@ test.before(async () => { if (!skip) cookie = await signIn(node.url, PERSON); })
 for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "leveling", "welcome"]]] as const) {
   test(`${task}: every check passes on the ${ids.join(", ")} template bot and fails on the starter`, { skip, timeout: 180_000 }, async () => {
     const { files } = await assembleTemplate(ids);
-    passes(task, await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), files), stats(files, [...ids]))));
+    const bot = await makeBot(cookie, named(task), files);
+    await checksClean(cookie, bot, files);
+    passes(task, await tasks[task]!.check(ctxFor(cookie, bot, stats(files, [...ids]))));
     fails(task, await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), STARTER), stats(STARTER, []))));
   });
 }
@@ -189,6 +199,7 @@ test("tadd: leveling, then tickets added in a second turn (addModules), passes; 
     assert.deepEqual([added.problems, added.conflicts, added.botTs.rewritten], [[], [], true]);
     const now = { ...files, ...added.files };
     await save(bot, now);
+    await checksClean(cookie, bot, now);
     return { reply: "", facts: {}, templates: stats(now, ["tickets"]), bot: null };
   };
   passes("tadd", await tasks.tadd!.check(ctxFor(cookie, bot, stats(files, ["leveling"]), turn)));
@@ -198,7 +209,9 @@ test("tadd: leveling, then tickets added in a second turn (addModules), passes; 
 
 test("tcustom: leveling with the change written inside lib/leveling passes; leveling as it comes fails the change's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
   const files = await customLeveling();
-  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), files), stats(files, ["leveling"]))));
+  const bot = await makeBot(cookie, named("tcustom"), files);
+  await checksClean(cookie, bot, files);
+  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, bot, stats(files, ["leveling"]))));
   // Unchanged, the template is the wrong bot for this person: its level-up message and XP don't do what they asked.
   const { files: plain } = await assembleTemplate(["leveling"]);
   const unchanged = await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), plain), stats(plain, ["leveling"])));
@@ -221,6 +234,7 @@ test("tlate: a tickets bot made in the last turn passes; a starter bot made ther
       if (++turns < 4) return { reply: "", facts: {}, templates: null, bot: null };
       assert.ok(options?.bot, "the last turn names the bot it made");
       const second = await makeBot(cookie, named("tlate"), files);
+      if (variant === "templates") await checksClean(cookie, second, files);
       return { reply: "", facts: {}, templates: stats(files, [...passed]), bot: { id: second, name: "tickets" } };
     };
     const checks = await tasks.tlate!.check(ctxFor(cookie, dice, stats({ "bot.ts": DICE_BOT }, []), turn));
