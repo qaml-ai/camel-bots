@@ -27,8 +27,8 @@
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
       coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events,
-      -- Members are kept 90 days (forgetEventMembers): a day before that has no people reached to count.
-      case when s.day::timestamp at time zone 'utc' < now() - interval '90 days' then null else ev.people_reached end as people_reached,
+      -- Members are kept 30 days (forgetEventMembers): a day before that has no people reached to count.
+      case when s.day::timestamp at time zone 'utc' < now() - interval '30 days' then null else ev.people_reached end as people_reached,
       ev.quiet, ev.heard, ev.ai, ev.untracked_events
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
