@@ -22,7 +22,7 @@ import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
 import { readCatalog } from "../templates/assemble.ts";
-import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
+import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
