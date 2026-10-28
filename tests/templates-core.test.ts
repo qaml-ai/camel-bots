@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../src/templates/assemble.ts";
+import { planTemplate } from "../src/templates/draft.ts";
+import { TEMPLATE } from "../src/api/bots.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -411,6 +413,12 @@ test("core's version is in NOTES.md, and adding modules says which core the bot 
   assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });
   const older = { ...files };
   delete older["lib/core/version.ts"];
-  assert.deepEqual((await addModules(older, ["tickets"])).core, { bot: 1, templates: version });
+  const adding = await addModules(older, ["tickets"]);
+  assert.deepEqual(adding.core, { bot: 1, templates: version });
+  // Its older core's files stay as they are, so it gets no version.ts that would say they're new; NOTES.md says 1.
+  assert.equal(adding.files["lib/core/version.ts"], undefined);
+  const planned = await planTemplate(older, ["tickets"], { starter: TEMPLATE });
+  assert.equal(planned.writes["lib/core/version.ts"], undefined);
+  assert.match(planned.writes["NOTES.md"]!, /lib\/core is version 1 /);
   assert.deepEqual((await addModules({ "bot.ts": "" }, ["tickets"])).core, { bot: null, templates: version });
 });

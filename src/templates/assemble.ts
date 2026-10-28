@@ -203,10 +203,19 @@ const notesHead = (version: number) => [
   "",
 ].join("\n");
 
-/** NOTES.md's `## Modules` section for these modules (what each is, where to change it), ending with a newline. */
-export async function modulesSection(modules: readonly CatalogEntry[], dir = TEMPLATES): Promise<string> {
-  return `${notesHead(templatesCoreVersion(dir))}${await notesFor(modules, dir)}\n`;
+/**
+ * NOTES.md's `## Modules` section for these modules (what each is, where to change it), ending with a newline.
+ * `coreVersion`: the bot's lib/core's (the templates' by default, as in a new bot).
+ */
+export async function modulesSection(modules: readonly CatalogEntry[], dir = TEMPLATES, coreVersion = templatesCoreVersion(dir)): Promise<string> {
+  return `${notesHead(coreVersion)}${await notesFor(modules, dir)}\n`;
 }
+
+/**
+ * The templates' lib/core files a bot lacks may be written into it, but never version.ts into a bot that has a
+ * lib/core already: its other files may be older ones (conflicts left alone), and version.ts would claim they aren't.
+ */
+export const takesCoreFile = (existing: Readonly<Record<string, string>>, path: string) => path !== "lib/core/version.ts" || !Object.hasOwn(existing, "lib/core/index.ts");
 
 /**
  * NOTES.md with `section` (modulesSection's) in place of its `## Modules` section, the rest kept as it is; added at the
@@ -257,7 +266,7 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
       else if (existing[path] !== content) conflicts.push(path);
     }
   };
-  offer(templateFiles("core", dir));
+  offer(Object.fromEntries(Object.entries(templateFiles("core", dir)).filter(([path]) => takesCoreFile(existing, path))));
   for (const entry of added) offer(templateFiles(entry.id, dir));
   // bot.ts as generated for the modules it has is safe to generate again with the new ones; one the builder changed
   // gets the lines to add instead.

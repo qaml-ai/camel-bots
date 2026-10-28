@@ -5,7 +5,7 @@
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
  * module the bot then has; the rest of NOTES.md stays. Pure: the caller reads and writes the draft.
  */
-import { addModules, assembleTemplate, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -51,11 +51,13 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
     const made = await assembleTemplate(wanted, { dir, catalog });
     if (made.problems.length) throw new Error(made.problems.join("; "));
     for (const [path, content] of Object.entries(made.files)) {
-      if (path === "NOTES.md") continue;
+      if (path === "NOTES.md" || !takesCoreFile(files, path)) continue;
       if (path === "bot.ts" || !Object.hasOwn(files, path)) put(path, content);
       else if (files[path] !== content) conflicts.push(path);
     }
-    put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir)));
+    // A starter that had a lib/core already keeps its version (1 before versions).
+    const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
+    put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
     return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: [], compose: [], composes: true } };
   }
 
@@ -64,7 +66,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   if (adding.problems.length) throw new Error(adding.problems.join("; "));
   Object.assign(writes, adding.files);
   const modules = resolveModules([...present, ...adding.added], catalog).modules.map(entry => entry.id);
-  if (adding.added.length) put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(modules), dir)));
+  if (adding.added.length) put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(modules), dir, adding.core.bot ?? adding.core.templates)));
   return {
     mode: "add", writes, conflicts: adding.conflicts, added: adding.added,
     already: resolved.modules.map(entry => entry.id).filter(id => present.includes(id)), modules,
