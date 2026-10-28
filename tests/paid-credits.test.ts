@@ -225,8 +225,8 @@ test("a refund takes back what was granted, at most the balance; the rest is owe
   assert.deepEqual(ledger(user, "adjustment").map(entry => [entry.amount, entry.key]), [[-7_000_000, `discord-refund-debt:${pack.id}`]]);
   await purchases.reconcile();
   assert.deepEqual([ledger(user, "refund").length, ledger(user, "adjustment").length, balance(user)], [1, 1, -700]);
-  // Their next pack repays it first: nothing to spend until then, and the wallet says 0, never less.
-  assert.deepEqual(await purchases.wallet(user), { credits: 0, plan: null });
+  // Their next pack repays it first: nothing to spend until then, and the wallet says what they owe (below zero).
+  assert.deepEqual(await purchases.wallet(user), { credits: -700, plan: null });
   const next = store.buy(IDS.pack1000, user);
   await purchases.receive("ENTITLEMENT_CREATE", { ...next });
   await tick();
