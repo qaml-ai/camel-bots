@@ -91,7 +91,7 @@ export async function recordCreateRun(db: Db | Sql, run: { user: Snowflake; guil
     [run.user, run.guild, run.newAccount, BIO_TEST_LINE]);
 }
 
-/** How long a /camel create run keeps its server: as a bot event keeps its member (MEMBER_RETENTION_DAYS). */
+/** How long a /camel create run keeps its server (a server id, no member's data). */
 export const CREATE_RUN_SERVER_DAYS = 90;
 
 /** Runs older than CREATE_RUN_SERVER_DAYS lose their server (the watcher's daily job). How many did. */

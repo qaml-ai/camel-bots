@@ -546,7 +546,7 @@ the bots in use in their first 7 UTC days, the go-live day included, by anyone, 
 `used_by_others_7d` counts the bots that, in the same days, did something visible for a Discord user other than their
 owner. That is a `used` event, the rule of the `bots` tool's `people_reached_others_7d`. A quiet one doesn't count. A
 deleted bot's events go with it, so it never counts there. `complete` says every bot's 7 days are over. Events say who
-for 90 days, so `days` stops at 90.
+for 30 days, so `days` stops at 30.
 
 ### Sign-up source
 

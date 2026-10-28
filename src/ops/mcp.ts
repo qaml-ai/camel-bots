@@ -344,7 +344,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     description: "Are new bots used by anyone but their owner? Outside bots by the UTC day they first went live (going live is publishing a first version; deleted ones included, as in bot_cohorts), the last days, oldest first, today the last, a day with none all zeros: " +
       `rows of day (YYYY-MM-DD), bots_first_live, deleted (of them, deleted since), used_7d (in use in their first 7 UTC days, the go-live day included: a used event, ${USED}, by anyone, the owner too; bot_cohorts' week 0), used_by_others_7d (in those days, a visible use, ${VISIBLE}, by a Discord user other than the bot's owner: the bots tool's people_reached_others_7d rule; a deleted bot's events are gone, so it never counts here) and complete (every bot's 7 days are over). ` +
       "A bot that went live since the last watcher round (about 5 minutes) is in no row until the next.",
-    input: z.object({ days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90, as events say who for 90 days; 30 by default)") }),
+    input: z.object({ days: z.number().int().min(1).max(30).default(30).describe("How many UTC days, today's included (1 to 30, as events say who for 30 days; 30 by default)") }),
     async run(args) { return { rows: await Q.usedByOthers(db, team, args.days) }; },
   });
 

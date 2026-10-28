@@ -172,11 +172,11 @@ export async function pruneBotLogs(db: Db): Promise<void> {
  * the row stays for the usage figures without them (docs/operations/data-handling.md); people_reached is null for
  * days older than this (Q.daily).
  */
-export const MEMBER_RETENTION_DAYS = 90;
+export const MEMBER_RETENTION_DAYS = 30;
 /** Rows a statement clears: short statements, each its own transaction, so inserts are never held up for long. */
 export const MEMBER_FORGET_BATCH = 5_000;
 /**
- * How far past the 90 days a run looks: the job runs daily, so a week covers a watcher down for days. Older rows are
+ * How far past the 30 days a run looks: the job runs daily, so a week covers a watcher down for days. Older rows are
  * not looked at again; after a longer outage, run it once with a bigger `lookbackDays`.
  */
 export const MEMBER_FORGET_LOOKBACK_DAYS = 7;

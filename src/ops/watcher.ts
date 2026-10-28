@@ -1613,7 +1613,7 @@ export class OpsWatcher {
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
         .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
     }
-    // Daily (and once after a node takes the lease): bot events past 90 days lose the member they were for.
+    // Daily (and once after a node takes the lease): bot events past 30 days (MEMBER_RETENTION_DAYS) lose the member they were for.
     if (Date.now() - this.forgotAt > 24 * 3600_000) {
       this.forgotAt = Date.now();
       await forgetEventMembers(db)

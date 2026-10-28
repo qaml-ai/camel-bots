@@ -147,7 +147,7 @@ export const opsDaySchema = z.object({
   day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
   bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
   bots_active: z.number(), events: z.number(), failed_events: z.number(),
-  /** null for a day more than 90 days back: events keep who they were for 90 days (src/ops/events.ts MEMBER_RETENTION_DAYS). */
+  /** null for a day more than 30 days back: events keep who they were for 30 days (src/ops/events.ts MEMBER_RETENTION_DAYS). */
   people_reached: z.number().nullable(),
   /**
    * Bot events sorted as events_hourly's (used ones in events, quiet ones included): of those, the quiet ones; ones bots

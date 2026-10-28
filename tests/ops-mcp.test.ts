@@ -314,7 +314,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual(schema("daily").properties.days, { type: "integer", minimum: 1, maximum: 365, default: 90, description: schema("daily").properties.days.description });
   assert.deepEqual(schema("actives").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("actives").properties.days.description });
   assert.deepEqual(schema("bot_cohorts").properties.weeks, { type: "integer", minimum: 1, maximum: 12, default: 12, description: schema("bot_cohorts").properties.weeks.description });
-  assert.deepEqual(schema("used_by_others").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("used_by_others").properties.days.description });
+  assert.deepEqual(schema("used_by_others").properties.days, { type: "integer", minimum: 1, maximum: 30, default: 30, description: schema("used_by_others").properties.days.description });
   assert.deepEqual(schema("users").properties, {});
   assert.equal(schema("users").required, undefined);
 
@@ -515,7 +515,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
     ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
     ["cohorts", {}], ["cohorts", { weeks: 4 }], ["actives", {}], ["actives", { days: 90 }], ["bot_cohorts", {}], ["bot_cohorts", { weeks: 4 }],
-    ["used_by_others", {}], ["used_by_others", { days: 90 }], ["first_users", {}],
+    ["used_by_others", {}], ["used_by_others", { days: 30 }], ["first_users", {}],
     ["spend", {}], ["spend", { days: 7 }], ["spend", { days: 90, team: "true" }],
     ["blockers", {}], ["blockers", { days: 1 }], ["blockers", { days: 14 }], ["blockers", { days: 14, parts: "days" }],
     ["dms", {}], ["dms", { days: 365 }], ["front_door_daily", {}], ["front_door_daily", { days: 1 }],

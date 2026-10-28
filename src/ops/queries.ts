@@ -694,7 +694,7 @@ export async function daily(db: Db, team: string[], days: number) {
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
       coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, coalesce(ev.bots_active, 0) as bots_active, coalesce(ev.events, 0) as events, coalesce(ev.failed_events, 0) as failed_events,
-      -- Members are kept 90 days (forgetEventMembers): a day before that has no people reached to count.
+      -- Members are kept 30 days (forgetEventMembers): a day before that has no people reached to count.
       case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else coalesce(ep.people_reached, 0) end as people_reached,
       coalesce(ev.quiet, 0) as quiet, coalesce(ev.heard, 0) as heard, coalesce(ev.ai, 0) as ai, coalesce(ev.untracked_events, 0) as untracked_events
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
@@ -897,7 +897,7 @@ export async function botCohorts(db: Db, team: string[], weeks: number) {
  * included: a used or quiet event, whoever's, as bot_cohorts' week 0 counts it); used_by_others_7d (in the same days, a
  * visible use, USAGE_SQL's 'used', by a Discord user other than the bot's owner: the rule of the bots tool's
  * people_reached_others_7d). A deleted bot's events go with it, so it is never in used_by_others_7d. complete: every
- * bot's 7 days are over. Events say who for MEMBER_RETENTION_DAYS (90), so `days` stops there.
+ * bot's 7 days are over. Events say who for MEMBER_RETENTION_DAYS (30), so `days` stops there.
  *
  * Reads bot_days_now once (materialized), and each bot's events through bot_events_bot (bot, id) over its first week's
  * ids alone, stopping at the first one by someone else: `ids` finds each go-live day's week's first and last event id
