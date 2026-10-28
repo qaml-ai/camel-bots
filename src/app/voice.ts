@@ -24,9 +24,11 @@
  * - camelRun's webhooks (POST /webhooks/camelrun, any node, Standard Webhooks signatures): `voice.utterance` (what
  *   someone said, which the model has answered or not already) becomes a `speech` event for a bot with a speech
  *   handler, a transcript, through the inbox (once per event id); `voice.session.ended` (empty, idle, budget,
- *   kicked…) sends the leave OP 4 and says why in the bot's logs. camelRun's end-user credits keep the bot's day: the
- *   session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. Each utterance's cost is
- *   recorded on the bot's day (bot_ai_spend) for the dashboard.
+ *   kicked…) sends the leave OP 4 and says why in the bot's logs. A call whose realtime brain lost its provider
+ *   (`realtime_failed`) joins again once: in its own voice, or in the default voice when its voice was what failed
+ *   (`realtimeFailure`; a voice camelRun refuses at the start, `voiceRefused`, too). camelRun's end-user credits keep
+ *   the bot's day: the session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. Each
+ *   utterance's cost is recorded on the bot's day (bot_ai_spend) for the dashboard.
  *
  * The voice token is passed to camelRun and never logged or stored here.
  */
@@ -102,7 +104,11 @@ export interface VoiceOptions {
   previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
 }
 
-type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string };
+/**
+ * A call's options as camel keeps them: the join's, the voice it speaks in (its name, and its provider when not OpenAI),
+ * and whether it was joined again already, in the default voice (`voiceFallback`) or its own (`rejoined`): once a call.
+ */
+type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string; voiceProvider?: string; rejoined?: boolean };
 
 /** A row of voice_calls. */
 interface Call {
@@ -123,7 +129,7 @@ export type VoiceRequest =
   | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; speak?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
-  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean };
+  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean; dropped?: boolean };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
 /** A join's realtime brain: the agent it asks, the persona it speaks as, and the names that address it (its wake words). */
 type RealtimeJoin = { agent: string | null; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
@@ -529,8 +535,12 @@ export class VoiceCalls {
         throw new HostError("camel's connection to Discord is reconnecting; try again in a minute");
       }
       // Its options as given now: camel's own (only, style) apply at once, and whom camelRun ignores is told it.
-      // camelRun's others (voice, bargeIn, pauseMs, language, vocabulary) stay as the session started.
-      const options: CallOptions = { ...request.options, ...(call.options.voiceFallback ? { voiceFallback: true } : {}), ...(call.options.voiceName ? { voiceName: call.options.voiceName } : {}) };
+      // camelRun's others (voice, bargeIn, pauseMs, language, vocabulary) stay as the session started, and so does camel's
+      // record of its voice and whether it was joined again.
+      const { voiceFallback, voiceName, voiceProvider, rejoined } = call.options;
+      const options: CallOptions = {
+        ...request.options, ...(voiceFallback ? { voiceFallback } : {}), ...(voiceName ? { voiceName } : {}), ...(voiceProvider ? { voiceProvider } : {}), ...(rejoined ? { rejoined } : {}),
+      };
       const ignore = [...new Set([...call.ignore, ...options.ignore ?? []])].slice(0, 50);
       if (call.session && ignore.length !== call.ignore.length) await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
       await db.query("update voice_calls set options = $3, ignore = $4, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore)]);
@@ -568,8 +578,10 @@ export class VoiceCalls {
     // Other bots, and the members it was told to ignore: never transcribed (nor billed).
     const ignore = [...new Set([...this.#bots.get(guild) ?? [], ...options.ignore ?? []])].filter(user => user !== link.botUserId).slice(0, 50);
     const voice = speak ? options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(db, bot) : undefined;
-    if (typeof voice === "object") options.voiceName = voice.name ?? voice.id;
+    if (voice !== undefined) options.voiceName = typeof voice === "object" ? voice.name ?? voice.id : botVoice(voice)?.name ?? voice;
     const selectedVoice = voice === undefined ? undefined : sessionVoice(voice);
+    if (selectedVoice && selectedVoice.provider !== "openai") options.voiceProvider = selectedVoice.provider;
+    else delete options.voiceProvider;
     const body: VoiceSessionInput = {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
@@ -592,9 +604,12 @@ export class VoiceCalls {
         : await listening(input => this.#camelRun.createVoiceSession(input, AbortSignal.timeout(SESSION_TIMEOUT_MS)), body);
     } catch (firstError) {
       let error = firstError;
-      if (speak && request.realtime && !options.voiceFallback && voiceFailure(firstError)) {
+      // The default voice only for a refusal of the call's voice, and only when it is another voice.
+      const isDefault = selectedVoice?.provider === "openai" && selectedVoice.voice === callVoice(DEFAULT_VOICE);
+      if (speak && request.realtime && !options.voiceFallback && !isDefault && voiceRefused(firstError, selectedVoice?.provider ?? "openai")) {
         options.voiceFallback = true;
         options.voice = { provider: "openai", id: callVoice(DEFAULT_VOICE) };
+        delete options.voiceProvider;
         body.realtime = { ...body.realtime, provider: "openai", voice: callVoice(DEFAULT_VOICE) };
         delete body.realtime.publicOwnerId;
         delete body.voice;
@@ -647,20 +662,30 @@ export class VoiceCalls {
     return { left: true };
   }
 
-  /** camelRun ended the session (its webhook, on any node): leave the channel, and say why in the bot's logs. */
-  async #ended(link: Link | null, request: Extract<VoiceRequest, { op: "ended" }>): Promise<{ left: boolean }> {
+  /**
+   * camelRun ended the session (its webhook, on any node): leave the channel; `rejoining` when the call joins again
+   * (its voice or its connection failed, once a call). The webhook's node says why it left.
+   */
+  async #ended(link: Link | null, request: Extract<VoiceRequest, { op: "ended" }>): Promise<{ left: boolean; rejoining?: boolean }> {
     // Only while it is still the server's call: a session ended after the bot joined afresh leaves the new one be.
     const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where session = $1 returning *", [request.session]);
     if (call) link?.command(GatewayOp.VOICE_STATE_UPDATE, leaveOp(request.guild));
-    if (call && link && call.speak && call.realtime && request.voiceFailure && !call.options.voiceFallback) {
-      // The delete above claims the retry across nodes and duplicate error/ended events.
+    if (call && link && call.speak && call.realtime && (request.voiceFailure || request.dropped) && !call.options.voiceFallback && !call.options.rejoined) {
+      // The delete above claims the retry across nodes and duplicate ended events.
       if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(() => {});
-      await this.#fallbackNotice(link, call.bot, call.channel, call.options.voiceName);
+      // Its voice failed: the default voice, saying so. Its connection failed: its own voice again.
+      const fallback = Boolean(request.voiceFailure);
+      if (fallback) await this.#fallbackNotice(link, call.bot, call.channel, call.options.voiceName);
+      else {
+        log("voice_dropped", { bot: call.bot, app: call.app, guild: call.guild, session: call.session });
+        await this.#botLog(call.bot, "warn", `camel: joining voice channel ${call.channel} again: the voice connection failed`);
+      }
+      const options: CallOptions = fallback ? { ...call.options, voiceFallback: true, voice: { provider: "openai", id: callVoice(DEFAULT_VOICE) } } : { ...call.options, rejoined: true };
       try {
-        await this.join(call.bot, call.channel, { speak: true, wakeWords: (await this.#options.released?.(call.bot))?.manifest.wakeWords, options: { ...call.options, voiceFallback: true, voice: { provider: "openai", id: callVoice(DEFAULT_VOICE) } } });
-        return { left: false };
+        await this.join(call.bot, call.channel, { speak: true, wakeWords: (await this.#options.released?.(call.bot))?.manifest.wakeWords, options });
+        return { left: false, rejoining: true };
       } catch (error) {
-        await this.#botLog(call.bot, "warn", `camel: default voice retry failed: ${(error as Error).message}`);
+        await this.#botLog(call.bot, "warn", `camel: ${fallback ? "default voice retry" : "joining again"} failed: ${(error as Error).message}`);
       }
     }
     return { left: Boolean(call) };
@@ -866,7 +891,6 @@ export class VoiceCalls {
       const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1 and state = 'live'", [data.session]);
       if (call) await this.#toGateway(call.app, call.guild, { op: "refresh", app: call.app, guild: call.guild, session: call.session! });
     }
-    else if (event.type === "voice.session.error" && voiceFailure(data)) await this.#sessionEnded(data);
     else if (event.type === "voice.session.ended") await this.#sessionEnded(data);
     else if (event.type === "voice.speech.ended") await this.#speechEnded(event.id, data);
     else if (event.type === "voice.speech.started") await this.#speechStarted(data, Number(event.created) * 1000 || Date.now());
@@ -923,7 +947,7 @@ export class VoiceCalls {
     this.#track((async () => {
       try {
         await this.leave(call.bot, call.guild, { hold: false });
-        await this.join(call.bot, call.channel, { speak: true, options: call.options ?? {}, wakeWords });
+        await this.join(call.bot, call.channel, { speak: true, options: freshCall(call.options), wakeWords });
         await this.#botLog(call.bot, "info", `camel: joined voice channel ${call.channel} again to talk: voice calls are realtime now`);
         log("voice_rejoined", { bot: call.bot, guild: call.guild, channel: call.channel, from: session });
       } catch (error) {
@@ -1007,9 +1031,13 @@ export class VoiceCalls {
         .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
     }
     if (!call) return;
-    log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
-    await this.#toGateway(call.app, call.guild, { op: "ended", app: call.app, guild: call.guild, session: call.session!, voiceFailure: voiceFailure(data) });
-    if (call.speak && call.realtime && !call.options.voiceFallback && voiceFailure(data)) return;
+    const failure = call.speak && call.realtime ? realtimeFailure(data, call.options?.voiceProvider) : null;
+    log("voice_ended", { bot: call.bot, app: call.app, guild: call.guild, session: call.session, reason, detail: typeof data.detail === "string" ? data.detail : null, utterances: data.utterances ?? null, speechSeconds: data.speechSeconds ?? null });
+    const ended = await this.#toGateway(call.app, call.guild, {
+      op: "ended", app: call.app, guild: call.guild, session: call.session!, ...(failure === "voice" ? { voiceFailure: true } : failure === "dropped" ? { dropped: true } : {}),
+    }) as { left: boolean; rejoining?: boolean };
+    // The gateway's node joined it again (once a call) and said so, or another node has this ending.
+    if (failure && (ended.rejoining || !ended.left)) return;
     if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
     if (ENDED_NOTE[reason]) await this.#endedNote(call, reason);
   }
@@ -1044,7 +1072,7 @@ export class VoiceCalls {
           continue;
         }
         // As it was joined: its options (voice, style, pause…) and its new version's wake words.
-        await this.join(bot, call.channel, { speak, options: call.options ?? {}, wakeWords: manifest.wakeWords ?? [] });
+        await this.join(bot, call.channel, { speak, options: freshCall(call.options), wakeWords: manifest.wakeWords ?? [] });
         await this.#botLog(bot, "info", `camel: joined voice channel ${call.channel} again ${speak ? "to talk" : "muted"}: its new version ${speak ? "speaks" : "doesn't speak"}`);
         log("voice_rejoined", { bot, guild: call.guild, channel: call.channel, speak });
       } catch (error) {
@@ -1073,6 +1101,13 @@ export class VoiceCalls {
 
 /** A voice channel as GET /channels/{id} gives it, the fields read here. */
 interface VoiceChannel { id: string; type?: number; guild_id?: string; name?: string; user_limit?: number; permission_overwrites?: RawOverwrite[] }
+
+/** A call's options for a new call of it (a release's, realtime's): it may join again once on its own, too. */
+function freshCall(options: CallOptions | null): CallOptions {
+  const fresh: CallOptions = { ...options };
+  delete fresh.rejoined;
+  return fresh;
+}
 
 /** "A", "A and B", "A, B and C". */
 const listed = (names: string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
@@ -1154,9 +1189,37 @@ export function realtimePersona(input: { name: string; description: string | nul
   return { agent: input.agent, instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000), ...names };
 }
 
-/** camelRun reports provider startup failures both as errors and ended events. */
-export function voiceFailure(error: unknown): boolean {
-  const fields = error as Record<string, unknown> | null;
-  const text = error instanceof Error ? `${error.message} ${fields?.code ?? ""}` : JSON.stringify(fields && [fields.detail, fields.error, fields.message, fields.code, fields.reason]) ?? "";
-  return /realtime_failed|voice|find shared voice|unavailable to this account/i.test(text);
+/**
+ * Whether camelRun refused to start a call for its voice (`provider`: the voice's), so the default voice may start it: a
+ * 400 naming the voice (realtime.voice, voice, realtime.publicOwnerId, an ElevenLabs voice it can't use), or for a voice
+ * on another provider than OpenAI, that provider (realtime.provider or realtime.model, or no key or price for it:
+ * REALTIME_UNAVAILABLE, REALTIME_UNPRICED). Not camelRun's other refusals, though their words say "voice": a session
+ * open already (409), the account's live sessions (429), voice off (404). Those failed whatever the voice.
+ */
+export function voiceRefused(error: unknown, provider: string): boolean {
+  const { status, code, message } = (error ?? {}) as Partial<CamelRunError>;
+  if (status === 404) return code === "VOICE_NOT_FOUND";
+  if (status !== 400) return false;
+  const text = String(message ?? "");
+  if (/^(realtime\.voice|realtime\.publicOwnerId|voice)[ :]/.test(text) || /find shared voice|unavailable to this account/i.test(text)) return true;
+  return provider !== "openai" && (code === "REALTIME_UNAVAILABLE" || code === "REALTIME_UNPRICED" || /^realtime\.(provider|model)[ :]/.test(text));
+}
+
+/** A realtime call that failed this soon after it started, with nothing heard, never got going. */
+export const EARLY_FAILURE_MS = 2 * 60_000;
+
+/**
+ * Why camelRun ended a realtime call, when camel joins it again: its brain's connection to the voice provider failed
+ * (camelRun's `realtime_failed`: dropped too often, or refused for good). `voice` when the voice is on another provider
+ * than OpenAI (`voiceProvider`; an ElevenLabs library voice is only checked as it connects) and the call never got going
+ * (nothing heard, within EARLY_FAILURE_MS): the default voice, then. Else `dropped`: its own voice again. OpenAI's voices
+ * are checked as a call starts (voiceRefused), so an OpenAI call that fails later never failed for its voice. Null for
+ * any other ending.
+ */
+export function realtimeFailure(data: { detail?: unknown; utterances?: unknown; startedAt?: unknown; endedAt?: unknown }, voiceProvider?: string): "voice" | "dropped" | null {
+  if (data.detail !== "realtime_failed") return null;
+  // startedAt is null until Discord's side of the call is up: a voice that fails at once often beats it.
+  const started = Number(data.startedAt);
+  const early = !(Number(data.utterances) > 0) && !(started > 0 && Number(data.endedAt) - started >= EARLY_FAILURE_MS);
+  return voiceProvider && voiceProvider !== "openai" && early ? "voice" : "dropped";
 }
