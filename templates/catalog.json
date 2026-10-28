@@ -6,5 +6,21 @@
     "needs": [],
     "kind": "module",
     "order": 50
+  },
+  {
+    "id": "tickets",
+    "title": "Tickets",
+    "summary": "A ticket panel (a button or select per ticket type, optional forms), private threads or channels, staff alerts with Join, claim, close with a confirm, transcripts to a log channel, add/remove members.",
+    "needs": [],
+    "kind": "module",
+    "order": 60
+  },
+  {
+    "id": "welcome",
+    "title": "Welcome",
+    "summary": "Welcome cards for new members ({user}, {server}, {count}), roles on joining, an optional DM, goodbyes, self-role pickers (buttons or a select, one or many) and a preview command.",
+    "needs": [],
+    "kind": "module",
+    "order": 30
   }
 ]
