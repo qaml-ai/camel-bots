@@ -32,8 +32,10 @@ test("a bot still at the starter bot.ts is made from the templates whole: core, 
 });
 
 test("unknown ids, or none, are refused naming the catalog", async () => {
-  await assert.rejects(plan({ "bot.ts": TEMPLATE }, ["levelling"]), /No template "levelling": the catalog has leveling/);
-  await assert.rejects(plan({ "bot.ts": TEMPLATE }, [" "]), /^Error: templates: one or more of leveling/);
+  const ids = readCatalog().map(entry => entry.id).join(", ");
+  assert.match(ids, /\bleveling\b/);
+  await assert.rejects(plan({ "bot.ts": TEMPLATE }, ["levelling"]), { message: `No template "levelling": the catalog has ${ids}` });
+  await assert.rejects(plan({ "bot.ts": TEMPLATE }, [" "]), { message: `templates: one or more of ${ids}` });
   assert.deepEqual(templateIds([" Leveling", "leveling", "", "Tickets "]), ["leveling", "tickets"]);
 });
 
