@@ -127,6 +127,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `app_booted` | the web app started for someone signed in (`POST /api/me/booted`), the first time only ([below](#after-a-sign-up)) | (the user) page, device, inApp |
 | `app_error` | the web app couldn't start, or a page showed its error (`POST /api/app-error`), signed in or not ([below](#after-a-sign-up)) | (the user, or none) stage, reason, page, device, inApp, error |
 | `mcp_consent` | Allow or Deny on the MCP consent page (src/api/oauth.ts) | (the user) allowed, resource (`bots` or `ops`) |
+| `mcp_oauth` | each node, once an hour is over, when it counted any (its minute tick; a draining node writes its hour so far): the MCP OAuth server's steps (src/api/oauth-counts.ts, [below](#after-a-sign-up)) | hour (its start), counts (step, client, outcome, count) |
 | `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
 | `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
@@ -357,6 +358,36 @@ create flow's steps (`create_flow_step`) only come from there, so these facts ar
   call and why one was refused (`mcp_call`), each camel-builder turn's wait and polls and the turns nobody fetched
   (`mcp_turn_delivered`, `mcp_turn_abandoned`), and its installs (`install_*` with `via` `mcp`). Ids, counts and codes:
   never what anyone wrote.
+- **Connecting an MCP client** (`mcp_oauth`, the `after_signin` tool's `connects`): every step ChatGPT, Codex or another
+  client takes through our OAuth server, counted on each node by hour, so a drop in their sign-ups shows whether people
+  stopped arriving or arrived and failed before an account existed. Each node logs its hour's counts (`mcp_oauth`,
+  [README.md](README.md#reading-the-logs)) and writes them as one event when the hour is over. The steps, in order, and
+  their outcomes:
+  - `mcp_401`: a call to /mcp without a valid token, which is how a client starts: `missing` or `invalid`.
+  - `metadata`: `resource` (/mcp's protected-resource metadata, which the 401 points to) or `server` (the
+    authorization server's).
+  - `register`: dynamic registration, `ok` or its OAuth error code (`invalid_redirect_uri`, `invalid_client_metadata`).
+  - `authorize`: the page the browser opens. `sign_in` (the sign-in page shown), `consent` (the Allow or Deny page
+    shown), `not_team` (operations, for someone off the team), `error_shown:<code>` (the "Can't connect" page: an unknown
+    client, a redirect URI it didn't register) or `error_redirected:<code>` (the error sent back to the client).
+  - `consent`: Allow or Deny sent. `allowed` (the code is on its way to the client), `denied`, `signed_out` (sent back to
+    sign in), `not_team`, `token_in_idea` (shown again: a bot token in their first bot's idea), `forbidden` (another
+    site's form), `changed_form`, or an error as `authorize`'s.
+  - `token`: the client exchanging its code or refreshing: `code_ok`, `refresh_ok`, or `<grant>:<code>` (grant `code`,
+    `refresh` or `other`, and the OAuth error code: `code:invalid_grant`, say).
+
+  At any step, `failed` (a token's `<grant>:failed`) is our own error, a 500. `mcp_401` counts what
+  `mcp_unauthenticated` does: not the 401 for a valid token whose account is gone. `metadata` is answered with a
+  5-minute cache, so it counts fewer than the clients reading it.
+
+  `client` is `chatgpt`, `codex` or `mcp` from the name the client registered (as an account's source is), wherever the
+  request names a registered client (from `authorize` on, and `register`'s own name); else what its User-Agent says:
+  `chatgpt` (`openai-mcp`), `codex` (`openai-mcp…codex`, `codex-mcp-client`) or `unknown`. Only these fixed values are
+  kept: never a User-Agent, a client's name, an id or anything typed. The counts are everyone's, the team's too; the
+  team's operations connector is left out where the request says which resource it is for, so it is still in
+  `metadata` `server` and `register`, which don't, and in a token request refused before its grant is read that names
+  none, or another site's consent form (`consent` `unknown` `forbidden`). A step's count is requests, not people: a
+  client retrying counts each time.
 
 The browser's kind is `device` (phone, tablet, desktop, unknown) and `inApp` (the app whose built-in browser it was,
 when its User-Agent names it: discord, instagram, facebook, tiktok, snapchat, twitter, reddit, line, wechat; or
@@ -451,7 +482,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | tool | arguments | one row per |
 |---|---|---|
 | `users` | none | account: `id, name, joined, ref, source` ([Sign-up source](#sign-up-source)), `team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d, first_live_at, versions_published, terms_via, mcp_connected_at, app_booted_at, builder_sources` ([After a sign-up](#after-a-sign-up)), `country, locale` ([Country and language](#country-and-language)) |
-| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it) |
+| `after_signin` | `days` (1 to 14, default 3) | group of accounts made in those days outside the team ([After a sign-up](#after-a-sign-up)): `source, to, started, same_browser, device, in_app, stopped, accounts`, most first; `stalled`: up to 40 that built nothing, newest first, with `id, name, joined, ref, source, signin, webSignin, appStarted, appStartedOn, appErrors, appError, mcpConsent, mcpConnected, termsVia, stopped, flow_step, where` (the same in words); `signins`: every sign-in of those days outside the team, new account or not, by `start_device, start_in_app, device, in_app`: `completed`, `other_browser` (of those, back in another browser), `confirmed` (of those, finished on "Finish signing in here?") and `held` (shown that page; `held` minus `confirmed` never finished it); `connects`: MCP clients connecting, by `day` (UTC, the day of the hour counted), `client`, `step` and `outcome`: `count`, over the last `days` whole UTC days (today's so far included), newest day first ([After a sign-up](#after-a-sign-up)) |
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, people_reached_others_7d` (the same people, its owner left out), `last_event, paused` |
 | `journey` | none | confirmed milestone: all-time `recorded, pending, acknowledged, withdrawn, pending_local_consent, oldest_pending_at, last_event_at`; summary: this node's `enabled, export_configured`, anonymous `visitors, pending_attribution, oldest_pending_attribution, last_capture_at`, and analytics-granted `accounts, acquisition_pending, acquisition_unavailable` outside the team |
 | `journey_funnel` | `days` (1 to 365, default 30) | UTC signup cohort, first `source, medium, capture_quality`: `accounts, acquired_accounts, existing_accounts, bot_created, bot_added_to_server`. Analytics-granted accounts only, internal accounts and the current team excluded. Milestones can occur after the cohort window. At most 1,000 groups; `truncated` says if more were omitted |

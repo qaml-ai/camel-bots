@@ -1205,6 +1205,14 @@ export interface components {
             stalled?: {
                 [key: string]: unknown;
             }[];
+            /** @description after_signin only: every sign-in with Discord in those days outside the team, by the kinds of browser it started and finished in: completed, other_browser, confirmed and held */
+            signins?: {
+                [key: string]: unknown;
+            }[];
+            /** @description after_signin only: MCP clients connecting (the OAuth server's steps, counted hourly on each node: mcp_oauth), by UTC day, client (chatgpt, codex, mcp or unknown), step (mcp_401, metadata, register, authorize, consent, token) and outcome: count, over the last days whole UTC days (today's so far included) */
+            connects?: {
+                [key: string]: unknown;
+            }[];
         };
         UpdateMe: {
             notifyOffline?: boolean;

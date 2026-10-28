@@ -14,6 +14,7 @@ import type { Bots } from "./bots.ts";
 import { ApiError } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { FirstBuild, OAuth } from "./oauth.ts";
+import { clientOfAgent } from "./oauth-counts.ts";
 import { WIDGET_HTML } from "./mcp-widget.ts";
 import { chatsInDms } from "../shared/no-server.ts";
 import { failureGroups } from "../ops/heal.ts";
@@ -811,7 +812,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /**
    * Calls without a valid token, counted on this node by hour, client (by its User-Agent) and whether a token was sent:
-   * logged as `mcp_unauthenticated` when the hour turns (at the next request), one line a client and kind.
+   * logged as `mcp_unauthenticated` when the hour turns (at the next request), one line a client and kind. Counted with
+   * the OAuth server's steps too (`mcp_401`, src/api/oauth-counts.ts), which reach the ops connector.
    */
   let unauthHour = 0;
   const unauth = new Map<string, number>();
@@ -830,6 +832,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const client = /codex-mcp-client/i.test(agent) ? "codex-cli" : /openai-mcp.*codex/i.test(agent) ? "openai-mcp-codex" : /openai-mcp/i.test(agent) ? "openai-mcp" : agent ? "other" : "none";
     const key = `${client} ${token ? "invalid" : "missing"}`;
     unauth.set(key, (unauth.get(key) ?? 0) + 1);
+    oauth.counts.count("mcp_401", clientOfAgent(agent), token ? "invalid" : "missing");
   };
 
   return async request => {
