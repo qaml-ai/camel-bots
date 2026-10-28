@@ -102,7 +102,7 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack1000` | consumable | $9.99 | 1,000 credits | 1,000 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack2500` | consumable | $24.99 | 2,500 credits | 2,500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `plan` | user subscription | $9.99 a month | camelAI Plus | 1,250 credits every month, and no "Made with camelAI" on your bots. Plan credits are used first and end with the month. |
+   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,250 credits every month, and no "Made with camelAI" on your bots. Plan credits are used first and end with the month. |
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
    the subscription group Discord makes beside it).
