@@ -378,17 +378,17 @@ function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node 
   return found;
 }
 
-/** A span of a file: what a moderation unit (moderationUnits) is made of. */
+/** A span of a file: what a unit (moduleUnits) is made of. */
 interface Span { path: string; start: number; end: number }
 
 /**
- * The code the unchecked-moderation rule judges as one, each a unit: a plain bot's every file together; a composed bot's
+ * The code the unchecked-moderation and message rules judge as one, each a unit: a plain bot's every file together; a composed bot's
  * (one that calls defineModule) each module: a folder `lib/<id>/` with a module in it, lib/core, and each
  * defineModule({...}) elsewhere (bot.ts's own) with the rest of its file; each with the loose files it imports (its
  * helpers, in no module's folder). So lib/core's `requires` on /settings, or one module's checks, never cover another's
  * bans.
  */
-function moderationUnits(sources: Sources): Span[][] {
+function moduleUnits(sources: Sources): Span[][] {
   const whole = (path: string): Span => ({ path, start: 0, end: sources.get(path)!.text.length });
   const modules = new Map<string, ts.ObjectLiteralExpression[]>();
   for (const [path, source] of sources) {
@@ -480,28 +480,38 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
   }
   const sources = parsedSources(code);
   const lineOf = (path: string, at: number) => sources.get(path)!.getLineAndCharacterOfPosition(at).line + 1;
-  const texts = [...sources.values()].map(source => source.text);
   if (handlers.includes("message")) {
     const all = messageHandlers(sources);
+    // Which manifest each handler goes by: a plain bot's, or (composed, lib/core) its own module's, since compose skips a
+    // module with messageEvents "addressed" for any other message (and asks camel for only those when all of them do).
+    const units = moduleUnits(sources);
+    const unitText = (path: string, node: ts.Node) => {
+      const at = node.getStart(sources.get(path)!);
+      const unit = units.find(spans => spans.some(span => span.path === path && span.start <= at && at < span.end)) ?? [];
+      return unit.map(span => sources.get(span.path)!.text.slice(span.start, span.end)).join("\n");
+    };
     // Each message handler, with what it calls: one that answers, doesn't check mentionsBot, and isn't a filter (deleting,
     // warning, punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers
-    // its whole channel on purpose (bot-authoring.md: a chat bot); a bot that takes only messages addressed to it
-    // (messageEvents "addressed", the whole bot's) needs no check.
-    const addressed = texts.some(text => /\bmessageEvents\s*:\s*["'`]addressed["'`]/.test(text));
-    const unaddressed = addressed ? [] : all.filter(({ path, node }) => {
+    // its whole channel on purpose (bot-authoring.md: a chat bot); one whose manifest takes only messages addressed to
+    // the bot (messageEvents "addressed") needs no check.
+    const unaddressed = all.filter(({ path, node }) => {
+      if (/\bmessageEvents\s*:\s*["'`]addressed["'`]/.test(unitText(path, node))) return false;
       const text = reach(path, node, sources);
       return !/\b(mentionsBot|forOtherBot)\b/.test(text) && ANSWERS.test(text) && !MODERATES.test(text);
     });
     hits.unshift(...unaddressed.map(({ path, node }) => ({ rule: "mentions", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: MENTIONS })));
-    // Handlers that each do nothing unless addressed, in a bot whose manifest doesn't say which messages it takes
-    // (either way): camel can leave the others out (messageEvents "addressed"). It is the whole bot's, so a composed bot
-    // gets this only when every module that reads messages returns unless addressed (not with leveling's XP, or a filter).
-    if (all.length && all.every(({ node }) => returnsUnlessAddressed(node)) && !texts.some(text => /\bmessageEvents\b/.test(text))) {
-      hits.unshift(...all.map(({ path, node }) => ({ rule: "addressed", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: ADDRESSED })));
+    // Handlers that each do nothing unless addressed, whose manifest doesn't say which messages they take (either way):
+    // camel (or compose, for one module of several) can leave the others out with messageEvents "addressed". A module
+    // with several handlers gets it only when all of them do.
+    const byUnit = new Map<string, typeof all>();
+    for (const handler of all) byUnit.set(unitText(handler.path, handler.node), [...(byUnit.get(unitText(handler.path, handler.node)) ?? []), handler]);
+    for (const [text, own] of byUnit) {
+      if (!own.every(({ node }) => returnsUnlessAddressed(node)) || /\bmessageEvents\b/.test(text)) continue;
+      hits.unshift(...own.map(({ path, node }) => ({ rule: "addressed", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: ADDRESSED })));
     }
   }
   // Moderation nobody's permission guards (a builder once opened prefix bans to everyone as a workaround), per unit.
-  for (const unit of moderationUnits(sources)) {
+  for (const unit of moduleUnits(sources)) {
     const text = unit.map(span => sources.get(span.path)!.text.slice(span.start, span.end)).join("\n");
     if (CHECKS_WHO.test(text)) continue;
     for (const span of unit) {

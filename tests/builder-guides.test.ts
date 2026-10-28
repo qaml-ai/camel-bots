@@ -285,6 +285,14 @@ test("a bot made from templates checks clean; each module's message handler is j
   const chatty = module("chatty", "  async message(event, ctx) {\n    await ctx.reply(\"I heard you\");\n  },");
   const warnings = lintDraft(await composed({ "lib/chatty/index.ts": chatty }, ["leveling"], ["chatty"]), HANDLERS);
   assert.deepEqual(warnings.filter(warning => /mentionsBot/.test(warning)).map(warning => warning.split(":")[0]! + ":" + warning.split(":")[1]), ["lib/chatty/index.ts:4"]);
+  // Its own manifest takes only addressed messages (compose skips it for the rest): no warning, though leveling reads all.
+  const addressed = module("chatty", "  manifest: { messageEvents: \"addressed\" },\n  async message(event, ctx) {\n    await ctx.reply(\"I heard you\");\n  },");
+  assert.deepEqual(lintDraft(await composed({ "lib/chatty/index.ts": addressed }, ["leveling"], ["chatty"]), HANDLERS), []);
+  // One that returns unless addressed is told to say so in its own manifest, whatever leveling does.
+  const guarded = module("chatty", "  async message(event, ctx) {\n    if (!event.message.mentionsBot) return;\n    await ctx.reply(\"I heard you\");\n  },");
+  const hinted = lintDraft(await composed({ "lib/chatty/index.ts": guarded }, ["leveling"], ["chatty"]), HANDLERS);
+  assert.equal(hinted.length, 1);
+  assert.match(hinted[0]!, /^lib\/chatty\/index\.ts:4: The `message` handler returns at once unless `event\.message\.mentionsBot`: add `messageEvents: "addressed"`/);
   // Skipping other bots' messages (a module that answers its whole channel), or a filter that STOPs: no warning.
   const answering = module("chatty", "  async message(event, ctx) {\n    if (event.message.forOtherBot) return;\n    await ctx.reply(\"I heard you\");\n  },");
   assert.deepEqual(lintDraft(await composed({ "lib/chatty/index.ts": answering }, ["leveling"], ["chatty"]), HANDLERS), []);
