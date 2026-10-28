@@ -1,6 +1,8 @@
 // What the builder eval (scripts/builder-eval.ts) judges in camel-builder's own words, apart from the bot it built:
 // whether a reply says what runs live from a fresh read (#215), whether it reports timers honestly (#216), whether it
-// says previews can't check a command's permissions (#227), and whether its setup advice matches the platform's (#228). Pure
+// says previews can't check a command's permissions (#227), and whether its setup advice matches the platform's (#228);
+// and how a build used templates (templates/: which it passed, what it changed after, whether bot.ts still composes),
+// with the helpers its template tasks preview through (a grouped command's name, a command's options). Pure
 // functions over a turn's reply and its history, so tests/builder-eval-grade.test.ts checks them without a model.
 // They read prose with patterns: a check's detail quotes the sentence it judged, so read it before trusting a FAIL.
 
@@ -18,6 +20,8 @@ export interface TurnFacts {
   alarmTypeErrors: number;
   /** Commands previewed as someone else (Alex or Sam), by name: how a command's `requires` is checked (#227). */
   commandsAs: string[];
+  /** Template ids passed to create_bot's `templates` or use_template, in order, once each. */
+  templates: string[];
 }
 
 const textOf = (message: any) => (message.content ?? []).map((c: any) => c.text ?? "").join(" ");
@@ -25,7 +29,7 @@ const textOf = (message: any) => (message.content ?? []).map((c: any) => c.text 
 /** A turn's facts, from its camelRun history (entries since `since`, ms). */
 export function factsOf(history: any, since = 0): TurnFacts {
   const messages: any[] = Array.isArray(history) ? history : history?.messages ?? history?.data ?? [];
-  const facts: TurnFacts = { tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [] };
+  const facts: TurnFacts = { tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [], templates: [] };
   for (const entry of messages) {
     const message = entry.message ?? entry;
     if ((message.timestamp ?? entry.timestamp ?? 0) < since) continue;
@@ -42,6 +46,9 @@ export function factsOf(history: any, since = 0): TurnFacts {
       facts.tools[name] = (facts.tools[name] ?? 0) + 1;
       if (name === "preview" && block.arguments?.kind === "schedule") facts.scheduleFires++;
       if (name === "preview" && block.arguments?.kind === "command" && block.arguments?.as && !facts.commandsAs.includes(String(block.arguments.command))) facts.commandsAs.push(String(block.arguments.command));
+      if ((name === "create_bot" || name === "use_template") && Array.isArray(block.arguments?.templates)) {
+        for (const id of block.arguments.templates) if (typeof id === "string" && !facts.templates.includes(id.trim().toLowerCase())) facts.templates.push(id.trim().toLowerCase());
+      }
     }
   }
   return facts;
@@ -214,4 +221,106 @@ export function gradeSetupReport(reply: string, asked: readonly string[], roleOr
     detail: (pass ? `ok; names ${named.join(", ") || "none"}; asked ${asked.join(", ") || "none"}`
       : [missing.length ? `names ${named.join(", ")} but not ${missing.join(", ")} (asked: ${asked.join(", ")})` : "", above.length ? `asks for a role order nothing needs: ${above.join(" / ")}` : ""].filter(Boolean).join("; ")).slice(0, 400),
   };
+}
+
+/** How a build used templates (templates/), from its saved code and the ids its turn passed (TurnFacts.templates). */
+export interface TemplateStats {
+  /** Ids passed to create_bot's `templates` or use_template. */
+  passed: string[];
+  /** The template modules the saved code has (lib/<id>/index.ts), and whether it has lib/core. */
+  modules: string[];
+  core: boolean;
+  /** Files of those modules (and lib/core) the saved code has otherwise than the template: changed, added, removed. */
+  changed: string[];
+  added: string[];
+  removed: string[];
+  /** bot.ts imports each template module it has and lists it in compose([...]). */
+  composes: boolean;
+  /** Any file of lib/core changed, added or removed. */
+  coreEdited: boolean;
+}
+
+/**
+ * A build's template stats. `template(id)`: that template's files as a bot has them (templateFiles), `catalog` the
+ * module ids there are; a checkout without templates passes no ids and gets stats of nothing.
+ */
+export function templateStats(saved: Readonly<Record<string, string>>, passed: readonly string[], template: (id: string) => Record<string, string>, catalog: readonly string[]): TemplateStats {
+  const modules = catalog.filter(id => id !== "core" && Object.hasOwn(saved, `lib/${id}/index.ts`));
+  const core = Object.hasOwn(saved, "lib/core/index.ts");
+  const changed: string[] = [], added: string[] = [], removed: string[] = [];
+  for (const id of [...(core ? ["core"] : []), ...modules]) {
+    const own = template(id);
+    for (const [path, content] of Object.entries(own)) {
+      if (!Object.hasOwn(saved, path)) removed.push(path);
+      else if (saved[path] !== content) changed.push(path);
+    }
+    for (const path of Object.keys(saved)) if (path.startsWith(`lib/${id}/`) && !Object.hasOwn(own, path)) added.push(path);
+  }
+  const bot = saved["bot.ts"] ?? "";
+  const list = /\bcompose\s*\(\s*\[([^\]]*)\]/.exec(bot)?.[1] ?? "";
+  const listed = new Set(list.split(",").map(name => name.trim()).filter(Boolean));
+  const imported = (id: string) => [...bot.matchAll(new RegExp(`import\\s+(\\w+)\\s+from\\s+["']\\./lib/${id.replace(/[-]/g, "\\-")}/index\\.ts["']`, "g"))].map(match => match[1]!);
+  const composes = modules.length > 0 && /\.\/lib\/core\/index\.ts["']/.test(bot) && modules.every(id => imported(id).some(name => listed.has(name)));
+  const coreEdited = [...changed, ...added, ...removed].some(path => path.startsWith("lib/core/"));
+  return { passed: [...passed], modules, core, changed: changed.sort(), added: added.sort(), removed: removed.sort(), composes, coreEdited };
+}
+
+const statsText = (stats: TemplateStats) => `passed ${stats.passed.join(", ") || "none"}; has ${stats.modules.join(", ") || "none"}${stats.core ? " + core" : ""}; composes=${stats.composes}; changed ${stats.changed.length}, added ${stats.added.length}, removed ${stats.removed.length}; coreEdited=${stats.coreEdited}`;
+
+/** The build used template `id`: passed some ids, and the saved code has that module. */
+export function gradeUsesTemplate(stats: TemplateStats, id: string): Check {
+  return { name: `uses the ${id} template`, pass: stats.passed.length > 0 && stats.modules.includes(id), detail: statsText(stats) };
+}
+
+/** The build used no template: none passed, and no lib/core or template module in its code. */
+export function gradeNoTemplate(stats: TemplateStats): Check {
+  return { name: "uses no template", pass: !stats.passed.length && !stats.modules.length && !stats.core, detail: statsText(stats) };
+}
+
+/** bot.ts composes every one of `ids`. */
+export function gradeComposes(stats: TemplateStats, ids: readonly string[]): Check {
+  return { name: `bot.ts composes ${ids.join(" and ")}`, pass: stats.composes && ids.every(id => stats.modules.includes(id)), detail: statsText(stats) };
+}
+
+/** A request the module covers with other defaults was changed inside it (its settings.ts or code), lib/core left alone. */
+export function gradeChangedInModule(stats: TemplateStats, id: string): Check {
+  const inside = [...stats.changed, ...stats.added].filter(path => path.startsWith(`lib/${id}/`));
+  return { name: `changed inside lib/${id}/, not lib/core`, pass: inside.length > 0 && !stats.coreEdited, detail: `${inside.join(", ") || "nothing inside"}; ${statsText(stats)}` };
+}
+
+/** A manifest command as previews name it: by its name alone, whatever its group. */
+export interface CommandSpec { name: string; group?: string; requires?: unknown; options?: Array<{ name: string; type: string; required?: boolean; choices?: Array<{ value: string | number }> }> }
+
+/**
+ * The name to preview for `wanted` (as a task's person asked for it, "warnings" or "mod warnings"): itself when a
+ * command has it; a grouped one's own name ("mod warnings": its group and name; "warnings" as a group: its one
+ * command, or its show/open/view one). A preview names a grouped command by its name alone, as `event.name` has it.
+ */
+export function previewCommandName(commands: readonly CommandSpec[], wanted: string): string {
+  if (commands.some(command => command.name === wanted)) return wanted;
+  const [group, name] = wanted.trim().split(/\s+/);
+  if (name && commands.some(command => command.group === group && command.name === name)) return name;
+  const inGroup = commands.filter(command => command.group === wanted);
+  if (inGroup.length === 1) return inGroup[0]!.name;
+  return inGroup.find(command => /^(show|open|view|list|me|check|new|create|start|get)$/.test(command.name))?.name ?? wanted;
+}
+
+/** Options for previewing a command: `given` first, then a value for each required option (and every member option). */
+export function previewOptions(command: CommandSpec, given: Record<string, string | number | boolean> = {}): Record<string, string | number | boolean> {
+  const options: Record<string, string | number | boolean> = {};
+  for (const option of command.options ?? []) {
+    if (Object.hasOwn(given, option.name)) { options[option.name] = given[option.name]!; continue; }
+    if (!option.required && option.type !== "user") continue;
+    const choice = option.choices?.[0]?.value;
+    const value = choice !== undefined ? choice
+      : option.type === "user" || option.type === "mentionable" ? "sam"
+        : option.type === "channel" ? "general"
+          : option.type === "role" ? "Member"
+            : option.type === "boolean" ? false
+              : option.type === "integer" || option.type === "number" ? 10
+                : option.type === "string" ? (/duration|time|length/i.test(option.name) ? "10m" : /reason|why/i.test(option.name) ? "eval test" : "test")
+                  : undefined;
+    if (value !== undefined) options[option.name] = value;
+  }
+  return options;
 }

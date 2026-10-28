@@ -280,6 +280,10 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "list_bots": return "📋 looking at your bots";
     case "open_bot": return `📂 opening${bot || " a bot"}`;
     case "create_bot": return `✨ creating${typeof given.name === "string" ? ` @${given.name}` : " a bot"}`;
+    case "use_template": {
+      const ids = Array.isArray(given.templates) ? given.templates.filter(id => typeof id === "string" && /^[a-z0-9-]{1,16}$/.test(id)).slice(0, 4) : [];
+      return `🧩 adding ${ids.length ? ids.join(", ") : "templates"}`;
+    }
     case "read_sdk_reference": return "📖 reading the bot SDK";
     case "read": case "ls": case "glob": case "grep": return "📄 reading the code";
     case "write": case "edit": return `✏️ editing ${shortPath(given.path) || "the code"}`;

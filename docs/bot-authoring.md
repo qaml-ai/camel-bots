@@ -53,9 +53,9 @@ one asked for in a thread is made in its channel) or a private channel (`createC
 `permissions`); `editThread(id, { archived, locked })` closes a thread. `fetchMessages` reads only the bot's channels.
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
-- 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
-  further cap of 100 per 20 s per bot. Discord's own rate limits still apply; creates wait only while the event has
-  time left. For larger setups, continue from `ctx.schedule.at`. A retried create returns the same: store its id.
+- 200 Discord actions per event and 200 per 10 s per bot; creates (threads, channels and roles together) 100 per 20 s,
+  waiting only while the event has time left (Discord's own rate limits apply too). For larger setups, continue from
+  `ctx.schedule.at`. A retried create returns the same: store its id.
 - 200 live channels the bot made per server (50 per category), a cap apart from the action rates.
   Role creates also count toward the moderation rate below.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
@@ -64,8 +64,7 @@ one asked for in a thread is made in its channel) or a private channel (`createC
 
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout,
 nicknames) and `roles: true` (Manage Roles): what servers must grant is `save`'s `servers`. The bot's role must be above
-roles it gives or takes and members it acts on; a channel's permissions need no role order. `editRole`'s `position`
-orders roles it made (under its own). What acts on members checks
+roles it gives or takes and members it acts on; a channel's permissions need no role order. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals (a missing permission, a role above
@@ -75,7 +74,6 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - `members: true` with a `member` handler (join, leave; no channel). An own app needs `enable_server_members` (they
   approve it); the camel app has it while Discord allows.
 - `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
-  `moderation` has `setNickname`.
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the

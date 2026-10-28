@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { resumeId } from "../src/api/builder.ts";
+import { TEMPLATE } from "../src/api/bots.ts";
+import { botTs, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -603,4 +605,75 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
     assert.equal(saved.error, false);
     assert.ok(saved.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
   } finally { voiceLookupDown = false; }
+});
+
+test("use_template, and create_bot's templates: modules written into the open bot's draft, never over a file it changed", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const owned = async () => (await db.query("select count(*)::int as n from app_bots where owner = $1", [USERS.ana.id])).rows[0].n;
+  // Its description is the catalog, read when the tools were made; create_bot takes templates too.
+  const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna))).json()).result.tools as Array<{ name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> } }>;
+  const use = listed.find(entry => entry.name === "use_template")!;
+  for (const entry of readCatalog()) assert.ok(use.description.includes(`\n- ${entry.id}: ${entry.summary}`), entry.id);
+  assert.deepEqual([...use.inputSchema.required ?? []].sort(), ["bot", "templates"]);
+  assert.ok(listed.find(entry => entry.name === "create_bot")!.inputSchema.properties.templates);
+
+  // An id the catalog lacks makes no bot.
+  const before = await owned();
+  assert.match((await tool("create_bot", { description: "Levels", name: "lvl-bad", templates: ["levelling"] })).value, /templates: no "levelling"; the templates are leveling/);
+  assert.equal(await owned(), before);
+
+  // Made from templates: opened showing their files and NOTES.md.
+  const made = await tool("create_bot", { description: "Levels", name: "lvl", templates: ["leveling"] }, { key: "tpl-1" });
+  assert.equal(made.error, false, made.value);
+  const lvl = made.value.bot.id;
+  assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["leveling"], "bot.ts composes leveling"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["level rank", "level leaderboard", "level xp", "level level-reward"]);
+  assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/leveling/README.md"), made.value.files.join());
+  assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
+  assert.equal(await text(lvl, "bot.ts"), botTs(["leveling"]));
+  assert.equal(await text(lvl, "lib/leveling/index.ts"), templateFiles("leveling")["lib/leveling/index.ts"]);
+  // Made again (the call's key): the same bot, and nothing written twice.
+  const seq = (await volume(lvl)).seq;
+  const again = await tool("create_bot", { description: "Levels", name: "lvl", templates: ["leveling"] }, { key: "tpl-1" });
+  assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [lvl, ["leveling"], 0]);
+  assert.equal((await volume(lvl)).seq, seq);
+
+  // use_template on a bot made from the starter: made from the templates whole. The open bot only.
+  const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
+  assert.match((await tool("use_template", { bot: "lvl", templates: ["leveling"] })).value, /\/bot holds plainy's draft, not lvl's: open_bot "lvl" first/);
+  const used = await tool("use_template", { bot: "plainy", templates: ["leveling"] });
+  assert.equal(used.error, false, used.value);
+  assert.equal(used.value.botTs, "bot.ts composes leveling");
+  assert.equal(await text(plain, "bot.ts"), botTs(["leveling"]));
+
+  // A bot of its own (not the starter) whose core file the agent changed: the files it lacks are written, bot.ts and
+  // that file are left as they are, and it is told how to compose its own code.
+  const own = (await tool("create_bot", { description: "Own", name: "owny" })).value.bot.id;
+  const draft = await volume(own);
+  const mine = TEMPLATE.replace("Say hello", "Wave");
+  draft.files.set("/bot.ts", { content: Buffer.from(mine), version: ++draft.seq });
+  draft.files.set("/lib/core/text.ts", { content: Buffer.from("// mine\n"), version: ++draft.seq });
+  draft.files.set("/NOTES.md", { content: Buffer.from("# Notes\n\nWaves at people.\n"), version: ++draft.seq });
+  const added = await tool("use_template", { bot: own, templates: ["leveling"] });
+  assert.equal(added.error, false, added.value);
+  assert.deepEqual(added.value.conflicts.files, ["lib/core/text.ts"]);
+  assert.match(added.value.botTs.how, /bot\.ts doesn't compose modules yet/);
+  assert.equal(await text(own, "bot.ts"), mine);
+  assert.equal(await text(own, "lib/core/text.ts"), "// mine\n");
+  assert.equal(await text(own, "lib/core/index.ts"), templateFiles("core")["lib/core/index.ts"]);
+  assert.match((await text(own, "NOTES.md"))!, /^# Notes\n\nWaves at people\.\n\n## Modules\n/);
+
+  // A file the agent changes while it is being written (its file tools, at once): its change stays, and it's a conflict.
+  const racing = (await tool("create_bot", { description: "Race", name: "racy" })).value.bot.id;
+  const held = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]{24}\/files\/bot\.ts$/);
+  const call = tool("use_template", { bot: racing, templates: ["leveling"] });
+  await held.arrived;
+  const raced = await volume(racing);
+  raced.files.set("/bot.ts", { content: Buffer.from("// the agent's\n"), version: ++raced.seq });
+  held.release();
+  const result = await call;
+  assert.equal(result.error, false, result.value);
+  assert.ok(result.value.conflicts.files.includes("bot.ts"), JSON.stringify(result.value));
+  assert.equal(await text(racing, "bot.ts"), "// the agent's\n");
 });

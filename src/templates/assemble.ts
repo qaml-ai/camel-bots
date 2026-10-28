@@ -29,7 +29,7 @@ export interface CatalogEntry {
 }
 
 /** A module's settings and commands as its code declares them (its default export), for NOTES.md. */
-interface ModuleFacts {
+export interface ModuleFacts {
   title: string;
   description?: string;
   settings: Array<{ key: string; label: string }>;
@@ -148,7 +148,7 @@ export function botTs(ids: readonly string[]): string {
 }
 
 /** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
-async function moduleFacts(id: string, dir: string): Promise<ModuleFacts | null> {
+export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
   try {
     const module = (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as {
       title: string; description?: string; settings?: Record<string, { label: string }>; manifest?: { commands?: Array<{ name: string; group?: string }> };
@@ -186,6 +186,25 @@ const NOTES_HEAD = [
   "",
 ].join("\n");
 
+/** NOTES.md's `## Modules` section for these modules (what each is, where to change it), ending with a newline. */
+export async function modulesSection(modules: readonly CatalogEntry[], dir = TEMPLATES): Promise<string> {
+  return `${NOTES_HEAD}${await notesFor(modules, dir)}\n`;
+}
+
+/**
+ * NOTES.md with `section` (modulesSection's) in place of its `## Modules` section, the rest kept as it is; added at the
+ * end when it has none, and a new NOTES.md when there is none.
+ */
+export function mergeNotes(notes: string | undefined, section: string): string {
+  const own = section.trimEnd();
+  if (!notes?.trim()) return `# Notes\n\n${own}\n`;
+  const start = /^## Modules[ \t]*$/m.exec(notes);
+  if (!start) return `${notes.trimEnd()}\n\n${own}\n`;
+  const after = start.index + start[0].length;
+  const next = /^## /m.exec(notes.slice(after));
+  return next ? `${notes.slice(0, start.index)}${own}\n\n${notes.slice(after + next.index)}` : `${notes.slice(0, start.index)}${own}\n`;
+}
+
 /** A new bot's files from catalog entries: lib/core, its modules, bot.ts and NOTES.md. */
 export async function assembleTemplate(ids: readonly string[], options: { dir?: string; catalog?: CatalogEntry[] } = {}): Promise<Assembled> {
   const dir = options.dir ?? TEMPLATES;
@@ -200,7 +219,7 @@ export async function assembleTemplate(ids: readonly string[], options: { dir?: 
   }
   const order = modules.map(entry => entry.id);
   files["bot.ts"] = botTs(order);
-  files["NOTES.md"] = `# Notes\n\n${NOTES_HEAD}${await notesFor(modules, dir)}\n`;
+  files["NOTES.md"] = `# Notes\n\n${await modulesSection(modules, dir)}`;
   problems.push(...sizeProblems(files));
   return { files, modules: order, problems };
 }

@@ -62,31 +62,13 @@ open a Discord screen. Read the bot's manifest and previous preview actions for 
 
 Any decision with a typed answer (moderate, classify, route, triage, score) is `ctx.decide`, not `ctx.ai`: about 0.3 s,
 a fraction of a cent, calibrated probabilities instead of free text a model can make up. Ask all of a message's
-questions in one call and act on thresholds; use `ctx.ai` only when someone needs an explanation written. A moderation
-bot (the mod log is one of its channels):
+questions in one call and act on thresholds; use `ctx.ai` only when someone needs an explanation written.
 
-```ts
-import type { Bot, Manifest, Questions } from "camel-bots";
-export const manifest = { messages: true } satisfies Manifest; // to delete anyone's message
-const RULES = {
-  toxic: { type: "noul", instructions: "Insults, slurs or threats against someone." },
-  spam: { type: "noul", instructions: "Spam, a scam, or a phishing or scam link." },
-  nsfw: { type: "noul", instructions: "Sexual or graphic content." },
-  harassment: { type: "score", instructions: "How much it harasses a member.", criteria: ["none", "teasing", "targeted", "severe"] },
-} satisfies Questions;
-const MOD_LOG = "<mod-log channel id>";
-export default {
-  async message(event, ctx) {
-    if (!event.guild || !event.message.content.trim()) return;
-    const { answers } = await ctx.decide({ state: event.message.content, questions: RULES });
-    const scores = { toxic: answers.toxic.noul, spam: answers.spam.noul, nsfw: answers.nsfw.noul, harassment: answers.harassment.score / 3 };
-    const [rule, p] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0]!;
-    if (p > 0.9) await ctx.discord.deleteMessage(event.message.id, event.channel, { reason: `${rule} ${p.toFixed(2)}` });
-    if (p > 0.5) await ctx.discord.send(MOD_LOG, `${p > 0.9 ? "Deleted" : "Flagged"} (${rule} ${p.toFixed(2)}) from <@${event.user.id}>: ${event.message.content.slice(0, 300)}`);
-  },
-} satisfies Bot;
-```
-
+- `const { answers } = await ctx.decide({ state: event.message.content, questions: RULES })`, `RULES` a `Questions`
+  (`import type`) whose each question has `type` and `instructions`: `noul` is yes or no (`answers.spam.noul`, 0 to 1);
+  `score` rates on its `criteria` list (`["none", "teasing", "targeted", "severe"]`: `answers.harassment.score`, 0 to 3);
+  `choice` picks a key of its `criteria` object (`answers.topic.choice`).
+- A moderation bot starts from the `moderation` template (`use_template`), and changes its rules to fit.
 - Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
   (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
 - `{ items }` decides up to 100 states in one call (a backlog from `fetchMessages`), each with its own `answers` or `error`.
@@ -309,3 +291,28 @@ Other voice bots, the same way:
 - **Game host** (trivia, word games): `speak: true`; its agent's instructions run the game aloud; its tools (or `ctx.sql` through
   them) keep the score, so the model asks the agent to record answers. `vocabulary` with the answers' hard words.
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
+
+## Templates: bots made of modules
+
+- A bot made from templates is `bot.ts` composing modules (`compose([moderation, leveling, custom])`, from
+  `lib/core/index.ts`), each `lib/<id>/` with an `index.ts` that default-exports `defineModule({ id, title, manifest,
+  settings, migrations, message, command, interaction, ... })`. `NOTES.md` lists them; a module's `README.md` says what
+  to change where (read it first); `lib/core/README.md` is the API they are written against.
+- A `message` goes through the modules in compose's order until one returns `STOP` (it deleted the message: later
+  modules must not see it). A command goes to the module that declares it: names are unique across modules, and a
+  preview names a grouped command alone (`command: "rank"`, not "level rank"). Buttons go by customId prefix (`<id>:`).
+- What the person asked for that a module does otherwise (a message's words, a number, a role that earns more) is
+  changed in that module: its `settings.ts` defaults, then its code. Keep its files and names; staff change settings
+  per server in `/settings`, so a default is what every server starts with.
+- What no template does is a module of its own, last in `compose([...])`: `defineModule({ id: "custom", ... })` in
+  bot.ts, or `lib/<custom>/index.ts`. Its customIds start `<id>:`, its tables `<id>_`, its commands sit in their own
+  `group`; it answers only what is for it (`forOtherBot`, `mentionsBot`).
+- Handlers get `(event, ctx, core)`. `await core.settings(guild)` is the module's settings in a server, with defaults
+  (one query an event); `core.post({ guild, channel, purpose }, message)` sends to a channel a server chose (never
+  throws; refusals show in `/settings`); `core.timers.set({ guild, kind, key, when })` acts later (never
+  `ctx.schedule`); `core.queue.add(guild, kind, items, lane)` acts on many members within the rate caps (a `job`
+  handler); `core.isStaff(guild, user)` checks a staff button (with `staff: true` on the module);
+  `core.cooldown(guild, user, name, ms)` is 0 when they may go.
+- Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
+  key starts with `guild_id`: one database serves every server.
+- `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.

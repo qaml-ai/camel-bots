@@ -50,12 +50,13 @@ export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limi
 export const PREVIEW_ROLES: readonly GuildRole[] = Object.freeze([
   { id: "100000000000000011", name: "Moderator", color: 0x3498db, position: 2, hoist: true, mentionable: true, managed: false },
   { id: "100000000000000012", name: "Member", color: 0, position: 1, hoist: false, mentionable: false, managed: false },
-  // PREVIEW_EVAL_ROLES=1, for scripts/builder-eval.ts only (its greeter task): the colour roles its person says their
-  // server has. Read once, at load; production never sets it.
+  // PREVIEW_EVAL_ROLES=1, for scripts/builder-eval.ts only: the roles its tasks' people say their server has (greeter's
+  // colours, tcustom's Booster). Read once, at load; production never sets it.
   ...(process.env.PREVIEW_EVAL_ROLES === "1" ? [
     { id: "100000000000000013", name: "red", color: 0xe74c3c, position: 3, hoist: false, mentionable: false, managed: false },
     { id: "100000000000000014", name: "blue", color: 0x3498db, position: 4, hoist: false, mentionable: false, managed: false },
     { id: "100000000000000015", name: "green", color: 0x2ecc71, position: 5, hoist: false, mentionable: false, managed: false },
+    { id: "100000000000000016", name: "Booster", color: 0xf47fff, position: 6, hoist: false, mentionable: false, managed: false },
   ] : []),
 ]);
 

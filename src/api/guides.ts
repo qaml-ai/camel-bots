@@ -72,6 +72,7 @@ export const TOPICS = {
   drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options, preview_data, logs, versions", code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
   conversation: { when: "which bot a message means, ask_user and unanswered cards, DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
   module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
+  templates: { when: "before changing or extending a bot made from templates (bot.ts composing lib/ modules): modules, core's helpers", code: true, parts: [{ doc: "guides", section: "Templates: bots made of modules" }] },
   messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
   replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }, { doc: "guides", section: "Chat in DMs" }] },
   ai: { when: "before using ctx.ai, .decide, .transcribe, .images or .fetch", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.ai`, `ctx.transcribe`"] }), { doc: "guides", section: "Deciding with ctx.decide: moderation, classifying, routing" }] },
@@ -113,21 +114,40 @@ export const GUIDES: Readonly<Record<GuideTopic, string>> = Object.freeze(Object
   Object.entries(TOPICS).map(([name, topic]) => [name, `# ${name}\n\n${(topic.parts as readonly Part[]).map(partText).join("\n\n")}\n`]),
 ) as Record<GuideTopic, string>);
 
+/**
+ * A line of a prompt or guide about templates (BUILDER_TEMPLATES): every one names `use_template`, and is a line of its
+ * own (a bullet on one line), so it is left out whole when templates are off.
+ */
+export const TEMPLATE_LINE = /^.*`use_template`.*\n/m;
+/** A prompt or guide's text without its lines about templates. */
+export const withoutTemplates = (text: string) => text.replace(new RegExp(TEMPLATE_LINE.source, "gm"), "");
+/** The topics there are: all of them, or without `templates` when templates are off. */
+export const topicNames = (templates = true): GuideTopic[] => (Object.keys(TOPICS) as GuideTopic[]).filter(name => templates || name !== "templates");
+
 /** The index of topics, one line each: all of them for camel-builder, the ones about code for a worker. */
-export function guideIndex(who: "builder" | "worker"): string {
-  return Object.entries(TOPICS).filter(([, topic]) => who === "builder" || topic.code).map(([name, topic]) => `- \`${name}\`: ${topic.when}`).join("\n");
+export function guideIndex(who: "builder" | "worker", templates = true): string {
+  return topicNames(templates).filter(name => who === "builder" || TOPICS[name].code).map(name => `- \`${name}\`: ${TOPICS[name].when}`).join("\n");
 }
 
-/** read_guide's answer: the topic's text; for an unknown one, the index. */
-export function readGuide(topic: string, who: "builder" | "worker" = "builder"): string {
-  return Object.hasOwn(TOPICS, topic) ? GUIDES[topic as GuideTopic] : `No guide "${topic}". Topics:\n${guideIndex(who)}\n`;
+/** read_guide's answer: the topic's text; for an unknown one (or `templates` with templates off), the index. */
+export function readGuide(topic: string, who: "builder" | "worker" = "builder", templates = true): string {
+  if (!(topicNames(templates) as string[]).includes(topic)) return `No guide "${topic}". Topics:\n${guideIndex(who, templates)}\n`;
+  const text = GUIDES[topic as GuideTopic];
+  return templates ? text : withoutTemplates(text);
 }
 
 const leanSections = sectionsOf(DOCS.lean);
 const leanSection = (name: string) => `## ${name}\n\n${leanSections.get(name)}`;
 
 /** camel-builder's prompt in `lean`: docs/builder-lean.md, then the index. */
-export const LEAN_BUILDER_INSTRUCTIONS = `${DOCS.lean.trimEnd()}\n\n${guideIndex("builder")}\n`;
+export const leanBuilderInstructions = (templates = true) => withTemplates(`${DOCS.lean.trimEnd()}\n\n${guideIndex("builder", templates)}\n`, templates);
+export const LEAN_BUILDER_INSTRUCTIONS = leanBuilderInstructions();
 
 /** A worker's prompt in `lean`: docs/bot-worker.md, then builder-lean.md's sections about code, and the code topics' index. */
-export const LEAN_WORKER_INSTRUCTIONS = `${DOCS.worker.trimEnd()}\n\n${leanSection("Working on code")}\n\n${leanSection("Guides")}\n\n${guideIndex("worker")}\n`;
+export const leanWorkerInstructions = (templates = true) =>
+  withTemplates(`${DOCS.worker.trimEnd()}\n\n${leanSection("Working on code")}\n\n${leanSection("Guides")}\n\n${guideIndex("worker", templates)}\n`, templates);
+export const LEAN_WORKER_INSTRUCTIONS = leanWorkerInstructions();
+
+function withTemplates(text: string, templates: boolean) {
+  return templates ? text : withoutTemplates(text);
+}
