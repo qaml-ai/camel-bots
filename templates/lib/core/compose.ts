@@ -117,6 +117,10 @@ function mergeManifests(all: readonly AnyModule[]): Manifest {
     if (manifest.voiceCharacter && !merged.voiceCharacter) merged.voiceCharacter = manifest.voiceCharacter;
   }
   for (const [handler, flag] of PAIRED) if (all.some(module => typeof module[handler] === "function")) (merged as Record<string, unknown>)[flag] = true;
+  const staff = all.find(module => module.staff);
+  if (staff && !merged.roles && !merged.moderation) {
+    throw new Error(`${staff.id} has staff: true: core.isStaff reads members' roles, which needs roles: true or moderation: true in its manifest`);
+  }
   return merged;
 }
 

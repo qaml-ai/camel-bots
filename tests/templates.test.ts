@@ -414,12 +414,15 @@ test("adding a module: new files only, a changed file is a conflict left alone, 
   assert.deepEqual([again.added, Object.keys(again.files), again.conflicts], [[], [], []]);
 });
 
-test("compose refuses two modules with one command name, naming both, at load (so check says so)", { skip, timeout: 60_000 }, async () => {
+test("compose refuses at load (so check says so): one command name in two modules, naming both; staff checks without a roles flag", { skip, timeout: 60_000 }, async () => {
   const clash = `import { defineModule } from "../core/index.ts";
     export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "rank", group: "probe", description: "Mine" }] }, async command() {} });`;
   const checked = await checkBot(await withProbe(["leveling"], clash), { pool });
   assert.equal(checked.ok, false);
   assert.match(checked.problems.join("\n"), /leveling and probe both have a command named "rank" \(names are unique across groups\): rename one/);
+  const staffless = `import { defineModule } from "../core/index.ts";
+    export default defineModule({ id: "probe", title: "Probe", staff: true, async interaction() {} });`;
+  assert.match((await checkBot(await withProbe([], staffless), { pool })).problems.join("\n"), /probe has staff: true: core\.isStaff reads members' roles, which needs roles: true or moderation: true/);
 });
 
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */

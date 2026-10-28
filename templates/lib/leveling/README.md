@@ -19,13 +19,14 @@ someone's level, `/… level leaderboard` the top members (10 a page, with butto
 - `xp action member amount` (Manage Server, private): give, take or set XP; Reset with a member resets them, with
   nobody resets the whole server after a confirm button. Their reward roles follow the new level.
 - `level-reward level [role]` (Manage Roles, private): the role a level gives; no role removes it. Members already past
-  that level get (or lose) it through the queue, 25 a minute.
+  that level get (or lose) it through the queue, 25 a minute (the first 5,000 such members).
 
 ## Settings (/settings)
 
 Level-up messages (on/off), level-up message (`{user}` mentions them, `{name}`, `{level}`), XP cooldown, least and
 most XP a message, level-up channel (empty: where they leveled up), reward roles kept (every one, or only the
-highest), bonus XP roles and their multiplier, no-XP channels, no-XP roles. Reward roles show on the same page.
+highest: a change reaches each member at their next level-up), bonus XP roles and their multiplier, no-XP channels,
+no-XP roles. Reward roles show on the same page.
 
 ## Where to change what
 
