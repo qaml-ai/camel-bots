@@ -538,8 +538,9 @@ test("who and where: others in the server, the other channel, replies to the bot
   const ran = await tool("preview", { bot: "people", kind: "interaction", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });
   assert.equal(ran.ranAs, "kind command, as its fields say (not interaction)");
   assert.match(await tool("preview", { bot: "people", kind: "command", customId: "apply" }), /The form needs Why \(fields\.why\): it was submitted empty/);
-  assert.match(await tool("preview", { bot: "people", kind: "interaction" }), /customId: the button's or select's customId/);
-  assert.match(await tool("preview", { bot: "people", kind: "command" }), /command: the command's name/);
+  // Left out with several to choose from: never guessed; the error names them.
+  assert.match(await tool("preview", { bot: "people", kind: "interaction" }), /customId: no preview has shown a button or select yet/);
+  assert.match(await tool("preview", { bot: "people", kind: "command" }), /command: which of the bot's commands to run \(its name, no \/\): "apply", "give", "settings"\./);
 
   // #276: a wrong kind with only text or an event name still runs what the fields actually identify.
   const textOnly = await tool("preview", { bot: "people", kind: "interaction", content: "hello" });
@@ -549,7 +550,9 @@ test("who and where: others in the server, the other channel, replies to the bot
   const formAsMessage = await tool("preview", { bot: "people", kind: "message", command: "apply", fields: { why: "test" } });
   assert.equal(formAsMessage.request.kind, "interaction");
   assert.deepEqual(formAsMessage.actions[0].message, { content: `form {"why":"test"}`, ephemeral: true });
-  assert.match(await tool("preview", { bot: "people", kind: "message", content: "" }), /A message needs some text or a file/);
+  // A message with no text says "hi", and says so (the person's own preview still needs some).
+  const blank = await tool("preview", { bot: "people", kind: "message", content: "" });
+  assert.deepEqual([blank.request.content, blank.defaulted], ["hi", `no content given: sent "hi". Say so if you tell the person what ran`]);
 
   // Role, mentionable and channel options by name, mention or id: the bot gets ids, and resolved names them.
   const gave = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });

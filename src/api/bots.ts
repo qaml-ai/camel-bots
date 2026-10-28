@@ -247,6 +247,86 @@ export function previewAsked(input: PreviewInput): PreviewInput {
   return asked;
 }
 
+/**
+ * What a builder's preview may take by default, read only when it left one out: the bot's commands and the ones with a
+ * form, its schedules and alarms (set in the test data, and its manifest's), and the buttons and selects the latest
+ * preview showed (a component's latest message). `undefined` when the code doesn't build: nothing is defaulted then.
+ */
+export type PreviewOffered = { commands: string[]; forms: string[]; schedules: string[]; components: Array<{ customId: string; messageId: string }> } | undefined;
+
+/** The text a builder's message or speech preview with none sends. */
+export const PREVIEW_DEFAULT_TEXT = "hi";
+
+/**
+ * A builder's preview with what it left out filled in where exactly one value makes sense (camel-builder's usual slips,
+ * ~800 failed calls 2026-10-24..28): a message or speech with no text says "hi"; a command, schedule or component left
+ * unnamed is the bot's only one. Each one taken is said in `defaulted`. Never a guess between several: then the error
+ * names them, so the next call can be right.
+ */
+export async function previewDefaults(given: PreviewInput, offer: () => Promise<PreviewOffered>): Promise<{ input: PreviewInput; defaulted: string[] }> {
+  const input = previewAsked(given);
+  const quoted = (list: string[]) => list.map(entry => JSON.stringify(entry)).join(", ");
+  if ((input.kind === "message" && !input.content?.trim() && !input.attachments?.length) || (input.kind === "speech" && !input.content?.trim())) {
+    return { input: { ...input, content: PREVIEW_DEFAULT_TEXT }, defaulted: [`no content given: ${input.kind === "speech" ? "said" : "sent"} "${PREVIEW_DEFAULT_TEXT}"`] };
+  }
+  if (input.kind === "command" && !input.command) {
+    const offered = await offer();
+    if (!offered) return { input, defaulted: [] };
+    const { commands } = offered;
+    if (commands.length === 1) return { input: { ...input, command: commands[0] }, defaulted: [`no command given: ran /${commands[0]}, the bot's only command`] };
+    throw badRequest(commands.length
+      ? `command: which of the bot's commands to run (its name, no /): ${quoted(commands)}. A button or select is kind interaction, with its customId`
+      : "command: the bot's manifest has no commands. A button or select is kind interaction, with its customId; a message is kind message");
+  }
+  if (input.kind === "schedule" && !input.schedule) {
+    const offered = await offer();
+    if (!offered) return { input, defaulted: [] };
+    const { schedules } = offered;
+    if (schedules.length === 1) return { input: { ...input, schedule: schedules[0] }, defaulted: [`no schedule given: fired "${schedules[0]}", the bot's only schedule or alarm`] };
+    throw badRequest(schedules.length
+      ? `schedule: which schedule or alarm to fire: ${quoted(schedules)}`
+      : "schedule: the bot has no schedule or alarm to fire: none in its manifest, and none set in the preview (an alarm the code sets exists once a preview ran the code that sets it)");
+  }
+  if (input.kind === "interaction" && !input.customId) {
+    const offered = await offer();
+    if (!offered) return { input, defaulted: [] };
+    // Form values without a modal: a command's form, submitted (customId its name).
+    if (formValues(input) && !input.modal) {
+      const { forms } = offered;
+      if (forms.length === 1) return { input: { ...input, customId: forms[0] }, defaulted: [`no customId given: submitted /${forms[0]}'s form, the bot's only command with one`] };
+      throw badRequest(forms.length
+        ? `customId: which command's form to submit (customId its name): ${quoted(forms)}`
+        : "customId: no command of the bot's has a form. A form a button opened: modal its name, customId and messageId the button's");
+    }
+    const ids = [...new Map(offered.components.map(entry => [entry.customId, entry])).values()];
+    if (ids.length === 1) {
+      const [only] = ids;
+      const messageId = input.messageId ?? only!.messageId;
+      return { input: { ...input, customId: only!.customId, messageId }, defaulted: [`no customId given: used "${only!.customId}" (message ${messageId}), the only button or select the latest preview showed`] };
+    }
+    throw badRequest(ids.length
+      ? `customId: which button or select (copy its customId and messageId): the latest preview showed ${ids.map(entry => `${JSON.stringify(entry.customId)} (messageId ${entry.messageId})`).join(", ")}`
+      : "customId: no preview has shown a button or select yet: preview what posts one, then copy its customId and messageId from the actions. A command's form: customId the command's name, with its fields. A slash command itself is kind command");
+  }
+  return { input, defaulted: [] };
+}
+
+/** The buttons and selects (with a customId) of the latest message a component was on, in a preview's actions. */
+export function previewComponents(actions: readonly PreviewAction[]): Array<{ customId: string; messageId: string }> {
+  type Written = { customId?: string; components?: unknown[]; accessory?: unknown };
+  const walk = (components: unknown[]): string[] => (components as Written[]).flatMap(component => [
+    ...(typeof component?.customId === "string" && component.customId ? [component.customId] : []),
+    ...walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]),
+  ]);
+  for (const action of [...actions].reverse()) {
+    if (!("message" in action)) continue;
+    const messageId = "id" in action ? action.id : action.messageId;
+    const ids = walk([...(action.message.components ?? []), ...(action.message.layout ?? [])]);
+    if (ids.length) return [...new Set(ids)].map(customId => ({ customId, messageId }));
+  }
+  return [];
+}
+
 function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: string): string {
   const command = manifest.commands?.find(entry => entry.name === customId);
   const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name);
@@ -283,6 +363,10 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   else if (!/^\d{15,21}$/.test(id)) {
     const names = (list: string[]) => list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
     const roleNames = names(roles.map(r => r.name));
+    // An option for a kind of channel the test server has none of (category, forum…): say what it has, not "()".
+    if (kind === "channel" && !channels.length) {
+      throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
+    }
     const known = { user: "you, alex or sam", role: roleNames, mentionable: `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
     throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of the test server's (${known}): give one of those, or a Discord id`);
   }
@@ -1495,6 +1579,30 @@ export class Bots {
     if (rows[0].preview_generation !== preview.generation) throw new ApiError(409, "preview_reset", "The test data was reset since this agent started");
     const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
     return this.preview({ id: rows[0].id, name: rows[0].name }, bot, { kind: "tool", tool: input.name, args: input.args, call: input.call }, { ...(draft ? { draft } : {}), actor: preview.actor });
+  }
+
+  /**
+   * A builder's preview with what it left out filled in where exactly one value makes sense (previewDefaults): from the
+   * code it runs (the draft, else the saved code), the schedules set in its test data, and the latest preview's actions.
+   */
+  async previewFill(user: string, bot: string, input: PreviewInput, draft?: Draft): Promise<{ input: PreviewInput; defaulted: string[] }> {
+    return previewDefaults(input, async () => {
+      const { previewGeneration } = await this.owned(user, bot);
+      const bundled = draft?.problems.length ? null : await this.bundle(bot, draft && codeOf(draft.files));
+      if (!bundled?.ok) return undefined;
+      const { manifest } = bundled;
+      const [set, { rows }] = await Promise.all([
+        this.schedules.list(bot, previewGeneration),
+        this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),
+      ]);
+      const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
+      return {
+        commands: (manifest.commands ?? []).map(entry => entry.name),
+        forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name),
+        schedules: [...new Set([...set.map(entry => entry.name), ...(manifest.schedules ?? []).map(entry => entry.name)])],
+        components,
+      };
+    });
   }
 
   /** The test data's schedules and alarms, soonest first (the manifest's are the code's: check lists them). */

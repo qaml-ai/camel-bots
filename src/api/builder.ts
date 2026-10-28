@@ -2317,16 +2317,20 @@ export class Builder {
             const { data, contentType } = await this.agentFile(agent, file.path, PREVIEW_FILE_LIMITS.bytes);
             ids.push((await bots.uploadPreviewFile(owner, found.id, { name: file.path.split("/").pop()!, contentType, data, ...(file.voice ? { voiceSeconds: file.voice } : {}) })).id);
           }
-          const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, { draft: await this.drafts.read(found.id), actor: "builder" });
+          const draft = await this.drafts.read(found.id);
+          // What it left out, where exactly one value makes sense (a message's text, the only command…): said in `defaulted`.
+          const { input, defaulted } = await bots.previewFill(owner, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, draft);
+          const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, input, { draft, actor: "builder" });
           const answers = waitForAgent === false ? [] : await this.agentAnswers(found.id, run.actions ?? []);
           return {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
+            ...(defaulted.length ? { defaulted: `${defaulted.join("; ")}. Say so if you tell the person what ran` } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             // #276: a kind its fields contradicted (an interaction named by command alone…) ran as they meant.
             ...(run.request && run.request.kind !== event.kind ? { ranAs: `kind ${run.request.kind}, as its fields say (not ${event.kind})` } : {}),
             ...(event.kind === "schedule" ? { firedByHand: "now, not at its time: it shows what the handler does, not that it goes off by itself. Say you fired it by hand" } : {}),
             // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
-            ...(run.requires && !event.as ? { permissions: `/${event.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
+            ...(run.requires && !event.as ? { permissions: `/${input.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
           };
         },
       }),

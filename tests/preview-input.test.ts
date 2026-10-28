@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewAsked, type PreviewInput } from "../src/api/bots.ts";
+import { previewAsked, previewComponents, previewDefaults, previewMentions, type PreviewInput } from "../src/api/bots.ts";
+import type { PreviewAction } from "../src/app/preview.ts";
 
 test("preview kinds follow an unambiguous command, component or message, without inventing input", () => {
   assert.deepEqual(previewAsked({ kind: "message", command: "settings", content: "" }), { kind: "command", command: "settings" });
@@ -27,4 +28,57 @@ test("preview recovery leaves empty, ambiguous and unrelated events for validati
     { kind: "speech", content: "hello" }, { kind: "messageEdited", content: "changed" },
   ];
   for (const input of inputs) assert.deepEqual(previewAsked(input), input);
+});
+
+test("a builder's preview takes the one sensible value it left out, says so, and never guesses between several", async () => {
+  const offered = { commands: ["roll"], forms: ["apply"], schedules: ["daily"], components: [{ customId: "ticket:open", messageId: "123456789012345678" }] };
+  const offer = async () => offered;
+  // A message or speech with no text says "hi".
+  assert.deepEqual(await previewDefaults({ kind: "message" }, offer), { input: { kind: "message", content: "hi" }, defaulted: ['no content given: sent "hi"'] });
+  assert.deepEqual(await previewDefaults({ kind: "message", content: "  " }, offer), { input: { kind: "message", content: "hi" }, defaulted: ['no content given: sent "hi"'] });
+  assert.deepEqual(await previewDefaults({ kind: "speech" }, offer), { input: { kind: "speech", content: "hi" }, defaulted: ['no content given: said "hi"'] });
+  // The only command, schedule, form or component.
+  assert.deepEqual(await previewDefaults({ kind: "command", options: { sides: 6 } }, offer), { input: { kind: "command", options: { sides: 6 }, command: "roll" }, defaulted: ["no command given: ran /roll, the bot's only command"] });
+  assert.deepEqual(await previewDefaults({ kind: "schedule" }, offer), { input: { kind: "schedule", schedule: "daily" }, defaulted: ['no schedule given: fired "daily", the bot\'s only schedule or alarm'] });
+  assert.deepEqual(await previewDefaults({ kind: "interaction", fields: { why: "fun" } }, offer), { input: { kind: "interaction", fields: { why: "fun" }, customId: "apply" }, defaulted: ["no customId given: submitted /apply's form, the bot's only command with one"] });
+  assert.deepEqual(await previewDefaults({ kind: "interaction" }, offer), {
+    input: { kind: "interaction", customId: "ticket:open", messageId: "123456789012345678" },
+    defaulted: ['no customId given: used "ticket:open" (message 123456789012345678), the only button or select the latest preview showed'],
+  });
+  // Several: an error naming them; none: one saying so.
+  const many = { commands: ["roll", "flip"], forms: [], schedules: ["daily", "reminder-1"], components: [{ customId: "yes", messageId: "1" }, { customId: "no", messageId: "1" }] };
+  await assert.rejects(previewDefaults({ kind: "command" }, async () => many), /command: which of the bot's commands to run \(its name, no \/\): "roll", "flip"/);
+  await assert.rejects(previewDefaults({ kind: "schedule" }, async () => many), /schedule: which schedule or alarm to fire: "daily", "reminder-1"$/);
+  await assert.rejects(previewDefaults({ kind: "interaction" }, async () => many), /the latest preview showed "yes" \(messageId 1\), "no" \(messageId 1\)$/);
+  await assert.rejects(previewDefaults({ kind: "interaction", fields: { why: "x" } }, async () => many), /no command of the bot's has a form/);
+  const none = { commands: [], forms: [], schedules: [], components: [] };
+  await assert.rejects(previewDefaults({ kind: "command" }, async () => none), /the bot's manifest has no commands/);
+  await assert.rejects(previewDefaults({ kind: "interaction" }, async () => none), /no preview has shown a button or select yet/);
+  // Code that doesn't build: left as it was (the preview says why). What was given is never replaced, nor read for.
+  assert.deepEqual(await previewDefaults({ kind: "command" }, async () => undefined), { input: { kind: "command" }, defaulted: [] });
+  const unread = async () => assert.fail("not read when nothing is missing");
+  for (const input of [{ kind: "command", command: "flip" }, { kind: "message", content: "yo" }, { kind: "interaction", customId: "no", messageId: "1" }, { kind: "schedule", schedule: "x" }] as PreviewInput[]) {
+    assert.deepEqual(await previewDefaults(input, unread), { input, defaulted: [] });
+  }
+});
+
+test("a channel option for a kind the test server has none of (a category) says what it has, not \"()\"", () => {
+  const owner = { id: "300000000000000001", name: "Ana" };
+  const move = { name: "move", description: "d", options: [{ name: "category", description: "d", type: "channel" as const, channelTypes: ["category" as const] }] };
+  assert.throws(() => previewMentions(move, { category: "general" }, owner),
+    /category: the test server has no category channel \(only text channels try and general, and voice channels lounge and games\): give a Discord id/);
+  // A Discord id is passed on as it is.
+  assert.deepEqual(previewMentions(move, { category: "123456789012345678" }, owner), { options: { category: "123456789012345678" } });
+});
+
+test("the latest message with buttons or selects in a preview's actions gives its customIds", () => {
+  const message = (customIds: string[]) => ({ components: [{ type: "row", components: customIds.map(customId => ({ type: "button", customId, label: customId })) }] });
+  const actions = [
+    { type: "reply", id: "1", message: message(["old"]) },
+    { type: "send", id: "2", channel: "9", message: { layout: [{ type: "section", accessory: { type: "button", customId: "inner" } }] } },
+    { type: "send", id: "3", channel: "9", message: { content: "no components" } },
+  ] as unknown as PreviewAction[];
+  assert.deepEqual(previewComponents(actions), [{ customId: "inner", messageId: "2" }]);
+  assert.deepEqual(previewComponents([...actions, { type: "edit", channel: "9", messageId: "1", message: message(["a", "b", "a"]) }] as unknown as PreviewAction[]), [{ customId: "a", messageId: "1" }, { customId: "b", messageId: "1" }]);
+  assert.deepEqual(previewComponents([]), []);
 });

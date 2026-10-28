@@ -856,6 +856,19 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A preview runs the draft; the owner's preview runs the saved code.
   assert.equal((await tool("preview", { bot: "@counter-bot", kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
+  // What the builder's preview left out, where exactly one value makes sense, is taken and said (`defaulted`): the
+  // bot's only command, the only button the latest preview showed, a message's text. None to take: an error saying so.
+  const said = " Say so if you tell the person what ran";
+  const unnamed = (await tool("preview", { bot: "counter-bot", kind: "command" })).value;
+  assert.deepEqual([unnamed.request.command, unnamed.actions[0].message.content, unnamed.defaulted], ["add", "hi 4", `no command given: ran /add, the bot's only command.${said}`]);
+  const clickedOnly = (await tool("preview", { bot: "counter-bot", kind: "interaction" })).value;
+  assert.deepEqual([clickedOnly.request.customId, clickedOnly.request.messageId, clickedOnly.defaulted],
+    ["again", unnamed.actions[0].id, `no customId given: used "again" (message ${unnamed.actions[0].id}), the only button or select the latest preview showed.${said}`]);
+  const blank = (await tool("preview", { bot: "counter-bot", kind: "message", content: "" })).value;
+  assert.deepEqual([blank.request.content, blank.outcome.ok, blank.defaulted], ["hi", true, `no content given: sent "hi".${said}`]);
+  const unscheduled = await tool("preview", { bot: "counter-bot", kind: "schedule" });
+  assert.equal(unscheduled.error, true);
+  assert.match(unscheduled.value, /schedule: the bot has no schedule or alarm to fire/);
   // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
   const savedNow = (await tool("save", {})).value;
   // It says what runs live, read at the save (#215): the person may have published since camel-builder last looked.
