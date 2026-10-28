@@ -50,6 +50,23 @@ export function parseCreditSkus(value: string | undefined): CreditSkus | null {
   return { sku: Object.freeze(sku), product };
 }
 
+/** What a person holds, for the account menu and the words people see when a free day runs out. */
+export interface Wallet {
+  /** Whole credits in their balance, packs' and the plan's together. */
+  credits: number;
+  /** Their plan while it lasts: this month's plan credits left, and when the next month's come (null: it ends, at endsAt). */
+  plan: { left: number; renewsAt: string | null; endsAt: string | null } | null;
+}
+
+/** Paid credits as the rest of the app sees them: there only when CREDIT_SKUS is set. */
+export interface PaidCredits {
+  skus: CreditSkus;
+  /** The shared camel app's id, for store links. */
+  applicationId: string;
+  /** A person's wallet now: camelRun's balance, and the plan from our records. */
+  wallet(owner: string): Promise<Wallet>;
+}
+
 /** Our store in the App Directory: every product, or one. A link people can open anywhere (web, the ChatGPT app). */
 export const storeUrl = (applicationId: string, sku?: string) =>
   `https://discord.com/application-directory/${applicationId}/store${sku ? `/${sku}` : ""}`;
