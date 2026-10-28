@@ -1,0 +1,216 @@
+// /settings: a private panel with a page for each module that has settings. Channel and role settings are pickers that
+// start on their current values; choices a select; toggles buttons that flip; numbers, times and text a button that
+// opens a form (a form can't start filled in, so the panel's text says each current value). A module's problems
+// (post.ts) show at the top of its page with a Recheck button. Every click edits the panel in place.
+import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
+import type { Scope } from "./scope.ts";
+import { clearProblem, listProblems } from "./post.ts";
+import { describeKind, parseTyped, readSettings, showValue, writeSetting } from "./settings.ts";
+import type { AnyModule, Setting } from "./module.ts";
+import { COLORS, privately } from "./ui.ts";
+import { fitText, timestamp } from "./text.ts";
+import { coreFor } from "./core.ts";
+
+/** The forms the panel's buttons open: a short value (numbers, times) and a longer text. */
+export const SETTINGS_MODALS: Record<string, Modal> = {
+  "core-value": { title: "Change a setting", fields: [{ id: "value", label: "New value", style: "short", required: false, max: 100, placeholder: "Leave empty for the default" }] },
+  "core-text": { title: "Change a setting", fields: [{ id: "value", label: "New text", style: "paragraph", required: false, max: 1000, placeholder: "Leave empty for the default" }] },
+};
+
+type InContainer = Exclude<LayoutComponent, LayoutContainer>;
+/** Part of a page: what it shows, and what it costs of the layout's 40 components. */
+type Block = { keys: string[]; components: InContainer[]; cost: number };
+
+const PICKERS = { channel: "channelSelect", channels: "channelSelect", role: "roleSelect", roles: "roleSelect" } as const;
+
+/** The modules /settings shows, in the bot's order: General (core) only when a module checks staff. */
+export function settingsModules(scope: Scope): AnyModule[] {
+  const staff = scope.modules.some(module => module.staff);
+  return scope.modules.filter(module => Object.keys(module.settings ?? {}).length > 0 && (module.id !== "core" || staff));
+}
+
+/** The panel at a module's page (the first module's by default), or the page holding `key`. */
+export async function settingsPanel(scope: Scope, guild: string, options: { module?: string; page?: number; key?: string; notice?: string } = {}): Promise<LayoutMessage> {
+  const modules = settingsModules(scope);
+  const module = modules.find(found => found.id === options.module) ?? modules[0];
+  if (!module) return { layout: [{ type: "text", content: "This bot has no settings." }] };
+  const values = await readSettings(scope, module, guild);
+  const top: InContainer[] = [];
+  for (const problem of (await listProblems(scope, guild, module.id)).slice(0, 2)) {
+    const stopped = problem.failures >= 3 ? `stopped after ${problem.failures} tries` : `failed ${timestamp(problem.at)}`;
+    top.push({
+      type: "section", text: fitText(`⚠️ **${problem.purpose}** (${stopped}): ${problem.detail}`, 300),
+      accessory: { type: "button", customId: `core:s:recheck:${module.id}:${problem.purpose}`, label: "Recheck", style: "secondary" },
+    });
+  }
+  const note = module.panelText ? await module.panelText(guild, scope.ctx, coreFor(scope, module)) : "";
+  if (note.trim()) top.push({ type: "text", content: fitText(note, 600) });
+  // What is left of the layout's 40 components and 4,000 characters once the heading, the problems, the note and the
+  // rows below the card are in: pages need their own row of buttons.
+  const used = 2 + top.reduce((sum, part) => sum + (part.type === "section" ? 3 : 1), 0) + (modules.length > 1 ? 2 : 0);
+  const chars = 3_400 - top.reduce((sum, part) => sum + textOf(part).length, 0);
+  const blocks = blocksFor(module, values as Record<string, unknown>);
+  let pages = paginate(blocks, 40 - used, chars);
+  if (pages.length > 1) pages = paginate(blocks, 40 - used - 3, chars);
+  const keyPage = options.key === undefined ? -1 : pages.findIndex(page => page.some(block => block.keys.includes(options.key!)));
+  const page = Math.min(Math.max(keyPage >= 0 ? keyPage : options.page ?? 0, 0), pages.length - 1);
+  const components: InContainer[] = [{ type: "text", content: heading(module, page, pages.length, options.notice) }, ...top];
+  for (const block of pages[page] ?? []) components.push(...block.components);
+  const layout: LayoutComponent[] = [{ type: "container", accentColor: COLORS.brand, components }];
+  if (modules.length > 1) {
+    layout.push({ type: "row", components: [{
+      type: "select", customId: "core:s:go", placeholder: "Other settings",
+      options: modules.slice(0, 25).map(other => ({ label: fitText(other.title, 100), value: other.id, ...(other.description ? { description: fitText(other.description, 100) } : {}) })),
+    }] });
+  }
+  if (pages.length > 1) {
+    layout.push({ type: "row", components: [
+      { type: "button", customId: `core:s:go:${module.id}:${page - 1}`, label: "◀ Back", style: "secondary", disabled: page === 0 },
+      { type: "button", customId: `core:s:go:${module.id}:${page + 1}`, label: "More ▶", style: "secondary", disabled: page === pages.length - 1 },
+    ] });
+  }
+  return { layout };
+}
+
+function textOf(part: InContainer): string {
+  if (part.type === "text") return part.content;
+  if (part.type === "section") return typeof part.text === "string" ? part.text : part.text.join("");
+  return "";
+}
+
+function heading(module: AnyModule, page: number, pages: number, notice?: string): string {
+  return [
+    `## ⚙️ ${module.title}`,
+    module.description ? `-# ${module.description}` : "",
+    pages > 1 ? `-# Page ${page + 1} of ${pages}` : "",
+    notice ? `> ${fitText(notice, 300)}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+/** A block per picker or choice, and the rest (toggles, numbers, times, text) as buttons, five to a row. */
+function blocksFor(module: AnyModule, values: Record<string, unknown>): Block[] {
+  const blocks: Block[] = [];
+  let buttons: Array<[string, Setting]> = [];
+  const flush = () => {
+    if (buttons.length) blocks.push(buttonBlock(module, buttons, values));
+    buttons = [];
+  };
+  for (const [key, setting] of Object.entries(module.settings ?? {}) as Array<[string, Setting]>) {
+    if (setting.kind === "toggle" || setting.kind === "number" || setting.kind === "duration" || setting.kind === "text") {
+      buttons.push([key, setting]);
+      if (buttons.length === 5) flush();
+      continue;
+    }
+    flush();
+    blocks.push(pickerBlock(module, key, setting, values[key]));
+  }
+  flush();
+  return blocks;
+}
+
+function pickerBlock(module: AnyModule, key: string, setting: Setting, value: unknown): Block {
+  const customId = `core:s:set:${module.id}:${key}`;
+  const text = fitText(`**${setting.label}**: ${showValue(setting, value)}${setting.help ? `\n-# ${setting.help}` : ""}`, 500);
+  let row: Row;
+  if (setting.kind === "choice") {
+    const options = Object.entries(setting.choices).slice(0, 25).map(([choice, label]) => ({ label: fitText(label, 100), value: choice }));
+    row = { type: "row", components: [{ type: "select", customId, placeholder: fitText(setting.label, 150), options }] };
+  } else if (setting.kind === "channel" || setting.kind === "channels" || setting.kind === "role" || setting.kind === "roles") {
+    const many = setting.kind === "channels" || setting.kind === "roles";
+    const chosen = (Array.isArray(value) ? value : value ? [value] : []).map(String);
+    const types = setting.kind === "channel" || setting.kind === "channels" ? setting.channelTypes : undefined;
+    row = { type: "row", components: [{
+      type: PICKERS[setting.kind], customId, placeholder: fitText(setting.label, 150), min: 0, max: many ? Math.min(setting.max ?? 25, 25) : 1,
+      ...(chosen.length ? { defaults: chosen } : {}), ...(types ? { channelTypes: [...types] } : {}),
+    }] };
+  } else {
+    throw new Error(`${setting.kind} isn't a picker`);
+  }
+  return { keys: [key], components: [{ type: "text", content: text }, row], cost: 3 };
+}
+
+function buttonBlock(module: AnyModule, settings: Array<[string, Setting]>, values: Record<string, unknown>): Block {
+  const lines = settings.map(([key, setting]) => {
+    const how = setting.kind === "toggle" ? "" : `Type ${describeKind(setting)}.`;
+    const help = [setting.help, how].filter(Boolean).join(" ");
+    return `**${setting.label}**: ${showValue(setting, values[key])}${help ? `\n-# ${help}` : ""}`;
+  });
+  const row: Row = { type: "row", components: settings.map(([key, setting]) => {
+    // A text's value is in the lines above; its button just opens the form.
+    const label = fitText(setting.kind === "text" ? `✏️ ${setting.label}` : `${setting.label}: ${showValue(setting, values[key])}`, 80);
+    if (setting.kind === "toggle") {
+      return { type: "button" as const, customId: `core:s:flip:${module.id}:${key}`, label, style: values[key] ? "success" as const : "secondary" as const };
+    }
+    return { type: "button" as const, customId: `core:s:ask:${module.id}:${key}`, label, style: "secondary" as const, modal: setting.kind === "text" ? "core-text" : "core-value" };
+  }) };
+  return { keys: settings.map(([key]) => key), components: [{ type: "text", content: fitText(lines.join("\n"), 1200) }, row], cost: 2 + settings.length };
+}
+
+/** Blocks onto pages of `room` components and `chars` characters of text each. */
+function paginate(blocks: Block[], room: number, chars: number): Block[][] {
+  const pages: Block[][] = [[]];
+  let cost = 0, size = 0;
+  for (const block of blocks) {
+    const text = block.components.reduce((sum, component) => sum + textOf(component).length, 0);
+    if (pages[pages.length - 1]!.length && (cost + block.cost > room || size + text > chars)) {
+      pages.push([]);
+      cost = 0;
+      size = 0;
+    }
+    pages[pages.length - 1]!.push(block);
+    cost += block.cost;
+    size += text;
+  }
+  return pages;
+}
+
+/** /settings: the panel, privately. */
+export async function settingsCommand(scope: Scope, guild: string | null): Promise<void> {
+  if (!guild) {
+    await scope.ctx.reply(privately("Settings are per server: use /settings in one."));
+    return;
+  }
+  await scope.ctx.reply({ ...(await settingsPanel(scope, guild)), ephemeral: true });
+}
+
+/** A click on the panel (customId `core:s:<action>:<module>:<key or page>`): change what it says, then show the panel again. */
+export async function settingsClick(scope: Scope, event: InteractionEvent): Promise<void> {
+  const guild = event.guild;
+  if (!guild) return;
+  const [, , action, moduleId = "", ...rest] = event.customId.split(":");
+  const module = settingsModules(scope).find(found => found.id === (action === "go" ? event.values?.[0] ?? moduleId : moduleId));
+  const key = rest.join(":");
+  const setting = module && action !== "go" && action !== "recheck" ? (module.settings as Record<string, Setting> | undefined)?.[key] : undefined;
+  let notice: string | undefined;
+  let page: number | undefined;
+  if (!module) notice = "That part of the settings is gone: here are the others.";
+  else if (action === "go") page = Number(rest[0] ?? 0) || 0;
+  else if (action === "recheck") {
+    await clearProblem(scope, guild, module.id, key);
+    notice = "Cleared: the bot tries again next time.";
+  } else if (!setting) notice = "That setting is gone: here are the others.";
+  else notice = await change(scope, module, guild, key, setting, action ?? "", event);
+  const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
+  if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
+  else await scope.ctx.reply({ ...panel, ephemeral: true });
+}
+
+/** Apply one click or form to a setting: what to tell them. */
+async function change(scope: Scope, module: AnyModule, guild: string, key: string, setting: Setting, action: string, event: InteractionEvent): Promise<string> {
+  let value: unknown;
+  if (action === "flip") value = !(await readSettings(scope, module, guild) as Record<string, unknown>)[key];
+  else if (action === "ask") {
+    const typed = parseTyped(setting, event.fields?.value ?? "");
+    if ("error" in typed) return typed.error;
+    value = typed.value;
+  } else if (action === "set") {
+    const chosen = event.values ?? [];
+    value = setting.kind === "channels" || setting.kind === "roles" ? chosen : chosen[0] ?? null;
+  } else return "That button is no longer used.";
+  try {
+    await writeSetting(scope, module, guild, key, value);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return `Saved: ${setting.label}.`;
+}

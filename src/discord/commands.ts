@@ -137,6 +137,16 @@ const BOT_COMMAND_CHARACTERS = 32 + Limits.commandDescription;
  * they don't fit, whatever the bot is called. Lenient about shapes: other checks report those.
  */
 export function commandSizeProblems(commands: ReadonlyArray<unknown>): string[] {
+  const total = commandCharacters(commands);
+  if (total <= Limits.commandTotal) return [];
+  return [
+    `the commands' names, descriptions, options and choices add up to about ${total} characters with the bot's own command, and Discord takes ${Limits.commandTotal} at most: ` +
+    `shorten descriptions (options' too) and choices, or drop some commands or choices`,
+  ];
+}
+
+/** The characters commandSizeProblems counts (the bot's own command's included), of Discord's 8000. */
+export function commandCharacters(commands: ReadonlyArray<unknown>): number {
   const length = (value: unknown) => typeof value === "string" ? value.length : typeof value === "number" ? String(value).length : 0;
   const list = (value: unknown): Array<Record<string, unknown>> => Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") : [];
   let total = BOT_COMMAND_CHARACTERS;
@@ -151,11 +161,7 @@ export function commandSizeProblems(commands: ReadonlyArray<unknown>): string[] 
   }
   // A group's own name and description (its commands' names: groupDescription).
   for (const [group, names] of groups) total += group.length + Math.min(`${group}: ${names.join(", ")}`.length, Limits.commandDescription);
-  if (total <= Limits.commandTotal) return [];
-  return [
-    `the commands' names, descriptions, options and choices add up to about ${total} characters with the bot's own command, and Discord takes ${Limits.commandTotal} at most: ` +
-    `shorten descriptions (options' too) and choices, or drop some commands or choices`,
-  ];
+  return total;
 }
 
 /** Every problem with a manifest for Discord (empty when it is fine). The release flow can show these to the builder. */
