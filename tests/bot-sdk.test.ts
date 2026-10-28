@@ -242,10 +242,7 @@ test("the support agent and draw bot examples typecheck against the SDK (tsconfi
   }
 });
 
-test("the guide's ctx.decide moderation bot (docs/guides.md) typechecks against the SDK", async () => {
-  const guide = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
-  const section = guide.split(/^## /m).find(part => part.startsWith("Deciding with ctx.decide"));
-  const code = /```ts\n([\s\S]*?)```/.exec(section ?? "")?.[1];
-  assert.ok(code);
+test("the ctx.decide moderation bot (examples/decide-moderation, which tsconfig leaves to this) typechecks against the SDK", async () => {
+  const code = readFileSync(new URL("../examples/decide-moderation/bot.ts", import.meta.url), "utf8");
   assert.deepEqual(await typecheck({ "bot.ts": code.replace("<mod-log channel id>", "200000000000000002") }), []);
 });

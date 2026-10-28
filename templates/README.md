@@ -13,7 +13,9 @@ export const tools = bot.tools satisfies Tools;
 
 Once copied, the code is the bot's own: there is no shared live library, and the builder edits it freely.
 `src/templates/assemble.ts` does the copying: `assembleTemplate(ids)` makes a new bot (files, bot.ts, a NOTES.md
-section); `addModules(files, ids)` adds modules to one, never overwriting a file that differs.
+section); `addModules(files, ids)` adds modules to one, never overwriting a file that differs. camel-builder's
+`use_template` tool (and `create_bot`'s `templates`) writes them into a bot's draft (`src/templates/draft.ts`); its
+description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
 
 ## Layout
 
@@ -64,7 +66,10 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
     late).
 14. **Tests** in `tests/templates-<id>.test.ts`, with `tests/template-harness.ts`. `tests/templates.test.ts` already
     checks every catalog entry (bundle, typecheck, draft-lint: no problems and no warnings; command limits; typecheck
-    time). Write scenarios for the module with `TemplateRig`: `message`, `command`, `click`, `alarm`, `query`/`exec`
+    time). draft-lint judges each module apart: its `message` handler (and the functions it calls) checks
+    `forOtherBot` or `mentionsBot` if it answers, unless it is a filter (deletes, or returns `STOP`); its bans, kicks,
+    timeouts and role changes need a `requires` or `core.isStaff` in its own folder (core's /settings covers no one).
+    Write scenarios for the module with `TemplateRig`: `message`, `command`, `click`, `alarm`, `query`/`exec`
     on its database, `refuse` (a channel's sends) and `refuseRoles`. Leveling's in tests/templates.test.ts show the way.
 
 ## What a composed bot costs

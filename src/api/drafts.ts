@@ -72,6 +72,8 @@ async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size
 /** A draft as it was before a version's code was brought back into it (Drafts.bringBack), and how many are kept. */
 const BEFORE_RESTORE = "before-restore:";
 const RESTORE_KEEP = 5;
+/** Files Drafts.write sends to camelRun at once (a template is 20 to 60 files). */
+const WRITES_AT_ONCE = 8;
 
 export interface Draft {
   /** Every file that can be part of the bot (sources and notes), by path. */
@@ -221,6 +223,38 @@ export class Drafts {
       files: async () => draftOf((await reach(() => volume.readAll())).files).files,
       remove: () => volume.delete().catch((error: { status?: number }) => { if (error.status !== 404) throw error; }),
     };
+  }
+
+  /** The draft as `read` has it, and each of its files' versions: what `write` takes to change only files left as read. */
+  async readVersions(bot: string): Promise<{ draft: Draft; versions: Record<string, number> }> {
+    const volume = await this.volume(bot);
+    const read = await reach(() => volume.readAll());
+    return { draft: draftOf(read.files), versions: Object.fromEntries(read.files.map(file => [file.path.replace(/^\//, ""), file.version])) };
+  }
+
+  /**
+   * Write files into the draft (camel-bots' own writes, as use_template's), each only while it is as read: `version` the
+   * version `readVersions` gave, 0 for a file that must not be there yet. A few at a time. The paths written, and those
+   * changed meanwhile (by the agent's file tools, say), which are left as they are.
+   */
+  async write(bot: string, files: ReadonlyArray<{ path: string; content: string; version: number }>): Promise<{ written: string[]; changed: string[] }> {
+    const volume = await this.volume(bot);
+    const written: string[] = [], changed: string[] = [];
+    const queue = [...files];
+    const writeNext = async (): Promise<void> => {
+      for (let file = queue.shift(); file; file = queue.shift()) {
+        filePath(file.path);
+        try {
+          await reach(() => volume.write(file!.path, file!.content, { version: file!.version, contentType: "text/plain; charset=utf-8" }));
+          written.push(file.path);
+        } catch (error) {
+          if ((error as { status?: number }).status !== 412) throw error;
+          changed.push(file.path);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(WRITES_AT_ONCE, files.length) }, writeNext));
+    return { written: written.sort(), changed: changed.sort() };
   }
 
   /** The draft as of one change number, read at once. */

@@ -4,7 +4,7 @@ import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { BUILDER_BUCKET } from "../app/credits.ts";
 import { mountDraft } from "./drafts.ts";
-import { LEAN_WORKER_INSTRUCTIONS, type PromptMode } from "./guides.ts";
+import { leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 
@@ -62,12 +62,17 @@ export const WORKER_INSTRUCTIONS = [
   guideSections(readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"), WORKER_SECTIONS),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
 ].join("\n");
+/** A worker's prompt in either mode, with or without its lines about templates (BUILDER_TEMPLATES). */
+export const workerInstructions = (prompt: PromptMode | undefined, templates = true) => {
+  const text = prompt === "lean" ? leanWorkerInstructions(templates) : WORKER_INSTRUCTIONS;
+  return templates ? text : withoutTemplates(text);
+};
 
 /**
  * The builder tools a worker has: the ones about its draft, and nothing that releases, configures or asks (read_guide
  * only in BUILDER_PROMPT lean, where the tools have it).
  */
-export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "failures", "versions", "read_version_file"] as const;
+export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "preview", "preview_data", "preview_transcript", "logs", "failures", "versions", "read_version_file"] as const;
 
 /**
  * A self-healing attempt's worker (src/ops/healer.ts): the bot's worker as it is for camel-builder (its definition,
@@ -121,6 +126,8 @@ export interface WorkersConfig {
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   /** camel-builder's BUILDER_PROMPT: in `lean`, the workers' prompt is lean too (LEAN_WORKER_INSTRUCTIONS). */
   prompt?: PromptMode;
+  /** camel-builder's BUILDER_TEMPLATES: off, the workers' prompt says nothing of templates either. On unless false. */
+  templates?: boolean;
 }
 
 const CALL_MS = 5_000;
@@ -143,7 +150,7 @@ export class BotWorkers {
     const body: DefinitionInput & { mcpServers: Array<NonNullable<DefinitionInput["mcpServers"]>[number]> } = {
       name: "camel-bot-worker",
       description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
-      systemPrompt: prompt === "lean" ? LEAN_WORKER_INSTRUCTIONS : WORKER_INSTRUCTIONS,
+      systemPrompt: workerInstructions(prompt, this.config.templates !== false),
       fileTools: true,
       ...DATA_POLICY,
       ...(model ? { model } : {}),

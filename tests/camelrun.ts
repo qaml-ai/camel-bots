@@ -17,7 +17,7 @@
 //   the person whose message started the turn; a new message supersedes the pending ones;
 // - an answer must fit its input (a url's or a decline's carries no content), and the same answer again is 200;
 // - a volume made with a key is the same volume every time after (`existing: true`); a write with If-None-Match: * of a
-//   file that exists is a 412; a snapshot keeps the files as they are, without a new change number, or (given `files`)
+//   file that exists is a 412, and one with If-Match of a file not at that version; a snapshot keeps the files as they are, without a new change number, or (given `files`)
 //   holds those, leaving the volume as it is; a pinned snapshot can't be deleted (409) but with force=true; a restore makes the volume's
 //   files a snapshot's, each change a new change number, and keeps every snapshot;
 // - a prompt has some text, unless a file is audio it transcribes; its files are strictly {path}, {name?, data (base64),
@@ -758,6 +758,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const name = decodeURIComponent(file!);
     if (method === "PUT") {
       if (req.headers["if-none-match"] === "*" && volume.files.has(name)) refuse(412, "precondition_failed", `${name} exists`);
+      const match = /^"?(\d+)"?$/.exec(String(req.headers["if-match"] ?? ""));
+      if (match && volume.files.get(name)?.version !== Number(match[1])) refuse(412, "precondition_failed", `${name} is not at version ${match[1]}`);
       volume.files.set(name, { content: raw, version: ++volume.seq });
       return [200, entry(name, volume.files.get(name)!)];
     }

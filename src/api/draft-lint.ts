@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { keylessTable } from "../storage/local-db.ts";
@@ -244,75 +245,239 @@ function fileHits(path: string, content: string): Hit[] {
   return hits;
 }
 
-/**
- * The `message` handler: an object's `message` method or function property (or a function it names, declared in the
- * same file), its file and line, and its body's text. The first one found.
- */
-function messageHandler(code: Record<string, string>): { path: string; line: number; body: string } | undefined {
+/** A bot's code files, parsed, by path (in the draft's order). */
+type Sources = Map<string, ts.SourceFile>;
+
+function parsedSources(code: Record<string, string>): Sources {
+  const sources: Sources = new Map();
   for (const [path, content] of Object.entries(code)) {
-    if (!/\.(ts|mts|js|mjs)$/.test(path)) continue;
-    const source = ts.createSourceFile(path, content, ts.ScriptTarget.ES2023, true, /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
-    const named = (name: string): ts.Node | undefined => {
-      for (const statement of source.statements) {
-        if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement;
-        if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) {
-          if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) return declaration.initializer;
-        }
+    if (CODE_FILE.test(path)) sources.set(path, ts.createSourceFile(path, content, ts.ScriptTarget.ES2023, true, /\.m?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS));
+  }
+  return sources;
+}
+const CODE_FILE = /\.(ts|mts|js|mjs)$/;
+
+/** The bot's file a relative import names ("../core/index.ts" from lib/leveling/index.ts), when the bot has it. */
+function importedFile(from: string, specifier: string, sources: Sources): string | undefined {
+  if (!specifier.startsWith(".")) return undefined;
+  const base = posix.normalize(posix.join(posix.dirname(from), specifier));
+  return [base, `${base}.ts`, base.replace(/\.js$/, ".ts"), `${base}/index.ts`].find(path => sources.has(path));
+}
+
+/** The bot's files a file imports (not type-only), as paths. */
+function importsOf(path: string, sources: Sources): string[] {
+  return sources.get(path)!.statements.flatMap(statement => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || statement.importClause?.isTypeOnly) return [];
+    const found = importedFile(path, statement.moduleSpecifier.text, sources);
+    return found ? [found] : [];
+  });
+}
+
+/** A function a file declares at its top level by `name`: a function declaration, or a const holding a function. */
+function declaredFunction(source: ts.SourceFile, name: string): ts.Node | undefined {
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === name && statement.body) return statement;
+    if (ts.isExportAssignment(statement) && name === "default") {
+      const value = unwrapped(statement.expression);
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+      if (ts.isIdentifier(value)) return declaredFunction(source, value.text);
+    }
+    if (ts.isFunctionDeclaration(statement) && name === "default" && statement.body && statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword)) return statement;
+    if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== name || !declaration.initializer) continue;
+      const value = unwrapped(declaration.initializer);
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+    }
+  }
+  return undefined;
+}
+
+/** The function `name` is in `path`: declared there, or imported by name (or as the default) from another of the bot's files. */
+function functionNamed(path: string, name: string, sources: Sources): { path: string; node: ts.Node } | undefined {
+  const source = sources.get(path)!;
+  const own = declaredFunction(source, name);
+  if (own) return { path, node: own };
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !statement.importClause || statement.importClause.isTypeOnly) continue;
+    const target = importedFile(path, statement.moduleSpecifier.text, sources);
+    if (!target) continue;
+    const { name: defaultName, namedBindings } = statement.importClause;
+    let exported: string | undefined;
+    if (defaultName?.text === name) exported = "default";
+    else if (namedBindings && ts.isNamedImports(namedBindings)) {
+      const element = namedBindings.elements.find(entry => entry.name.text === name);
+      if (element) exported = (element.propertyName ?? element.name).text;
+    }
+    if (!exported) continue;
+    const found = declaredFunction(sources.get(target)!, exported);
+    return found ? { path: target, node: found } : undefined;
+  }
+  return undefined;
+}
+
+/** How far, and to how many functions, a handler's calls are followed (reach). */
+const REACH = { depth: 2, functions: 20 };
+
+/**
+ * A handler's text, and that of the functions it calls by name (in its file, or imported from the bot's), followed
+ * REACH.depth calls deep: what it may do, wherever a module put it (leveling's message handler is `earnXp`, in earn.ts).
+ */
+function reach(path: string, handler: ts.Node, sources: Sources): string {
+  const texts: string[] = [];
+  const seen = new Set<ts.Node>();
+  const add = (at: string, node: ts.Node, depth: number) => {
+    if (seen.has(node) || seen.size >= REACH.functions) return;
+    seen.add(node);
+    texts.push(node.getText(sources.get(at)!));
+    if (depth >= REACH.depth) return;
+    const walk = (child: ts.Node): void => {
+      if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
+        const called = functionNamed(at, child.expression.text, sources);
+        if (called) add(called.path, called.node, depth + 1);
       }
-      return undefined;
+      ts.forEachChild(child, walk);
     };
-    let found: ts.Node | undefined;
+    walk(node);
+  };
+  add(path, handler, 0);
+  return texts.join("\n");
+}
+
+/**
+ * Every `message` handler: each object's `message` method or function property, or the function it names (declared in
+ * its file or imported), with where it is. A plain bot has one; a composed bot one per module that reads messages.
+ */
+function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node }> {
+  const found: Array<{ path: string; node: ts.Node }> = [];
+  for (const [path, source] of sources) {
     const visit = (node: ts.Node): void => {
-      if (found) return;
       if (node.parent && ts.isObjectLiteralExpression(node.parent)) {
         const name = (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : "";
         if (name === "message") {
-          if (ts.isMethodDeclaration(node)) found = node;
-          else if (ts.isPropertyAssignment(node)) found = ts.isIdentifier(node.initializer) ? named(node.initializer.text) : node.initializer;
-          else if (ts.isShorthandPropertyAssignment(node)) found = named("message");
-          if (found && !(ts.isMethodDeclaration(found) || ts.isFunctionLike(found) || ts.isFunctionDeclaration(found))) found = undefined;
-          if (found) return;
+          let handler: { path: string; node: ts.Node } | undefined;
+          if (ts.isMethodDeclaration(node) && node.body) handler = { path, node };
+          else if (ts.isPropertyAssignment(node)) {
+            const value = unwrapped(node.initializer);
+            if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) handler = { path, node: value };
+            else if (ts.isIdentifier(value)) handler = functionNamed(path, value.text, sources);
+          } else if (ts.isShorthandPropertyAssignment(node)) handler = functionNamed(path, "message", sources);
+          if (handler) {
+            if (!found.some(entry => entry.node === handler!.node)) found.push(handler);
+            return;
+          }
         }
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
-    if (found) return { path, line: source.getLineAndCharacterOfPosition(found.getStart(source)).line + 1, body: found.getText(source) };
   }
-  return undefined;
+  return found;
+}
+
+/** A span of a file: what a moderation unit (moderationUnits) is made of. */
+interface Span { path: string; start: number; end: number }
+
+/**
+ * The code the unchecked-moderation rule judges as one, each a unit: a plain bot's every file together; a composed bot's
+ * (one that calls defineModule) each module: a folder `lib/<id>/` with a module in it, lib/core, and each
+ * defineModule({...}) elsewhere (bot.ts's own) with the rest of its file; each with the loose files it imports (its
+ * helpers, in no module's folder). So lib/core's `requires` on /settings, or one module's checks, never cover another's
+ * bans.
+ */
+function moderationUnits(sources: Sources): Span[][] {
+  const whole = (path: string): Span => ({ path, start: 0, end: sources.get(path)!.text.length });
+  const modules = new Map<string, ts.ObjectLiteralExpression[]>();
+  for (const [path, source] of sources) {
+    const objects: ts.ObjectLiteralExpression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.arguments[0]) {
+        const callee = ts.isIdentifier(node.expression) ? node.expression.text : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : "";
+        const object = unwrapped(node.arguments[0]);
+        if (callee === "defineModule" && ts.isObjectLiteralExpression(object)) { objects.push(object); return; }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (objects.length) modules.set(path, objects);
+  }
+  if (!modules.size) return [[...sources.keys()].map(whole)];
+  const folder = (path: string) => /^lib\/([^/]+)\//.exec(path)?.[1];
+  const folders = new Set([...modules.keys()].map(folder).filter((id): id is string => !!id));
+  const groupOf = (path: string) => { const id = folder(path); return id && (id === "core" || folders.has(id)) ? `lib/${id}/` : undefined; };
+  const loose = (path: string) => !groupOf(path) && !modules.has(path);
+  const attached = new Set<string>();
+  const helpers = (from: readonly string[]) => {
+    const found: string[] = [];
+    const stack = [...from];
+    while (stack.length) for (const next of importsOf(stack.pop()!, sources)) if (loose(next) && !found.includes(next)) { found.push(next); stack.push(next); }
+    found.forEach(path => attached.add(path));
+    return found.map(whole);
+  };
+  const units: Span[][] = [];
+  for (const group of new Set([...sources.keys()].map(groupOf).filter((id): id is string => !!id))) {
+    const own = [...sources.keys()].filter(path => groupOf(path) === group);
+    units.push([...own.map(whole), ...helpers(own)]);
+  }
+  for (const [path, objects] of modules) {
+    if (groupOf(path)) continue;
+    const source = sources.get(path)!;
+    const ordered = [...objects].sort((a, b) => a.getStart(source) - b.getStart(source));
+    const rest: Span[] = [];
+    let at = 0;
+    for (const object of ordered) { rest.push({ path, start: at, end: object.getStart(source) }); at = object.getEnd(); }
+    rest.push({ path, start: at, end: source.text.length });
+    const shared = [...rest, ...helpers([path])];
+    for (const object of ordered) units.push([{ path, start: object.getStart(source), end: object.getEnd() }, ...shared]);
+  }
+  for (const path of sources.keys()) if (loose(path) && !attached.has(path)) units.push([whole(path)]);
+  return units;
 }
 
 /** Calls that answer or spend: a message handler without a mentionsBot check that makes one answers every message. */
 const ANSWERS = /\bctx\.(ai|agent|reply|images\.generate)\s*\(|\.discord\.send\s*\(/;
-/** Calls a filter makes (it deletes, warns or punishes): one that must see every message, mentionsBot or not. */
-const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|kick|addRole|removeRole|dm)\s*\(/;
+/**
+ * Calls a filter makes (it deletes, warns or punishes): one that must see every message, mentionsBot or not. A module
+ * returning STOP (lib/core) deleted the message.
+ */
+const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|kick|addRole|removeRole|dm)\s*\(|\breturn\s+STOP\b/;
 
 /** Calls that act on members or wipe messages: whoever triggers them must be allowed to (unless the bot acts on its own). */
 const PUNISHES = /\.discord\.(ban|kick|timeout|unban|addRole|removeRole|setNickname|deleteMessages)\s*\(/;
-/** A check of who asked: a command's `requires`, or a look at the member's roles. */
-const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(/;
+/** A check of who asked: a command's `requires`, a look at the member's roles, or a composed bot's staff check (lib/core). */
+const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(|\bisStaff\s*\(/;
 
 /**
  * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its
- * lines listed, then the rule's text. Files that don't parse are the check's problems, not these.
+ * lines listed, then the rule's text. Files that don't parse are the check's problems, not these. The rules about
+ * messages and moderation judge each module of a composed bot (templates/) as they judge a plain bot.
  */
 export function lintDraft(code: Record<string, string>, handlers: readonly string[] = []): string[] {
   const hits: Hit[] = [];
   for (const [path, content] of Object.entries(code)) {
-    if (/\.(ts|mts|js|mjs)$/.test(path)) hits.push(...fileHits(path, content));
+    if (CODE_FILE.test(path)) hits.push(...fileHits(path, content));
   }
-  // The message handler's own body: one that answers, doesn't check mentionsBot, and isn't a filter (deleting, warning,
-  // punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers its whole
-  // channel on purpose (bot-authoring.md: a chat bot).
-  const handler = handlers.includes("message") ? messageHandler(code) : undefined;
-  if (handler && !/\b(mentionsBot|forOtherBot)\b/.test(handler.body) && ANSWERS.test(handler.body) && !MODERATES.test(handler.body)) {
-    hits.unshift({ rule: "mentions", path: handler.path, line: handler.line, text: MENTIONS });
+  const sources = parsedSources(code);
+  const lineOf = (path: string, at: number) => sources.get(path)!.getLineAndCharacterOfPosition(at).line + 1;
+  // Each message handler, with what it calls: one that answers, doesn't check mentionsBot, and isn't a filter (deleting,
+  // warning, punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers
+  // its whole channel on purpose (bot-authoring.md: a chat bot).
+  if (handlers.includes("message")) {
+    const unaddressed = messageHandlers(sources).filter(({ path, node }) => {
+      const text = reach(path, node, sources);
+      return !/\b(mentionsBot|forOtherBot)\b/.test(text) && ANSWERS.test(text) && !MODERATES.test(text);
+    });
+    hits.unshift(...unaddressed.map(({ path, node }) => ({ rule: "mentions", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: MENTIONS })));
   }
-  // Moderation nobody's permission guards (a builder once opened prefix bans to everyone as a workaround).
-  const sources = Object.entries(code).filter(([path]) => /\.(ts|mts|js|mjs)$/.test(path));
-  const punishing = sources.map(([path, content]) => ({ path, content, at: content.search(PUNISHES) })).find(file => file.at >= 0);
-  if (punishing && !sources.some(([, content]) => CHECKS_WHO.test(content))) {
-    hits.push({ rule: "unchecked-moderation", path: punishing.path, line: punishing.content.slice(0, punishing.at).split("\n").length, text: UNCHECKED_MODERATION });
+  // Moderation nobody's permission guards (a builder once opened prefix bans to everyone as a workaround), per unit.
+  for (const unit of moderationUnits(sources)) {
+    const text = unit.map(span => sources.get(span.path)!.text.slice(span.start, span.end)).join("\n");
+    if (CHECKS_WHO.test(text)) continue;
+    for (const span of unit) {
+      const at = sources.get(span.path)!.text.slice(span.start, span.end).search(PUNISHES);
+      if (at < 0) continue;
+      hits.push({ rule: "unchecked-moderation", path: span.path, line: lineOf(span.path, span.start + at), text: UNCHECKED_MODERATION });
+      break;
+    }
   }
   const grouped = new Map<string, { where: string[]; text: string }>();
   for (const { rule, path, line, text } of hits) {
