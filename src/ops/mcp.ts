@@ -11,6 +11,7 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { LIST_PRICE_USD, purchasesReport } from "../app/purchases.ts";
 import { bioTestReadout } from "./bio-test.ts";
 import { BIO_TEST } from "../discord/bio-test.ts";
 import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -44,7 +45,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -373,6 +374,24 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
         .describe("true: count the team's accounts in camel-builder, previews and bots, and list them; false (the default): their spend is team_usd alone"),
     }),
     async run(args) { return await spendReport(db, team, args.days, args.team); },
+  });
+
+  define({
+    name: "purchases", title: "Paid credits",
+    description: "Paid credits sold in Discord (docs/paid-credits.md; src/app/purchases.ts), from our records of what was granted, taken away and spent: counts, credits (1 credit = 1 US cent of what we charge) and USD at Discord's list prices; no names. Empty until CREDIT_SKUS is set. " +
+      "Application Test Mode purchases (the team's, entitlement type 4) are in tests alone, in no other count. " +
+      "rows, one per UTC day, oldest first, today's so far the last: day (YYYY-MM-DD), pack500, pack1000 and pack2500 (packs granted that day), plan_starts (camelBot Plus subscriptions' first months granted) and plan_renewals (later months granted), " +
+      "credits_granted (the packs' and plan months' credits), credits_expired and months_expired (what was left of plan months taken away when the next month came or the plan ended, and how many months), " +
+      "refunds (entitlements Discord deleted that day: refunds), credits_clawed_back (what those refunds took back) and credits_unrecovered (what they couldn't: spent already), spends and credits_spent (credits spent on other things: a bot's month without the \"Made with camelAI\" line), " +
+      `gross_usd (what the packs and plan months granted that day sell for at list price: ${Object.entries(LIST_PRICE_USD).map(([product, usd]) => `${product} $${usd}`).join(", ")}; before Discord's cut and taxes) and tests (test purchases and test plan months granted). ` +
+      "summary: the window's totals of those (packs is the three together), and now: live_plans (camelBot Plus plans live, tests left out), events_waiting (purchase events from Discord not handled yet), events_failing (of those, ones that failed and wait to be tried again) and event_error (the latest one's error), unconsumed (packs granted but not consumed in Discord yet: nobody can buy that pack again until it is) and skus_wrong_at (the last time in a day a node found CREDIT_SKUS naming an id Discord lists with another type: that product's purchases wait; null: none).",
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90; 30 by default)"),
+    }),
+    async run(args) {
+      const report = await purchasesReport(db, args.days);
+      return { ...report, summary: { ...report.summary, event_error: report.summary.event_error === null ? null : scrub(report.summary.event_error, 300) } };
+    },
   });
 
   define({

@@ -65,13 +65,21 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
 - **Refunded** (`ENTITLEMENT_DELETE`, or an entitlement listed `deleted`): take back what was granted for it, at most
   the balance (camelRun refunds never take a balance below zero; the rest is logged). Discord refunds packs never
   and the plan within 5 days of buying it.
-- **Missed events**: a reconciler on the watcher's lease lists our SKUs' entitlements every few minutes
-  (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false`), grants and consumes any pack not done,
-  and for each live plan reads the person's subscription (`GET /skus/{sku}/subscriptions?user_id=`) to grant a month
-  not yet granted. The gateway path is for speed; the reconciler is what makes it right.
+- **Missed events**: a reconciler on the purchases lease lists our SKUs' entitlements every 5 minutes
+  (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false`: packs of the last 31 days, plans all),
+  grants and consumes any pack not done, and for each live plan whose month is over reads the person's subscription
+  (`GET /skus/{sku}/subscriptions?user_id=`) to grant a month not yet granted. The gateway path is for speed; the
+  reconciler is what makes it right.
+- **Where it runs** (src/app/purchases.ts): the events arrive on a gateway task (production's `camel-bots-gateway`,
+  where two tasks may hold shard 0 while a deploy overlaps). It only writes each to `credit_events`, once (two
+  copies are one row), so a grant never holds up the gateway or its drain. The node holding the `ops:purchases` lease
+  (any node: each has the same camelRun key) handles them within seconds, retries a failure with backoff, and runs
+  the reconciler. Before granting anything it checks Discord lists each `CREDIT_SKUS` id with its type (3 for a pack,
+  5 for the plan); a wrong one's purchases wait, said loudly, rather than being granted at the wrong amount.
 
 "What is left of a month's plan credits": plan credits are spent first, so it is the month's grant less the paid
-spend since it (camelRun's per-day `paidCharged`, from the grant's UTC day), never below 0 nor above the balance.
+spend since it (camelRun's per-day `paidCharged`, from the grant's UTC day) and the credits spent since on a bot
+without the line, never below 0 nor above the balance.
 
 The buyer is the entitlement's `user_id`: a Discord user id, which is a camelBots account id. Someone without an
 account still gets the credit; it is there when they sign in.
@@ -105,9 +113,13 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,250 credits every month, and no "Made with camelAI" on your bots. Plan credits are used first and end with the month. |
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
-   the subscription group Discord makes beside it).
+   the subscription group Discord makes beside it). They exist (unpublished) on the camelBot app
+   1556800379226951682, so the value to set is
+   `CREDIT_SKUS=pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`.
 2. Merge and deploy. With `CREDIT_SKUS` unset nothing changes for anyone.
 3. Test with Application Test Mode (the team buys each pack and the plan; check grants, consumes, the balance).
+   Nothing is granted while `CREDIT_SKUS` is unset; once it is, the reconciler grants and consumes test packs of the
+   last 31 days and test plans still live.
 4. One Terraform apply (`infra/apply.sh`) sets `CREDIT_SKUS`, `BUILDER_DAILY_USD=1` and `AI_DAILY_USD=1` together:
    the free amounts drop the moment people can buy.
 5. Publish the SKUs.

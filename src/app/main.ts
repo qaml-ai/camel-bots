@@ -15,6 +15,7 @@ import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
+import { parseCreditSkus } from "./credit-skus.ts";
 import { releaseSha } from "./release.ts";
 
 const env = process.env;
@@ -122,6 +123,10 @@ const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 // never releasing one. `on` prompts the owner's normal builder in their chat, on their builder budget.
 // Anything else stops the node. The bots' heal workers use camel-builder's model (BUILDER_MODEL).
 const heal = { mode: healMode(env.HEAL_MODE) };
+// CREDIT_SKUS: paid credits (docs/paid-credits.md), `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`.
+// Unset or empty, they are off and nothing changes; a malformed value stops the node.
+const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
+if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
@@ -184,6 +189,7 @@ const node = await createNode({
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
   heal,
+  ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

@@ -26,6 +26,8 @@ import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun, retryHandoffs } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
+import type { CreditSkus, PaidCredits } from "./credit-skus.ts";
+import { Purchases } from "./purchases.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
@@ -235,6 +237,13 @@ export interface NodeConfig {
   voice?: { webhookSecret: string; joinTimeoutMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
+  /**
+   * Paid credits (docs/paid-credits.md), when CREDIT_SKUS names the SKUs: camelRun gets their markup and limits
+   * (src/app/credits.ts), the gateway's purchase events are written down, every node runs the purchases round on its
+   * lease (src/app/purchases.ts), and the node has a PaidCredits (`paidCredits`). Off without it: nothing changes.
+   * `watch: false` turns the rounds off (tests run them by hand).
+   */
+  paid?: { skus: CreditSkus; watch?: boolean; tickMs?: number; reconcileMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -283,6 +292,10 @@ export interface BotsNode {
   readonly serverProfiles?: ServerProfiles;
   /** Settled once camelRun's end-user credits are configured (in the background: startCredits). */
   readonly creditsConfigured?: Promise<void>;
+  /** Paid credits, with CREDIT_SKUS (`paid`): the wallet and spends the app asks for. */
+  readonly paidCredits?: PaidCredits;
+  /** The same, as the purchases round that grants them (tests run it by hand). */
+  readonly purchases?: Purchases;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -395,8 +408,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // camelRun's end-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
-  const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD });
+  const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
+  // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
+  // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
+  const purchases = config.paid ? new Purchases({
+    db, ownership, rest, credits, skus: config.paid.skus, applicationId: config.discord.applicationId, node: config.node,
+    ...(config.paid.tickMs ? { tickMs: config.paid.tickMs } : {}), ...(config.paid.reconcileMs ? { reconcileMs: config.paid.reconcileMs } : {}),
+  }) : undefined;
+  const paidCredits: PaidCredits | undefined = purchases;
   const aiStats = new AiCallStats();
   // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
   const oauthCounts = new OAuthCounts({ db, node: config.node });
@@ -851,6 +871,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
       ...(builderDm ? { builder: (message: RawMessage, via: BuilderVia) => builderDm!.receive(message, via) } : {}), ...(asks ? { asks } : {}),
+      ...(purchases ? { purchases: (type: string, data: unknown) => purchases.receive(type, data) } : {}),
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;
@@ -1025,6 +1046,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  if (config.paid?.watch !== false) purchases?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
   // a timer; each email is claimed, so one node sends it.
   help?.start();
@@ -1078,6 +1100,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    purchases?.stop();
     triage?.stop();
     accepting = false;
     dispatcher.draining = true;
@@ -1094,7 +1117,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1140,6 +1163,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       help?.close();
       await reports?.settled();
       await help?.settled();
+      await purchases?.settled();
       await dms.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();
