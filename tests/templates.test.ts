@@ -261,6 +261,27 @@ test("the queue does a lane's cap a minute, waits for room, retries a failing jo
   } finally { rig.close(); }
 });
 
+test("the queue's drain only moves earlier: adds one after another (a join raid) never push it back", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbe([], TIMER_PROBE), pool);
+  try {
+    const drainDue = () => rig.query<{ due: number }>("select due from core_timers where module = 'core' and kind = 'queue' and key = 'drain'")[0]?.due;
+    const added = Date.now();
+    await rig.command("bulk", { count: 1 });
+    const first = drainDue()!;
+    assert.ok(first >= added + 1_000 && first <= Date.now() + 1_000, "a second after the first add");
+    for (let n = 0; n < 3; n++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await rig.command("bulk", { count: 1 });
+    }
+    assert.equal(drainDue(), first, "the later adds leave it");
+    assert.ok(rig.alarms.get("core:timer")! <= first + 100, "and the alarm for it");
+    // Set for later (a full lane waits for room): an add brings it back to a second from now.
+    rig.exec("update core_timers set due = ? where module = 'core' and kind = 'queue'", Date.now() + 50_000);
+    await rig.command("bulk", { count: 1 });
+    assert.ok(drainDue()! <= Date.now() + 1_000, "earlier");
+  } finally { rig.close(); }
+});
+
 test("a module that throws: a command answers privately and fails the event; a message still reaches the other modules", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await withProbe(["leveling"], TIMER_PROBE), pool);
   try {

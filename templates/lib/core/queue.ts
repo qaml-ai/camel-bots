@@ -46,7 +46,8 @@ export async function addJobs(scope: Scope, module: string, guild: string, kind:
     size += length;
   }
   await flush();
-  if (items.length) await setTimer(scope, "core", { ...DRAIN, when: 1_000 });
+  // A second from now, or sooner when it is due sooner already: adds one after another (a join raid) never push it back.
+  if (items.length) await setTimer(scope, "core", { ...DRAIN, when: 1_000 }, { sooner: true });
   return items.length;
 }
 

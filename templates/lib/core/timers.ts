@@ -22,14 +22,19 @@ export function dueTime(when: Date | number): number {
   return typeof when === "number" ? Date.now() + when : when.getTime();
 }
 
-export async function setTimer(scope: Scope, module: string, timer: TimerInput): Promise<void> {
+/**
+ * Run the timer at `when`; set again, it moves. `sooner`: it only ever moves earlier (the queue's drain, which a stream
+ * of adds would otherwise keep pushing back).
+ */
+export async function setTimer(scope: Scope, module: string, timer: TimerInput, options: { sooner?: boolean } = {}): Promise<void> {
   const due = dueTime(timer.when);
   if (!Number.isFinite(due)) throw new Error(`[${module}] timer ${timer.kind}:${timer.key}: when isn't a time`);
   await scope.ctx.sql.exec(
     `insert into core_timers (module, guild, kind, key, due, data) values (?, ?, ?, ?, ?, ?)
-     on conflict (module, guild, kind, key) do update set due = excluded.due, data = excluded.data`,
-    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data),
+     on conflict (module, guild, kind, key) do update set due = case when ? then min(core_timers.due, excluded.due) else excluded.due end, data = excluded.data`,
+    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data), options.sooner ? 1 : 0,
   );
+  // Armed for `due`, the timer's time or later: an alarm then runs it either way.
   await armFor(scope, due);
 }
 

@@ -96,9 +96,7 @@ test("welcome: roles on joining go at once, then through the queue once Discord 
     const behind = await rig.member("join", { user: { id: "300000000000000007", name: "Fay" } });
     assert.deepEqual(roleCalls(behind), [], "in line, not at once");
     assert.equal(queued(rig, "role"), 4);
-    // Each queue.add moves core's drain to a second after it (lib/core/queue.ts), so the alarm set by the first add finds
-    // nothing due yet and comes again for the moved drain.
-    assert.deepEqual(roleCalls((await rig.alarm())!), []);
+    // The second add leaves core's drain where the first set it (lib/core/queue.ts): its alarm drains them all.
     const drained = (await rig.alarm())!;
     ok(drained);
     assert.deepEqual(roleCalls(drained), [
