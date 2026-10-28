@@ -69,6 +69,9 @@ it("hides the blocks for camel-builder alone (problems with the person's bots, s
   // Bots they deleted on their pages: right after the team's.
   const deleted = "<deleted-bots>\nThe person deleted these bots on their pages since your last message:\n- @raxy (b994232c8b6635fdf) at 2026-10-23 14:20 UTC\nTheir code, versions and data are gone, as they chose. …\n</deleted-bots>";
   expect(splitPreviewNews(`${team}\n\n${deleted}\n\n${apps}\n\nwhere is raxy?`)).toEqual({ team: [{ id: "tm_c3", text: "Hello from the team.", report: null }], news: null, text: "where is raxy?", files: [] });
+  // What is new in the bot SDK: camel-builder's alone, right after the team's.
+  const sdk = "<sdk-changed>\nThe bot SDK changed since your conversation last read it (now version `bbd7f7e6aa`).\nNew since then:\n- 2026-10-28: `ctx.decide` …\n</sdk-changed>";
+  expect(splitPreviewNews(`${team}\n\n${sdk}\n\n${unpublished}\n\nmake a mod bot`)).toEqual({ team: [{ id: "tm_c3", text: "Hello from the team.", report: null }], news: null, text: "make a mod bot", files: [] });
   // Only at the front: the same words later in a message are the person's.
   expect(splitPreviewNews(`hi\n\n${apps}`).text).toBe(`hi\n\n${apps}`);
 });

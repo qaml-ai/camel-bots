@@ -249,3 +249,26 @@ test("the guide's ctx.decide moderation bot (docs/guides.md) typechecks against 
   assert.ok(code);
   assert.deepEqual(await typecheck({ "bot.ts": code.replace("<mod-log channel id>", "200000000000000002") }), []);
 });
+
+test("the decide guide's exact shapes (single and items) typecheck, answers as the comments say", async () => {
+  const guide = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
+  const section = guide.split(/^## /m).find(part => part.startsWith("Deciding with ctx.decide"))!;
+  const shapes = [...section.matchAll(/```ts\n([\s\S]*?)```/g)][1]?.[1];
+  assert.ok(shapes, "the guide shows the shapes");
+  assert.match(shapes, /\{ items: \[/);
+  assert.match(shapes, /→ \{ results: \[\{ answers:/);
+  const code = `import type { Bot, Questions } from "camel-bots";
+const RULES = { spam: { type: "noul", instructions: "Spam." } } satisfies Questions;
+export default {
+  async message(event, ctx) {
+    ${shapes}
+    const { answers } = await ctx.decide({ state: "x", questions: { topic: { type: "choice", instructions: "t", criteria: { a: "", b: "" } }, urgency: { type: "score", instructions: "u", criteria: ["low", "high"] } } });
+    const choice: "a" | "b" = answers.topic.choice; const p: number = answers.topic.probabilities.a + answers.urgency.score + answers.urgency.probabilities[0]!;
+    const { results } = await ctx.decide({ items: [{ state: "x", questions: RULES }] });
+    const first = results[0]!;
+    if (!first.error) ctx.log(first.answers.spam.noul, choice, p);
+  },
+} satisfies Bot;
+`;
+  assert.deepEqual(await typecheck({ "bot.ts": code }), []);
+});

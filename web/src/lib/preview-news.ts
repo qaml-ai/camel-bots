@@ -1,7 +1,8 @@
 /**
  * What the server puts before the person's own words in their message to camel-builder (src/api/builder.ts `lead`): the
  * camel team's messages to them (`<team-message id="…">…</team-message>`, src/api/team-messages.ts), bots they deleted on
- * their pages (`<deleted-bots>…</deleted-bots>`, once), problems with their
+ * their pages (`<deleted-bots>…</deleted-bots>`, once), what is new in the bot SDK since camel-builder last read it
+ * (`<sdk-changed>…</sdk-changed>`, src/api/sdk-version.ts, once a version), problems with their
  * bots (`<app-news>…</app-news>`, src/ops/owner-notices.ts), what they tried in their bots' test channels since their
  * last message (`<preview-news>…</preview-news>`, src/app/preview-runs.ts), their bots whose saved code isn't live
  * (`<unpublished>…</unpublished>`), which hello DM card a reply is to (`<hello-card>…</hello-card>`, src/api/first-users.ts
@@ -14,7 +15,7 @@
 import { splitAttached } from "@shared/attached";
 const NEWS = /^<preview-news>\n([\s\S]*?)\n<\/preview-news>(?:\n\n|$)/;
 /** Blocks for camel-builder alone (the person's own words can't hold one: the server breaks theirs, `ownWords`). */
-const HIDDEN = /^<(deleted-bots|app-news|unpublished|no-server|hello-card|dm)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
+const HIDDEN = /^<(deleted-bots|app-news|unpublished|no-server|hello-card|dm|sdk-changed)>\n[\s\S]*?\n<\/\1>(?:\n\n|$)/;
 /** A team message's block: its id, a line for camel-builder, and the message as JSON on its last line. */
 const TEAM = /^<team-message id="([^"\n]+)">\n[^\n]*\n([^\n]*)\n<\/team-message>(?:\n\n|$)/;
 

@@ -8,11 +8,13 @@ import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, TOPICS, bulletsOf, guideIndex, promptMode, readGuide, sectionsOf } from "../src/api/guides.ts";
+import { SDK_LINE } from "../src/api/sdk-version.ts";
 
 const doc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
 
 test("full: camel-builder's and its workers' prompts are what they were before BUILDER_PROMPT", () => {
-  assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md")].join("\n"));
+  // Then the SDK's version line (src/api/sdk-version.ts).
+  assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md"), `${SDK_LINE}\n`].join("\n"));
   const workerSections = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
   assert.equal(WORKER_INSTRUCTIONS, [doc("bot-worker.md"), guideSections(doc("builder.md"), workerSections), doc("bot-authoring.md")].join("\n"));
 });

@@ -7,6 +7,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
+import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
@@ -52,6 +53,8 @@ import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  // The SDK's version (src/api/sdk-version.ts): a new one is a new revision, applied to live builders.
+  `${SDK_LINE}\n`,
 ].join("\n");
 /** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
 const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
@@ -483,7 +486,8 @@ export class Builder {
 
   /**
    * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
-   * messages waiting for them (each taken once: claimTeamMessages), then bots they deleted on their pages (deletedNews),
+   * messages waiting for them (each taken once: claimTeamMessages), then what is new in the bot SDK since its
+   * conversation last read it (sdkNews, once a version), then bots they deleted on their pages (deletedNews),
    * then problems with their bots they may not know about (appNews), then what they tried in their bots' test channels
    * (previewNews). `team` is what was taken, for
    * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
@@ -494,10 +498,42 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [deleted, news, apps, unpublished, noServer] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner)]);
-    const blocks = [...team.map(teamMessageBlock), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
+    const blocks = [...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * That the bot SDK changed since the person's camel-builder conversation last read it (read_sdk_reference or
+   * read_guide at another version: src/api/sdk-version.ts `sdkNote`), as a block leading their next message, once per
+   * version (`sdk_told`, claimed as it is read). Null when it is current, never read it, was told already, or when it
+   * can't be read (never stops the message).
+   */
+  async sdkNews(owner: string): Promise<string | null> {
+    try {
+      const { rows: [row] } = await this.config.db.query<{ sdk_read: string | null; sdk_read_at: Date | null }>(`
+        update builder_agents set sdk_told = $2
+        where owner = $1 and sdk_read is not null and sdk_read <> $2 and sdk_told is distinct from $2
+        returning sdk_read, sdk_read_at`, [owner, SDK_STAMP]);
+      return row ? sdkNote({ stamp: row.sdk_read, at: row.sdk_read_at }) : null;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "sdk_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * What camel-builder's conversation read of the SDK (read_sdk_reference, read_guide): this version, now. A worker's
+   * reads are its own short task's, not recorded. A failure is logged, never the tool's.
+   */
+  private async sdkRead(actor: { owner: string; agent: string; bot?: string }): Promise<void> {
+    if (actor.bot !== undefined) return;
+    try {
+      await this.config.db.query("update builder_agents set sdk_read = $2, sdk_read_at = now() where owner = $1 and agent = $3", [actor.owner, SDK_STAMP, actor.agent]);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "sdk_read_failed", owner: actor.owner, error: (error as Error).message }));
+    }
   }
 
   /**
@@ -711,7 +747,11 @@ export class Builder {
       if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
-        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
+        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
+          -- A new conversation (an agent made again) has read no SDK: what the old one read is not its.
+          sdk_read = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read end,
+          sdk_read_at = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read_at end,
+          sdk_told = case when builder_agents.agent = excluded.agent then builder_agents.sdk_told end`, [owner, session.id, setup]);
     });
     return session.id;
   }
@@ -2299,7 +2339,7 @@ export class Builder {
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
         execute: async (args, context) => {
-          await this.actor(context.identity);
+          await this.sdkRead(await this.actor(context.identity));
           return { content: [{ type: "text", text: sdkReference(args.part ?? 1) }] };
         },
       }),
@@ -2311,7 +2351,9 @@ export class Builder {
         input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
         resultFormat: "content",
         execute: async (args, context) => {
-          const { bot: worker } = await this.actor(context.identity);
+          const actor = await this.actor(context.identity);
+          const worker = actor.bot;
+          await this.sdkRead(actor);
           return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder") }] };
         },
       }),

@@ -10,6 +10,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
 import { SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
+import { SDK_STAMP, sdkNote } from "../src/api/sdk-version.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -345,6 +346,31 @@ test("the bot SDK's types are read_sdk_reference's answer, in parts that fit cam
   const legacy = { subject: USERS.ana.id, context: { bot: counter.id }, agent: agentId };
   assert.match((await tool("read_sdk_reference", {}, legacy)).value, /not a camel-builder chat/);
   assert.match((await tool("read_sdk_reference", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
+});
+
+test("the SDK changed since the conversation last read it: its reads are recorded, and the next message says what is new, once a version", async () => {
+  const prompts = camelRun.agent(agentId)!.prompts;
+  const read = async () => (await db.query("select sdk_read, sdk_read_at, sdk_told from builder_agents where owner = $1", [USERS.ana.id])).rows[0];
+  // Reading the reference (or a guide) records this version: current, nothing to tell.
+  await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", { part: 3 }, asAna());
+  assert.equal((await read()).sdk_read, SDK_STAMP);
+  await send(ana, CHAT_PATH, "hello");
+  assert.equal(prompts.at(-1)!.text, "hello");
+  // Read at another version yesterday: the next message leads with what changed since, once a version.
+  const yesterday = new Date(Date.now() - 86_400_000);
+  await db.query("update builder_agents set sdk_read = 'old', sdk_read_at = $2 where owner = $1", [USERS.ana.id, yesterday]);
+  await send(ana, CHAT_PATH, "make a moderation bot");
+  const expected = sdkNote({ stamp: "old", at: yesterday });
+  assert.ok(expected);
+  assert.equal(prompts.at(-1)!.text, `${expected}\n\nmake a moderation bot`);
+  assert.equal((await read()).sdk_told, SDK_STAMP);
+  await send(ana, CHAT_PATH, "and log it");
+  assert.equal(prompts.at(-1)!.text, "and log it");
+  // read_guide records the version too.
+  await camelRun.runtime.callTool(mcp, tools, "read_guide", { topic: "ai" }, asAna());
+  const recorded = await read();
+  assert.equal(recorded.sdk_read, SDK_STAMP);
+  assert.ok(recorded.sdk_read_at > yesterday);
 });
 
 test("the open bot is the draft camelRun has at /bot: open_bot calls made at once leave the record and the mount agreeing", async () => {
