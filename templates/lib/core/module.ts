@@ -37,8 +37,8 @@ export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: Sett
 
 /** What a module waits for: its kind and key name it within the module and server (setting it again moves it). */
 export interface Timer { guild: string; kind: string; key: string; due: number; data: Json | null }
-/** `when`: a Date, or a delay in ms (as ctx.schedule.at takes). `guild` "" for a timer of no server. */
-export interface TimerInput { guild: string; kind: string; key: string; when: Date | number; data?: Json }
+/** `when`: a Date, or a delay in ms (as ctx.schedule.at takes). `guild` "" for a timer of no server. `data`: JSON. */
+export interface TimerInput { guild: string; kind: string; key: string; when: Date | number; data?: unknown }
 export interface TimerRef { guild: string; kind: string; key: string }
 
 /** Queued work, done a few at a time within Discord's and camel's rate caps (queue.ts). */
@@ -72,8 +72,8 @@ export interface Core<S extends Settings = Settings> {
     cancel(timer: TimerRef): Promise<void>;
   };
   queue: {
-    /** Queue work for the module's `job` handler, one job per item, run within `lane`'s cap. How many were queued. */
-    add(guild: string, kind: string, items: Json[], lane?: Lane): Promise<number>;
+    /** Queue work for the module's `job` handler, one job per item (JSON), run within `lane`'s cap. How many were queued. */
+    add(guild: string, kind: string, items: readonly unknown[], lane?: Lane): Promise<number>;
     /** How many of its jobs wait in a server (of `kind`, or all). */
     pending(guild: string, kind?: string): Promise<number>;
   };

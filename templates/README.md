@@ -24,8 +24,8 @@ section); `addModules(files, ids)` adds modules to one, never overwriting a file
 - `lib/<id>/`: one module. `index.ts` default-exports it (`defineModule`); `README.md` says what to change where.
 
 `lib/` is laid out as a bot's `lib/` is, so relative imports (`../core/index.ts`) are the same here and in a bot, and
-nothing is rewritten on the way. Templates are bot code: they are typechecked by the bot pipeline (tests), not by the
-repository's `npm run typecheck`.
+nothing is rewritten on the way. Templates are bot code, outside the repository's `npm run typecheck`: tests check each
+assembled bot with the real pipeline, and `npx tsc -p templates` checks them in place with the bot check's options.
 
 ## Adding a module: the checklist
 
@@ -35,7 +35,7 @@ repository's `npm run typecheck`.
 2. **Commands** in the module's own `group` (`group: "level"`), names unique across every module (`event.name` has no
    group: compose refuses a name two modules use), staff ones with `requires`, private ones `ephemeral`. Keep the
    command text small: names, descriptions, options and choices of every module add up to Discord's 8,000 characters,
-   and an all-in-one bot composes eight or more modules. Aim for 600 characters a module (leveling: 436); the catalog
+   and an all-in-one bot composes eight or more modules. Aim for 600 characters a module (leveling: 386); the catalog
    test prints each entry's.
 3. **customIds** start `<id>:` and stay under 60 characters (camel prefixes them); carry state in them
    (`leveling:top:2`). Modals are named `<id>-…`.
@@ -71,10 +71,13 @@ repository's `npm run typecheck`.
 
 Measured on this machine (tests/templates.test.ts prints them): typecheck in a worker, cold (new worker) and warm.
 
-| Bot | Files | Source | Bundle | Typecheck cold / warm |
-|---|---|---|---|---|
-| core alone | 18 | 88 KB | 56 KB | 0.5 s / 0.12 s |
-| core + leveling | 27 | 117 KB | 78 KB | 0.55 s / 0.14 s |
+| Bot | Files | Code | Bundle | Typecheck cold / warm | Command characters |
+|---|---|---|---|---|---|
+| core alone | 18 | 88 KB | 57 KB | 0.52 s / 0.12 s | 156 of 8,000 |
+| core + leveling | 27 | 115 KB | 78 KB | 0.55 s / 0.14 s | 592 of 8,000 |
 
-The check's limits: 15 s, 384 MB, 2 workers a node. A message event in a core + leveling bot runs three queries (core's
-migration check, the server's settings, leveling's XP upsert) and no Discord call, unless someone levels up.
+`satisfies` in bot.ts costs about 10 ms of a typecheck. The check's limits: 15 s, 384 MB, 2 workers a node.
+
+A message event in a core + leveling bot runs three queries (core's migration check, the server's settings, leveling's
+XP upsert) and no Discord call, unless someone levels up. With hearBots set by any module, every module's message
+handler gets bots' messages too (`event.message.fromBot`): skip them unless the module wants them.

@@ -167,7 +167,7 @@ function handlersFor(all: readonly AnyModule[]): Bot {
     const scope = await begin(all, ctx);
     const module = owner("commands", event.name);
     if (module === core) {
-      await answer(ctx, core, `/${event.name}`, () => (event.name === "settings" ? settingsCommand(scope, event.guild) : ctx.reply(helpCard(all.slice(1)))));
+      await answer(ctx, core, `/${event.name}`, () => (event.name === "settings" ? settingsCommand(scope, event.guild) : ctx.reply(helpCard(all))));
       return;
     }
     if (!module?.command) {

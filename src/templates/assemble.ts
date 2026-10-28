@@ -90,8 +90,14 @@ export function resolveModules(ids: readonly string[], catalog: readonly Catalog
   const wanted = new Map<string, CatalogEntry>();
   const visit = (id: string, path: string[]) => {
     const entry = byId.get(id);
-    if (!entry) return void problems.push(`No template "${id}"${path.length ? ` (needed by ${path.at(-1)})` : ""}: the catalog has ${catalog.map(e => e.id).join(", ")}`);
-    if (path.includes(id)) return void problems.push(`Templates need each other in a loop: ${[...path, id].join(" → ")}`);
+    if (!entry) {
+      problems.push(`No template "${id}"${path.length ? ` (needed by ${path.at(-1)})` : ""}: the catalog has ${catalog.map(e => e.id).join(", ")}`);
+      return;
+    }
+    if (path.includes(id)) {
+      problems.push(`Templates need each other in a loop: ${[...path, id].join(" → ")}`);
+      return;
+    }
     if (entry.kind === "combo") {
       for (const part of entry.modules ?? []) visit(part, [...path, id]);
       return;

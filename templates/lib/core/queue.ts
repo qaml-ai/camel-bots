@@ -22,7 +22,7 @@ type JobRow = { id: number; module: string; guild: string; kind: string; lane: L
 /** What running one job came to (compose.ts runs it in its module). */
 export type JobOutcome = { ok: true } | { ok: false; error: string };
 
-export async function addJobs(scope: Scope, module: string, guild: string, kind: string, items: readonly Json[], lane: Lane = "other"): Promise<number> {
+export async function addJobs(scope: Scope, module: string, guild: string, kind: string, items: readonly unknown[], lane: Lane = "other"): Promise<number> {
   if (!Object.hasOwn(LANE_CAPS, lane)) throw new Error(`[${module}] queue lane ${lane} isn't one of ${Object.keys(LANE_CAPS).join(", ")}`);
   const now = Date.now();
   // Each item's JSON as a string in one JSON array: json_each turns it into rows, so one statement adds many.
@@ -39,9 +39,11 @@ export async function addJobs(scope: Scope, module: string, guild: string, kind:
   };
   for (const item of items) {
     const json = JSON.stringify(item ?? null);
-    if (size + json.length > CHUNK_CHARS) await flush();
+    // Its length inside the array, quotes escaped.
+    const length = JSON.stringify(json).length + 1;
+    if (size + length > CHUNK_CHARS) await flush();
     chunk.push(json);
-    size += json.length + 4;
+    size += length;
   }
   await flush();
   if (items.length) await setTimer(scope, "core", { ...DRAIN, when: 1_000 });

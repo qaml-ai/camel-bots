@@ -50,9 +50,9 @@ async function armFor(scope: Scope, due: number): Promise<void> {
   await arm(scope, due);
 }
 
-/** Set the alarm for `due` (a second from now at the soonest, the alarm's least). */
+/** Set the alarm for `due`: a second from now at the soonest, within a year (an alarm's range; a later timer waits on). */
 async function arm(scope: Scope, due: number): Promise<void> {
-  const at = Math.max(due, Date.now() + 1_000);
+  const at = Math.min(Math.max(due, Date.now() + 1_000), Date.now() + 360 * 86_400_000);
   await scope.ctx.schedule.at(TIMER_ALARM, new Date(at));
   await scope.ctx.sql.exec("insert into core_state (name, value) values ('timer_due', ?) on conflict (name) do update set value = excluded.value", String(at));
   scope.timerDue = at;

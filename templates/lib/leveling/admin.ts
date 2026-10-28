@@ -13,7 +13,10 @@ const MAX_XP = 10_000_000;
 
 export async function xpCommand(event: CommandEvent, ctx: Ctx, core: LevelingCore): Promise<void> {
   const guild = event.guild;
-  if (!guild) return void (await ctx.reply(privately("XP is kept per server: use this in one.")));
+  if (!guild) {
+    await ctx.reply(privately("XP is kept per server: use this in one."));
+    return;
+  }
   const action = String(event.options.action ?? "");
   const member = typeof event.options.member === "string" ? event.options.member : null;
   const amount = typeof event.options.amount === "number" ? event.options.amount : null;
@@ -25,10 +28,17 @@ export async function xpCommand(event: CommandEvent, ctx: Ctx, core: LevelingCor
     }));
     return;
   }
-  if (!member) return void (await ctx.reply(privately("Pick a member (Reset with nobody picked resets everyone).")));
-  if (event.resolved?.users?.[member]?.bot) return void (await ctx.reply(privately("Bots don't earn XP.")));
+  if (!member) {
+    await ctx.reply(privately("Pick a member (Reset with nobody picked resets everyone)."));
+    return;
+  }
+  if (event.resolved?.users?.[member]?.bot) {
+    await ctx.reply(privately("Bots don't earn XP."));
+    return;
+  }
   if (action !== "reset" && (amount === null || !Number.isInteger(amount) || amount < 0 || amount > MAX_XP)) {
-    return void (await ctx.reply(privately(`amount: a whole number from 0 to ${formatNumber(MAX_XP)}.`)));
+    await ctx.reply(privately(`amount: a whole number from 0 to ${formatNumber(MAX_XP)}.`));
+    return;
   }
   const before = await getMember(ctx, guild, member);
   const had = before?.xp ?? 0;
@@ -61,14 +71,26 @@ export async function resetAll(event: InteractionEvent, ctx: Ctx, core: Leveling
 
 export async function rewardCommand(event: CommandEvent, ctx: Ctx, core: LevelingCore): Promise<void> {
   const guild = event.guild;
-  if (!guild) return void (await ctx.reply(privately("Rewards are per server: use this in one.")));
+  if (!guild) {
+    await ctx.reply(privately("Rewards are per server: use this in one."));
+    return;
+  }
   const level = Number(event.options.level);
   const role = typeof event.options.role === "string" ? event.options.role : null;
-  if (!Number.isInteger(level) || level < 1 || level > 1_000) return void (await ctx.reply(privately("level: a whole number from 1 to 1,000.")));
-  if (role === guild) return void (await ctx.reply(privately("@everyone has every member already: pick another role.")));
+  if (!Number.isInteger(level) || level < 1 || level > 1_000) {
+    await ctx.reply(privately("level: a whole number from 1 to 1,000."));
+    return;
+  }
+  if (role === guild) {
+    await ctx.reply(privately("@everyone has every member already: pick another role."));
+    return;
+  }
   const before = await listRewards(ctx, guild);
   const taken = before.find(reward => role !== null && reward.role_id === role && reward.level !== level);
-  if (taken) return void (await ctx.reply(privately(`${roleMention(taken.role_id)} is level ${taken.level}'s reward already: remove that one first.`)));
+  if (taken) {
+    await ctx.reply(privately(`${roleMention(taken.role_id)} is level ${taken.level}'s reward already: remove that one first.`));
+    return;
+  }
   await setReward(ctx, guild, level, role);
   const after = await listRewards(ctx, guild);
   const settings = await core.settings(guild);

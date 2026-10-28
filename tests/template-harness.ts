@@ -217,6 +217,8 @@ export class TemplateRig {
     const roles = this.roles;
     const recording = new RecordingDiscordHost(event, {
       manifest: this.version.manifest,
+      // As a preview's test server: Ada first, so she owns it (getServer).
+      people: Object.entries(NAMES).map(([id, name]) => ({ id, name })),
       sent: async id => this.sent.has(id),
       sentLayout: async id => this.layouts.has(id),
       server: {

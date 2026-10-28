@@ -4,7 +4,7 @@
 // (post.ts) show at the top of its page with a Recheck button. Every click edits the panel in place.
 import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import { clearProblem, listProblems } from "./post.ts";
+import { STOP_AFTER, clearProblem, listProblems } from "./post.ts";
 import { describeKind, parseTyped, readSettings, showValue, writeSetting } from "./settings.ts";
 import type { AnyModule, Setting } from "./module.ts";
 import { COLORS, privately } from "./ui.ts";
@@ -37,7 +37,7 @@ export async function settingsPanel(scope: Scope, guild: string, options: { modu
   const values = await readSettings(scope, module, guild);
   const top: InContainer[] = [];
   for (const problem of (await listProblems(scope, guild, module.id)).slice(0, 2)) {
-    const stopped = problem.failures >= 3 ? `stopped after ${problem.failures} tries` : `failed ${timestamp(problem.at)}`;
+    const stopped = problem.failures >= STOP_AFTER ? `stopped after ${problem.failures} tries` : `failed ${timestamp(problem.at)}`;
     top.push({
       type: "section", text: fitText(`⚠️ **${problem.purpose}** (${stopped}): ${problem.detail}`, 300),
       accessory: { type: "button", customId: `core:s:recheck:${module.id}:${problem.purpose}`, label: "Recheck", style: "secondary" },

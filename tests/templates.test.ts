@@ -253,6 +253,11 @@ test("the queue does a lane's cap a minute, waits for room, retries a failing jo
       if (attempt === 3) assert.equal(logged(run, /failed 3 times, dropped/).length, 2);
     }
     assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0);
+    // Many at once: added in a few statements, each under a ctx call's 128 KB.
+    const many = await rig.command("bulk", { count: 4000 });
+    assert.equal(many.outcome.ok, true, many.outcome.error);
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 4000);
+    assert.ok(many.sql.filter(sql => /^insert into core_queue/.test(sql)).length <= 3);
   } finally { rig.close(); }
 });
 
@@ -466,4 +471,43 @@ test("leveling's math: MEE6's curve, and which reward roles a level keeps", asyn
   assert.deepEqual(roleChanges(rewards, rewards, 10, 0, "stack"), { give: [], take: ["a", "b", "c"] });
   // With their roles known, what they really have counts: nothing given twice.
   assert.deepEqual(roleChanges(rewards, rewards, 0, 5, "stack", ["a", "x"]), { give: ["b"], take: [] });
+});
+
+const STAFF_PROBE = `import { defineModule, card, privately } from "../core/index.ts";
+export default defineModule({
+  id: "probe", title: "Probe", staff: true,
+  manifest: { roles: true, commands: [{ name: "panel", group: "probe", description: "A staff button" }, { name: "daily", group: "probe", description: "Once a day" }] },
+  async command(event, ctx, core) {
+    if (event.name === "daily") {
+      const wait = await core.cooldown(event.guild ?? "", event.user.id, "daily", 86_400_000);
+      await ctx.reply(privately(wait ? "wait " + wait : "claimed, with " + core.timeLeft() + " ms left"));
+      return;
+    }
+    await ctx.reply(card({ title: "Staff only", rows: [{ type: "row", components: [{ type: "button", customId: "probe:staff", label: "Do it" }] }] }));
+  },
+  async interaction(event, ctx, core) {
+    const ok = await core.isStaff(event.guild ?? "", event.user.id);
+    await ctx.reply(privately(ok ? "done" : "staff only"));
+  },
+});`;
+
+test("staff buttons check the staff roles from /settings' General page (or the owner); cooldowns say how long is left", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbe([], STAFF_PROBE), pool);
+  try {
+    const general = await rig.command("settings");
+    assert.match(textOf(lastMessage(general)), /⚙️ General[\s\S]*Staff roles\*\*: None/);
+    const bo = { id: IDS.bo, name: "Bo" };
+    const panel = await rig.command("panel");
+    const id = rig.lastMessageId(panel);
+    // Ada owns the test server; Bo has no staff role yet.
+    assert.match(textOf(lastMessage(await rig.click("probe:staff", { messageId: id, user: bo }))), /staff only/);
+    await rig.click("core:s:set:core:staffRoles", { messageId: rig.lastMessageId(general), values: [IDS.roleB] });
+    rig.roles.set(IDS.bo, new Set([IDS.roleB]));
+    assert.match(textOf(lastMessage(await rig.click("probe:staff", { messageId: id, user: bo }))), /done/);
+    const first = textOf(lastMessage(await rig.command("daily")));
+    const left = Number(/with (\d+) ms left/.exec(first)?.[1]);
+    assert.ok(left > 20_000 && left <= 24_000, first);
+    assert.match(textOf(lastMessage(await rig.command("daily"))), /wait 8[0-9]{7}/);
+    assert.match(textOf(lastMessage(await rig.command("daily", {}, { user: bo }))), /claimed/);
+  } finally { rig.close(); }
 });
