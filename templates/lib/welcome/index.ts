@@ -2,7 +2,7 @@
 // staff post (`welcome role-panel`), and `welcome test` to preview the card. README.md says what to change where.
 import type { Command } from "camel-bots";
 import { defineModule, fitText } from "../core/index.ts";
-import { ROLE_PANELS } from "./config.ts";
+import { ROLE_PANELS, WELCOME_DM } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { memberJoined, memberLeft, testCommand, welcomeJob } from "./join.ts";
@@ -24,8 +24,8 @@ export default defineModule({
   migrations: MIGRATIONS,
   settings: SETTINGS,
   // members: join and leave events (Discord's members intent: README.md). roles: roles on joining and role pickers.
-  // messages: the welcome DM (servers are asked for Manage Messages; drop it with the DM settings if unwanted).
-  manifest: { members: true, roles: true, messages: true, commands: COMMANDS },
+  // messages: the welcome DM, only with WELCOME_DM on (config.ts): servers are asked for Manage Messages for it.
+  manifest: { members: true, roles: true, ...(WELCOME_DM ? { messages: true } : {}), commands: COMMANDS },
 
   async member(event, ctx, core) {
     if (event.action === "join") await memberJoined(event, ctx, core);

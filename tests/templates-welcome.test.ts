@@ -26,6 +26,13 @@ const sends = (run: Run, channel?: string) => run.calls.filter(call => call.meth
 const notes = (run: Run) => run.actions.flatMap(action => (action.type === "discord" ? [action.note.replace(/ \(a preview changes nothing in Discord\)$/, "")] : []));
 const roleCalls = (run: Run) => run.calls.filter(call => call.method === "addRole" || call.method === "removeRole").map(call => `${call.method} ${call.args[1]} ${call.args[2]}`);
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
+/** Welcome with its DM turned on in code (WELCOME_DM, config.ts), as its README says. */
+async function withDm(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["welcome"]);
+  const config = files["lib/welcome/config.ts"]!;
+  assert.match(config, /export const WELCOME_DM: boolean = false;/);
+  return { ...files, "lib/welcome/config.ts": config.replace("export const WELCOME_DM: boolean = false;", "export const WELCOME_DM: boolean = true;") };
+}
 const queued = (rig: TemplateRig, kind: string) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'welcome' and kind = ?", kind)[0]!.n;
 
 test("welcome, alone and composed with tickets and leveling, checks clean: no problems, no warnings; sizes and times", { skip, timeout: 120_000 }, async () => {
@@ -42,9 +49,13 @@ test("welcome, alone and composed with tickets and leveling, checks clean: no pr
   }
 });
 
-test("welcome: a join gets the card with its placeholders, the channels to start in and their picture; bots get nothing; DMs and goodbyes when on", { skip, timeout: 60_000 }, async () => {
+test("welcome: a join gets the card with its placeholders, the channels to start in and their picture; bots get nothing; DMs (opt-in in code) and goodbyes when on", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["welcome"], pool);
+  let dmRig: TemplateRig | undefined;
   try {
+    // The DM is off in code: the manifest asks for no Manage Messages, and /settings has no DM settings.
+    assert.equal(rig.version.manifest.messages, undefined);
+    assert.doesNotMatch(textOf(lastMessage(await rig.command("settings"))), /Welcome DM/);
     // No channel set and no system channel: nothing posted, and /settings says why.
     const nowhere = await rig.member("join", { user: dee });
     ok(nowhere);
@@ -66,15 +77,25 @@ test("welcome: a join gets the card with its placeholders, the channels to start
     const app = await rig.member("join", { user: { id: "300000000000000009", name: "Some Bot" }, bot: true });
     assert.deepEqual(app.calls, []);
 
-    // The server's own message, a DM, a goodbye; names written as shown, not as markdown.
-    setWelcome(rig, IDS.guildA, { channel: WELCOME, message: "Hi {user} ({name}) in {server}: #{count}. {unknown} stays.", dm: true, goodbye: true });
+    // The server's own message, a DM, a goodbye; names written as shown, not as markdown. With the DM off in code, a
+    // stored Welcome DM setting sends none.
+    const values = { channel: WELCOME, message: "Hi {user} ({name}) in {server}: #{count}. {unknown} stays.", dm: true, goodbye: true };
+    setWelcome(rig, IDS.guildA, values);
     const starred = { id: "300000000000000005", name: "*Star*" };
     const again = await rig.member("join", { user: starred });
     assert.match(textOf(sends(again, WELCOME)[0]!.args[1]), /Hi <@300000000000000005> \(\\\*Star\\\*\) in Test server: #4\. \{unknown\} stays\./);
-    assert.deepEqual(notes(again), ["Sent *Star* a DM: “Welcome to Test server, \\*Star\\*! Say hi in the server when you're ready.”"]);
+    assert.deepEqual(notes(again), [], "no DM: off in code");
     const left = await rig.member("leave", { user: starred });
     assert.deepEqual(sends(left).map(call => [call.args[0], call.args[1]]), [[WELCOME, "👋 **\\*Star\\*** left the server. We're 4 now."]]);
-  } finally { rig.close(); }
+
+    // Turned on in code: the manifest asks for Manage Messages, /settings shows it, and the server's setting DMs.
+    dmRig = await TemplateRig.start(await withDm(), pool);
+    assert.equal(dmRig.version.manifest.messages, true);
+    assert.match(textOf(lastMessage(await dmRig.command("settings"))), /Welcome DM/);
+    setWelcome(dmRig, IDS.guildA, values);
+    const dmed = await dmRig.member("join", { user: starred });
+    assert.deepEqual(notes(dmed), ["Sent *Star* a DM: “Welcome to Test server, \\*Star\\*! Say hi in the server when you're ready.”"]);
+  } finally { rig.close(); dmRig?.close(); }
 });
 
 test("welcome: roles on joining go at once, then through the queue once Discord says slow down; refusals show in /settings", { skip, timeout: 60_000 }, async () => {
@@ -170,7 +191,8 @@ test("welcome: role pickers: posted with their roles found or made; buttons togg
 });
 
 test("welcome: a picker's roles are found by name, any case, before any is made; `welcome test` previews the card privately; servers apart", { skip, timeout: 60_000 }, async () => {
-  const { files } = await assembleTemplate(["welcome"]);
+  // The DM on in code (so `welcome test` says it sends one).
+  const files = await withDm();
   const config = files["lib/welcome/config.ts"]!;
   assert.match(config, /\{ name: "Announcements", emoji: "📢" \}/);
   // The builder's change: the pings picker offers the server's own Member role (the test server has one).

@@ -12,7 +12,13 @@ export const WELCOME_TEXT = "Welcome to **{server}**, {user}! We're glad you're 
 export const WELCOME_FOOTER = "You're member #{count}";
 /** Before the channels the "Channels to point to" setting lists. */
 export const GUIDE_TEXT = "**Start here:**";
-/** The welcome DM (when the Welcome DM setting is on). */
+/**
+ * The welcome DM, off in code: the bot then DMs nobody, and its servers aren't asked for Manage Messages (DMs need
+ * `messages: true` in the manifest). On (true): the manifest asks for it, /settings shows Welcome DM and its message,
+ * and each server that turns Welcome DM on there DMs its new members.
+ */
+export const WELCOME_DM: boolean = false;
+/** The welcome DM (with WELCOME_DM, when the Welcome DM setting is on). */
 export const DM_TEXT = "Welcome to {server}, {name}! Say hi in the server when you're ready.";
 /** Said when someone leaves (when Goodbye messages are on). No {user}: a mention of someone who left shows as an id. */
 export const GOODBYE_TEXT = "👋 **{name}** left the server. We're {count} now.";

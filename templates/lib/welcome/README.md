@@ -1,7 +1,7 @@
 # Welcome
 
 Each new member gets a welcome card in the welcome channel (their picture, the server's message, the channels to start
-in, the member count), the roles given on joining, and a DM if the server wants one. A goodbye can say when someone
+in, the member count), the roles given on joining, and a DM when that is on (below). A goodbye can say when someone
 leaves. Staff post role pickers with `/… welcome role-panel`, where members give themselves roles.
 
 ## Without Discord's members intent
@@ -14,8 +14,9 @@ and `welcome test` work without it.
 ## How it works
 
 - **A join**: apps get nothing. Roles first (they may open the channels the card points to), then the card, then the
-  DM. Roles and DMs go now, or into the queue when others wait there (many joined at once) or Discord says slow down:
-  25 roles and 8 DMs a minute. A join costs one `getServer` call (the server's name and member count).
+  DM (with `WELCOME_DM` on). Roles and DMs go now, or into the queue when others wait there (many joined at once) or
+  Discord says slow down: 25 roles and 8 DMs a minute. A join costs one `getServer` call (the server's name and member
+  count).
 - **The card**: `{user}` mentions them (and pings them), `{name}` is their name, `{server}` the server's, `{count}` its
   member count (Discord's estimate). With no welcome channel set, it goes to the server's system channel.
 - **Role pickers**: each of `ROLE_PANELS` in `config.ts`, its roles by name: the server's role of that name, or one the
@@ -31,8 +32,8 @@ and `welcome test` work without it.
 
 ## Settings (/settings)
 
-Welcome channel (empty: the system channel), welcome message, channels to point to, roles given on joining, welcome DM
-(off) and its message, goodbye messages (off) and their message.
+Welcome channel (empty: the system channel), welcome message, channels to point to, roles given on joining, goodbye
+messages (off) and their message; with `WELCOME_DM` on, welcome DM (off) and its message.
 
 ## Where to change what
 
@@ -42,8 +43,10 @@ Welcome channel (empty: the system channel), welcome message, channels to point 
 - The card's and pickers' look: `views.ts`. What a join does (order, roles, DM): `join.ts`. What a picker click
   does, and refusals said: `roles.ts`.
 - Defaults and new settings: `settings.ts`. Commands: `COMMANDS` in `index.ts`.
-- No DM wanted: take `messages: true` out of the manifest in `index.ts` (servers are then not asked for Manage
-  Messages) and the `dm` and `dmMessage` settings, and the DM lines in `join.ts`.
+- **A welcome DM** is off in code, so servers aren't asked for Manage Messages (DMs need `messages: true`). To turn it
+  on: `WELCOME_DM = true` in `config.ts` (the manifest then has `messages: true`, and /settings shows Welcome DM and
+  its message), plus the Welcome DM setting on in each server: its `default: true` in `settings.ts` to DM in every
+  server unless its staff turn it off.
 - Table (`store.ts`, `MIGRATIONS`): `welcome_panels` (guild_id, message_id, channel, picker id, one or many, role ids).
 
 The bot needs Manage Roles, and its role above every role it gives: refusals show on the Welcome page of /settings

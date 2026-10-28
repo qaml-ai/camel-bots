@@ -1,8 +1,9 @@
 // Joins and leaves (the `member` handler; it needs Discord's members intent: README.md): a new member's roles, their
-// welcome card in the welcome channel, an optional DM; a goodbye when someone leaves. Roles and DMs go through the
+// welcome card in the welcome channel, a DM (with WELCOME_DM on: config.ts); a goodbye when someone leaves. Roles and DMs go through the
 // queue once others wait there (many joined at once) or Discord says slow down: 25 roles and 8 DMs a minute.
 import type { CommandEvent, Ctx, MemberEvent } from "camel-bots";
 import { channelMention, errorText, fillTemplate, joinList, privately, roleMention, type Job } from "../core/index.ts";
+import { WELCOME_DM } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { changeRole, roleRefusal } from "./roles.ts";
 import { placeholders, welcomeCard } from "./views.ts";
@@ -23,7 +24,7 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
   const channel = settings.channel ?? server.systemChannel;
   if (channel) await core.post({ guild, channel, purpose: "welcome" }, welcomeCard(event.user, settings, values));
   else await core.problem(guild, "welcome", "No welcome channel, and the server has no system channel: pick one in Welcome channel.");
-  if (settings.dm) await sendDm(ctx, core, guild, { user: event.user.id, text: fillTemplate(settings.dmMessage, values) });
+  if (WELCOME_DM && settings.dm) await sendDm(ctx, core, guild, { user: event.user.id, text: fillTemplate(settings.dmMessage, values) });
 }
 
 export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
@@ -48,7 +49,7 @@ export async function testCommand(event: CommandEvent, ctx: Ctx, core: WelcomeCo
   const footer = [
     channel ? `Preview: new members get this in ${channelMention(channel)}.` : "Preview: no welcome channel yet, so nobody gets it. Pick one in /settings.",
     settings.autoRoles.length ? `They also get ${joinList(settings.autoRoles.map(roleMention))}.` : "",
-    settings.dm ? "And a DM." : "",
+    WELCOME_DM && settings.dm ? "And a DM." : "",
   ].filter(Boolean).join(" ");
   await ctx.reply({ ...welcomeCard(event.user, settings, placeholders(event.user, server), footer), ephemeral: true });
 }
