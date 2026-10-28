@@ -170,12 +170,20 @@ export function manifestProblems(manifest: BotManifest): string[] {
   const commands = manifest.commands ?? [];
   if (!Array.isArray(commands)) return ["commands must be an array"];
   problems.push(...commandLayoutProblems(commands));
+  // A name is unique within its group (`mod setup` and `verify setup` are two); a command's form submits with its name
+  // alone, so one with a form has a name no other command has.
   const names = new Set<string>();
+  const counts = new Map<string, number>();
+  for (const command of commands) if (typeof command?.name === "string") counts.set(command.name, (counts.get(command.name) ?? 0) + 1);
   for (const [i, command] of commands.entries()) {
     const at = `commands[${i}]${typeof command?.name === "string" ? ` (${command.name})` : ""}`;
+    const key = `${typeof command?.group === "string" ? command.group : ""} ${command?.name}`;
     if (typeof command?.name !== "string" || !COMMAND_NAME.test(command.name)) problems.push(`${at}: the name must be 1-32 lowercase letters, digits, - or _`);
-    else if (names.has(command.name)) problems.push(`${at}: the name is used twice`);
-    else names.add(command.name);
+    else if (names.has(key)) problems.push(`${at}: the name is used twice${typeof command.group === "string" ? ` in group ${command.group}` : ""}`);
+    else {
+      names.add(key);
+      if (command.modal !== undefined && counts.get(command.name)! > 1) problems.push(`${at}: it opens a form, whose submit carries only its name, and another command has that name too: rename one`);
+    }
     if (typeof command?.description !== "string" || command.description.length < 1 || command.description.length > Limits.commandDescription) {
       problems.push(`${at}: the description must be 1-${Limits.commandDescription} characters`);
     }
@@ -524,6 +532,21 @@ export function registrationDetail(bot: string, error: unknown, app?: Snowflake)
     : discordFailure("Discord refused them", error, app);
   return `Discord didn't take ${bot}'s slash commands (${why}), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.`;
 }
+
+/**
+ * The manifest command `typed` names: its name, or its group and name ("mod setup"), which a name two groups have needs.
+ * Undefined when none has it; a sentence saying how to name it when several do.
+ */
+export function commandNamed<C extends { name: string; group?: string }>(commands: readonly C[], typed: string): C | string | undefined {
+  const [first, second] = typed.trim().split(/\s+/);
+  if (second !== undefined) return commands.find((c) => c.group === first && c.name === second);
+  const named = commands.filter((c) => c.name === first);
+  if (named.length <= 1) return named[0];
+  return `${named.length} commands are named ${first}: say which with its group first (${named.map((c) => JSON.stringify(commandLabel(c))).join(", ")})`;
+}
+
+/** How a command is named with its group: "mod setup", or "roll". */
+export const commandLabel = (command: { name: string; group?: string }) => (command.group ? `${command.group} ${command.name}` : command.name);
 
 /**
  * A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries, and

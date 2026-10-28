@@ -30,7 +30,7 @@ import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from
 import { zip } from "./zip.ts";
 import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
+import { commandLabel, commandNamed, fileTypeFits, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
@@ -1331,7 +1331,10 @@ export class Bots {
       request = { kind: "command", command, options: values, ...(files.length ? { attachments: files } : {}), ...where };
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
-        const spec = bundled.manifest.commands?.find(entry => entry.name === command);
+        // Its name, or its group and name ("mod setup") when two groups have a command of that name.
+        const named = commandNamed(bundled.manifest.commands ?? [], command);
+        if (typeof named === "string") throw badRequest(`command: ${named}`);
+        const spec = named;
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
@@ -1343,10 +1346,10 @@ export class Bots {
         // Discord's picker offers only the files an option's fileTypes allow.
         const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
         if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
-        const named = previewMentions(spec, values, base.user, made);
-        const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
+        const mentioned = previewMentions(spec, values, base.user, made);
+        const options = { ...mentioned.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
         return {
-          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          ...base, kind: "command", name: spec?.name ?? command, ...(spec?.group ? { group: spec.group } : {}), options, ...(mentioned.resolved ? { resolved: mentioned.resolved } : {}),
           interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
         };
       };
@@ -1653,7 +1656,8 @@ export class Bots {
       ]);
       const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
       return {
-        commands: (manifest.commands ?? []).map(entry => entry.name),
+        // A name two groups have is offered with its group ("mod setup"), as `command` takes it.
+        commands: (manifest.commands ?? []).map(entry => ((manifest.commands ?? []).filter(other => other.name === entry.name).length > 1 ? commandLabel(entry) : entry.name)),
         forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name),
         schedules: [...new Set([...set.map(entry => entry.name), ...(manifest.schedules ?? []).map(entry => entry.name)])],
         components,

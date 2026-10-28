@@ -1590,7 +1590,7 @@ export interface components {
             schedule?: string;
             /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data */
             content?: string;
-            /** @description command: the subcommand's name */
+            /** @description command: the subcommand's name (its group first, as mod setup, when two groups have one of that name) */
             command?: string;
             /** @description command: its options */
             options?: {

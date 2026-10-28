@@ -301,7 +301,7 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     if (denied) return { ok: false, message: denied };
     if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
     const resolved = readResolved(interaction.data?.resolved, interaction.guild_id);
-    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options, ...(resolved ? { resolved } : {}) } };
+    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, ...(read.group ? { group: read.group } : {}), options: read.options, ...(resolved ? { resolved } : {}) } };
   }
   const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
   if (modal) {
@@ -341,7 +341,7 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
     const resolved = readResolved(interaction.data.resolved, interaction.guild_id);
     const event: CommandEvent = {
-      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options,
+      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, ...(sub.group ? { group: sub.group } : {}), options: sub.options,
       ...(resolved ? { resolved } : {}),
     };
     return { ok: true, event };

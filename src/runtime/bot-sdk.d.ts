@@ -76,6 +76,8 @@ declare module "camel-bots" {
   export interface CommandEvent extends EventBase {
     kind: "command";
     name: string;
+    /** Its group, when it is in one (`/<bot> mod ban`: "mod"): two groups may each have a command named `setup`. */
+    group?: string;
     /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe, ctx.ai and ctx.images take it as any attachment). */
     options: Record<string, string | number | boolean | Attachment>;
     /** Who and what its user, role, mentionable and channel options name (their values are ids); a mentionable's id is in `users` or `roles`. */
@@ -1155,7 +1157,8 @@ declare module "camel-bots" {
     options?: CommandOption[];
     /**
      * Put it under a group: `/<bot> mod ban` on the shared camel app (`/mod ban` on an own app). 25 commands and groups
-     * at the top, 25 in a group, 100 in all; names stay unique across groups (`event.name` is `ban`).
+     * at the top, 25 in a group, 100 in all; a name is unique within its group (`event.name` is `ban`, `event.group`
+     * `mod`), so `mod setup` and `verify setup` can both be. A command with a form needs a name no other command has.
      */
     group?: string;
     /** Answer privately: only the user who ran it sees the replies. */

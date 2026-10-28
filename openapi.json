@@ -4683,9 +4683,9 @@
             "maxLength": 4000
           },
           "command": {
-            "description": "command: the subcommand's name",
+            "description": "command: the subcommand's name (its group first, as mod setup, when two groups have one of that name)",
             "type": "string",
-            "maxLength": 32
+            "maxLength": 65
           },
           "options": {
             "description": "command: its options",

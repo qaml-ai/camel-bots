@@ -551,6 +551,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(tripped.outcome.reason, "not_delivered");
   assert.match(tripped.outcome.error, /more than 6 of Pip's messages reached it in a minute/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "x", as: "pip" })).status, 400);
+  // Two groups' commands of one name: a preview names one with its group first, and the event carries the group.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { commands: [{ name: "setup", group: "mod", description: "Mod" }, { name: "setup", group: "verify", description: "Verify" }] } satisfies Manifest;
+    export default { async command(event, ctx) { await ctx.reply(event.group + " " + event.name); } } satisfies Bot;`);
+  const unsure = await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "setup" });
+  assert.equal(unsure.status, 400);
+  assert.match(JSON.stringify(unsure.body), /2 commands are named setup: say which with its group first/);
+  const grouped = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "verify setup" })).body;
+  assert.equal(grouped.outcome.ok, true, grouped.outcome.error);
+  assert.equal(grouped.actions[0].message.content, "verify setup");
   // A bot that takes only messages addressed to it: live, no other reaches it, and its preview says so.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { messageEvents: "addressed" } satisfies Manifest;

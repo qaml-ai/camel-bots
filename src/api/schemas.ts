@@ -254,7 +254,7 @@ export const PreviewRequest = z.object({
   auditAction: z.string().max(32).optional().describe("audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
   content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data"),
-  command: z.string().max(32).optional().describe("command: the subcommand's name"),
+  command: z.string().max(65).optional().describe("command: the subcommand's name (its group first, as mod setup, when two groups have one of that name)"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
   values: z.array(z.string()).optional().describe("interaction: a select's values; a form a select opened (modal): what was chosen"),

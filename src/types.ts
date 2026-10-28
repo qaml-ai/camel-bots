@@ -63,6 +63,8 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
+  /** Its group, when it is in one (`/<bot> mod ban`: "mod"): two groups may each have a command of one name. */
+  group?: string;
   /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
   options: Record<string, string | number | boolean | Attachment>;
   /** Who and what its user, role, mentionable and channel options name (their values are ids). */
@@ -824,7 +826,7 @@ export interface BotManifest {
     options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[]; channelTypes?: ChannelKind[] }>;
     /**
      * Under a group: `/<bot> <group> <name>` on the shared app, `/<group> <name>` on an own app (src/discord/commands.ts,
-     * COMMAND_LIMITS). Command names stay unique across groups, so an event's `name` names one.
+     * COMMAND_LIMITS). A name is unique within its group: an event's `group` and `name` name one.
      */
     group?: string;
     /** Answer privately: only the user who ran the command sees the replies. */

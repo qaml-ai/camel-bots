@@ -2,7 +2,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_PERMISSIONS, type BotManifest } from "../src/types.ts";
 import {
-  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, readResolved, readSubcommand, readTopLevel,
+  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, commandNamed, deniedCommand, fileTypeFits, manifestProblems, readResolved, readSubcommand, readTopLevel,
 } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
@@ -241,7 +241,7 @@ test("groups: /<bot> <group> <command> on the shared app and /<group> <command> 
   assert.match(manifestProblems({ commands: many(26, "a") }).join(), /group a has 26 commands; a group takes 25/);
   assert.match(manifestProblems({ commands: [{ name: "mod", description: "d" }, { name: "ban", description: "d", group: "mod" }] }).join(), /mod is both a command and a group/);
   assert.match(manifestProblems({ commands: [{ name: "ban", description: "d", group: "Mod" }] }).join(), /the group must be/);
-  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "h" }] }).error!.issues[0]!.message, /unique, in groups too/);
+  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "g" }] }).error!.issues[0]!.message, /unique within its group/);
   assert.match(BotManifestSchema.safeParse({ commands: many(26) }).error!.issues.map((i) => i.message).join(), /put some commands in a group/);
 
   const mod: BotManifest = { commands: [
@@ -265,6 +265,31 @@ test("groups: /<bot> <group> <command> on the shared app and /<group> <command> 
   assert.deepEqual(readTopLevel("mod", [{ name: "kick", type: 1, options: [] }]), { name: "kick", group: "mod", options: {} });
   assert.deepEqual(readTopLevel("roll", [{ name: "sides", type: 4, value: 6 }]), { name: "roll", options: { sides: 6 } });
   assert.equal(readSubcommand([{ name: "mod", type: 2, options: [{ name: "x", type: 2, options: [] }] }]), null, "no group in a group");
+});
+
+test("two groups may each have a command of one name (mod setup, verify setup): registered under each, read back with its group; a form needs a name of its own", () => {
+  const manifest: BotManifest = { commands: [
+    { name: "setup", description: "Set up moderation", group: "mod" },
+    { name: "setup", description: "Set up verification", group: "verify" },
+    { name: "setup", description: "Set up the bot" },
+  ] };
+  assert.deepEqual(manifestProblems(manifest), []);
+  assert.equal(BotManifestSchema.safeParse(manifest).success, true);
+  const shared = botCommand({ id: "mochi1", name: "mochi" }, manifest)!;
+  assert.deepEqual(shared.options.map((o) => [o.name, o.options?.map((x) => x.name)]), [["mod", ["setup"]], ["verify", ["setup"]], ["setup", []]]);
+  assert.deepEqual(appCommands({ id: "mochi1", name: "mochi" }, manifest).map((c) => [c.name, c.options.map((o) => o.name)]), [["mod", ["setup"]], ["verify", ["setup"]], ["setup", []]]);
+  assert.deepEqual(readSubcommand([{ name: "verify", type: 2, options: [{ name: "setup", type: 1, options: [] }] }]), { name: "setup", group: "verify", options: {} });
+  // Twice in one group, or a form on a shared name (its submit carries the name alone), is refused.
+  assert.match(manifestProblems({ commands: [{ name: "setup", description: "d", group: "mod" }, { name: "setup", description: "d", group: "mod" }] }).join(), /the name is used twice in group mod/);
+  const form: BotManifest = { commands: [{ name: "setup", description: "d", group: "mod", modal: { title: "Setup", fields: [{ id: "x", label: "X" }] } }, { name: "setup", description: "d", group: "verify" }] };
+  assert.match(manifestProblems(form).join(), /opens a form, whose submit carries only its name, and another command has that name too/);
+  assert.match(BotManifestSchema.safeParse(form).error!.issues.map((i) => i.message).join(), /needs a name no other command has/);
+  // How a preview names one: by name when it is the only one, else with its group first.
+  assert.equal(commandNamed(manifest.commands!, "verify setup"), manifest.commands![1]);
+  assert.match(String(commandNamed(manifest.commands!, "setup")), /3 commands are named setup: say which with its group first \("mod setup", "verify setup", "setup"\)/);
+  assert.equal(commandNamed(manifest.commands!, "nope"), undefined);
+  const roll = { name: "roll", group: "dice" };
+  assert.equal(commandNamed([roll], "roll"), roll, "a name only one command has needs no group");
 });
 
 test("role and mentionable options register as Discord's types 8 and 9, without choices; their ids resolve to names", () => {
