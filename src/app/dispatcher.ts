@@ -705,7 +705,7 @@ export class Dispatcher {
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
-      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), history: (channel, options) => this.previewHistory(bot, channel, options),
+      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options),
       // A bot that hears every channel of a server may use any of its channels: one of them, as far as the preview knows.
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.allChannelGuilds(bot)).length > 0 || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),

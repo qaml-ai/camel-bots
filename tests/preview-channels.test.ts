@@ -285,6 +285,10 @@ test("a preview reads the test server: its counts, its people (with members), an
   assert.equal((await new RecordingDiscordHost({ ...event, channel: GENERAL }, { labels, people }).getServer(null)).systemChannel, TRY);
   const joined: MemberEvent = { kind: "member", bot: "b1", guild: event.guild!, channel: null, user: event.user, at: 0, action: "join", member: { bot: false } };
   assert.equal((await new RecordingDiscordHost(joined, { labels, people }).getServer(null)).systemChannel, TRY);
+  // In Alex's own event the person still owns it (a bot letting its owner be must not let Alex be), and counts.
+  const byAlex: MessageEvent = { ...event, user: { id: "200000000000000101", name: "Alex" } };
+  const theirs = await new RecordingDiscordHost(byAlex, { labels, people, owner: event.user.id }).getServer(null);
+  assert.deepEqual([theirs.owner, theirs.members], ["300000000000000001", 3]);
   assert.deepEqual((await host.listMembers(null, { limit: 2 })).map(m => m.name), ["Alex", "Sam"]);
   assert.deepEqual((await host.listMembers(null, { after: "200000000000000102" })).map(m => m.name), ["Ana"]);
   assert.equal((await host.listInvites(null))[0]!.inviter, "300000000000000001");

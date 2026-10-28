@@ -231,8 +231,8 @@ export class TemplateRig {
     const recording = new RecordingDiscordHost(event, {
       manifest: this.version.manifest,
       history: async (channel, query) => fetchPage(history.get(channel) ?? [], query),
-      // As a preview's test server: Ada first, so she owns it (getServer).
-      people: Object.entries(NAMES).map(([id, name]) => ({ id, name })),
+      // As a preview's test server: Ada owns it (getServer), whoever the event is from.
+      people: Object.entries(NAMES).map(([id, name]) => ({ id, name })), owner: IDS.ada,
       sent: async id => this.sent.has(id),
       sentLayout: async id => this.layouts.has(id),
       server: {
