@@ -15,8 +15,10 @@ in minutes, or before it merges:
 
 ### The smoke bot
 
-Production's is pippy (`SMOKE_BOT = "b994232c8b6635fdf"` in `app_env`'s default, #272), a team bot with an agent; its first smoke
-passed on image 92f4a422b9ea. Its cost comes out of its day (its `bot:<id>` bucket; a run is far below a cent). Being
+Production's is mochi (`SMOKE_BOT = "b38b998981b759286"` in `app_env`'s default), miguel's voice bot, the team's only
+released bot with an agent on 2026-10-28. It was pippy (#272) until pippy was deleted that day: every deploy then
+failed its smoke ("This bot declares no agents") though the code was fine, so a SMOKE_BOT that can't be smoked is now
+skipped, loudly, rather than failed (the watcher's `smoke_skipped`). Deleting the smoke bot means changing SMOKE_BOT. Its cost comes out of its day (its `bot:<id>` bucket; a run is far below a cent). Being
 the team's, it runs covered by any staged flag set to `team`. To replace it: a released team bot (owner on
 `OPS_MCP_USERS`) with an agent, its id in `SMOKE_BOT`, changed as below ("Changing a setting"): the roll's own smoke is
 the first run.

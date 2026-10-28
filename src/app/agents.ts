@@ -664,6 +664,17 @@ export class BotAgents {
   }
 
   /**
+   * Why the post-deploy smoke can't run on `bot` (src/ops/smoke.ts), or null when it can: it has no released version
+   * (deleted, or never published), or that version declares no agents. A setting to fix, not a failure of bots' AI.
+   */
+  async smokeUnusable(bot: string): Promise<string | null> {
+    const version = await this.options.versions.released(bot);
+    if (!version) return `SMOKE_BOT ${bot} has no released version (deleted, or never published)`;
+    if (!Object.keys(version.manifest?.agents ?? {}).length) return `SMOKE_BOT ${bot}'s released version ${version.version} declares no agents`;
+    return null;
+  }
+
+  /**
    * The post-deploy smoke's agent turn (src/ops/smoke.ts): one real turn of `bot`'s first agent on camelRun, as `send`
    * starts one (its agent, its owner as subject, the bot's bucket, a turn's spend limit), but on
    * its own key (SMOKE_KEY) and never recorded as the bot's turn, so nothing is delivered to the bot or posted to

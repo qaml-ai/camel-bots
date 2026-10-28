@@ -23,8 +23,9 @@ export type OpsEventKind =
   | "app_booted" | "app_error" | "mcp_consent"
   // The MCP OAuth server's steps on a node in one hour, by step, client and outcome (src/api/oauth-counts.ts).
   | "mcp_oauth"
-  // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
-  | "smoke_ok" | "smoke_failed"
+  // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words; or
+  // skipped: SMOKE_BOT can't be smoked (deleted, unpublished, no agents), and why.
+  | "smoke_ok" | "smoke_failed" | "smoke_skipped"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
   | "ai_calls"
   // A node could not configure camelRun's end-user credits as it started (still trying), and its

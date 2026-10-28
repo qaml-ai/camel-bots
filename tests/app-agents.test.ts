@@ -737,6 +737,26 @@ test("the post-deploy smoke: one real agent turn of the bot, never its turn, and
   assert.equal((await smoke("abc-camel-bots-r3"))?.state, "failed");
   camelRun.state.runReply = undefined;
 
+  // SMOKE_BOT deleted (2026-10-28, pippy) or never released: skipped, not failed, so the deploy goes on; nothing is sent
+  // to camelRun, /healthz/smoke says why, and the watcher's smoke_skipped stays open until a smoke runs on a bot that can be.
+  const calls = camelRun.calls.length;
+  const skipped = await runSmoke({ db: a.db, agents: a.agents, ai, bot: "bgone", release: "abc-camel-bots-r4", node: "node-a" });
+  assert.deepEqual([skipped?.state, skipped?.reason], ["skipped", "SMOKE_BOT bgone has no released version (deleted, or never published)"]);
+  assert.equal(camelRun.calls.length, calls);
+  assert.deepEqual(await smokeState(a.db, "abc-camel-bots-r4"), { state: "skipped", at: skipped!.at, reason: skipped!.reason });
+  const skip = (await detect(a.db)).find(finding => finding.check === "smoke_skipped");
+  assert.deepEqual([skip?.key, skip?.severity, CHECK_CLASS[skip!.check]], ["smoke_skipped:bgone", "warn", "platform_fault"]);
+  assert.match(skip!.summary, /smoke is skipped: SMOKE_BOT bgone has no released version/);
+  // A bot whose released version declares no agents: skipped too.
+  const released = (await a.versions.released(BOT))!;
+  await a.directory.upsertBot({ id: "bnoagents", name: "bnoagents" });
+  await a.release("bnoagents", (await a.versions.create("bnoagents", released.script, { ...released.manifest, agents: {} })).version);
+  const noAgents = await runSmoke({ db: a.db, agents: a.agents, ai, bot: "bnoagents", release: "abc-camel-bots-r5", node: "node-a" });
+  assert.deepEqual([noAgents?.state, noAgents?.reason], ["skipped", "SMOKE_BOT bnoagents's released version 1 declares no agents"]);
+  // Back on a bot that can be smoked: the finding closes.
+  assert.equal((await smoke("abc-camel-bots-r6"))?.state, "ok");
+  assert.equal((await detect(a.db)).find(finding => finding.check === "smoke_skipped"), undefined);
+
   // Agent turns failing before they ran, across bots: 5 of 6 in 30 minutes.
   for (let i = 0; i < 6; i++) {
     await a.db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, ended_at) values ($1, $2, 'support', 'k', 'agent', 'delivered', 0.25, $3, now())`,

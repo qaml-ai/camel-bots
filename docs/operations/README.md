@@ -90,7 +90,10 @@ times in a day (triage-agent.md, "AWS alarms").
   ctx.ai call on camelRun, as the bot's own would run, on its own key: nothing reaches Discord or the bot
   (src/ops/smoke.ts). `infra/ecs-deploy.sh` waits for it at `/healthz/smoke` and fails when it failed; the watcher's
   `smoke` finding (critical) alerts, with camelRun's words, as does `agent_turns` when turns fail across bots. Healthy
-  targets alone don't show bots' AI works: on 2026-10-15 every agent turn failed while /healthz was green.
+  targets alone don't show bots' AI works: on 2026-10-15 every agent turn failed while /healthz was green. A
+  `SMOKE_BOT` that can't be smoked (deleted, unpublished, or its released version declares no agents) is
+  `skipped`: the deploy goes on, printing "smoke: SKIPPED (<why>)" and an Actions warning, and the watcher's
+  `smoke_skipped` finding stays open (emailed) until `SMOKE_BOT` names a bot that can be.
 - **The deploy check.** Once every old task has stopped, `infra/ecs-deploy.sh` asks `/healthz/deploy?since=<rollout
   start>` (src/ops/deploy-check.ts) how the gateway messages since the rollout fared. It measures how late each one
   reached the inbox after Discord sent it (from the time in its id), and whether each ran. A message given up on, or
@@ -167,7 +170,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `HEAL_MODE` | `on` (since 2026-10-23; `shadow` from 2026-10-22) | Self-healing ([self-heal.md](self-heal.md), "Phase 1"): `shadow` has each bot's heal worker (camel-builder's worker model, `BUILDER_MODEL`) fix a scratch copy of live bots' failures, verifies and records them, never releasing; `on` prompts the owner's idle camel-builder in their chat using their normal builder budget, tools, publish and rollback (phase 1b); `off` attempts nothing; anything else stops the node |
-| `SMOKE_BOT` | pippy (`b994232c8b6635fdf`) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
+| `SMOKE_BOT` | mochi (`b38b998981b759286`; pippy until it was deleted on 2026-10-28) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
 
