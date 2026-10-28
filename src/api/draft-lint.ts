@@ -351,14 +351,16 @@ function reach(path: string, handler: ts.Node, sources: Sources): string {
  * Every `message` handler: each object's `message` method or function property, or the function it names (declared in
  * its file or imported), with where it is. A plain bot has one; a composed bot one per module that reads messages.
  */
-function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node }> {
-  const found: Array<{ path: string; node: ts.Node }> = [];
+function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node; site: { path: string; at: number } }> {
+  const found: Array<{ path: string; node: ts.Node; site: { path: string; at: number } }> = [];
   for (const [path, source] of sources) {
     const visit = (node: ts.Node): void => {
       if (node.parent && ts.isObjectLiteralExpression(node.parent)) {
         const name = (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : "";
         if (name === "message") {
           let handler: { path: string; node: ts.Node } | undefined;
+          // Where it is named (`message: onMessage`): its module's, wherever its function is written.
+          const site = { path, at: node.getStart(source) };
           if (ts.isMethodDeclaration(node) && node.body) handler = { path, node };
           else if (ts.isPropertyAssignment(node)) {
             const value = unwrapped(node.initializer);
@@ -366,7 +368,7 @@ function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node 
             else if (ts.isIdentifier(value)) handler = functionNamed(path, value.text, sources);
           } else if (ts.isShorthandPropertyAssignment(node)) handler = functionNamed(path, "message", sources);
           if (handler) {
-            if (!found.some(entry => entry.node === handler!.node)) found.push(handler);
+            if (!found.some(entry => entry.node === handler!.node && entry.site.path === site.path && entry.site.at === site.at)) found.push({ ...handler, site });
             return;
           }
         }
@@ -485,17 +487,18 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
     // Which manifest each handler goes by: a plain bot's, or (composed, lib/core) its own module's, since compose skips a
     // module with messageEvents "addressed" for any other message (and asks camel for only those when all of them do).
     const units = moduleUnits(sources);
-    const unitText = (path: string, node: ts.Node) => {
-      const at = node.getStart(sources.get(path)!);
-      const unit = units.find(spans => spans.some(span => span.path === path && span.start <= at && at < span.end)) ?? [];
+    // The unit is where the handler is named (`message:` in its defineModule), not where its function is written: a
+    // helper file several modules import belongs to each of them.
+    const unitText = (site: { path: string; at: number }) => {
+      const unit = units.find(spans => spans.some(span => span.path === site.path && span.start <= site.at && site.at < span.end)) ?? [];
       return unit.map(span => sources.get(span.path)!.text.slice(span.start, span.end)).join("\n");
     };
     // Each message handler, with what it calls: one that answers, doesn't check mentionsBot, and isn't a filter (deleting,
     // warning, punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers
     // its whole channel on purpose (bot-authoring.md: a chat bot); one whose manifest takes only messages addressed to
     // the bot (messageEvents "addressed") needs no check.
-    const unaddressed = all.filter(({ path, node }) => {
-      if (/\bmessageEvents\s*:\s*["'`]addressed["'`]/.test(unitText(path, node))) return false;
+    const unaddressed = all.filter(({ path, node, site }) => {
+      if (/\bmessageEvents\s*:\s*["'`]addressed["'`]/.test(unitText(site))) return false;
       const text = reach(path, node, sources);
       return !/\b(mentionsBot|forOtherBot)\b/.test(text) && ANSWERS.test(text) && !MODERATES.test(text);
     });
@@ -504,7 +507,7 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
     // camel (or compose, for one module of several) can leave the others out with messageEvents "addressed". A module
     // with several handlers gets it only when all of them do.
     const byUnit = new Map<string, typeof all>();
-    for (const handler of all) byUnit.set(unitText(handler.path, handler.node), [...(byUnit.get(unitText(handler.path, handler.node)) ?? []), handler]);
+    for (const handler of all) byUnit.set(unitText(handler.site), [...(byUnit.get(unitText(handler.site)) ?? []), handler]);
     for (const [text, own] of byUnit) {
       if (!own.every(({ node }) => returnsUnlessAddressed(node)) || /\bmessageEvents\b/.test(text)) continue;
       hits.unshift(...own.map(({ path, node }) => ({ rule: "addressed", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: ADDRESSED })));

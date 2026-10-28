@@ -293,6 +293,13 @@ test("a bot made from templates checks clean; each module's message handler is j
   const hinted = lintDraft(await composed({ "lib/chatty/index.ts": guarded }, ["leveling"], ["chatty"]), HANDLERS);
   assert.equal(hinted.length, 1);
   assert.match(hinted[0]!, /^lib\/chatty\/index\.ts:4: The `message` handler returns at once unless `event\.message\.mentionsBot`: add `messageEvents: "addressed"`/);
+  // One handler in a helper file two modules name: judged by each module's own manifest, so the one without
+  // messageEvents "addressed" is warned, whichever comes first.
+  const shared = "export async function onMessage(event: any, ctx: any) {\n  await ctx.reply(\"hi\");\n}\n";
+  const naming = (id: string, manifest: string) => `import { defineModule } from "../core/index.ts";\nimport { onMessage } from "../shared/chat.ts";\nexport default defineModule({ id: "${id}", title: "${id}", ${manifest} message: onMessage });\n`;
+  const both = lintDraft(await composed({ "lib/shared/chat.ts": shared, "lib/quiet/index.ts": naming("quiet", 'manifest: { messageEvents: "addressed" },'), "lib/loud/index.ts": naming("loud", "") }, ["leveling"], ["quiet", "loud"]), HANDLERS);
+  assert.deepEqual(both.map(warning => warning.split(": ")[0]), ["lib/shared/chat.ts:1"]);
+  assert.deepEqual(lintDraft(await composed({ "lib/shared/chat.ts": shared, "lib/quiet/index.ts": naming("quiet", 'manifest: { messageEvents: "addressed" },') }, ["leveling"], ["quiet"]), HANDLERS), []);
   // Skipping other bots' messages (a module that answers its whole channel), or a filter that STOPs: no warning.
   const answering = module("chatty", "  async message(event, ctx) {\n    if (event.message.forOtherBot) return;\n    await ctx.reply(\"I heard you\");\n  },");
   assert.deepEqual(lintDraft(await composed({ "lib/chatty/index.ts": answering }, ["leveling"], ["chatty"]), HANDLERS), []);
