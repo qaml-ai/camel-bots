@@ -624,7 +624,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
 
   // An id the catalog lacks makes no bot.
   const before = await owned();
-  assert.match((await tool("create_bot", { description: "Levels", name: "lvl-bad", templates: ["levelling"] })).value, /templates: no "levelling"; the templates are leveling/);
+  assert.match((await tool("create_bot", { description: "Levels", name: "lvl-bad", templates: ["levelling"] })).value, /templates: no "levelling"; the templates are ([a-z-]+, )*leveling\b/);
   assert.equal(await owned(), before);
 
   // Made from templates: opened showing their files and NOTES.md.
