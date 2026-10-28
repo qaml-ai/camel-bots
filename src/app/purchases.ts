@@ -31,7 +31,7 @@ import type { Claim, Ownership } from "../storage/ownership.ts";
 import { clip, opsEvent } from "../ops/events.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
-import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
+import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, signedCreditsOf, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
 
 /** Discord's entitlement, the fields read here. Type 4 is an Application Test Mode purchase. */
 export interface Entitlement {
@@ -602,10 +602,10 @@ export class Purchases implements PaidCredits {
       order by p.received_at desc limit 1`, [owner]);
     const ending = plan?.status === ENDING;
     const endsAt = (plan?.ends_at ?? (ending ? plan.period_end : null)) as Date | null;
-    if (!plan || (endsAt && endsAt.getTime() <= Date.now())) return { credits: creditsOf(user.balance), plan: null };
+    if (!plan || (endsAt && endsAt.getTime() <= Date.now())) return { credits: signedCreditsOf(user.balance), plan: null };
     const { rows: [month] } = await db.query("select * from credit_plan_months where owner = $1 and granted_at is not null and expired_at is null order by period_start desc limit 1", [owner]);
     return {
-      credits: creditsOf(user.balance),
+      credits: signedCreditsOf(user.balance),
       plan: {
         left: month ? creditsOf(await this.leftover(month, user)) : 0,
         renewsAt: endsAt || ending ? null : (month?.period_end as Date | null)?.toISOString() ?? null,

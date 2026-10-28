@@ -28,6 +28,8 @@ export const MADE_WITH_OFF_CREDITS = 100;
 export const MADE_WITH_OFF_DAYS = 30;
 
 /** A balance in camelRun's units, as whole credits (rounded down: never shows more than there is). */
+/** A balance as whole credits, owed ones below zero (rounded down, so a debt never shows less than it is). */
+export const signedCreditsOf = (microUsd: number) => Math.floor(microUsd / CREDIT_MICRO_USD);
 export const creditsOf = (microUsd: number) => Math.max(0, Math.floor(microUsd / CREDIT_MICRO_USD));
 /** Credits in camelRun's units. */
 export const microOfCredits = (credits: number) => Math.round(credits * CREDIT_MICRO_USD);
@@ -60,7 +62,10 @@ export function parseCreditSkus(value: string | undefined): CreditSkus | null {
 
 /** What a person holds, for the account menu and the words people see when a free day runs out. */
 export interface Wallet {
-  /** Whole credits in their balance, packs' and the plan's together. */
+  /**
+   * Whole credits in their balance, packs' and the plan's together. Below zero when they owe: a refunded purchase whose
+   * credits were already spent (docs/paid-credits.md, "Refunded"), which their next purchase pays first.
+   */
   credits: number;
   /** Their plan while it lasts: this month's plan credits left, and when the next month's come (null: it ends, at endsAt). */
   plan: { left: number; renewsAt: string | null; endsAt: string | null } | null;

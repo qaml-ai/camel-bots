@@ -1196,7 +1196,7 @@ export interface components {
             announcements: "voice-2026-10"[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
-                /** @description Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down) */
+                /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
                 balance: number | null;
                 /** @description Their monthly plan while it lasts; null: none, or not read just now */
                 plan: {

@@ -7,6 +7,7 @@ describe("the account menu's credits", () => {
   it("says what they hold, with thousands; nothing when it couldn't be read", () => {
     expect(creditsLine({ balance: 1240, plan: null, store })).toBe("Credits: 1,240");
     expect(creditsLine({ balance: 0, plan: null, store })).toBe("Credits: 0");
+    expect(creditsLine({ balance: -300, plan: null, store })).toBe("You owe 300 credits from a refund. Your next purchase pays them first.");
     expect(creditsLine({ balance: null, plan: null, store })).toBeNull();
   });
 

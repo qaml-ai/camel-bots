@@ -3481,7 +3481,7 @@
             "properties": {
               "balance": {
                 "nullable": true,
-                "description": "Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down)",
+                "description": "Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991

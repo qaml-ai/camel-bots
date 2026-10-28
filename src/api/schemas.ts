@@ -42,7 +42,7 @@ export const Me = z.object({
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
   announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
   credits: z.object({
-    balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down)"),
+    balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
     plan: z.object({
       left: z.number().int().describe("This month's plan credits left"),
       renewsAt: z.string().nullable().describe("When the next month's credits come (ISO time); null when the plan ends instead"),

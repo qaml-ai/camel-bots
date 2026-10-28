@@ -5,9 +5,14 @@ import type { MeCredits } from "@/api/types";
  * opened in a new tab. /api/me's `credits` is null while they are off, and then none of this shows.
  */
 
-/** The account menu's line for what they hold: "Credits: 1,240"; null when it couldn't be read just now. */
+/**
+ * The account menu's line for what they hold: "Credits: 1,240"; null when it couldn't be read just now. Below zero they
+ * owe credits from a refunded purchase they had already spent, which their next purchase pays first.
+ */
 export function creditsLine(credits: NonNullable<MeCredits>): string | null {
-  return credits.balance === null ? null : `Credits: ${credits.balance.toLocaleString("en-US")}`;
+  if (credits.balance === null) return null;
+  if (credits.balance < 0) return `You owe ${(-credits.balance).toLocaleString("en-US")} credits from a refund. Your next purchase pays them first.`;
+  return `Credits: ${credits.balance.toLocaleString("en-US")}`;
 }
 
 /** A day as the menu says it: "Nov 28" (UTC, as the plan's months run). */
