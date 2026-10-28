@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, liveVersionClaims, type TurnFacts } from "../scripts/builder-eval-grade.ts";
+import { alarmDueIn, factsOf, gradeAlarmType, gradeChangedInModule, gradeComposes, gradeLiveReport, gradeNoTemplate, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, gradeUsesTemplate, liveVersionClaims, previewCommandName, previewOptions, templateStats, type TurnFacts } from "../scripts/builder-eval-grade.ts";
 
-const facts = (over: Partial<TurnFacts> = {}): TurnFacts => ({ tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [], ...over });
+const facts = (over: Partial<TurnFacts> = {}): TurnFacts => ({ tools: {}, scheduleFires: 0, autoAlarms: 0, alarmTypeErrors: 0, commandsAs: [], templates: [], ...over });
 
 test("facts: tools without their MCP prefix, schedules fired by hand, alarms that went off, delay-is-a-year errors", () => {
   const history = [
@@ -12,12 +12,72 @@ test("facts: tools without their MCP prefix, schedules fired by hand, alarms tha
       { type: "toolCall", name: "bot__preview", arguments: { bot: "b1", kind: "command", command: "start" } },
       { type: "toolCall", name: "bot__preview", arguments: { bot: "b1", kind: "command", command: "reset", as: "alex" } },
       { type: "toolCall", name: "list_bots", arguments: {} },
+      { type: "toolCall", name: "bot__create_bot", arguments: { name: "mod", description: "Mods", templates: ["Moderation", "leveling"] } },
+      { type: "toolCall", name: "bot__use_template", arguments: { bot: "mod", templates: ["leveling", "tickets"] } },
     ] } },
     { message: { role: "toolResult", timestamp: 21, toolName: "bot__preview", content: [{ type: "text", text: "{\"outcome\":{\"ok\":false,\"error\":\"Error: An alarm's delay is a year (31536000000 ms) at most; for a time, pass a Date or an ISO string\"}}" }] } },
     { message: { role: "toolResult", timestamp: 22, toolName: "bot__preview_transcript", content: [{ type: "text", text: "#12 alarm gw:5 went off" }] } },
   ];
-  assert.deepEqual(factsOf(history, 10), { tools: { preview: 3, list_bots: 1 }, scheduleFires: 1, autoAlarms: 1, alarmTypeErrors: 1, commandsAs: ["reset"] });
-  assert.deepEqual(factsOf({ messages: history }).tools, { save: 1, preview: 3, list_bots: 1 });
+  assert.deepEqual(factsOf(history, 10), { tools: { preview: 3, list_bots: 1, create_bot: 1, use_template: 1 }, scheduleFires: 1, autoAlarms: 1, alarmTypeErrors: 1, commandsAs: ["reset"], templates: ["moderation", "leveling", "tickets"] });
+  assert.deepEqual(factsOf({ messages: history }).tools, { save: 1, preview: 3, list_bots: 1, create_bot: 1, use_template: 1 });
+});
+
+// A template's files, as templateFiles gives them: core and leveling, small.
+const TEMPLATE: Record<string, Record<string, string>> = {
+  core: { "lib/core/index.ts": "core", "lib/core/text.ts": "text" },
+  leveling: { "lib/leveling/index.ts": "leveling", "lib/leveling/settings.ts": "settings" },
+  tickets: { "lib/tickets/index.ts": "tickets" },
+};
+const composedBot = (ids: string[]) => [
+  'import { compose } from "./lib/core/index.ts";', ...ids.map(id => `import ${id} from "./lib/${id}/index.ts";`), "", `const bot = compose([${ids.join(", ")}]);`,
+].join("\n");
+const stats = (saved: Record<string, string>, passed: string[] = []) => templateStats(saved, passed, id => TEMPLATE[id] ?? {}, ["leveling", "tickets", "moderation"]);
+
+test("templates: what a build passed, what it changed in the templates after, whether bot.ts still composes them", () => {
+  const made: Record<string, string> = { ...TEMPLATE.core, ...TEMPLATE.leveling, "bot.ts": composedBot(["leveling"]) };
+  assert.deepEqual(stats(made, ["leveling"]), { passed: ["leveling"], modules: ["leveling"], core: true, changed: [], added: [], removed: [], composes: true, coreEdited: false });
+  // Changed in the module (its settings), a file of its own added there: not core.
+  const custom = stats({ ...made, "lib/leveling/settings.ts": "settings, Booster doubles", "lib/leveling/booster.ts": "x" }, ["leveling"]);
+  assert.deepEqual([custom.changed, custom.added, custom.coreEdited], [["lib/leveling/settings.ts"], ["lib/leveling/booster.ts"], false]);
+  assert.equal(gradeChangedInModule(custom, "leveling").pass, true);
+  // lib/core edited, or a module file removed.
+  const core = stats({ ...made, "lib/core/text.ts": "mine" }, ["leveling"]);
+  assert.deepEqual([core.changed, core.coreEdited], [["lib/core/text.ts"], true]);
+  assert.equal(gradeChangedInModule(core, "leveling").pass, false, "nothing inside leveling, and core edited");
+  const { "lib/leveling/settings.ts": _, ...without } = made;
+  assert.deepEqual(stats(without).removed, ["lib/leveling/settings.ts"]);
+  // bot.ts that no longer lists a module it has (or never composed) doesn't compose.
+  const both = { ...made, ...TEMPLATE.tickets, "bot.ts": composedBot(["leveling", "tickets"]) };
+  assert.equal(gradeComposes(stats(both, ["tickets"]), ["leveling", "tickets"]).pass, true);
+  assert.equal(stats({ ...both, "bot.ts": composedBot(["leveling"]) }).composes, false, "tickets is there, not composed");
+  assert.equal(gradeComposes(stats(made), ["leveling", "tickets"]).pass, false, "no tickets");
+  assert.equal(stats({ ...made, "bot.ts": "export default {};" }).composes, false);
+  // Uses a template: passed some ids, and the code has the module (a combo's id passes for its modules).
+  assert.equal(gradeUsesTemplate(stats(both, ["community"]), "tickets").pass, true);
+  assert.equal(gradeUsesTemplate(stats(both), "tickets").pass, false, "written by hand, not from the tool");
+  assert.equal(gradeUsesTemplate(stats(made, ["leveling"]), "tickets").pass, false);
+  // A bot templates don't fit (dicey): none passed, no core, no module.
+  assert.equal(gradeNoTemplate(stats({ "bot.ts": "export default {};" })).pass, true);
+  assert.equal(gradeNoTemplate(stats(made, ["leveling"])).pass, false);
+  assert.equal(gradeNoTemplate(stats({ "bot.ts": "x" }, ["leveling"])).pass, false, "it passed one, though the code lost it");
+});
+
+test("previews of a grouped command: by its name alone, wherever the person's words put it; options filled to run", () => {
+  const commands = [
+    { name: "warnings", group: "mod" }, { name: "open", group: "ticket", options: [{ name: "topic", type: "string", required: true }] }, { name: "close", group: "ticket" },
+    { name: "show", group: "stats" }, { name: "roll" },
+  ];
+  assert.equal(previewCommandName(commands, "roll"), "roll");
+  assert.equal(previewCommandName(commands, "warnings"), "warnings", "a grouped command is previewed by its name");
+  assert.equal(previewCommandName(commands, "mod warnings"), "warnings");
+  assert.equal(previewCommandName(commands, "ticket"), "open", "a group of several: its open one");
+  assert.equal(previewCommandName(commands, "stats"), "show", "a group of one: it");
+  assert.equal(previewCommandName(commands, "nope"), "nope", "unknown: as asked, so the preview says so");
+  const ban = { name: "ban", options: [{ name: "member", type: "user", required: true }, { name: "reason", type: "string" }, { name: "duration", type: "string", required: true }, { name: "days", type: "integer", required: true, choices: [{ value: 0 }, { value: 7 }] }, { name: "silent", type: "boolean", required: true }] };
+  assert.deepEqual(previewOptions(ban), { member: "sam", duration: "10m", days: 0, silent: false });
+  assert.deepEqual(previewOptions(ban, { reason: "spam", member: "alex" }), { member: "alex", reason: "spam", duration: "10m", days: 0, silent: false });
+  assert.deepEqual(previewOptions({ name: "rank", options: [{ name: "member", type: "user" }] }), { member: "sam" }, "a member option, even optional: mod commands need a target");
+  assert.deepEqual(previewOptions({ name: "open", options: [{ name: "topic", type: "string", required: true }] }, { topic: "billing" }), { topic: "billing" });
 });
 
 test("live claims: the version nearest a word for live, not what publishing would make", () => {
