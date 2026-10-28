@@ -744,6 +744,8 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
   const client = useQueryClient();
   const navigate = useNavigate();
   const [typed, setTyped] = useState("");
+  // Phone keyboards capitalize the first letter and add spaces: the name matches ignoring case and outer whitespace.
+  const confirmed = typed.trim().toLowerCase() === bot.name.toLowerCase();
   const inputId = useId();
   const remove = useMutation({
     mutationFn: () => api.deleteBot(bot.id),
@@ -791,13 +793,13 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
           className="grid gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (typed === bot.name) remove.mutate();
+            if (confirmed) remove.mutate();
           }}
         >
           <label htmlFor={inputId} className="text-[13px] text-muted-foreground">
             Type <strong className="text-dc-strong">{bot.name}</strong> to confirm
           </label>
-          <input id={inputId} value={typed} autoComplete="off" autoFocus onChange={(event) => setTyped(event.target.value)} className={cn(field, "sm:w-full")} />
+          <input id={inputId} value={typed} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus onChange={(event) => setTyped(event.target.value)} className={cn(field, "sm:w-full")} />
         </form>
         {remove.isError ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
@@ -808,7 +810,7 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
           <AlertDialogCancel asChild>
             <Button variant="text-link">Cancel</Button>
           </AlertDialogCancel>
-          <Button type="submit" form="delete-bot" variant="danger" disabled={typed !== bot.name || remove.isPending}>
+          <Button type="submit" form="delete-bot" variant="danger" disabled={!confirmed || remove.isPending}>
             Delete {bot.name}
           </Button>
         </AlertDialogFooter>

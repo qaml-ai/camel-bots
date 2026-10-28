@@ -315,7 +315,11 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(dialog.getByRole("link", { name: "Download a copy first" })).toHaveAttribute("download", "mochi-two.sqlite");
   const remove = dialog.getByRole("button", { name: "Delete mochi-two" });
   await expect(remove).toBeDisabled();
-  await dialog.getByLabel(/Type mochi-two/).fill("mochi-two");
+  // A phone keyboard's capital and trailing space still confirm; another name does not.
+  await dialog.getByLabel(/Type mochi-two/).fill("mochi-tw");
+  await expect(remove).toBeDisabled();
+  await expect(dialog.getByLabel(/Type mochi-two/)).toHaveAttribute("autocapitalize", "none");
+  await dialog.getByLabel(/Type mochi-two/).fill("Mochi-two ");
   await remove.click();
   await expect(page.getByText("mochi-two is deleted")).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
