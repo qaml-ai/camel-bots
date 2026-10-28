@@ -57,9 +57,10 @@ export function typedApproval(text: string, tool: string, names: readonly string
 
 /**
  * Why an approval about a bot the person doesn't have was declined without asking them (camel-builder named an id it
- * made up, or a bot deleted since): what camel-builder reads in the call's result.
+ * made up, or a bot deleted since): what camel-builder reads in the call's result. `deleted`: who deleted it and when,
+ * when the server knows (src/api/builder.ts `deletedNote`).
  */
-export const unknownBotReason = (bot: string) =>
-  `${UNKNOWN_BOT} "${bot}", so they weren't asked. Call list_bots, then call again with the right bot's id.`;
+export const unknownBotReason = (bot: string, deleted?: string) =>
+  `${UNKNOWN_BOT} "${bot}", so they weren't asked. ${deleted ?? "Call list_bots, then call again with the right bot's id."}`;
 /** How that reason begins: a card whose call was declined with it says so (the chat finds it in the call's result). */
 export const UNKNOWN_BOT = "the person has no bot";

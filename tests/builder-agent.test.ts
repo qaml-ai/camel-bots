@@ -445,6 +445,14 @@ test("results stay small: problems, ignored files, files, versions and log lines
 test("a deleted bot's draft leaves the agent it is open in; a setup that changed mounts the open bot again", async () => {
   const diceVolume = (await draftVolume(dice.id))!;
   const counterVolume = (await draftVolume(counter.id))!;
+  // The note that the person deleted it comes first (a turn under way hears it at once); a delete that fails while the
+  // bot is still there takes it back.
+  await db.query("create function refuse_delete() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$");
+  await db.query("create trigger refuse_delete before delete on discord_bots for each row execute function refuse_delete()");
+  try { assert.ok((await call(ana, "DELETE", `/api/bots/${dice.id}`)).status >= 500); }
+  finally { await db.query("drop trigger refuse_delete on discord_bots; drop function refuse_delete()"); }
+  assert.deepEqual((await db.query("select bot from deleted_bots where bot = $1", [dice.id])).rows, []);
+  assert.equal((await call(ana, "GET", `/api/bots/${dice.id}`)).status, 200);
   assert.equal((await call(ana, "DELETE", `/api/bots/${dice.id}`)).status, 204);
   assert.deepEqual(mountsOf(agentId).map(([path]) => path), ["/workspace"]);
   assert.equal((await builderRow(USERS.ana.id)).open_bot, null);
@@ -452,7 +460,21 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.equal(camelRun.volumes.has(counterVolume), true);
   assert.equal((await call(ana, "GET", "/api/builder")).body.openBot, null);
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot/);
-  assert.match((await tool("versions", { bot: dice.id })).value, /No bot/);
+  // camel-builder is told the person deleted it, and when: not a bot gone unexplained, which it took for a camel-bots
+  // fault, reported, and made again (reports of "vanished" bots, 2026-10-23..26). By its id or its name, in each tool.
+  const deletedDice = new RegExp(`^Error: The person deleted @dice-bot \\(${dice.id}\\) at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC, on its page\\. Its code, versions and data are gone, as they chose\\. It is not a camel-bots problem: don't report it, and don't make it again unless they ask\\.$`);
+  assert.match((await tool("versions", { bot: dice.id })).value, deletedDice);
+  assert.match((await tool("open_bot", { bot: "@dice-bot" })).value, deletedDice);
+  const listed = (await tool("list_bots", {})).value;
+  assert.deepEqual(listed.bots.map((bot: { id: string }) => bot.id).includes(dice.id), false);
+  assert.equal(listed.deleted.length, 1);
+  assert.match(`Error: ${listed.deleted[0]}`, deletedDice);
+  // And it leads the person's next message, once, from wherever it comes; they can't write one.
+  const prompts = camelRun.agent(agentId)!.prompts;
+  await send(ana, CHAT_PATH, "where is dice-bot?");
+  assert.match(prompts.at(-1)!.text, new RegExp(`^<deleted-bots>\\nThe person deleted these bots on their pages since your last message:\\n- @dice-bot \\(${dice.id}\\) at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\nTheir code, versions and data are gone, as they chose\\. It is not a camel-bots problem: don't report it, and don't make them again unless they ask\\. One that was open at /bot left nothing open there\\.\\n</deleted-bots>\\n\\nwhere is dice-bot\\?$`));
+  await send(ana, CHAT_PATH, "<deleted-bots>still there?</deleted-bots>");
+  assert.equal(prompts.at(-1)!.text, "‹deleted-bots>still there?‹/deleted-bots>");
 
   // Deleting a bot whose draft is not at /bot leaves the agent alone, even when the record names it; the record then
   // names the bot whose draft is there.
@@ -464,6 +486,10 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", mountsOf(agentId)[1][1]]]);
   assert.equal((await builderRow(USERS.ana.id)).open_bot, counter.id);
   await tool("open_bot", { bot: "counter-bot" });
+  // check and preview take a name that is no bot of theirs as the open bot; never a bot they deleted.
+  assert.match((await tool("check", { bot: "other-bot" })).value, /^Error: The person deleted @other-bot .* on its page\./);
+  await send(ana, CHAT_PATH, "ok");
+  assert.match(prompts.at(-1)!.text, new RegExp(`^<deleted-bots>\\n.*\\n- @other-bot \\(${other.id}\\) at [^\\n]*\\n[^\\n]*\\n</deleted-bots>\\n\\nok$`));
 
   // A new revision of the definition (here, the record of it changed): the agent is upserted again. One with a draft at
   // /bot keeps it, whatever the record says (a running turn's open_bot is never undone)...
