@@ -27,10 +27,13 @@ test("camel-builder's free AI used up: buy credits, or (at the day's cap) that i
   assert.equal(builderDayUsed(undefined, "balance", 50, at19), dailyBuilderLimit(50, at19));
 });
 
-test("camel-builder is told the free amounts, where credits are bought, and never to promise free AI", () => {
-  const note = creditsNote(APP);
-  assert.match(note, /\$1 of yours/);
+test("camel-builder is told the free amounts as configured, where credits are bought, and never to promise free AI", () => {
+  const note = creditsNote(APP, { builderUsd: 1, botUsd: 1 });
+  assert.match(note, /\$1 of yours \(about 20 messages\)/);
   assert.match(note, /\$1 for each of the person's bots/);
+  const other = creditsNote(APP, { builderUsd: 2, botUsd: 0.5 });
+  assert.match(other, /\$2 of yours \(about 40 messages\) and \$0\.50 for each of the person's bots/);
+  assert.match(other, /1,000 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes(STORE));
   assert.match(note, /1,000 credits are \$9\.99/);
@@ -44,6 +47,8 @@ test("a worker stopped for credit says camel-builder's AI is used up while paid 
   assert.equal(ended({ stopped: "spend_limit", code: "end_user_credit", reason: "balance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
   assert.equal(ended({ code: "end_user_credit", reason: "balance", error: "This end user has used today's allowance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
   assert.equal(ended({ stopped: "spend_limit" }, false), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
+  // The tenant's monthly cap is not the person's day: no "AI for today", even with paid credits on.
+  assert.equal(ended({ stopped: "spend_limit", limit: "tenant" }, true), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
 });
 
 test("a bot's free AI used: the owner's words, the email's Buy credits, and a DM without the link (its buttons carry it)", () => {

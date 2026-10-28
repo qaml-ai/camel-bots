@@ -34,8 +34,8 @@ type Name = keyof typeof USERS;
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
 const v8 = new V8Exec({ prespawn: 0 });
-/** What a DM to each user gets back from Discord: ok, 50007, or an error. */
-const dmAnswer: Record<string, "ok" | "closed" | "no_mutual" | "error"> = {};
+/** What a DM to each user gets back from Discord: ok, 50007, an error, or (`premium`) 50035 for one with buy buttons (a SKU not published yet). */
+const dmAnswer: Record<string, "ok" | "closed" | "no_mutual" | "error" | "premium"> = {};
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
   const signedIn = Object.keys(USERS).find(name => req.headers.authorization === `Bearer token-${name}`) as Name | undefined;
@@ -47,6 +47,7 @@ discord.handler = async req => {
     if (answer === "closed") return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
     if (answer === "no_mutual") return { status: 403, body: { code: 50278, message: "Cannot send messages to this user due to having no mutual guilds" } };
     if (answer === "error") return { status: 400, body: { code: 50035, message: "Invalid Form Body" } };
+    if (answer === "premium" && JSON.stringify(req.body.components ?? []).includes('"style":6')) return { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { components: { _errors: [{ code: "BUTTON_SKU_INVALID", message: "Invalid SKU" }] } } } };
     return { body: { id: discord.nextId() } };
   }
   const member = new RegExp(`^/guilds/${GUILD}/members/(\\d+)$`).exec(req.path)?.[1];
@@ -728,5 +729,40 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   assert.deepEqual((await ledger(bos)).map(row => [row.via, row.result, row.detail]), [["dm", "skipped", "opted out"]]);
   assert.equal(dmsTo(USERS.bo.id).length, 0);
   await me(cookies.bo, { notifyOffline: true });
-  await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events");
+
+  // Refused short of the line: camelRun holds a call's input before making it, so a bot can be refused at 95%. Past half
+  // its free amount, a record of it today counts: a voice call ended for the budget, an agent turn ended on the day's
+  // budget (not its own turn's), an event failed with the day's words. Nothing recorded, or under half: not yet.
+  delete held[USERS.cy.id];
+  await db.query("update permission_notices set at = now() - interval '7 hours'");
+  const voiced = await spent("cy", "4", 0.95);
+  await spent("cy", "5", 0.95);
+  const little = await spent("cy", "6", 0.3);
+  const turned = await spent("cy", "7", 0.7);
+  const failed = await spent("cy", "8", 0.7);
+  const ownTurn = await spent("cy", "9", 0.7);
+  await db.query("insert into voice_sessions_ended (session, bot, guild, reason, ended_at) values ('fa4', $1, $3, 'budget', now()), ('fa6', $2, $3, 'budget', now())", [voiced, little, GUILD]);
+  const turn = (id: string, bot: string, outcome: unknown) => db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, cost_usd, ended_at)
+    values ($1, $2, 'helper', 'k', 'agent', 'ended', 0.3, $3, 0.3, now())`, [id, bot, JSON.stringify(outcome)]);
+  await turn("fa7", turned, { phase: "error", text: "", error: { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" } });
+  await turn("fa9", ownTurn, { phase: "error", text: "", error: { code: "budget", message: "This turn used its own budget ($0.3) before answering" } });
+  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, channel, at)
+    values ($1, 1, 'message', false, 'code', 'Error: This bot has used today''s AI budget ($1); it resets at midnight UTC', 5, 'n', $2, now())`, [failed, CHANNEL]);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free4", "free7", "free8"]);
+
+  // Discord refuses the DM's buy buttons (a SKU not published yet): it goes once more without them, with the store's
+  // link in its words (the email's text), never nothing.
+  dmAnswer[USERS.cy.id] = "premium";
+  const errors = console.error;
+  console.error = () => {};
+  try { assert.ok(await freeAi.deliverFreeAi() >= 1); } finally { console.error = errors; }
+  const [refusedDm, plainDm] = dmsTo(USERS.cy.id);
+  assert.deepEqual(refusedDm!.body.components, [buyRow(skus)]);
+  const plain = freeAiNotice({ id: voiced, name: "free4" }, storeUrl(APP), publicUrl);
+  assert.equal(plainDm!.body.content, plain.text);
+  assert.ok(plainDm!.body.content.includes(`Buy credits: ${storeUrl(APP)}`));
+  assert.equal("components" in plainDm!.body, false);
+  assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
+  delete dmAnswer[USERS.cy.id];
+  await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events; delete from voice_sessions_ended; delete from bot_agent_turns");
 });

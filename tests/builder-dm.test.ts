@@ -91,6 +91,8 @@ const camelRun = await fakeCamelRun();
 const keys = ed25519();
 /** Users whose DMs the app can't open (Discord's 50007), and the DM channel /users/@me/channels opens. */
 const closedDms = new Set<string>();
+/** Discord refuses a message with premium buttons (a 400, 50035: their SKU isn't published yet). */
+let refusePremium = false;
 rest.handler = req => {
   if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
   if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -106,6 +108,9 @@ rest.handler = req => {
   }
   const posted = /^\/channels\/(\d+)\/messages$/.exec(req.path);
   if (req.method === "POST" && posted && [...closedDms].some(name => DMS[name as Who] === posted[1])) return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
+  if (req.method === "POST" && posted && refusePremium && JSON.stringify(req.body?.components ?? []).includes('"style":6')) {
+    return { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { components: { _errors: [{ code: "BUTTON_SKU_INVALID", message: "Invalid SKU" }] } } } };
+  }
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
@@ -1814,10 +1819,37 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     const web = await call(await signIn("pc"), "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
     assert.equal(web.status, 429);
     assert.match(JSON.stringify(web.body), /free_ai_used/);
+
+    // Discord refuses the buy buttons (a SKU not published yet): the words go once more without them, with the store's link.
+    refusePremium = true;
+    const errors = console.error;
+    console.error = () => {};
+    try {
+      dm("pc", "still there?");
+      await until(() => posts("pc").some(post => (post.body.content ?? "").includes("Buy credits in camelBot's store: ")), 5000);
+    } finally { console.error = errors; refusePremium = false; }
+    const [refusedPost, plainPost] = posts("pc").slice(-2);
+    assert.deepEqual(refusedPost!.body.components, [buyRow(skus)]);
+    // The same words (`words`, less its end), then the store.
+    assert.match(plainPost!.body.content, new RegExp(`${words.source.slice(0, -1)}\\n\\nBuy credits in camelBot's store: https://discord\\.com/application-directory/${APP}/store$`));
+    assert.equal("components" in plainPost!.body, false);
+
+    // The tenant's monthly cap stops a turn: not the person's day, so the daily limit's words, and nothing to buy.
+    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    const offered = posts("pc").filter(post => JSON.stringify(post.body.components ?? []).includes('"style":6')).length;
+    const toldBefore = told().length;
+    dm("pc", "one more thing");
+    const capped = await prompted("pc", "one more thing");
+    camelRun.end(agentOf("pc")!.id, capped.requestId, { reply: "", stopped: "spend_limit", code: "spend_limit", limit: "tenant" });
+    await eventually(async () => (await turnOf(capped.requestId))?.state === "ended", 8000);
+    await until(() => [...posts("pc"), ...edits("pc")].some(request => /camel-builder's own daily limit \(\$[\d.]+, separate from your bots' AI budget\) is used up/.test(request.body.content ?? "")), 5000);
+    assert.equal(told().length, toldBefore);
+    assert.equal(posts("pc").filter(post => JSON.stringify(post.body.components ?? []).includes('"style":6')).length, offered);
   } finally {
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
     camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    refusePremium = false;
   }
 });
 

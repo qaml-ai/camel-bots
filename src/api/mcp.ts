@@ -392,9 +392,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
       // With paid credits on, a turn camelRun's end-user credit stopped (as it started, or mid-way): what it wrote, then
-      // the free AI's words and where credits are bought, not camelRun's own words.
+      // the free AI's words and where credits are bought, not camelRun's own words. Another spend limit (the tenant's
+      // monthly cap) is not the person's day: it fails as before, with nothing to buy.
       const result = record.outcome?.result;
-      if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget" || (result?.stopped ?? record.stopped) === "spend_limit" || result?.code === "spend_limit")) {
+      if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget")) {
         return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(endUserCredit(result)?.reason) };
       }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;

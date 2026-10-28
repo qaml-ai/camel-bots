@@ -32,7 +32,7 @@ import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
-import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type EndUserCredits } from "../app/credits.ts";
+import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { CREDIT_DAILY_LIMIT, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS } from "../app/credit-skus.ts";
@@ -190,13 +190,18 @@ export const builderFreeUsed = (reason: string | null | undefined, now = Date.no
 export const builderDayUsed = (paidCredits: PaidCredits | undefined, reason: string | null | undefined, dailyUsd: number, now = Date.now()) =>
   paidCredits ? builderFreeUsed(reason, now) : dailyBuilderLimit(dailyUsd, now);
 
+/** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
+const BUILDER_MESSAGE_USD = 0.05;
+const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
+
 /**
  * What camel-builder is told of free AI and credits while paid credits are on (docs/paid-credits.md), after its
- * instructions: the free amounts, where credits are bought, and never to promise free AI it can't give.
+ * instructions: the free amounts as configured (`free`: BUILDER_DAILY_USD and AI_DAILY_USD), where credits are bought,
+ * and never to promise free AI it can't give.
  */
-export const creditsNote = (applicationId: string) => [
+export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }) => [
   "## Free AI and credits",
-  "- Free AI comes every UTC day: $1 of yours (about 20 messages) and $1 for each of the person's bots (`ctx.ai`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.",
+  `- Free AI comes every UTC day: ${dollars(free.builderUsd)} of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${dollars(free.botUsd)} for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   `- Past that, credits keep you and all their bots going. They are used after the free AI, and a day uses ${CREDIT_DAILY_LIMIT} credits at most.`,
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   "- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits.",
@@ -733,7 +738,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId)}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts())}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -1251,6 +1256,12 @@ export class Builder {
    */
   dayUsed(reason?: string | null, dailyUsd = this.limits.dailyUsd): string {
     return builderDayUsed(this.config.paidCredits, reason, dailyUsd);
+  }
+
+  /** The free amounts a UTC day, as camelRun's allowances are configured (BUILDER_DAILY_USD, AI_DAILY_USD): creditsNote's. */
+  private freeAmounts(): { builderUsd: number; botUsd: number } {
+    const configured = this.config.credits.options as Partial<CreditsOptions> | undefined;
+    return { builderUsd: configured?.builderDailyUsd ?? this.limits.dailyUsd, botUsd: configured?.botDailyUsd ?? 1 };
   }
 
   /**

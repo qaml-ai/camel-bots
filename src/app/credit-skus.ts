@@ -5,6 +5,7 @@
  * grants them or charges them, and the free amounts are whatever BUILDER_DAILY_USD and AI_DAILY_USD say.
  */
 import { ComponentType } from "../discord/api.ts";
+import { DiscordApiError } from "../discord/rest.ts";
 
 export const CREDIT_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan"] as const;
 export type CreditProduct = (typeof CREDIT_PRODUCTS)[number];
@@ -92,3 +93,14 @@ export const premiumButton = (sku: string) => ({ type: ComponentType.BUTTON, sty
 
 /** An action row with a premium button for each pack and the plan. */
 export const buyRow = (skus: CreditSkus) => ({ type: ComponentType.ACTION_ROW, components: CREDIT_PRODUCTS.map(name => premiumButton(skus.sku[name])) });
+
+/**
+ * Whether Discord refused a message for what is in it (a 4xx that isn't about access, the channel or the rate: 400 and
+ * 50035 Invalid Form Body, say). A message with the buy buttons is then sent once more without them (withStoreLink):
+ * a SKU not yet published can't have one.
+ */
+export const premiumRefused = (error: unknown) =>
+  error instanceof DiscordApiError && error.status >= 400 && error.status < 500 && ![401, 403, 404, 429].includes(error.status);
+
+/** Words with where to buy credits after them: for a message without Discord's buy buttons. */
+export const withStoreLink = (text: string, applicationId: string) => `${text}\n\nBuy credits in camelBot's store: ${storeUrl(applicationId)}`;

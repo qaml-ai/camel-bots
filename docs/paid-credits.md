@@ -61,15 +61,23 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), take away what is
   left of the previous month's plan credits, then grant 1,250 (key `discord-plan:<subscription id>:<period start>`).
   Discord sends no entitlement event on renewal.
+- **Plan cancelled** (`SUBSCRIPTION_UPDATE` with status ENDING, 2; Discord's statuses are ACTIVE 0, INACTIVE 1,
+  ENDING 2): kept (credit_subscriptions), so the wallet says when the plan ends rather than that it renews. Resumed
+  (ACTIVE again), it renews again. Its period over, the wallet has no plan, though the entitlement's end may come later.
 - **Plan ended** (`ENTITLEMENT_UPDATE` with `ends_at` passed): take away what is left of the last month's credits.
-- **Refunded** (`ENTITLEMENT_DELETE`, or an entitlement listed `deleted`): take back what was granted for it, at most
-  the balance (camelRun refunds never take a balance below zero; the rest is logged). Discord refunds packs never
-  and the plan within 5 days of buying it.
+- **Refunded** (`ENTITLEMENT_DELETE`, or an entitlement listed `deleted`): take back what was granted for it (key
+  `discord-refund:<entitlement>`), at most the balance (a camelRun refund never takes a balance below zero). What it
+  couldn't take was spent already: it is owed. It is recorded (`unrecovered`), logged, and taken with a negative
+  adjustment (key `discord-refund-debt:<entitlement>`; camelRun checks no balance for an adjustment), so the balance
+  goes below zero and the person's next purchase repays it first. Until then nothing paid can be spent. Discord
+  refunds packs never and the plan within 5 days of buying it.
 - **Missed events**: a reconciler on the purchases lease lists our SKUs' entitlements every 5 minutes
-  (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false`: packs of the last 31 days, plans all),
-  grants and consumes any pack not done, and for each live plan whose month is over reads the person's subscription
-  (`GET /skus/{sku}/subscriptions?user_id=`) to grant a month not yet granted. The gateway path is for speed; the
-  reconciler is what makes it right.
+  (`GET /applications/{app}/entitlements?sku_ids=…&exclude_deleted=false&after=…`: packs from an id for 31 days ago,
+  plans from `after=0`; always with `after`, which lists the oldest first, a page of 100 at a time: without it Discord
+  lists the newest first), grants and consumes any pack not done, and for each live plan whose month is over reads the
+  person's subscription (`GET /skus/{sku}/subscriptions?user_id=`) to grant a month not yet granted. The gateway path
+  is for speed; the reconciler is what makes it right. An event that fails 30 times (about 4 hours) is given up,
+  loudly (`purchase_event_abandoned`): the reconciler still grants what Discord lists.
 - **Where it runs** (src/app/purchases.ts): the events arrive on a gateway task (production's `camel-bots-gateway`,
   where two tasks may hold shard 0 while a deploy overlaps). It only writes each to `credit_events`, once (two
   copies are one row), so a grant never holds up the gateway or its drain. The node holding the `ops:purchases` lease
@@ -78,8 +86,9 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   5 for the plan); a wrong one's purchases wait, said loudly, rather than being granted at the wrong amount.
 
 "What is left of a month's plan credits": plan credits are spent first, so it is the month's grant less the paid
-spend since it (camelRun's per-day `paidCharged`, from the grant's UTC day) and the credits spent since on a bot
-without the line, never below 0 nor above the balance.
+spend since it (camelRun's per-day `paidCharged`, from the grant's UTC day, less that day's paid spend before the
+grant: camelRun's `today.paidSpent` as the month is granted, kept as `paid_before`, which packs or the month before
+paid for) and the credits spent since on a bot without the line, never below 0 nor above the balance.
 
 The buyer is the entitlement's `user_id`: a Discord user id, which is a camelBots account id. Someone without an
 account still gets the credit; it is there when they sign in.
@@ -99,9 +108,18 @@ app's team can make them.
 
 What each place says when camel-builder's free AI is used up (`builderFreeUsed`, by camelRun's `reason`): "camel-builder's
 free AI for today is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." At the day's
-cap (`daily_limit`, `bucket_limit`), that it is reached and resets at midnight UTC, with no buy buttons or link. The web
-chat's refusal is a 429 `free_ai_used` (or `credit_day_limit`) while paid credits are on, `builder_limit` as before
-while off. A bot that used its free AI tells its owner once that day (docs/operations/owner-notices.md).
+cap (`daily_limit`, `bucket_limit`), that it is reached and resets at midnight UTC, with no buy buttons or link. Only
+camelRun's end-user credit says so: the tenant's monthly cap (a spend limit without an end-user reason, or a service
+refusal) keeps the daily limit's or the service's words, with nothing to buy. The web chat's refusal is a 429
+`free_ai_used` (or `credit_day_limit`) while paid credits are on, `builder_limit` as before while off. A turn the web
+chat sees stopped for credit says "camel-builder's AI for today is used up. It comes back at midnight UTC, or buy
+credits to keep going." with the store's link: its history doesn't say which reason, so the words fit both. A bot
+that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
+show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since
+camelRun holds a call's input before making it (docs/operations/owner-notices.md).
+
+If Discord refuses a message's buy buttons (a 4xx, as while a SKU is unpublished), it goes once more without them,
+with the store's link in its words: camelBot's DMs and the owner notice's DM are never left unsent.
 
 Discord does not sell Premium Apps on mobile yet: a person on a phone sees the buttons but may need a desktop to buy.
 
@@ -112,7 +130,10 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
 - **The switch**: `PUT /api/bots/{id}/made-with` (`{ shown }`), and a bot's `madeWith` in one bot's answers (whether
   it shows, why: `plan`, `paid` until a date, `short`, or `shown`, and the store link). Off without the plan spends 100
   credits at once with the key `made-with:<bot>:<period start>`; too few is 402 `credits_short`, nothing taken. The
-  period's start is kept before the spend, so a retry or a second click spends the same key.
+  period's start is kept before the spend, so a retry or a second click spends the same key, with the same words
+  (they name the bot by its id: camelRun refuses a key used again with other words, so a rename must not change
+  them). The 30 days run from that start, or from when the spend's answer is recorded if later: a spend that got no
+  answer and is asked again days later pays for 30 days from then.
 - **Renewal**: a round every 5 minutes on the `credits:made-with` lease renews each switched-off bot 30 minutes before
   its period ends: nothing with the plan, else the next 30 days from the end of this one. Too few, and it's switched
   back on and its Settings say so.
@@ -145,7 +166,9 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    last 31 days and test plans still live.
 4. One Terraform apply (`infra/apply.sh`) sets `CREDIT_SKUS`, `BUILDER_DAILY_USD=1` and `AI_DAILY_USD=1` together:
    the free amounts drop the moment people can buy.
-5. Publish the SKUs.
+5. Publish the SKUs right after the apply. In the minutes between, Discord refuses the buy buttons of an unpublished
+   SKU: those messages go again without them, with the store's link, and the reconciler grants anything bought
+   meanwhile.
 
 Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
 

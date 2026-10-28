@@ -14,7 +14,7 @@ import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
-import { buyRow, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 
 /**
  * Telling owners their own app's bot went offline (docs/operations/owner-notices.md). Every few minutes, on whichever
@@ -249,10 +249,27 @@ export const PERMISSION_LIMITS = Object.freeze({
 });
 
 /**
- * When a bot used its free AI today (deliverFreeAi): its spend reached this share of the free amount. camelRun cuts a
- * run at the line, billing what it held, so the record reaches the amount give or take rounding.
+ * When a bot used its free AI today (deliverFreeAi): its spend reached `usedShare` of the free amount (camelRun cuts a
+ * run at the line, billing what it held, so the record reaches the amount give or take rounding); or, past
+ * `refusedShare` of it, camelRun refused or stopped its AI for the day (REFUSED_TODAY_SQL). camelRun holds a call's
+ * input and some of its answer before making it, so a bot can be refused well short of the line (a long prompt, a
+ * voice call); below `refusedShare` the records aren't looked at, to keep the round cheap.
  */
-export const FREE_AI_LIMITS = Object.freeze({ usedShare: 0.99 });
+export const FREE_AI_LIMITS = Object.freeze({ usedShare: 0.99, refusedShare: 0.5 });
+
+/** Today since midnight UTC, as a timestamptz. */
+const TODAY_UTC = "((now() at time zone 'utc')::date at time zone 'utc')";
+/**
+ * SQL for whether bot `s.bot` was refused AI for its day today, as our records say: a voice call camelRun ended for
+ * the budget (voice_sessions_ended), an agent turn that ended on the day's budget (its own turn budget aside; a
+ * preview's spends camel-builder's), or an event that failed with the day's words (src/app/ai.ts, src/app/agents.ts
+ * `dailyLimit`).
+ */
+const REFUSED_TODAY_SQL = `(
+  exists (select 1 from voice_sessions_ended v where v.bot = s.bot and v.reason = 'budget' and v.ended_at >= ${TODAY_UTC})
+  or exists (select 1 from bot_agent_turns t where t.bot = s.bot and t.state <> 'running' and t.preview is null and t.ended_at >= ${TODAY_UTC}
+    and (t.outcome->'error'->>'message' like 'This bot has used today''s AI budget%' or (t.outcome->>'stopped' = 'budget' and t.cost_usd < t.budget_usd * 0.99)))
+  or exists (select 1 from bot_events e where e.bot = s.bot and not e.ok and e.at >= ${TODAY_UTC} and e.error like '%used today''s AI budget%'))`;
 
 /** One channel a bot's sends were refused in: its name and server's when known, and what it lacks there when known. */
 export interface RefusedChannel {
@@ -840,8 +857,11 @@ interface BotNoticeDue {
   schedule?: string;
   /** Not to be told, and why (recorded `skipped`, as an opt-out is): a free-AI notice to someone who holds credits. */
   skip?: string;
-  /** The DM, when it isn't the notice's text: its own words, and components under them (Discord's buy buttons). */
-  dm?: { text: string; components?: unknown[] };
+  /**
+   * The DM, when it isn't the notice's text: its own words, and components under them (Discord's buy buttons); `plain`,
+   * what goes instead when Discord refuses the buttons (premiumRefused): words with the store's link.
+   */
+  dm?: { text: string; components?: unknown[]; plain?: string };
 }
 
 /** A notice of a bot that used its free AI today, as `plan` says it would go now (only those due; nothing is sent or written). */
@@ -1151,10 +1171,11 @@ export class OwnerNotices {
   /**
    * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend: ctx.ai, agents and
    * voice, what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
-   * botDailyUsd), not told of today. camelRun refuses or cuts the bot's AI there unless its owner holds credits, so it's
-   * the day used, wherever it showed (a ctx.ai error, an agent's turn, a voice call ending). An owner told anything in
-   * the quiet hours, or just told of an app or placement, waits. Each owner's wallet is read once (`credits`; null: it
-   * couldn't be read), and holding credits marks the notice `skip`.
+   * botDailyUsd), or that camelRun refused AI for the day short of it (FREE_AI_LIMITS), not told of today. camelRun
+   * refuses or cuts the bot's AI there unless its owner holds credits, so it's the day used, wherever it showed (a
+   * ctx.ai error, an agent's turn, a voice call ending). An owner told anything in the quiet hours, or just told of an
+   * app or placement, waits. Each owner's wallet is read once (`credits`; null: it couldn't be read), and holding
+   * credits marks the notice `skip`.
    */
   private async dueFreeAi(): Promise<Array<BotNoticeDue & { credits: number | null }>> {
     const { db, publicUrl, paidCredits } = this.options;
@@ -1162,9 +1183,10 @@ export class OwnerNotices {
     const { rows } = await db.query(`
       select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
       from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
-      where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0 and s.usd >= coalesce(u.ai_daily_usd, $1) * $2
+      where s.day = (now() at time zone 'utc')::date and coalesce(u.ai_daily_usd, $1) > 0
+        and (s.usd >= coalesce(u.ai_daily_usd, $1) * $2 or (s.usd >= coalesce(u.ai_daily_usd, $1) * $4 and ${REFUSED_TODAY_SQL}))
         and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
-      order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED]);
+      order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
     const wallets = new Map<string, Promise<number | null>>();
     const due = [];
     for (const row of rows) {
@@ -1180,7 +1202,7 @@ export class OwnerNotices {
       due.push({
         bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
         firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)] }, ...(credits ? { skip: "holds credits" } : {}),
+        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.text }, ...(credits ? { skip: "holds credits" } : {}),
       });
     }
     return due;
@@ -1244,7 +1266,7 @@ export class OwnerNotices {
       if (skipped) continue;
       let result = "sent", detail: string | null = null;
       try {
-        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components);
+        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
         else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
@@ -1359,10 +1381,22 @@ export class OwnerNotices {
   }
 
   /** A DM from the shared camel app: plain text, no link previews, no mentions; `components` under it (Discord's buy buttons). */
-  private async dm(user: string, text: string, components?: unknown[]) {
+  /**
+   * A DM to `user`: `text`, with `components` under it. Discord refusing the message with them (premiumRefused: buy
+   * buttons whose SKU it won't show yet) sends `plain` instead, once, without them, so the notice still goes.
+   */
+  private async dm(user: string, text: string, components?: unknown[], plain?: string) {
     const { rest } = this.options;
     const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
-    await rest.post(`/channels/${channel}/messages`, { body: { content: text, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(components?.length ? { components } : {}) } });
+    const send = (content: string, rows?: unknown[]) =>
+      rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+    try {
+      await send(text, components);
+    } catch (error) {
+      if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
+      console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
+      await send(plain);
+    }
   }
 
   /**
