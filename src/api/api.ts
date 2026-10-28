@@ -20,6 +20,7 @@ import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
@@ -68,7 +69,15 @@ export interface ApiConfig {
   emails?: ContactEmails;
   /** The front door's counts (src/api/front-door.ts): absent, POST /api/front-door counts nothing. */
   frontDoor?: FrontDoorCounts;
+  /**
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: /api/me says the person's credits, plan and
+   * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
+   */
+  paidCredits?: PaidCredits;
 }
+
+/** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
+export const WALLET_WAIT_MS = 1_500;
 
 /** A version number in a path. */
 const versionOf = (params: Params) => {
@@ -191,7 +200,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
       pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
       helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
-      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}) })
+      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) })
     : undefined;
 
   const routes: Route<Context>[] = [];
@@ -684,14 +693,40 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
   });
 
+  /**
+   * The person's credits for /api/me (the account menu): balance, plan and the store's link; null while paid credits
+   * are off (then /api/me has none). camelRun slow or down never holds /api/me up: past WALLET_WAIT_MS (or failing) the
+   * balance and plan are null, and the store's link is still there.
+   */
+  const creditsOf = async (user: string) => {
+    const paid = config.paidCredits;
+    if (!paid) return null;
+    const store = storeUrl(paid.applicationId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const wallet = await Promise.race([
+        paid.wallet(user),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WALLET_WAIT_MS} ms`)), WALLET_WAIT_MS); }),
+      ]);
+      return { balance: wallet.credits, plan: wallet.plan, store };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "wallet_read_failed", user, error: (error as Error).message }));
+      return { balance: null, plan: null, store };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
+  const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
+    const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(credits ? { credits } : {}) });
+  };
+
   // The user.
-  route("GET", "/api/me", async (_request, _params, context) => {
-    const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
-  });
+  route("GET", "/api/me", async (_request, _params, context) => meOf(signedIn(context).user));
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
+    return meOf(user, await body(request, S.UpdateMe));
   });
   // Agreeing to the Terms and Privacy Policy in the web app's dialog, which shows while /api/me says termsAgreed false.
   // Only to the version they are now: a tab opened before they changed showed other words, so it reloads first.
@@ -699,7 +734,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     if ((await body(request, S.AgreeToTerms)).version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
     await auth.agreeToTerms(user.id, "dialog");
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
+    return meOf(user);
   });
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts), for operations.
   route("POST", "/api/me/create-flow", async (request, _params, context) => {
@@ -758,7 +793,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/me/email/confirm", async (request, _params, context) => {
     const { user } = signedIn(context);
     await emails().confirm(user.id, (await body(request, S.EmailConfirm)).code);
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
+    return meOf(user);
   });
 
   // Get help: a request to the team, stored once per requestId (201, then 200 for the same one again).

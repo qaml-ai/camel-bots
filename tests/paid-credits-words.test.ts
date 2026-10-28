@@ -1,0 +1,90 @@
+// What people read about paid credits (docs/paid-credits.md) where they meet them: camel-builder's free AI used up (its
+// words by camelRun's reason, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
+// the owner notice of a bot's free AI used, and /api/me's credits (which never wait long on camelRun). No database.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
+import { builderDayUsed, builderFreeUsed, capReached, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
+import { BuilderDm } from "../src/app/builder-dm.ts";
+import { parseCreditSkus, storeUrl, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
+import { freeAiNotice } from "../src/ops/owner-notices.ts";
+
+const SKUS = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
+const APP = "100000000000000777";
+const paid = (wallet: (owner: string) => Promise<Wallet>): PaidCredits => ({ skus: SKUS, applicationId: APP, wallet, spend: async () => false });
+const STORE = storeUrl(APP);
+/** 19:00 UTC: five hours to midnight. */
+const at19 = Date.UTC(2026, 9, 28, 19);
+
+test("camel-builder's free AI used up: buy credits, or (at the day's cap) that it resets; the daily limit's words while paid credits are off", () => {
+  assert.equal(builderFreeUsed("balance", at19), "camel-builder's free AI for today is used up. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
+  assert.equal(builderFreeUsed(undefined, at19), builderFreeUsed("balance", at19));
+  assert.equal(builderFreeUsed("daily_limit", at19), "camel-builder's free AI for today is used up, and you've used 500 credits today, the most a day allows. Both reset at midnight UTC (in 5 hours).");
+  assert.equal(builderFreeUsed("bucket_limit", at19), builderFreeUsed("daily_limit", at19));
+  assert.deepEqual(["balance", "daily_limit", "bucket_limit", null].map(capReached), [false, true, true, false]);
+  const on = paid(async () => ({ credits: 0, plan: null }));
+  assert.equal(builderDayUsed(on, "balance", 50, at19), builderFreeUsed("balance", at19));
+  assert.equal(builderDayUsed(undefined, "balance", 50, at19), dailyBuilderLimit(50, at19));
+});
+
+test("camel-builder is told the free amounts, where credits are bought, and never to promise free AI", () => {
+  const note = creditsNote(APP);
+  assert.match(note, /\$1 of yours/);
+  assert.match(note, /\$1 for each of the person's bots/);
+  assert.match(note, /voice calls/);
+  assert.ok(note.includes(STORE));
+  assert.match(note, /1,000 credits are \$9\.99/);
+  assert.match(note, /the account menu \(their avatar\) has Buy credits/);
+  assert.match(note, /Never promise free AI you can't give/);
+  assert.doesNotMatch(note, /markup|allowance|bucket/i);
+});
+
+test("a worker stopped for credit says camel-builder's AI is used up while paid credits are on, the daily limit while off", () => {
+  const ended = (result: Record<string, unknown>, paidOn: boolean) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "failed", outcome: { result } }, paidOn);
+  assert.equal(ended({ stopped: "spend_limit", code: "end_user_credit", reason: "balance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
+  assert.equal(ended({ code: "end_user_credit", reason: "balance", error: "This end user has used today's allowance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
+  assert.equal(ended({ stopped: "spend_limit" }, false), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
+});
+
+test("a bot's free AI used: the owner's words, the email's Buy credits, and a DM without the link (its buttons carry it)", () => {
+  const notice = freeAiNotice({ id: "b1", name: "dice" }, STORE, "https://bots.example");
+  assert.equal(notice.subject, "@dice used today's free AI");
+  assert.ok(notice.text.startsWith("\\@dice used today's free AI. It comes back at midnight UTC. Credits keep it going\\: they're used after the free AI, by all your bots and camel-builder."));
+  assert.ok(notice.text.includes(`Buy credits: ${STORE}`));
+  assert.ok(notice.html.includes(STORE));
+  assert.ok(!notice.dm.includes(STORE));
+  assert.match(notice.dm, /turn off "Tell me when a bot has a problem"\.$/);
+});
+
+/** createApi with a signed-in person and `paidCredits`: /api/me as the web app reads it. */
+function me(paidCredits?: PaidCredits) {
+  const SESSION = { user: { id: "100000000000000001", name: "Ana", avatarUrl: null } };
+  const config = {
+    auth: {
+      session: async () => SESSION,
+      account: async () => ({ email: null, emailSource: null, notifyOffline: true, notifyTips: true, termsAgreed: true, termsChanged: false, communityCard: null, announcements: [] }),
+    },
+    bots: {}, ideas: {}, directory: {},
+    publicUrl: "https://bots.example",
+    discord: { clientId: "1", clientSecret: "s" },
+    ...(paidCredits ? { paidCredits } : {}),
+  } as unknown as ApiConfig;
+  const handle = createApi(config);
+  return async () => (await (await handle(new Request("https://bots.example/api/me")))!.json()) as Record<string, any>;
+}
+
+test("/api/me: no credits while paid credits are off; on, the balance, the plan and the store; camelRun slow or down, the store alone", async () => {
+  assert.equal("credits" in await me()(), false);
+  const plan = { left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
+  assert.deepEqual((await me(paid(async () => ({ credits: 1240, plan })))()).credits, { balance: 1240, plan, store: STORE });
+  assert.deepEqual((await me(paid(async () => { throw new Error("camelRun 503"); }))()).credits, { balance: null, plan: null, store: STORE });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const started = Date.now();
+    const late = () => new Promise<Wallet>(resolve => { setTimeout(() => resolve({ credits: 5, plan: null }), WALLET_WAIT_MS + 3_000).unref(); });
+    const slow = await me(paid(late))();
+    assert.deepEqual(slow.credits, { balance: null, plan: null, store: STORE });
+    assert.ok(Date.now() - started < WALLET_WAIT_MS + 1_000, "it doesn't wait for camelRun");
+  } finally { console.error = errors; }
+});

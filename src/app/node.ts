@@ -634,6 +634,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(apps ? { apps } : {}),
       credits,
       drafts, reports, firstUsers: hellos,
+      ...(paidCredits ? { paidCredits } : {}),
     });
     previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
     // Previews' alarms set to go off soon go off when due (each claimed once, by whichever node is first).
@@ -648,6 +649,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
+      ...(paidCredits ? { paidCredits } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
@@ -712,7 +714,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
       });
     }
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
+    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -734,6 +736,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
     ...(tips ? { tips, sendTips: config.ownerNotices?.tips !== false } : {}),
+    ...(paidCredits ? { paidCredits, botDailyUsd: dailyUsd } : {}),
   }) : undefined;
   // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
   if (config.triage && config.web) {

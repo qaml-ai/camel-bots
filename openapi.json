@@ -3426,6 +3426,56 @@
               ]
             },
             "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+          },
+          "credits": {
+            "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
+            "type": "object",
+            "properties": {
+              "balance": {
+                "nullable": true,
+                "description": "Whole credits they hold, packs' and the plan's together; null when it couldn't be read just now (camelRun slow or down)",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "plan": {
+                "nullable": true,
+                "description": "Their monthly plan while it lasts; null: none, or not read just now",
+                "type": "object",
+                "properties": {
+                  "left": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "This month's plan credits left"
+                  },
+                  "renewsAt": {
+                    "nullable": true,
+                    "description": "When the next month's credits come (ISO time); null when the plan ends instead",
+                    "type": "string"
+                  },
+                  "endsAt": {
+                    "nullable": true,
+                    "description": "When the plan ends (ISO time), once cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "left",
+                  "renewsAt",
+                  "endsAt"
+                ]
+              },
+              "store": {
+                "type": "string",
+                "description": "camelBot's store in Discord's App Directory, where credits are bought"
+              }
+            },
+            "required": [
+              "balance",
+              "plan",
+              "store"
+            ]
           }
         },
         "required": [

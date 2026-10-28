@@ -262,6 +262,32 @@ Neither repeats; there is no digest.
   held for quiet hours) with one message of each kind, and says when they're off; `scripts/email-preview.ts` renders
   both emails.
 
+## A bot that used its free AI today (paid credits)
+
+Only while paid credits are on (`CREDIT_SKUS` set: docs/paid-credits.md; `OwnerNotices` `paidCredits`). Off, there is no
+such notice and `scripts/ops.ts notices` doesn't list them. Code: `deliverFreeAi`, `dueFreeAi`, `freeAiNotice`.
+
+- **When**: the bot's AI spend today (`bot_ai_spend`: ctx.ai, its agents and voice calls, what camelRun billed from the
+  bot's bucket) reached 99% of its free amount (`FREE_AI_LIMITS.usedShare`): `AI_DAILY_USD` ($1 at launch), or the
+  owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`). camelRun refuses or cuts the bot's AI there unless its
+  owner holds credits, so this is the day used up whichever way it showed: a `ctx.ai` error, an agent's turn stopped
+  (`budget`), a voice call ending (`budget`). The spend record is one place for all of them; the failures aren't (a bot
+  that catches its `ctx.ai` error records none).
+- **Who isn't told**: an owner who holds credits (their bots go on with them; `PaidCredits.wallet`, read once a round
+  per owner): a `skipped` row with `holds credits` settles the bot for the day. An owner whose credits can't be read
+  waits for a later round. An owner who turned the notices off ("Tell me when a bot has a problem") gets a `skipped`
+  row with `opted out`.
+- **What it says**: "@dice used today's free AI. It comes back at midnight UTC. Credits keep it going: they're used
+  after the free AI, by all your bots and camel-builder." The DM (from camelBot) has Discord's premium buttons for the
+  three packs and the plan under it (`buyRow`); the email (subject "@dice used today's free AI") has Buy credits, the
+  store's link (`https://discord.com/application-directory/<app>/store`). Both end with the opt-out.
+- **How often**: once a bot a UTC day, one DM and one email, one try each: `permission_notices` with kind
+  `free_ai_used` and the UTC day (`YYYY-MM-DD`) as its incident, claimed `pending` first. It waits on any notice to its
+  owner in the last 6 hours (the problem notices, and another bot's free-AI notice), and after an app-offline,
+  moderation-breaker or placement notice. It never holds up a problem notice: Missing Permissions, hidden channels,
+  paused schedules, not-added channels and placement reminders don't count it in their 6 hours. It goes last in the
+  round but for the tips.
+
 ## camel-builder hears it too
 
 DMs reach few own-app owners (camel shares no server with them) and many have no email, so camel-builder tells them
@@ -287,7 +313,8 @@ It lists each own app down now: owner, bot, app, why, since when, whether it's d
 (for a DM, whether camel can likely DM them: they have DMed camel, or they're in one of camel's servers, asked of
 Discord server by server; for an email, the address masked). Then the text of each kind of message. Then the bots due a
 Missing Permissions notice now, with the channels and permission it would name, and one notice's text; the same for
-channels a bot can't view, paused schedules, not-added channels, and the published bots with nowhere to answer. It sends nothing and writes nothing.
+channels a bot can't view, paused schedules, not-added channels, the published bots with nowhere to answer, and (paid
+credits on) the bots that used their free AI today, with their owner's credits. It sends nothing and writes nothing.
 
 To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
 (not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll

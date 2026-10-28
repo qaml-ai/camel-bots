@@ -94,8 +94,14 @@ app's team can make them.
   its free day. A premium button needs a published SKU.
 - **Web and the ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`. The
   web app shows the balance ("Credits: 1,240") and plan in the account menu.
-- **camel-builder** knows the free amounts and credits (docs/builder.md), so it can answer "how do I get more?" and
-  never promises free AI it can't give.
+- **camel-builder** knows the free amounts and credits (`creditsNote` in src/api/builder.ts, after docs/builder.md in
+  its prompt while paid credits are on), so it can answer "how do I get more?" and never promises free AI it can't give.
+
+What each place says when camel-builder's free AI is used up (`builderFreeUsed`, by camelRun's `reason`): "camel-builder's
+free AI for today is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." At the day's
+cap (`daily_limit`, `bucket_limit`), that it is reached and resets at midnight UTC, with no buy buttons or link. The web
+chat's refusal is a 429 `free_ai_used` (or `credit_day_limit`) while paid credits are on, `builder_limit` as before
+while off. A bot that used its free AI tells its owner once that day (docs/operations/owner-notices.md).
 
 Discord does not sell Premium Apps on mobile yet: a person on a phone sees the buttons but may need a desktop to buy.
 

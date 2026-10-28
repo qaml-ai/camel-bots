@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
 import { cardPrompt, typedApprovalOf } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
+import { buyCreditsAction } from "@/lib/credits";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { faceOf } from "@/lib/rail";
@@ -181,7 +182,8 @@ export function ChatPage({ me }: { me: Me }) {
       await chat.send(text, { data: { viewing: panel?.id, ...(files.length ? { files: files.map(({ path, name }) => ({ path, name })) } : {}) } });
     } catch (error) {
       setDraftText(text);
-      toast.error(errorText(error));
+      // camel-builder's free AI used up, with paid credits on: Buy credits opens Discord's store.
+      toast.error(errorText(error), buyCreditsAction(error, me.credits));
     }
   };
   const working = snapshot.status === "submitted" || snapshot.status === "streaming";
