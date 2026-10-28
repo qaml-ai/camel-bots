@@ -224,3 +224,49 @@ test("an interaction webhook Discord doesn't know yet (Unknown Webhook right aft
   await assert.rejects(rest().patch("/webhooks/1234/tok-en/messages/@original", { auth: false, body: {} }), DiscordApiError);
   assert.equal(fake.requests.length, 1, "another 404");
 });
+
+test("a patient client fails at once on a rate-limit wait longer than it may wait now, asked again as it waits", async () => {
+  let patience = Infinity;
+  const client = rest();
+  const patient = client.patient(() => patience);
+  assert.ok(patient instanceof DiscordRest);
+  assert.equal(patient.pending, 0, "the rest of the client reads through");
+  fake.handler = (r) => ({ headers: { "x-ratelimit-bucket": "msg", "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": r.path.includes(C1) ? "3" : "0.8" }, body: { id: "1" } });
+  await patient.post(`/channels/${C1}/messages`, { body: {} });
+  patience = 1_000;
+  const t0 = Date.now();
+  await assert.rejects(patient.post(`/channels/${C1}/messages`, { body: {} }),
+    (e: unknown) => e instanceof RateLimitedError && e.impatient && /rate limited for \d+ ms: not waited for, as the bot's other events are waiting/.test(e.message));
+  assert.ok(Date.now() - t0 < 200, "failed at once");
+  assert.equal(fake.requests.length, 1, "never sent");
+  // Patient enough: it waits, as the client always did.
+  await patient.post(`/channels/${C2}/messages`, { body: {} });
+  patience = Infinity;
+  const t1 = Date.now();
+  const waiting = patient.post(`/channels/${C2}/messages`, { body: {} });
+  // Its patience runs out partway (its bot became backlogged): it stops waiting then.
+  setTimeout(() => { patience = 100; }, 300);
+  await assert.rejects(waiting, (e: unknown) => e instanceof RateLimitedError && e.impatient);
+  assert.ok(Date.now() - t1 < 700, "stopped before the bucket reset");
+  // The client itself, and a request that says otherwise, wait as before.
+  await client.post(`/channels/${C2}/messages`, { body: {} });
+  assert.ok(Date.now() - t1 >= 750, "waited for the reset");
+});
+
+test("a patient request behind others in its route gives up past its patience, and the route keeps its order", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  fake.handler = async (r) => {
+    if ((r.body as { n: number }).n === 1) await held;
+    return { body: {} };
+  };
+  const client = rest();
+  const first = client.post(`/channels/${C1}/messages`, { body: { n: 1 } });
+  const second = client.patient(() => 200).post(`/channels/${C1}/messages`, { body: { n: 2 } });
+  const third = client.post(`/channels/${C1}/messages`, { body: { n: 3 } });
+  await assert.rejects(second, (e: unknown) => e instanceof RateLimitedError && e.impatient);
+  assert.equal(fake.requests.length, 1, "the third still waits for the first");
+  release();
+  await Promise.all([first, third]);
+  assert.deepEqual(fake.requests.map(r => (r.body as { n: number }).n), [1, 3]);
+});

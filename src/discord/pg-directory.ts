@@ -134,8 +134,11 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
-    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, v.handlers from discord_bots b ${RELEASED} where b.app = $1`, [app]);
-    return rows[0] ? { ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
+    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null; message_events: string | null }>(
+      `select ${BOT_COLUMNS}, v.handlers, b.manifest->>'messageEvents' as message_events from discord_bots b ${RELEASED} where b.app = $1`, [app]);
+    return rows[0] ? {
+      ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}), ...(rows[0].message_events === "addressed" ? { messageEvents: "addressed" as const } : {}),
+    } : null;
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {

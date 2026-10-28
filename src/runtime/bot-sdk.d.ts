@@ -1214,6 +1214,14 @@ declare module "camel-bots" {
      */
     hearBots?: boolean | "camel";
     /**
+     * Which messages reach the message handler. `"addressed"`: only those addressed to the bot (`mentionsBot`: its
+     * mention, name or prefix first, a reply to it, a DM); the others in its channels never run it, so they cost nothing
+     * and don't queue ahead of the ones for it. Set it on a bot that answers only when addressed (one whose handler
+     * starts `if (!event.message.mentionsBot) return;`): in a busy server most messages aren't. `"all"` (the default):
+     * every message it sees, for a filter, a counter, XP, or a chat bot answering its whole channel.
+     */
+    messageEvents?: "all" | "addressed";
+    /**
      * It chats in DMs with the camel app (needs a message handler). camel-builder and every camel bot share one DM chat
      * with each person there, who talks to one at a time: camel-builder, unless they switch to this bot with **Talk to
      * mochi** on its newest DM message, or **Chat in DMs** on its server message (`{ type: "button", dm: true }`,

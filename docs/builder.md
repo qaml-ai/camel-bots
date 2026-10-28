@@ -154,13 +154,13 @@ with history, the bot's tools, web search and streamed answers. After previewing
 ```ts
 export const manifest = {
   agents: { support: { instructions: "You are Acme's support agent.", builtins: ["web"], tools: ["lookup_order"] } },
+  messageEvents: "addressed",
 } satisfies Manifest;
 export const tools = {
   lookup_order: { description: "Find an order", input: { type: "object", properties: { order: { type: "string" } } }, async run(args, ctx, call) {} },
 } satisfies Tools;
 export default {
   async message(event, ctx) {
-    if (!event.message.mentionsBot) return;
     await ctx.agent(event.channel).send(event.message.content, { stream: true });
   },
 } satisfies Bot;

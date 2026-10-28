@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BotOrder } from "../src/app/bot-order.ts";
+import type { Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox } from "../src/app/inbox.ts";
+import type { MessageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -108,17 +111,74 @@ test("takeover skips locked rows and admits at most K rows for every bot in a mu
     await lock.query("begin");
     await lock.query("select key from event_inbox where key = 'c' for update");
     await inbox.sweep();
-    assert.deepEqual(claimed, ["a"]);
+    // Row a's two bots, side by side; row b waits for bot b's room.
+    assert.deepEqual(claimed, ["a", "b"]);
     await lock.query("rollback");
     await inbox.sweep();
-    assert.deepEqual(claimed, ["a", "c"]);
+    assert.deepEqual(claimed, ["a", "b", "c"]);
     release();
     await Promise.all([...inbox.running]);
-    assert.deepEqual(claimed, ["a", "c", "b"]);
+    assert.deepEqual(claimed, ["a", "b", "c"]);
   } finally {
     await lock.query("rollback");
     lock.release();
     release();
     await Promise.all([...inbox.running]);
   }
+});
+
+const say = (bot: string, content: string, mentionsBot = false) => ({
+  kind: "message", bot, guild: "100000000000000001", channel: "200000000000000001", user: { id: "300000000000000001", name: "ana" }, at: Date.now(),
+  message: { id: "400000000000000001", content, mentionsBot },
+}) as MessageEvent;
+const ran = { ran: true, node: "test", outcome: { ok: true, logs: [], wallMs: 0 } } as unknown as Dispatched;
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 5_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting");
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+test("a row's bots run side by side: a chat bot's mention isn't held behind a slow bot in its channel", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const finished: string[] = [];
+  const inbox = new Inbox({ db, node: "parallel", session: () => "parallel-session", dispatch: async event => {
+    if (event.bot === "moderator") await held;
+    finished.push(event.bot);
+    return ran;
+  } });
+  // The moderation bot comes first in the row, as it would when it sorts first in the channel.
+  const submitted = inbox.submit("side-by-side", [say("moderator", "chatty, hi"), say("chatty", "chatty, hi", true)]);
+  await until(() => finished.length > 0);
+  assert.deepEqual(finished, ["chatty"], "the chat bot ran while the moderation bot was busy");
+  release();
+  assert.equal(await submitted, true);
+  assert.deepEqual(finished, ["chatty", "moderator"]);
+  const { rows: [row] } = await db.query("select done_at from event_inbox where key = 'side-by-side'");
+  assert.ok(row.done_at, "done once both have run");
+});
+
+test("a bot's events queue in the order they were submitted, though the first one's lookups took longest", async () => {
+  const order = new BotOrder();
+  const queued: string[] = [];
+  // As the dispatcher does: its lookups first (the first message's slowest), then its place in its bot's line.
+  const inbox = new Inbox({ db, node: "ordered", session: () => "ordered-session", order: bot => order.take(bot), dispatch: async (event, place) => {
+    const { content } = (event as MessageEvent).message;
+    await new Promise(resolve => setTimeout(resolve, content === "first" ? 100 : content === "second" ? 30 : 0));
+    await place!.ready;
+    queued.push(`${event.bot}:${content}`);
+    place!.go();
+    return ran;
+  } });
+  const submitted = ["first", "second", "third"].map((content, i) => inbox.submit(`ordered-${i}`, [say("ordered-bot", content), say("other-bot", content)]));
+  assert.deepEqual(await Promise.all(submitted), [true, true, true]);
+  const of = (bot: string) => queued.filter(entry => entry.startsWith(`${bot}:`)).map(entry => entry.slice(bot.length + 1));
+  assert.deepEqual(of("ordered-bot"), ["first", "second", "third"]);
+  assert.deepEqual(of("other-bot"), ["first", "second", "third"]);
+  // A key seen before runs nothing, and its places are let go: no line is left waiting.
+  assert.equal(await inbox.submit("ordered-0", [say("ordered-bot", "again")]), false);
+  assert.equal(order.lines, 0);
 });

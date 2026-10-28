@@ -973,7 +973,7 @@ export class OwnerNotices {
     let sent = 0;
     for (const row of rows) {
       const subject = `@${row.name} was flooded`;
-      const text = `Your bot @${row.name} received more events than it could handle, so some messages were skipped. Commands and buttons still get priority. See your bot: ${new URL(`/bots/${row.bot}`, publicUrl)}. To stop these notices, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
+      const text = `Your bot @${row.name} received more events than it could handle, so some messages were skipped. Commands, buttons and messages to it still get priority. See your bot: ${new URL(`/bots/${row.bot}`, publicUrl)}. To stop these notices, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
       const results: string[] = [];
       for (const channel of ["dm", "email"] as const) {
         if (channel === "email" && (!row.email || !mail)) continue;

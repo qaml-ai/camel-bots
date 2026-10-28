@@ -42,7 +42,7 @@ import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
-import { HostError } from "../discord/index.ts";
+import { HostError, addressedOnly } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -1314,6 +1314,11 @@ export class Bots {
         ...(replyTo ? { replyTo } : {}), ...(heard.blank ? { blank: true } : {}), ...(fromBot ? { depth: fromBot.depth } : {}), ...where,
       };
       event = bundled => {
+        // As live, a bot that takes only messages addressed to it gets no other (src/discord/messages.ts).
+        if (!heard.mentionsBot && addressedOnly(bundled.manifest)) {
+          throw new ApiError(400, "not_delivered", "Live, this message wouldn't reach the bot: its manifest has messageEvents \"addressed\", and the message " +
+            "doesn't address it (its name or prefix first, an @mention, or a reply to it). The bot didn't run (not an error)");
+        }
         if (fromBot) this.deliversBotMessage(bot, channel, bundled.manifest, fromBot.depth);
         return { ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(fromBot ? { fromBot } : {}) } };
       };
@@ -1529,7 +1534,8 @@ export class Bots {
       return restricted.length ? { ...run, requires: restricted } : run;
     } catch (error) {
       // Discord refusing someone a command is what the run shows, not an error of the request's.
-      // So is a bot's message live routing wouldn't deliver (no hearBots, the chain's depth, the breaker).
+      // So is a message live routing wouldn't deliver (a bot's: no hearBots, the chain's depth, the breaker; or one not
+      // addressed to a bot that takes only those).
       if (error instanceof ApiError && (error.code === "refused" || error.code === "not_delivered")) {
         return await runs.finish(bot, seq, { ok: false, reason: error.code, error: error.message, wallMs: 0, logs: decision ? [{ level: "info", message: `camel: ${decision}`, at: Date.now() }] : [] }, []);
       }
