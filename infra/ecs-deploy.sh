@@ -34,7 +34,8 @@ if [[ $# -eq 0 ]]; then
   if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$tag" >/dev/null 2>&1; then
     echo "image already pushed"
   else
-    docker buildx build --platform linux/arm64 --provenance=false -t "$image" --push "$repo"
+    docker buildx build --platform linux/arm64 --provenance=false --build-arg BASE_REGISTRY="$registry/ecr-public/docker/library" \
+      -t "$image" --push "$repo"
   fi
 fi
 

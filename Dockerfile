@@ -2,8 +2,9 @@
 # for their code, and the web app. Build from the repository root: docker build -t camel-bots .
 # Production is ARM64 (infra/terraform/ecs.tf); the deploy workflow builds linux/arm64.
 
-# Docker's official images, from Google's mirror of Docker Hub: public.ecr.aws refused the deploy's anonymous pulls
-# ("toomanyrequests: Data limit exceeded", 2026-10-28). Same images, same digests.
+# Docker's official images. CI and Deploy pass BASE_REGISTRY=<our ECR>/ecr-public/docker/library, the pull-through
+# cache of ECR Public (infra/terraform/ecr.tf), so no public rate limit (public.ecr.aws refused anonymous pulls on
+# 2026-10-28) can fail a deploy; elsewhere the default is Google's mirror of Docker Hub. Same images, same digests.
 ARG BASE_REGISTRY=mirror.gcr.io/library
 
 # agent-launcher (sandbox/launcher.c, vendored from qaml-ai/run): the entrypoint, which starts the node and the confined

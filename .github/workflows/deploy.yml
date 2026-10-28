@@ -76,6 +76,9 @@ jobs:
           context: .
           platforms: linux/arm64
           provenance: false
+          # Base images through the ECR pull-through cache of ECR Public (infra/terraform/ecr.tf), after the ECR login
+          # above, so a public registry's rate limits cannot fail the build.
+          build-args: BASE_REGISTRY=${{ steps.ecr.outputs.registry }}/ecr-public/docker/library
           push: true
           tags: ${{ steps.ecr.outputs.registry }}/camel-bots:${{ steps.image.outputs.tag }}
           cache-from: type=gha,scope=image-arm64
