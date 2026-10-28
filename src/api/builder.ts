@@ -27,7 +27,7 @@ import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { crowdWarnings, type Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
-import { discordLocale } from "./signup-context.ts";
+import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
@@ -649,18 +649,26 @@ export class Builder {
    * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
   async ensureAgent(owner: string): Promise<string> {
-    const [definition, { rows }] = await Promise.all([
+    const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
+      this.config.db.query<{ locale: string | null }>("select locale from users where id = $1", [owner]),
     ]);
-    // The setup names the credit bucket: an agent set up before credits were on is set up again.
-    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET]);
+    // Its language: the person's Discord locale (users.locale, from a sign-in or an interaction), so it answers in their
+    // language unless they write in another; none without one. A locale that changes sets it again on their next turn.
+    const language = localeLanguage(user?.locale);
+    // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
+    // only when there is one, so a person without one keeps the setup they had.
+    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, ...language ? [language] : []]);
     if (rows[0]?.setup === setup) return rows[0].agent;
+    const hadLanguage = (() => { try { return (JSON.parse(rows[0]?.setup ?? "[]") as unknown[]).length > 4; } catch { return false; } })();
     // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
     // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
     // agent's bucket, and `default` has no allowance. camelRun limits that bucket: no spend limit of its own.
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner, bucket: BUILDER_BUCKET });
-    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: BUILDER_BUCKET, spendLimit: null }, INPUTS_CALL_MS, "set the agent's credit bucket");
+    // The language goes by PATCH: @camelai/run 0.22's upsert drops it, and camelRun keeps it through upserts without one.
+    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
+      { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
       if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });

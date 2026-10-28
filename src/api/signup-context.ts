@@ -59,3 +59,18 @@ export function countryOf(request: Request): string | null {
 export function discordLocale(value: unknown): string | null {
   return typeof value === "string" && value.length <= 10 && /^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$/.test(value) ? value : null;
 }
+
+const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+
+/**
+ * A users.locale (Discord's: en-US, es-ES, es-419, pt-BR, zh-CN, zh-TW, sv-SE, fr, no…) as the BCP 47 tag camelRun's
+ * agent `language` takes: the same tag, region kept, in canonical case. Discord's codes are BCP 47 already; one that is
+ * not, or names no language, is null (no language: the agent follows the conversation).
+ */
+export function localeLanguage(locale: unknown): string | null {
+  if (typeof locale !== "string" || !locale || locale.length > 35) return null;
+  try {
+    const [tag] = Intl.getCanonicalLocales(locale.replace(/_/g, "-"));
+    return tag && languageNames.of(new Intl.Locale(tag).language) ? tag : null;
+  } catch { return null; }
+}

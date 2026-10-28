@@ -21,6 +21,8 @@ const APP = "500000000000000001";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+  // Their Discord app is in Spanish (Spain).
+  cy: { id: "300000000000000003", username: "cy", global_name: "Cy", avatar: null, locale: "es-ES" },
 };
 const publicUrl = "https://bots.example";
 
@@ -545,4 +547,28 @@ test("a node started with BUILDER_THINKING revises the builder's definition, as 
   assert.deepEqual([definition().revision, definition().fields.model, "thinkingLevel" in definition().fields], [revision + 2, "azure/gpt-6.1-sol", false]);
   await started({});
   assert.equal(definition().revision, revision + 3);
+});
+
+test("camel-builder's language is the person's Discord locale: set as it is made, set again when it changes, none without one", async () => {
+  const cy = await signIn("cy");
+  await call(cy, "POST", "/api/builder/session");
+  const agent = camelRun.agents.get(userAgentKey(publicUrl, USERS.cy.id))!;
+  const patches = (id: string) => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v1/agents/${id}/configuration`);
+  assert.equal(agent.language, "es-ES");
+  assert.equal(patches(agent.id).at(-1)!.body.language, "es-ES");
+  // Unchanged: camelRun is asked only for a token.
+  let before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
+  // A locale that changed (a later sign-in from a Discord app in another language): set again on the next turn.
+  await db.query("update users set locale = 'pt-BR' where id = $1", [USERS.cy.id]);
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "pt-BR");
+  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["pt-BR"]);
+  // Without a locale, none is sent: the builder follows the conversation.
+  const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!;
+  assert.equal((await db.query("select locale from users where id = $1", [USERS.bo.id])).rows[0].locale, null);
+  assert.equal(boAgent.language, undefined);
+  assert.ok(patches(boAgent.id).length > 0 && patches(boAgent.id).every(entry => !("language" in entry.body)));
 });
