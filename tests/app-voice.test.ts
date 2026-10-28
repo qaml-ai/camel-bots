@@ -11,7 +11,8 @@ import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { verifyWebhook } from "../src/app/voice.ts";
+import { CamelRunError } from "../src/app/camelrun.ts";
+import { EARLY_FAILURE_MS, realtimeFailure, verifyWebhook, voiceRefused } from "../src/app/voice.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { realtimeVoiceRefusal } from "./camelrun.ts";
@@ -653,7 +654,7 @@ test("voice options: a session made as the bot asked (its style in the persona, 
 
   // Joined again with `only`: speech from members outside it doesn't reach its code (still its cost, once).
   assert.equal(await w.command("talky", "only", [{ name: "channel", type: 7, value: VOICE }]), "listening");
-  assert.deepEqual((await a.db.query("select options from voice_calls where bot = 'talky'")).rows[0].options, { only: ["700000000000000001"], style: "Whisper." });
+  assert.deepEqual((await a.db.query("select options from voice_calls where bot = 'talky'")).rows[0].options, { only: ["700000000000000001"], style: "Whisper.", voiceName: "coral" });
   assert.equal((await w.webhook(b, utterance("evt_5", "mochi, hola", true))).status, 204);
   assert.equal((await w.webhook(a, utterance("evt_5", "mochi, hola", true))).status, 204);
   await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -785,12 +786,12 @@ test("unavailable realtime voices rejoin once with a default, including duplicat
   assert.equal(sessions().length, 2);
   assert.deepEqual([sessions()[1].body.realtime.provider, sessions()[1].body.realtime.voice], ["openai", "alloy"]);
   assert.equal(sessions()[1].body.realtime.publicOwnerId, undefined);
-  await w.webhook(w.a, { id: "duplicate_voice", type: "voice.session.error", data: failure });
+  await w.webhook(w.a, { id: "duplicate_voice", type: "voice.session.ended", data: failure });
   assert.equal(sessions().length, 2);
   const notices = w.rest.requests.filter(r => r.method === "POST" && r.path === `/channels/${VOICE}/messages` && String(r.body?.content).includes("ask the builder to pick another"));
   assert.equal(notices.length, 1);
   assert.match(notices[0].body.content, /Domi/);
-  await w.webhook(w.b, { id: "fallback_failed", type: "voice.session.error", data: { session: "vs_2", detail: "realtime_failed" } });
+  await w.webhook(w.b, { id: "fallback_failed", type: "voice.session.ended", data: { session: "vs_2", reason: "error", detail: "realtime_failed" } });
   assert.equal(sessions().length, 2, "the default failure never loops");
   assert.deepEqual(await w.calls(), []);
 });
@@ -799,11 +800,14 @@ test("unavailable realtime voices rejoin once with a default, including duplicat
 test("a voice rejected at session creation uses a default once, while a listening call never falls back", { skip, timeout: 120_000 }, async () => {
   const w = await world({ voice: true });
   await w.release("mochi", TALKER);
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner, voice) values ('mochi', 'owner', 'george') on conflict (bot) do update set voice = 'george'");
   w.camelRun.state.refuse = { status: 400, code: "REALTIME_FAILED", error: "voice is unavailable to this account" };
   assert.equal(await w.join("mochi"), "listening");
   const sessions = () => w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
   assert.equal(sessions().length, 2);
-  assert.equal(sessions()[1].body.realtime.provider, "openai");
+  assert.deepEqual([sessions()[0].body.realtime.voice, sessions()[1].body.realtime.provider, sessions()[1].body.realtime.voice], ["ballad", "openai", "alloy"]);
+  assert.match(w.rest.requests.filter(r => r.method === "POST" && r.path === `/channels/${VOICE}/messages`).map(r => String(r.body?.content)).join("\n"), /my voice 'George' isn't available/);
   await w.webhook(w.a, { id: "default_bad", type: "voice.session.ended", data: { session: "vs_1", detail: "realtime_failed" } });
   assert.equal(sessions().length, 2);
   await w.release("listener");
@@ -811,4 +815,87 @@ test("a voice rejected at session creation uses a default once, while a listenin
   await w.webhook(w.b, { id: "listen_bad", type: "voice.session.ended", data: { session: "vs_2", detail: "realtime_failed" } });
   assert.equal(sessions().length, 3);
   assert.deepEqual(await w.calls(), []);
+});
+
+test("a call whose OpenAI voice's connection fails joins again once in that voice; refusals that aren't about the voice never change it (#535)", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER);
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner, voice) values ('mochi', 'owner', 'george') on conflict (bot) do update set voice = 'george'");
+  const sessions = () => w.camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions");
+  const posted = () => w.rest.requests.filter(r => r.method === "POST" && r.path === `/channels/${VOICE}/messages`).map(r => String(r.body?.content));
+  const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message as string);
+
+  // The account's live sessions are all in use (camelRun's 429, whose words say "voice"): the join fails as it is, and
+  // no other voice is tried.
+  w.camelRun.state.refuse = { status: 429, code: "VOICE_SESSION_LIMIT", error: "This account has 10 live voice sessions, its limit: end one first" };
+  assert.equal(await w.join("mochi"), "no: camel couldn't start the voice call; try again");
+  assert.equal(sessions().length, 1);
+
+  // A minute into a call people talk in, its provider's connection fails (camelRun's realtime_failed): it joins again in
+  // George's voice (ballad), not the default, and its logs say why.
+  assert.equal(await w.join("mochi", VOICE, "vsess-2"), "listening");
+  const ended = (id: string, session: string) => ({
+    id, type: "voice.session.ended",
+    data: { session, reason: "error", detail: "realtime_failed", error: "network (24 chars)", startedAt: Date.now() - 60_000, endedAt: Date.now(), utterances: 4, metadata: { botId: "mochi" } },
+  });
+  const before = w.voiceOps().length;
+  const dropped = w.webhook(w.b, ended("dropped", "vs_1"));
+  await until(() => w.voiceOps().slice(before).some(op => op.channel_id === VOICE), 20_000);
+  w.answer(VOICE, "vsess-3", "vtoken-3");
+  assert.equal((await dropped).status, 204);
+  assert.equal(sessions().length, 3);
+  assert.deepEqual([sessions()[2].body.realtime.provider, sessions()[2].body.realtime.voice], ["openai", "ballad"]);
+  assert.deepEqual((await w.calls()).map(call => [call.session, call.state]), [["vs_2", "live"]]);
+  assert.ok((await logs()).includes(`camel: joining voice channel ${VOICE} again: the voice connection failed`));
+  assert.ok(!posted().some(text => /isn't available/.test(text)), "nobody is told its voice is unavailable");
+  assert.ok(!(await logs()).some(text => /voice_fallback/.test(text)));
+
+  // It fails again: once a call, so the bot leaves, saying why.
+  assert.equal((await w.webhook(w.a, ended("dropped_again", "vs_2"))).status, 204);
+  assert.equal(sessions().length, 3, "once a call");
+  assert.deepEqual(await w.calls(), []);
+  assert.ok(posted().includes("**mochi** left the voice channel: its voice connection failed."));
+});
+
+test("voiceRefused: only camelRun's refusals of a call's voice or its provider, not those whose words say \"voice\"", () => {
+  const refusal = (status: number, error: string, code?: string) => new CamelRunError(status, error, code);
+  const openai = "openai";
+  for (const error of [
+    refusal(400, "realtime.voice must be one of openai's: alloy, ash, ballad"),
+    refusal(400, "voice must be a voice's name, such as alloy, coral or verse"),
+    refusal(400, "realtime.publicOwnerId must be an ElevenLabs public owner ID"),
+    refusal(400, "ElevenLabs Agents find shared voice: voice has no public owner"),
+    refusal(404, "Voice was not found or is no longer available", "VOICE_NOT_FOUND"),
+    refusal(400, "realtime.voice: Expected string, received number"),
+  ]) assert.ok(voiceRefused(error, openai), error.message);
+  for (const error of [
+    refusal(409, "This bot already has a voice session in this server (vs_1): update it (PATCH) or end it (DELETE) first", "VOICE_SESSION_EXISTS"),
+    refusal(429, "This account has 10 live voice sessions, its limit: end one first", "VOICE_SESSION_LIMIT"),
+    refusal(404, "Voice sessions are not enabled on this runtime"),
+    refusal(503, "This runtime has no AGENT_SECRETS_KEY, so it cannot hold voice credentials"),
+    refusal(400, "discord.endpoint is not a Discord voice server"),
+    refusal(400, "Voice sessions on openai need a key for openai: add one under Models & keys (PUT /v1/providers/openai/key)", "REALTIME_UNAVAILABLE"),
+    refusal(402, "This voice bot has used its credit", "END_USER_CREDIT"),
+    refusal(502, "camelRun answered 502"),
+    new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+  ]) assert.ok(!voiceRefused(error, openai), error.message);
+  // Another provider's refusal: the default voice is OpenAI's, which may work.
+  assert.ok(voiceRefused(refusal(400, "Voice sessions on grok need a key for xai", "REALTIME_UNAVAILABLE"), "grok"));
+  assert.ok(voiceRefused(refusal(400, "realtime.provider must be one of this runtime's: openai"), "gemini"));
+  assert.ok(!voiceRefused(refusal(400, "realtime.provider must be one of this runtime's: openai"), openai));
+});
+
+test("realtimeFailure: a voice on another provider that failed before its call got going is the voice; any other realtime_failed is a dropped connection", () => {
+  const now = Date.now();
+  const early = { detail: "realtime_failed", startedAt: now - 5_000, endedAt: now, utterances: 0 };
+  assert.equal(realtimeFailure(early, "elevenlabs"), "voice");
+  assert.equal(realtimeFailure({ detail: "realtime_failed" }, "grok"), "voice", "no times or counts: it never got going");
+  // camelRun sends startedAt null until Discord's side of the call is up, which a voice failing at once often beats.
+  assert.equal(realtimeFailure({ ...early, startedAt: null }, "elevenlabs"), "voice");
+  assert.equal(realtimeFailure(early, "openai"), "dropped", "OpenAI's voices are checked as the call starts");
+  assert.equal(realtimeFailure(early, undefined), "dropped");
+  assert.equal(realtimeFailure({ ...early, utterances: 3 }, "elevenlabs"), "dropped", "people were heard: it had got going");
+  assert.equal(realtimeFailure({ ...early, startedAt: now - EARLY_FAILURE_MS }, "elevenlabs"), "dropped");
+  for (const detail of ["media_crashed", "realtime_credit_failed", "realtime_unavailable", undefined]) assert.equal(realtimeFailure({ ...early, detail }, "elevenlabs"), null, String(detail));
 });
