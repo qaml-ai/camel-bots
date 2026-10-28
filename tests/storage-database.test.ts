@@ -38,7 +38,7 @@ test("an event's writes are durable once commitEvent resolves, and a new owner s
   assert.equal(dump(file(b.dir, "counter")), dump(file(a.dir, "counter")));
 });
 
-test("savepoints: a bot's rollback undoes its rows and schema changes; commit keeps them", async () => {
+test("savepoints: a bot's rollback undoes its rows and schema changes; commit keeps them; nested ones undo only their own", async () => {
   const { a, b, takeover } = await single();
   const db = await a.store.open("bot");
   await event(db, async () => {
@@ -53,14 +53,32 @@ test("savepoints: a bot's rollback undoes its rows and schema changes; commit ke
     await db.exec("create table kept (id integer primary key)");
     await db.commit();
     await assert.rejects(db.commit(), /No transaction is open/);
+    // Nested: an inner rollback undoes only the inner writes; an outer rollback undoes an inner commit too.
     await db.begin();
-    await assert.rejects(db.begin(), /already open/);
-    // Left open: rolled back at the event's end.
+    await db.exec("insert into t (v) values ('outer kept')");
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner rolled back')");
+    await db.exec("create table inner_gone (id integer primary key)");
+    await db.rollback();
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner kept')");
+    await db.commit();
+    await db.exec("insert into t (v) values ('outer after')");
+    await db.commit();
+    await db.begin();
+    await db.begin();
+    await db.exec("insert into t (v) values ('inner of rolled back')");
+    await db.commit();
+    await db.rollback();
+    for (let depth = 0; depth < 8; depth++) await db.begin();
+    await assert.rejects(db.begin(), /nest 8 deep at most/);
+    // Left open (all eight): rolled back at the event's end.
     await db.exec("insert into t (v) values ('left open')");
   });
   const local = dump(file(a.dir, "bot"));
   assert.match(local, /kept/);
-  assert.doesNotMatch(local, /rolled back|left open|"gone"/);
+  assert.match(local, /outer kept[\s\S]*inner kept[\s\S]*outer after/);
+  assert.doesNotMatch(local, /rolled back|left open|"gone"|inner_gone|inner of rolled back/);
   await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), local);
 });

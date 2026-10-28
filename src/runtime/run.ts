@@ -99,7 +99,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const limits = eventLimits(options.limits);
   const started = performance.now();
   const logs: Log[] = [];
-  const transaction = { open: false };
+  const transaction = { open: 0 };
   // ctx.ai's deadline, from when the event started: a model that hasn't answered by then fails the call, not the event.
   const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
@@ -131,7 +131,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     // database, not this event's: what ran later would land in the bot's next event.
     await tools.end();
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
-    if (transaction.open) await host.sql.rollback().catch(() => {});
+    for (; transaction.open > 0; transaction.open--) await host.sql.rollback().catch(() => {});
   }
 }
 
@@ -305,7 +305,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, aiDeadline: number): ToolBridge & { end(): Promise<void> } {
   const files = new EventFiles();
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
@@ -442,9 +442,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(async () => (await host.sql.query(sql, params)).map(encodeRow));
     },
-    sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open = true; }),
-    sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open = false; }),
-    sql_rollback: () => serial(async () => { transaction.open = false; await host.sql.rollback(); }),
+    // Transactions nest (savepoints): `open` counts them, so a handler stopped inside them rolls back each.
+    sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open++; }),
+    sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open--; }),
+    sql_rollback: () => serial(async () => { transaction.open--; await host.sql.rollback(); }),
     fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);

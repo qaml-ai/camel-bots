@@ -64,6 +64,8 @@
   });
 
   let kvTable = false;
+  // How many of ctx.sql.transaction's are open, nested.
+  let transactions = 0;
   const kvReady = async () => {
     if (!kvTable) await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
     kvTable = true;
@@ -75,16 +77,22 @@
   const sql = Object.freeze({
     exec: (statement, ...params) => call("sql_exec", { sql: statement, params: params.map(encode) }),
     query: async (statement, ...params) => (await call("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
+    // Transactions nest: one inside another is a savepoint, whose throw undoes only its own writes. Each must end
+    // before the one around it, so two side by side (Promise.all) are refused when the outer one would end first.
     transaction: async fn => {
       await call("sql_begin", {});
+      const depth = ++transactions;
       let result;
       try { result = await fn(sql); }
       catch (error) {
         // The kv table may have been created in it.
         kvTable = false;
+        transactions = depth - 1;
         await call("sql_rollback", {}).catch(() => {});
         throw error;
       }
+      if (transactions !== depth) throw new Error("ctx.sql.transaction: two ran side by side (a Promise.all?), and the first ended while the second was open: run them one after another");
+      transactions = depth - 1;
       await call("sql_commit", {});
       return result;
     },

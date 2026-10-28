@@ -31,6 +31,7 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-10-28", what: "`ctx.sql.transaction` nests: one inside another is a savepoint, whose throw undoes only its writes (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`event.group` on commands: two groups may each have a command of one name (`mod setup`, `verify setup`) (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`ctx.discord.fetchMember` needs no manifest flag: a staff check by role asks servers for nothing (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },

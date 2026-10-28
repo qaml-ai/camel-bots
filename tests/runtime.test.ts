@@ -666,6 +666,51 @@ test("a transaction commits, and rolls back when its function throws", { skip, t
   assert.equal(outcome.logs[0].message, "caught no");
 });
 
+test("transactions nest: an inner one's throw undoes only its writes; two side by side are refused; a handler stopped inside both rolls back both", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default {
+      async message(event, ctx) {
+        await ctx.sql.exec("create table if not exists n (v integer)");
+        await ctx.sql.transaction(async tx => {
+          await tx.exec("insert into n values (1)");
+          try {
+            await ctx.sql.transaction(async inner => { await inner.exec("insert into n values (2)"); throw new Error("inner"); });
+          } catch (error) { ctx.log("caught", error.message); }
+          await ctx.sql.transaction(async inner => { await inner.exec("insert into n values (3)"); });
+        });
+        try {
+          await Promise.all([ctx.sql.transaction(async tx => { await tx.exec("insert into n values (4)"); }), ctx.sql.transaction(async tx => { await tx.query("select 1"); await tx.query("select 2"); })]);
+        } catch (error) { ctx.log(error.message); }
+        const rows = await ctx.sql.query("select v from n order by v");
+        await ctx.reply(rows.map(row => row.v).join());
+      },
+      async command(event, ctx) {
+        await ctx.sql.exec("create table if not exists n (v integer)");
+        await ctx.sql.transaction(async () => ctx.sql.transaction(async tx => { await tx.exec("insert into n values (9)"); for (;;) {} }));
+      },
+    };
+  `);
+  // Savepoints, as the bot's database keeps them (src/storage/local-db.ts).
+  const nesting = () => {
+    const made = fakeHost();
+    let depth = 0;
+    made.host.sql.begin = async () => { made.db.exec(`savepoint s${depth++}`); };
+    made.host.sql.commit = async () => { made.db.exec(`release s${--depth}`); };
+    made.host.sql.rollback = async () => { depth--; made.db.exec(`rollback to s${depth}; release s${depth}`); };
+    return made;
+  };
+  const { host, calls } = nesting();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(outcome.logs.map(log => log.message), ["caught inner", "ctx.sql.transaction: two ran side by side (a Promise.all?), and the first ended while the second was open: run them one after another"]);
+  // 4's ended first and was refused, so it is left open (still holding 4), and the event's end rolls it back.
+  assert.deepEqual(calls.at(-1), ["reply", "message", "1,3,4"]);
+  const stopped = nesting();
+  assert.equal((await run(bot, events.command, stopped.host, { cpuMs: 200 })).reason, "cpu");
+  assert.deepEqual({ ...stopped.db.prepare("select count(*) as n from n").get() }, { n: 0 });
+});
+
 test("SQL statements reach the host one at a time, in the order the bot made them", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {

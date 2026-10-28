@@ -40,6 +40,8 @@ export interface Position { seq: number; hash: Uint8Array }
 /** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+/** How deep a bot's transactions nest (lib/core runs each module's part of an event in one, and modules nest theirs). */
+const MAX_TRANSACTIONS = 8;
 
 interface EventState {
   steps: Step[];
@@ -47,8 +49,11 @@ interface EventState {
   session?: Session;
   /** sqlite_sequence as the event began, to see whether AUTOINCREMENT counters moved. */
   sequences: string;
-  /** The bot's open transaction (a savepoint), and how many steps there were when it began. */
-  transaction?: { mark: number };
+  /**
+   * The bot's open transactions (savepoints), outermost first: how many steps there were when each began. A nested one
+   * is a savepoint inside the one around it, so its rollback undoes only its own writes.
+   */
+  transactions: number[];
   /** Set once SQLite rolled the event's transaction back by itself (an interrupt, a full disk): it can only abort. */
   broken?: Error;
 }
@@ -126,7 +131,7 @@ export class LocalDatabase {
   begin() {
     if (this.event) throw new Error("An event is already open");
     this.open.trusted(db => db.exec("begin immediate"));
-    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession() };
+    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [] };
   }
 
   /**
@@ -139,7 +144,7 @@ export class LocalDatabase {
     const event = this.current();
     // A transaction the handler left open is rolled back, as closing a connection would; the delivery is written after,
     // so that rollback never takes it.
-    if (event.transaction) this.undo(event);
+    while (event.transactions.length) this.undo(event);
     // The handler's run of row changes ends here, before the delivery's row: whether it holds rows is whether the
     // handler wrote. A schema change alone, an AUTOINCREMENT counter, or rows changed back aren't rows changed. With a
     // delivery, its row is a step of its own after them (as around a schema change), which replay applies in order: the
@@ -236,34 +241,37 @@ export class LocalDatabase {
     });
   }
 
+  /** A transaction, or one inside the open one (a nested savepoint): MAX_TRANSACTIONS deep at most. */
   beginTransaction() {
     const event = this.current();
-    if (event.transaction) throw new Error("A transaction is already open");
+    if (event.transactions.length >= MAX_TRANSACTIONS) throw new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`);
     this.cut(event);
-    this.open.trusted(db => db.exec("savepoint bot_transaction"));
-    event.transaction = { mark: event.steps.length };
+    this.open.trusted(db => db.exec(`savepoint bot_transaction_${event.transactions.length}`));
+    event.transactions.push(event.steps.length);
     event.session = this.open.db.createSession();
   }
 
+  /** The innermost open transaction's writes join the one around it (or the event's). */
   commitTransaction() {
     const event = this.current();
-    if (!event.transaction) throw new Error("No transaction is open");
-    this.open.trusted(db => db.exec("release bot_transaction"));
-    event.transaction = undefined;
+    if (!event.transactions.length) throw new Error("No transaction is open");
+    this.open.trusted(db => db.exec(`release bot_transaction_${event.transactions.length - 1}`));
+    event.transactions.pop();
   }
 
   rollbackTransaction() {
     const event = this.current();
-    if (!event.transaction) throw new Error("No transaction is open");
+    if (!event.transactions.length) throw new Error("No transaction is open");
     this.undo(event);
   }
 
+  /** Undo the innermost open transaction: its rows, its schema changes and its log steps. */
   private undo(event: EventState) {
     event.session?.close();
-    this.open.trusted(db => db.exec("rollback to bot_transaction; release bot_transaction"));
+    const depth = event.transactions.length - 1;
+    this.open.trusted(db => db.exec(`rollback to bot_transaction_${depth}; release bot_transaction_${depth}`));
     // Schema changes made inside it are undone too.
-    event.steps.length = event.transaction!.mark;
-    event.transaction = undefined;
+    event.steps.length = event.transactions.pop()!;
     event.session = this.open.db.createSession();
   }
 

@@ -570,7 +570,10 @@ declare module "camel-bots" {
     exec(sql: string, ...params: Array<SqlValue | boolean>): Promise<{ changes: number; lastInsertRowid: number | null }>;
     /** Rows of one statement; name their shape: `query<{ name: string; points: number }>(...)`. */
     query<T extends object = SqlRow>(sql: string, ...params: Array<SqlValue | boolean>): Promise<T[]>;
-    /** All or nothing: a throw inside rolls back what `fn` wrote. One at a time; no nesting. */
+    /**
+     * All or nothing: a throw inside rolls back what `fn` wrote. One inside another is a savepoint: its throw undoes
+     * only its own writes (8 deep at most). Run them one after another, not side by side (Promise.all).
+     */
     transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   }
 
