@@ -75,6 +75,9 @@ Measured on this machine (tests/templates.test.ts prints them): typecheck in a w
 |---|---|---|---|---|---|
 | core alone | 18 | 88 KB | 57 KB | 0.52 s / 0.12 s | 156 of 8,000 |
 | core + leveling | 27 | 115 KB | 78 KB | 0.55 s / 0.14 s | 592 of 8,000 |
+| core + tickets | 28 | 128 KB | 86 KB | 0.57 s / 0.16 s | 394 of 8,000 |
+| core + welcome | 26 | 113 KB | 75 KB | 0.56 s / 0.14 s | 389 of 8,000 |
+| core + tickets + welcome + leveling | 45 | 181 KB | 124 KB | 0.62 s / 0.19 s | 963 of 8,000 |
 
 `satisfies` in bot.ts costs about 10 ms of a typecheck. The check's limits: 15 s, 384 MB, 2 workers a node.
 
