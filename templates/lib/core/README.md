@@ -2,7 +2,7 @@
 
 This bot is modules (`lib/<module>/`) put together by `compose([...])` in `bot.ts`. Core gives them one manifest, one
 handler per kind of event, `/settings` and `/help`, and the helpers below. It is the bot's own code: change it when
-needed, but every module relies on it, so keep its functions' shapes.
+needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 2).
 
 ## A module
 
@@ -16,19 +16,52 @@ export default defineModule({
   settings: { channel: { kind: "channel", label: "Hello channel" } },
   async message(event, ctx, core) { if (event.message.forOtherBot) return; /* return STOP to end the chain */ },
   async command(event, ctx, core) { await ctx.reply("Hello!"); },
+  on: { "verification:verified": async (data, ctx, core) => { /* greet data.user */ } },
 });
 ```
 
 Handlers (all optional) get `(event, ctx, core)`: `message` (every module in order, until one returns `STOP`),
-`command` (its commands, by name), `interaction` (customIds starting `<id>:`, and its commands' forms), `timer`,
-`job`, `schedule` (its manifest schedules), `agent`, `reaction`, `member`, `messageEdited`, `messageDeleted`,
-`voice`, `boost`, `audit`, `speech`, `authorized`, `tools`, and `panelText(guild)` (lines on its /settings page).
+`command` (its commands, by group and name), `interaction` (customIds starting `<id>:`, and its commands' forms),
+`timer`, `job`, `schedule` (its manifest schedules), `agent`, `reaction`, `member`, `messageEdited`, `messageDeleted`,
+`voice`, `boost`, `audit`, `speech`, `authorized`, `tools`; and the hooks `panelText(guild)` (lines on its /settings
+page), `settingsChanged(guild, changed)`, `recheck(guild, purpose)` and `sweep(sweep)`, below.
 
-- A throw is logged with the module's id; other modules go on. A command or click that throws gets a private
-  "Something went wrong" and the event fails (its writes are undone), as without compose.
-- Command names are unique across all modules (`event.name` has no group). Put a module's commands in its own group.
+- **Each module's part of an event runs alone, in its own transaction** (a message handler, a timer, a job, a bus
+  listener, a hook): a throw undoes that module's writes, is logged with its id and counted, and the other modules go
+  on. Its own `ctx.sql.transaction` calls nest inside (savepoints). A command or click that throws gets a private
+  "Something went wrong" and the event fails (all its writes undone), as without compose.
+- **Failures show.** /settings says "Leveling failed 3 times today (last …, in its message): <the error>" on the
+  module's page (on the first page for a module with none), and the logs have the details.
+- Commands are named by group and name: two modules may each have a `setup` in their own group (`event.group` says
+  which). compose refuses one group and name used twice, naming both modules. `COMMAND_NAMES` in compose.ts is the
+  naming policy: `"grouped"` (now), or `"single-flat"` (a bot of one module gets its commands without the group).
+  Either way a module sees its own group on `event.group`.
 - **This bot's own code** (what no template does) is a module too: `defineModule({ id: "custom", ... })` in bot.ts
   or its own file, listed last in `compose([...])`.
+
+### Flags a module sets
+
+- `staff: true`: it calls `core.isStaff`, so /settings' General page shows the staff roles.
+- `timezone: true`: it reads `core.timezone`, so the General page shows the server's time zone.
+- `firstAgent: true`: its first agent is the bot's first, the voice persona camel's calls use (one module at most).
+- In its `manifest`: `messageEvents: "addressed"` when its message handler only acts on messages addressed to the bot.
+  compose then skips it for every other message, and when every module with a message handler says so, the bot asks
+  camel for only those (the rest never become events). `dmChat: true` sends the Chat in DMs button's default
+  customId (`dm`) to its `interaction`.
+
+## The bus, and reading other modules
+
+Modules never import each other. They meet in `events.ts`, which lists every event, what listeners answer, and what
+each module lets others read; a module that emits or exposes something new adds its lines there.
+
+- `await core.emit("tickets:open", data)` runs every module's `on["tickets:open"]` in compose order, in this event and
+  its transaction, each with its own core. It returns the listeners' answers in order (those that answered nothing
+  left out): `const [answer] = await core.emit(...)`. Fire and forget is just `await core.emit(...)`. A listener that
+  throws is undone, logged and counted; the emitter and the others go on. Names are `<module>:<what happened>`; data
+  names its `guild`. Listeners may emit in turn, 3 deep.
+- `core.module("leveling")` is that module's `api` for this event, or null when it isn't in the bot (or is off). A
+  module declares it as `api(ctx, core) { return { levelOf: … } }`, made with its own core, so it reads its own
+  settings. Reads only: changes go through the bus.
 
 ## Migrations
 
@@ -41,12 +74,19 @@ handlers don't run, the logs say why) until it is fixed; the rest of the bot wor
 
 Per server. Kinds: `channel`, `channels`, `role`, `roles` (ids, null or [] when none), `toggle`, `number` (`min`,
 `max`, `integer`), `text` (`max`), `choice` (`choices: { value: "what it means" }`), `duration` (ms; people type
-"10m", "2h", "1d"). Each has `label` and `help`; channel and role ones may say what `empty` means.
+"10m", "2h", "1d"), `timezone` (an IANA zone; people type "Europe/London" or a city). Each has `label` and `help`;
+channel and role ones may say what `empty` means.
 
 - `await core.settings(guild)` gives every value, typed, with defaults (one query per event for all modules).
 - `await core.setSetting(guild, key, value)` changes one (a module's own command, say).
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
+- **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
+  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set).
+- `settingsChanged(guild, changed, ctx, core)` runs after staff change settings in /settings: `changed` is the keys of
+  its own that changed, or General's (`"core.timezone"`, `"core.staffRoles"`), which every module hears. Re-arm a
+  daily timer for the new time zone, edit a posted panel, let new staff into a channel. Not after `core.setSetting`
+  (the module made that change itself).
 
 ## Posting, and problems
 
@@ -54,38 +94,77 @@ Per server. Kinds: `channel`, `channels`, `role`, `roles` (ids, null or [] when 
 for Discord's refusals: it returns `{ ok: true, id }` or `{ ok: false, problem, text }`. It fits the message to
 Discord's limits (2,000 characters, embeds', a layout's 4,000) and leaves empty parts out. After 3 refusals in a row
 to the same channel (not added there, no permission, deleted) it stops trying there, once more every 6 hours, and
-shows why in /settings. `await core.problem(guild, purpose, text)` shows a problem of the module's own (`null` clears).
+shows why in /settings. `problem: "busy"` is Discord or camel saying wait (a rate limit, or a backlog, where a
+background event's Discord calls fail fast): nothing is counted, and the module may try again later (a timer).
+`await core.problem(guild, purpose, text)` shows a problem of the module's own (`null` clears).
+
+**Recheck** on a problem clears post()'s stop for that purpose, then runs the module's `recheck(guild, purpose, ctx,
+core)`: resume what it paused (a post schedule). The text it returns is shown.
 
 ## Timers
 
-`await core.timers.set({ guild, kind, key, when, data })` runs the module's `timer(timer, ctx, core)` at `when` (a
-Date, or a delay in ms); setting the same kind and key again moves it; `core.timers.cancel({ guild, kind, key })`.
-Any number, across servers, on one alarm (`core:timer`): never use `ctx.schedule` in a module. A timer runs once; a
-handler that throws isn't run again. In a preview, fire the `core:timer` schedule by hand: timers due by its time run.
+`await core.timers.set({ guild, kind, key, when, data, sooner })` runs the module's `timer(timer, ctx, core)` at `when`
+(a Date, or a delay in ms: over a year throws, since that is a deadline passed as a number, `Date.now() + ms`: pass
+`new Date(deadline)`). Setting the same kind and key again moves it; `sooner: true` only moves it earlier (a debounce
+a stream of changes can't keep pushing back, or arming a daily timer once). `core.timers.cancel({ guild, kind, key })`.
+
+- Any number, across servers, on one alarm (`core:timer`): never use `ctx.schedule` in a module.
+- A timer runs once. One that throws isn't run again (its writes are undone): set your own retry first if it must
+  happen. One that hits Discord's or camel's "wait" (busy) runs again 30 s later, uncounted.
+- An alarm starts due timers for 8 s, oldest first, then the rest go on a second later: keep each handler to one
+  thing (well under a second or two), so a burst never holds the bot's other events up. Judge by `timer.due`, not
+  `Date.now()`: in a preview, fire the `core:timer` schedule by hand and timers due by its time run early.
+
+## The sweep
+
+`sweep(sweep, ctx, core)` runs hourly for every module that has one, from one manifest schedule (`core:sweep`; a bot has
+25 schedules in all). `sweep.daily` is true on the first one of each UTC day. Tidy up, delete old rows, catch what a
+timer missed, across every server (its tables have `guild_id`). A sweep cut short goes on a second later.
 
 ## The queue
 
 `await core.queue.add(guild, kind, items, lane)` queues one job per item for the module's `job(job, ctx, core)`
 (`job.data` is the item). Lanes and jobs a minute: `dm` 8, `moderation` 25 (roles, kicks, timeouts), `delete` 50,
-`send` 30, `other` 60: under camel's caps, with room for direct actions. A job that throws is tried again (3 tries);
-"slow down" waits a minute without counting. Use it for anything done to many members.
+`send` 30, `other` 60: under camel's caps, with room for direct actions. A job runs in its own transaction; one that
+throws is tried again (3 tries, then dropped and counted). "Slow down" and rate limits wait a minute without counting,
+a backlog's fail-fast 15 s. Use it for anything done to many members.
+
+## Raid mode
+
+One per server, shared by every module (`core.raid`). Verification starts it from presses and joins, moderation from
+message waves; welcome, the AI modules and tickets go quiet while it is on.
+
+- `await core.raid.get(guild)`: `{ since, until, by, reason }` or null. Read with the settings: free after
+  `core.settings` in the same event.
+- `await core.raid.start(guild, { by, reason, ms, force })`: `"started"` (emits `raid:started`), `"extended"` (on
+  already: kept on at least `ms` from now), or `"held"` (staff ended one in the last hour; `force` starts it anyway:
+  the signs are twice the line, or a person asked). `ms` 5 minutes to 24 hours, 30 minutes by default. `by` is a
+  module's id or a person's.
+- `await core.raid.end(guild, by)`: false when it wasn't on. Emits `raid:ended`, and holds it off for an hour.
+- It ends by itself when its time is up (a core timer): `raid:ended` with `quiet: true`, no hold.
 
 ## Time
 
 An event has 30 s. `core.timeLeft()` is what is left of it (6 s kept back to answer): stop a loop below 3,000 and
 continue from a timer or the queue.
 
+Times in a zone (`time.ts`; the sandbox's V8 has ICU time zones): `zonedParts(at, zone)` (the wall clock there),
+`zonedTime({ year, month, day, hour, minute }, zone)` (when it happens: a skipped time moves forward by the gap, a
+doubled one is the first), `localDate(at, zone)` ("today" there), `nextRepeat(repeat, after, zone)` (daily,
+weekdays, weekly on days, every other week, monthly on a day, every N hours: the same local time across daylight
+saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.ts`'s, still to come (time.ts's TODO).
+
 ## Helpers (from `../core/index.ts`)
 
-- People: `core.isStaff(guild, user)` (a staff role, from /settings' General page, or the owner; needs `roles` or
-  `moderation`; set `staff: true` on the module), `hasAnyRole(memberRoles, roles)`,
-  `core.cooldown(guild, user, name, ms)` (0: go; else ms left).
+- People: `core.isStaff(guild, user, roles?)` (a staff role or the owner; pass the roles of a fetchMember you made, and
+  it costs no Discord call when they have one), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
+  `core.cooldown(guild, user, name, ms)` (0: go; else ms left). `ctx.discord.fetchMember` needs no manifest flag.
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.
 - Layouts: `card({ title, text, color, thumbnail, rows, footer, ephemeral })`, `privately(text)`, `COLORS`,
   `pager(prefix, page, pages)` with `pageOf(customId, prefix)`, `idParts(customId)`, `fitMessage(message)`.
-- `core.log(...)` logs with the module's id.
+- `core.id` is the module's id; `core.log(...)` logs with it.
 
 ## Rules every module keeps
 

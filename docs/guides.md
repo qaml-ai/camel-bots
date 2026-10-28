@@ -314,8 +314,9 @@ Other voice bots, the same way:
   settings, migrations, message, command, interaction, ... })`. `NOTES.md` lists them; a module's `README.md` says what
   to change where (read it first); `lib/core/README.md` is the API they are written against.
 - A `message` goes through the modules in compose's order until one returns `STOP` (it deleted the message: later
-  modules must not see it). A command goes to the module that declares it: names are unique across modules, and a
-  preview names a grouped command alone (`command: "rank"`, not "level rank"). Buttons go by customId prefix (`<id>:`).
+  modules must not see it). A command goes to the module that declares it, by group and name (`event.group`): a
+  preview names a grouped command alone (`command: "rank"`, not "level rank") unless two groups have one of that name
+  ("verify setup"). Buttons go by customId prefix (`<id>:`).
 - What the person asked for that a module does otherwise (a message's words, a number, a role that earns more) is
   changed in that module: its `settings.ts` defaults, then its code. Keep its files and names; staff change settings
   per server in `/settings`, so a default is what every server starts with.
@@ -327,7 +328,8 @@ Other voice bots, the same way:
   throws; refusals show in `/settings`); `core.timers.set({ guild, kind, key, when })` acts later (never
   `ctx.schedule`); `core.queue.add(guild, kind, items, lane)` acts on many members within the rate caps (a `job`
   handler); `core.isStaff(guild, user)` checks a staff button (with `staff: true` on the module);
-  `core.cooldown(guild, user, name, ms)` is 0 when they may go.
+  `core.cooldown(guild, user, name, ms)` is 0 when they may go. Modules never import each other: they tell each other
+  with `core.emit(name, data)` and `on: { name: handler }`, and read each other with `core.module(id)`.
 - Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
   key starts with `guild_id`: one database serves every server.
 - `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.

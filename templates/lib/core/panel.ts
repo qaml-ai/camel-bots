@@ -1,15 +1,17 @@
 // /settings: a private panel with a page for each module that has settings. Channel and role settings are pickers that
 // start on their current values; choices a select; toggles buttons that flip; numbers, times and text a button that
 // opens a form (a form can't start filled in, so the panel's text says each current value). A module's problems
-// (post.ts) show at the top of its page with a Recheck button. Every click edits the panel in place.
+// (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). Every click
+// edits the panel in place; a change runs the modules' settingsChanged hooks.
 import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import { STOP_AFTER, clearProblem, listProblems } from "./post.ts";
 import { describeKind, parseTyped, readSettings, showValue, writeSetting } from "./settings.ts";
-import type { AnyModule, Setting } from "./module.ts";
+import type { AnyModule, GeneralKey, Setting } from "./module.ts";
 import { COLORS, privately } from "./ui.ts";
-import { fitText, timestamp } from "./text.ts";
+import { fitText, plural, timestamp } from "./text.ts";
 import { coreFor } from "./core.ts";
+import { BUSY, FAILED, failuresToday, isolated } from "./guard.ts";
 
 /** The forms the panel's buttons open: a short value (numbers, times) and a longer text. */
 export const SETTINGS_MODALS: Record<string, Modal> = {
@@ -23,10 +25,9 @@ type Block = { keys: string[]; components: InContainer[]; cost: number };
 
 const PICKERS = { channel: "channelSelect", channels: "channelSelect", role: "roleSelect", roles: "roleSelect" } as const;
 
-/** The modules /settings shows, in the bot's order: General (core) only when a module checks staff. */
+/** The modules /settings shows, in the bot's order: General (core) only when a module uses it (staff, time zone). */
 export function settingsModules(scope: Scope): AnyModule[] {
-  const staff = scope.modules.some(module => module.staff);
-  return scope.modules.filter(module => Object.keys(module.settings ?? {}).length > 0 && (module.id !== "core" || staff));
+  return scope.modules.filter(module => Object.keys(module.settings ?? {}).length > 0);
 }
 
 /** The panel at a module's page (the first module's by default), or the page holding `key`. */
@@ -42,6 +43,12 @@ export async function settingsPanel(scope: Scope, guild: string, options: { modu
       type: "section", text: fitText(`⚠️ **${problem.purpose}** (${stopped}): ${problem.detail}`, 300),
       accessory: { type: "button", customId: `core:s:recheck:${module.id}:${problem.purpose}`, label: "Recheck", style: "secondary" },
     });
+  }
+  // How often it (or, on the first page, a module with no page of its own) failed today: the logs say what.
+  const failed = (await failuresToday(scope, guild)).filter(row => row.module === module.id || (module === modules[0] && !modules.some(other => other.id === row.module)));
+  for (const row of failed.slice(0, 2)) {
+    const title = scope.modules.find(found => found.id === row.module)?.title ?? row.module;
+    top.push({ type: "text", content: fitText(`⚠️ **${title} failed ${row.count === 1 ? "once" : plural(row.count, "time")} today** (last ${timestamp(row.at)}, in its ${row.what}): ${row.detail}\n-# The bot's logs have the details. Its other parts go on working.`, 400) });
   }
   const note = module.panelText ? await module.panelText(guild, scope.ctx, coreFor(scope, module)) : "";
   if (note.trim()) top.push({ type: "text", content: fitText(note, 600) });
@@ -96,7 +103,7 @@ function blocksFor(module: AnyModule, values: Record<string, unknown>): Block[] 
     buttons = [];
   };
   for (const [key, setting] of Object.entries(module.settings ?? {}) as Array<[string, Setting]>) {
-    if (setting.kind === "toggle" || setting.kind === "number" || setting.kind === "duration" || setting.kind === "text") {
+    if (setting.kind === "toggle" || setting.kind === "number" || setting.kind === "duration" || setting.kind === "text" || setting.kind === "timezone") {
       buttons.push([key, setting]);
       if (buttons.length === 5) flush();
       continue;
@@ -185,10 +192,8 @@ export async function settingsClick(scope: Scope, event: InteractionEvent): Prom
   let page: number | undefined;
   if (!module) notice = "That part of the settings is gone: here are the others.";
   else if (action === "go") page = Number(rest[0] ?? 0) || 0;
-  else if (action === "recheck") {
-    await clearProblem(scope, guild, module.id, key);
-    notice = "Cleared: the bot tries again next time.";
-  } else if (!setting) notice = "That setting is gone: here are the others.";
+  else if (action === "recheck") notice = await recheck(scope, module, guild, key);
+  else if (!setting) notice = "That setting is gone: here are the others.";
   else notice = await change(scope, module, guild, key, setting, action ?? "", event);
   const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
   if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
@@ -212,5 +217,27 @@ async function change(scope: Scope, module: AnyModule, guild: string, key: strin
   } catch (error) {
     return (error as Error).message;
   }
+  await changed(scope, module, guild, key);
   return `Saved: ${setting.label}.`;
+}
+
+/**
+ * Tell the modules a setting changed: its own module, or every module for General's (core's). Each hook runs alone
+ * (guard.ts): one that throws is logged and counted, and the setting stays saved.
+ */
+async function changed(scope: Scope, module: AnyModule, guild: string, key: string): Promise<void> {
+  const keys = module.id === "core" ? [`core.${key}` as GeneralKey] : [key];
+  for (const listener of module.id === "core" ? scope.modules : [module]) {
+    if (!listener.settingsChanged || scope.broken.has(listener.id)) continue;
+    await isolated(scope, listener, "settingsChanged", guild, () => listener.settingsChanged!(guild, keys, scope.ctx, coreFor(scope, listener)));
+  }
+}
+
+/** Recheck: post()'s stop on that purpose is cleared, then the module's own `recheck` resumes what it paused. */
+async function recheck(scope: Scope, module: AnyModule, guild: string, purpose: string): Promise<string> {
+  await clearProblem(scope, guild, module.id, purpose);
+  if (!module.recheck || scope.broken.has(module.id)) return "Cleared: the bot tries again next time.";
+  const said = await isolated(scope, module, "recheck", guild, () => module.recheck!(guild, purpose, scope.ctx, coreFor(scope, module)));
+  if (said === FAILED || said === BUSY) return "Cleared, but resuming it went wrong: the bot tries again next time.";
+  return typeof said === "string" && said.trim() ? said : "Cleared: the bot tries again now.";
 }

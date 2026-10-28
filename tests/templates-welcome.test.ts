@@ -203,7 +203,7 @@ test("welcome: a picker's roles are found by name, any case, before any is made;
     assert.equal(components(sends(posted)[0]!.args[1])[0]!.customId, "welcome:role:100000000000000012");
 
     setWelcome(rig, IDS.guildA, { channel: WELCOME, autoRoles: [IDS.roleA], dm: true });
-    const preview = await rig.command("test", {}, { user: bo });
+    const preview = await rig.command("test", {}, { user: bo, permissions: ["manageServer"] });
     ok(preview);
     const reply = preview.actions.at(-1)!;
     assert.ok(reply.type === "reply" && reply.message.ephemeral);

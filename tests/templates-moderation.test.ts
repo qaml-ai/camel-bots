@@ -165,14 +165,14 @@ test("refusals: the owner, yourself, a role not below yours, and Discord's own (
   try {
     rig.roles.set(IDS.bo, new Set([MODERATOR]));
     rig.roles.set(IDS.cy, new Set([MEMBER]));
-    assert.equal(reply(await rig.command("warn", { member: IDS.ada, reason: "x" }, { user: BO })), "Nobody can warn the server's owner.");
+    assert.equal(reply(await rig.command("warn", { member: IDS.ada, reason: "x" }, { user: BO, permissions: ["timeout"] })), "Nobody can warn the server's owner.");
     assert.equal(reply(await rig.command("warn", { member: IDS.ada, reason: "x" })), "You can't warn yourself.");
-    const up = await rig.command("kick", { member: IDS.bo }, { user: CY });
+    const up = await rig.command("kick", { member: IDS.bo }, { user: CY, permissions: ["kick"] });
     assert.equal(reply(up), "You can only kick members whose highest role is below yours.");
     assert.deepEqual(calls(up, "kick"), []);
     assert.deepEqual(warnings(rig, IDS.guildA, IDS.ada), []);
     // A moderator above them may.
-    assert.equal(calls(await rig.command("kick", { member: IDS.cy }, { user: BO }), "kick").length, 1);
+    assert.equal(calls(await rig.command("kick", { member: IDS.cy }, { user: BO, permissions: ["kick"] }), "kick").length, 1);
     refusals.set("ban", "Discord won't let the bot ban this member: its app needs the Ban Members permission in this server, and its app's highest role must be above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner.");
     const refused = await rig.command("ban", { member: IDS.cy, reason: "x" });
     assert.equal(refused.outcome.ok, true, refused.outcome.error);

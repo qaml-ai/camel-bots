@@ -28,6 +28,13 @@ most XP a message, level-up channel (empty: where they leveled up), reward roles
 highest: a change reaches each member at their next level-up), bonus XP roles and their multiplier, no-XP channels,
 no-XP roles. Reward roles show on the same page.
 
+## For other modules
+
+- `core.module("leveling")` (index.ts's `api`): `levelOf(guild, user)` (`{ level, xp }` or null) and
+  `rewardRoles(guild)` (so welcome's menus and others don't hand them out).
+- On the bus: `leveling:level-up` `{ guild, user, name, level, from }` when a message earns a new level (economy pays
+  for it). Staff XP changes emit nothing.
+
 ## Where to change what
 
 - Defaults, labels and new settings: `settings.ts`.

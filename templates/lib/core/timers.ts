@@ -1,10 +1,11 @@
 // Timers: as many as modules like, across every server, on one alarm. A bot has 200 pending alarms and 25 schedules in
 // all, so modules never call ctx.schedule themselves: a timer is a row in core_timers, and one alarm (TIMER_ALARM) is
-// kept set for the soonest. When it fires, due timers run oldest first while the event has time, each in its
-// module's `timer` handler, and the alarm is set again for the next one.
+// kept set for the soonest. When it fires, due timers run oldest first for a few seconds (RUN_MS, so a burst never
+// holds the bot's other events up), each in its module's `timer` handler, and the alarm is set again: a second later
+// while some are still due, else for the next one.
 import type { Json, ScheduleEvent } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import { moduleById, timeLeft } from "./scope.ts";
+import { moduleById, runOver } from "./scope.ts";
 import type { AnyModule, Timer, TimerInput, TimerRef } from "./module.ts";
 import { errorText } from "./text.ts";
 
@@ -14,6 +15,8 @@ export const TIMER_ALARM = "core:timer";
 const BATCH = 100;
 /** What a timer's handler is left at least: past this, the rest wait for the next alarm. */
 const ROOM_MS = 4_000;
+/** The furthest a delay in ms may reach: past it, a number is a deadline passed as a delay (Date.now() + ms). */
+const YEAR_MS = 366 * 86_400_000;
 
 type Row = { module: string; guild: string; kind: string; key: string; due: number; data: string | null };
 
@@ -23,16 +26,19 @@ export function dueTime(when: Date | number): number {
 }
 
 /**
- * Run the timer at `when`; set again, it moves. `sooner`: it only ever moves earlier (the queue's drain, which a stream
- * of adds would otherwise keep pushing back).
+ * Run the timer at `when`; set again, it moves. `sooner`: it only ever moves earlier (the queue's drain, a debounce,
+ * which a stream of changes would otherwise keep pushing back).
  */
-export async function setTimer(scope: Scope, module: string, timer: TimerInput, options: { sooner?: boolean } = {}): Promise<void> {
+export async function setTimer(scope: Scope, module: string, timer: TimerInput): Promise<void> {
+  if (typeof timer.when === "number" && Math.abs(timer.when) > YEAR_MS) {
+    throw new Error(`[${module}] timer ${timer.kind}:${timer.key}: when is ${timer.when} ms, over a year from now. A number is a delay; a deadline (Date.now() + ms, a stored time) goes in as new Date(deadline)`);
+  }
   const due = dueTime(timer.when);
   if (!Number.isFinite(due)) throw new Error(`[${module}] timer ${timer.kind}:${timer.key}: when isn't a time`);
   await scope.ctx.sql.exec(
     `insert into core_timers (module, guild, kind, key, due, data) values (?, ?, ?, ?, ?, ?)
      on conflict (module, guild, kind, key) do update set due = case when ? then min(core_timers.due, excluded.due) else excluded.due end, data = excluded.data`,
-    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data), options.sooner ? 1 : 0,
+    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data), timer.sooner ? 1 : 0,
   );
   // Armed for `due`, the timer's time or later: an alarm then runs it either way.
   await armFor(scope, due);
@@ -76,7 +82,7 @@ export async function runTimers(scope: Scope, event: ScheduleEvent, run: (module
   const due = await sql.query<Row>("select module, guild, kind, key, due, data from core_timers where due <= ? order by due, module, guild, kind, key limit ?", now, BATCH);
   let ran = 0;
   for (const row of due) {
-    if (timeLeft(scope) < ROOM_MS) break;
+    if (runOver(scope, ROOM_MS)) break;
     // Gone first: a handler that sets the same timer again sets a new one.
     await sql.exec("delete from core_timers where module = ? and guild = ? and kind = ? and key = ?", row.module, row.guild, row.kind, row.key);
     const module = moduleById(scope, row.module);

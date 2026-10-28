@@ -1,0 +1,416 @@
+// lib/core v2 (templates/lib/core/README.md): the bus, the module registry, raid mode, settingsChanged and Recheck, the
+// General page (time zone, staff roles), each module's part of an event in its own transaction, failures shown in
+// /settings, timers (sooner, the year check, busy retries), the sweep, and compose's merges (messageEvents, dmChat, the
+// first agent, commands by group and the naming policy). Run through the real runtime with tests/template-harness.ts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../src/templates/assemble.ts";
+import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const logged = (run: Run, pattern: RegExp) => run.logs.filter(line => pattern.test(line));
+const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
+const bo = { id: IDS.bo, name: "Bo" };
+
+/** A bot of catalog modules plus test modules of its own (lib/<id>/index.ts each), composed last in this order. */
+async function withProbes(ids: string[], probes: Record<string, string>, edit: (files: Record<string, string>) => void = () => {}): Promise<Record<string, string>> {
+  const { files, modules } = await assembleTemplate(ids);
+  const all: Record<string, string> = { ...files, "bot.ts": botTs([...modules, ...Object.keys(probes)]) };
+  for (const [id, code] of Object.entries(probes)) all[`lib/${id}/index.ts`] = code;
+  edit(all);
+  return all;
+}
+
+// alpha: emits, listens, keeps a log table, uses General (staff, time zone), raid mode, timers, settingsChanged,
+// Recheck, the sweep and the DM button.
+const ALPHA = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "alpha", title: "Alpha", staff: true, timezone: true,
+  settings: { channel: { kind: "channel", label: "Alpha channel" }, loud: { kind: "toggle", label: "Loud", default: false } },
+  migrations: ["create table if not exists alpha_log (guild_id text not null, n integer primary key, what text not null)"],
+  manifest: { dmChat: true, commands: [
+    { name: "setup", group: "alpha", description: "Alpha's setup" },
+    { name: "open", group: "alpha", description: "Ask for a ticket" },
+    { name: "points", group: "alpha", description: "Emit points" },
+    { name: "raid", group: "alpha", description: "Raid mode", options: [{ name: "action", description: "start, end, get", type: "string", required: true }, { name: "ms", description: "ms", type: "integer" }, { name: "force", description: "force", type: "boolean" }] },
+    { name: "later", group: "alpha", description: "A timer", options: [{ name: "key", description: "key", type: "string", required: true }, { name: "ms", description: "ms", type: "number", required: true }, { name: "sooner", description: "sooner", type: "boolean" }, { name: "busy", description: "busy", type: "boolean" }] },
+    { name: "staff", group: "alpha", description: "Is Bo staff" },
+    { name: "level", group: "alpha", description: "Ada's level" },
+  ] },
+  async command(event, ctx, core) {
+    const guild = event.guild ?? "";
+    const say = (text: string) => ctx.reply({ content: text, ephemeral: true });
+    if (event.name === "setup") return say("alpha setup, group " + event.group);
+    if (event.name === "open") {
+      const answers = await core.emit("tickets:open", { guild, user: event.user, type: "order", from: "alpha", ref: "order:1", heading: "From alpha", answers: [], answer: false });
+      return say("answers " + JSON.stringify(answers));
+    }
+    if (event.name === "points") {
+      const none = await core.emit("trivia:points", { guild, user: event.user.id, name: event.user.name, points: 5, reason: "round", players: 2, rank: 1 });
+      const rows = await ctx.sql.query<{ what: string }>("select what from alpha_log order by n");
+      return say("points " + none.length + " log " + rows.map(row => row.what).join(","));
+    }
+    if (event.name === "raid") {
+      const action = String(event.options.action);
+      if (action === "start") return say("start " + await core.raid.start(guild, { by: "alpha", reason: "a test", ms: Number(event.options.ms ?? 600000), force: event.options.force === true }));
+      if (action === "end") return say("end " + await core.raid.end(guild, event.user.id));
+      return say("get " + JSON.stringify(await core.raid.get(guild)));
+    }
+    if (event.name === "later") {
+      await core.timers.set({ guild, kind: "ping", key: String(event.options.key), when: Number(event.options.ms) > 1e12 ? new Date(Number(event.options.ms)) : Number(event.options.ms), sooner: event.options.sooner === true, data: { busy: event.options.busy === true } });
+      return say("set");
+    }
+    if (event.name === "staff") {
+      const member = await ctx.discord.fetchMember(guild, "${IDS.bo}");
+      return say("staff " + await core.isStaff(guild, "${IDS.bo}", member?.roles ?? []) + " zone " + await core.timezone(guild) + " roles " + (await core.staffRoles(guild)).length);
+    }
+    if (event.name === "level") return say("level " + JSON.stringify(await core.module("leveling")?.levelOf(guild, event.user.id)) + " tickets " + core.module("tickets"));
+  },
+  on: {
+    "raid:started": (data, ctx, core) => { core.log("raid started by", data.by, data.reason); },
+    "raid:ended": (data, ctx, core) => { core.log("raid ended by", data.by, data.quiet ? "quietly" : "by hand"); },
+    "trivia:points": async (data, ctx) => { await ctx.sql.exec("insert into alpha_log (guild_id, what) values (?, ?)", data.guild, "alpha " + data.points); },
+    "tickets:open": () => ({ refused: "alpha has no tickets" }),
+    "leveling:level-up": (data, ctx, core) => { core.log("level up", data.name, data.from, data.level); },
+  },
+  async message(event, ctx, core) {
+    // Counts every message, on purpose (a test log): it answers none.
+    if (!event.guild) return;
+    await ctx.sql.exec("insert into alpha_log (guild_id, what) values (?, ?)", event.guild, "alpha saw " + event.message.content);
+    if (event.message.content === "alpha throws") throw new Error("alpha broke on purpose");
+  },
+  async interaction(event, ctx, core) { core.log("button", event.customId, event.dmOpened === true); },
+  settingsChanged(guild, changed, ctx, core) { core.log("changed", changed.join(",")); },
+  async recheck(guild, purpose, ctx, core) { return "Alpha resumed " + purpose + "."; },
+  async sweep(sweep, ctx, core) { core.log("swept", sweep.daily); },
+  async timer(timer, ctx, core) {
+    if ((timer.data as { busy?: boolean } | null)?.busy && !(await ctx.kv.get("busy-once"))) {
+      await ctx.kv.set("busy-once", true);
+      throw new Error("Discord POST /channels/1/messages is rate limited for 900 ms: not waited for, as the bot's other events are waiting their turn (try it again later)");
+    }
+    core.log("fired", timer.key);
+  },
+});`;
+
+// beta: listens to the same events after alpha; writes then throws on demand; reads every message.
+const BETA = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "beta", title: "Beta",
+  migrations: ["create table if not exists beta_log (guild_id text not null, n integer primary key, what text not null)"],
+  on: {
+    "trivia:points": async (data, ctx) => {
+      await ctx.sql.exec("insert into beta_log (guild_id, what) values (?, ?)", data.guild, "beta half done");
+      throw new Error("beta's listener broke");
+    },
+    "tickets:open": () => ({ opened: { number: 7, channel: "${IDS.general}" } }),
+    "raid:started": (data, ctx, core) => { core.log("beta saw the raid"); },
+  },
+  async message(event, ctx, core) {
+    // Passive, a test log: answers nothing.
+    if (!event.guild) return;
+    await ctx.sql.exec("insert into beta_log (guild_id, what) values (?, ?)", event.guild, "beta saw " + event.message.content);
+  },
+});`;
+
+test("the bus: listeners in compose order, in the emitter's event; answers come back; one that throws is undone, logged and counted, and the rest go on", { skip, timeout: 120_000 }, async () => {
+  const files = await withProbes([], { alpha: ALPHA, beta: BETA });
+  // The typed API checks as camel-builder's check does.
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(checked.warnings, []);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    const opened = await rig.command("alpha open");
+    ok(opened);
+    assert.match(textOf(lastMessage(opened)), /answers \[\{"refused":"alpha has no tickets"\},\{"opened":\{"number":7,"channel":"200000000000000001"\}\}\]/);
+    const points = await rig.command("alpha points");
+    ok(points);
+    // An event nobody answers gives nothing back; alpha's write stays, beta's (it threw) is undone.
+    assert.match(textOf(lastMessage(points)), /points 0 log alpha 5$/);
+    assert.deepEqual(rig.query("select what from beta_log"), []);
+    assert.equal(logged(points, /\[beta\] on trivia:points failed: Error: beta's listener broke/).length, 1);
+    // /settings says so, on the first page (beta has none of its own).
+    const panel = await rig.command("settings");
+    assert.match(textOf(lastMessage(panel)), /⚠️ \*\*Beta failed once today\*\* \(last <t:\d+:R>, in its on trivia:points\): beta's listener broke/);
+    await rig.command("alpha points");
+    assert.match(textOf(lastMessage(await rig.command("settings"))), /Beta failed 2 times today/);
+  } finally { rig.close(); }
+});
+
+test("each module's part of an event is atomic: one that writes then throws leaves nothing, the next module's writes stay", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA, beta: BETA }), pool);
+  try {
+    ok(await rig.message("hello"));
+    const thrown = await rig.message("alpha throws");
+    ok(thrown);
+    assert.deepEqual(rig.query("select what from alpha_log order by n").map(row => row.what), ["alpha saw hello"]);
+    assert.deepEqual(rig.query("select what from beta_log order by n").map(row => row.what), ["beta saw hello", "beta saw alpha throws"]);
+    assert.equal(logged(thrown, /\[alpha\] message failed: Error: alpha broke on purpose/).length, 1);
+    assert.deepEqual(rig.query("select module, count, what from core_failures"), [{ module: "alpha", count: 1, what: "message" }]);
+  } finally { rig.close(); }
+});
+
+test("raid mode: one per server, on the bus; starts, extends, ends by hand (then held an hour unless forced) or by itself after its time", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA, beta: BETA }), pool);
+  const reply = (run: Run) => textOf(lastMessage(run));
+  try {
+    const started = await rig.command("alpha raid", { action: "start", ms: 600_000 });
+    assert.match(reply(started), /^start started$/);
+    assert.deepEqual(logged(started, /raid started|saw the raid/), ["info: [alpha] raid started by alpha a test", "info: [beta] beta saw the raid"]);
+    assert.match(reply(await rig.command("alpha raid", { action: "get" })), /"by":"alpha","reason":"a test"/);
+    assert.match(reply(await rig.command("alpha raid", { action: "start", ms: 1_200_000 })), /^start extended$/);
+    // Another server has none.
+    assert.match(reply(await rig.command("alpha raid", { action: "get" }, { guild: IDS.guildB, channel: IDS.otherGeneral })), /^get null$/);
+    const ended = await rig.command("alpha raid", { action: "end" });
+    assert.match(reply(ended), /^end true$/);
+    assert.equal(logged(ended, new RegExp(`raid ended by ${IDS.ada} by hand`)).length, 1);
+    assert.match(reply(await rig.command("alpha raid", { action: "start" })), /^start held$/);
+    assert.match(reply(await rig.command("alpha raid", { action: "start", force: true, ms: 300_000 })), /^start started$/);
+    // Its time up (the alarm fired): it ends by itself, quietly, and isn't held.
+    const quiet = (await rig.alarm())!;
+    ok(quiet);
+    assert.equal(logged(quiet, /raid ended by core quietly/).length, 1);
+    assert.match(reply(await rig.command("alpha raid", { action: "get" })), /^get null$/);
+    assert.match(reply(await rig.command("alpha raid", { action: "start" })), /^start started$/);
+    // Read with the settings: no query of its own.
+    assert.deepEqual(rig.query("select module from core_settings where guild = ? order by module", IDS.guildA), [{ module: "core.raid" }]);
+  } finally { rig.close(); }
+});
+
+test("General page: a time zone typed or by city, settingsChanged for every module on General's and the owner's own; Recheck runs the module's hook; staff roles passed in", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA, beta: BETA }), pool);
+  try {
+    const general = await rig.command("settings");
+    const id = rig.lastMessageId(general);
+    assert.match(textOf(lastMessage(general)), /⚙️ General[\s\S]*Staff roles\*\*: None[\s\S]*Time zone\*\*: UTC/);
+    const bad = await rig.click("core:s:ask:core:timezone", { messageId: id, modal: "core-value", fields: { value: "Narnia" } });
+    assert.match(textOf(lastMessage(bad)), /Time zone: I don't know "Narnia"/);
+    const typed = await rig.click("core:s:ask:core:timezone", { messageId: id, modal: "core-value", fields: { value: "new york" } });
+    assert.match(textOf(lastMessage(typed)), /Saved: Time zone[\s\S]*Time zone\*\*: America\/New_York/);
+    assert.deepEqual(logged(typed, /changed/), ["info: [alpha] changed core.timezone"]);
+    const own = await rig.click("core:s:flip:alpha:loud", { messageId: id });
+    assert.deepEqual(logged(own, /changed/), ["info: [alpha] changed loud"]);
+    await rig.click("core:s:set:core:staffRoles", { messageId: id, values: [IDS.roleB] });
+    rig.roles.set(IDS.bo, new Set([IDS.roleB]));
+    const staff = await rig.command("alpha staff");
+    assert.match(textOf(lastMessage(staff)), /staff true zone America\/New_York roles 1/);
+    // The roles alpha fetched were passed in: one fetchMember, no getServer.
+    assert.deepEqual(staff.calls.map(call => call.method), ["fetchMember", "reply"]);
+    // Recheck: post()'s stop cleared, then the module's own hook, whose text is shown.
+    rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'alpha', 'posts', ?, 3, 'not_added', 'The bot isn''t added there.', ?)", IDS.guildA, IDS.levels, Date.now());
+    const page = await rig.click("core:s:go", { messageId: id, values: ["alpha"] });
+    assert.ok(components(lastMessage(page)).some(component => component.customId === "core:s:recheck:alpha:posts"));
+    const rechecked = await rig.click("core:s:recheck:alpha:posts", { messageId: id });
+    assert.match(textOf(lastMessage(rechecked)), /Alpha resumed posts\./);
+    assert.deepEqual(rig.query("select purpose from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("timers: a delay over a year throws (a deadline passed as ms); sooner only moves one earlier; a busy handler runs again later, uncounted", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
+  const due = (key: string) => rig.query<{ due: number }>("select due from core_timers where module = 'alpha' and key = ?", key)[0]?.due;
+  try {
+    const far = await rig.command("alpha later", { key: "x", ms: 400 * 86_400_000 });
+    assert.equal(far.outcome.ok, false);
+    assert.match(far.outcome.error!, /when is 34560000000 ms, over a year from now\. A number is a delay; a deadline \(Date\.now\(\) \+ ms, a stored time\) goes in as new Date\(deadline\)/);
+    ok(await rig.command("alpha later", { key: "d", ms: 60_000 }));
+    const first = due("d")!;
+    await rig.command("alpha later", { key: "d", ms: 120_000, sooner: true });
+    assert.equal(due("d"), first, "sooner: a later time leaves it");
+    await rig.command("alpha later", { key: "d", ms: 1_000, sooner: true });
+    assert.ok(due("d")! < first, "sooner: an earlier time moves it");
+    await rig.command("alpha later", { key: "d", ms: 120_000 });
+    assert.ok(due("d")! > first, "without sooner it moves either way");
+    // Busy: Discord's fail-fast in a backlog. Its writes undone, it is set again 30 s on, and nothing is counted.
+    rig.exec("delete from core_timers");
+    await rig.command("alpha later", { key: "b", ms: -1_000, busy: true });
+    const busy = (await rig.alarm())!;
+    ok(busy);
+    assert.equal(logged(busy, /\[alpha\] timer ping:b: Discord or camel asked to wait/).length, 1);
+    assert.ok(due("b")! > Date.now() + 25_000);
+    assert.deepEqual(rig.query("select name from sqlite_schema where name = 'kv'"), [], "the busy run's writes (its kv table too) were undone");
+    assert.deepEqual(rig.query("select * from core_failures"), []);
+  } finally { rig.close(); }
+});
+
+test("the sweep: one hourly manifest schedule for every module's sweep, daily on the first of each UTC day", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
+  try {
+    assert.deepEqual(rig.version.manifest.schedules, [{ name: "core:sweep", every: "17 * * * *" }]);
+    assert.deepEqual(logged(await rig.schedule("core:sweep"), /swept/), ["info: [alpha] swept true"]);
+    assert.deepEqual(logged(await rig.schedule("core:sweep"), /swept/), ["info: [alpha] swept false"]);
+  } finally { rig.close(); }
+});
+
+test("the registry: core.module(id) is that module's api, made with its own core, or null when it isn't in the bot; leveling announces level-ups on the bus", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes(["leveling"], { alpha: ALPHA }), pool);
+  try {
+    assert.match(textOf(lastMessage(await rig.command("alpha level"))), /^level null tickets null$/);
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?)", IDS.guildA, JSON.stringify({ xpMin: 1000, xpMax: 1000, cooldown: 0, announce: false }));
+    const up = await rig.message("hello");
+    assert.deepEqual(logged(up, /level up/), ["info: [alpha] level up Ada 0 4"]);
+    assert.match(textOf(lastMessage(await rig.command("alpha level"))), /^level \{"level":4,"xp":1000\} tickets null$/);
+  } finally { rig.close(); }
+});
+
+const ADDRESSED = (id: string, mode: string) => `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "${id}", title: "${id}", manifest: { messageEvents: "${mode}" },
+  async message(event, ctx, core) { if (!event.message.mentionsBot) return; core.log("${id} heard", event.message.content); },
+});`;
+
+test("messageEvents: \"addressed\" for the bot only when every module reading messages asks; else that module alone is skipped for the rest", { skip, timeout: 60_000 }, async () => {
+  const both = await TemplateRig.start(await withProbes([], { gamma: ADDRESSED("gamma", "addressed"), delta: ADDRESSED("delta", "addressed") }), pool);
+  try {
+    assert.equal(both.version.manifest.messageEvents, "addressed");
+    assert.equal((await both.message("chatter")).outcome.reason, "not_delivered");
+    assert.deepEqual(logged(await both.message("mochi, hi", { mentionsBot: true }), /heard/), ["info: [gamma] gamma heard mochi, hi", "info: [delta] delta heard mochi, hi"]);
+  } finally { both.close(); }
+  const mixed = await TemplateRig.start(await withProbes(["leveling"], { gamma: ADDRESSED("gamma", "addressed") }), pool);
+  try {
+    assert.equal(mixed.version.manifest.messageEvents, undefined, "leveling reads every message");
+    const chatter = await mixed.message("chatter");
+    ok(chatter);
+    assert.deepEqual(logged(chatter, /heard/), []);
+    assert.ok(chatter.sql.some(sql => /insert into leveling_members/.test(sql)), "leveling still earns XP");
+  } finally { mixed.close(); }
+});
+
+const AGENT = (id: string, first: boolean) => `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "${id}", title: "${id}", ${first ? "firstAgent: true," : ""}
+  manifest: { agents: { ${id}: { instructions: "Be ${id}." } }, commands: [{ name: "ask", group: "${id}", description: "Ask" }] },
+  async command(event, ctx, core) { await ctx.agent("k-" + event.user.id, "${id}").send("hi", { user: event.user, data: { from: "${id}" } }); await ctx.reply("sent"); },
+  async agent(event, ctx, core) { core.log("${id} got", event.agent.name, event.agent.key, event.text, event.data.from); },
+  tools: { ${id}_echo: { description: "Echo", input: { type: "object", properties: { text: { type: "string" } } }, run: (args, ctx, call, core) => ({ said: args.text, by: core.id, user: call.user?.id }) } },
+});`;
+
+test("agents: a module can take the bot's first agent (the voice persona); two can't; the rig records sends, delivers agent events and tool calls", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { early: AGENT("early", false), voice: AGENT("voice", true) }), pool);
+  try {
+    assert.deepEqual(Object.keys(rig.version.manifest.agents ?? {}), ["voice", "early"]);
+    const asked = await rig.command("early ask");
+    ok(asked);
+    assert.deepEqual(asked.agentSends.map(send => [send.name, send.key, send.text, send.options.data]), [["early", `k-${IDS.ada}`, "hi", { from: "early" }]]);
+    assert.deepEqual(logged(await rig.agent({ text: "hello back" }), /got/), [`info: [early] early got early k-${IDS.ada} hello back early`]);
+    const tool = await rig.tool("voice_echo", { text: "x" });
+    assert.deepEqual(tool.outcome.result, { said: "x", by: "voice", user: IDS.ada });
+    rig.refusals.set("agent.send", "the bot's AI budget for today is used up");
+    assert.equal((await rig.command("early ask")).outcome.ok, false);
+  } finally { rig.close(); }
+  const twice = await checkBot(await withProbes([], { one: AGENT("one", true), two: AGENT("two", true) }), { pool });
+  assert.match(twice.problems.join("\n"), /one and two both want the bot's first agent/);
+});
+
+test("commands by group: two modules' setup each route to their own, with event.group; the single-module policy drops the group but the module still sees its own", { skip, timeout: 60_000 }, async () => {
+  const setup = (id: string) => `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "${id}", title: "${id}", manifest: { commands: [{ name: "setup", group: "${id}", description: "Set up ${id}" }] },
+  async command(event, ctx) { await ctx.reply("${id} " + event.group + " " + event.name); } });`;
+  const rig = await TemplateRig.start(await withProbes([], { mod: setup("mod"), verify: setup("verify") }), pool);
+  try {
+    assert.equal(textOf(lastMessage(await rig.command("verify setup"))), "verify verify setup");
+    assert.equal(textOf(lastMessage(await rig.command("mod setup"))), "mod mod setup");
+    assert.throws(() => rig.command("setup"), /2 commands are named setup: say which with its group first/);
+    assert.match(textOf(lastMessage(await rig.command("help"))), /`mod setup` Set up mod[\s\S]*`verify setup` Set up verify/);
+  } finally { rig.close(); }
+  const flat = await TemplateRig.start(await withProbes([], { mod: setup("mod") }, files => {
+    files["lib/core/compose.ts"] = files["lib/core/compose.ts"]!.replace('COMMAND_NAMES: "grouped" | "single-flat" = "grouped"', 'COMMAND_NAMES: "grouped" | "single-flat" = "single-flat"');
+  }), pool);
+  try {
+    assert.deepEqual(flat.version.manifest.commands!.map(command => [command.group, command.name]), [[undefined, "help"], [undefined, "setup"]]);
+    assert.equal(textOf(lastMessage(await flat.command("setup"))), "mod mod setup");
+  } finally { flat.close(); }
+});
+
+test("the rig: Discord refuses on demand, `requires` as Discord checks it, Ada owns the server, voice and speech recorded, the DM button reaches the dmChat module", { skip, timeout: 60_000 }, async () => {
+  const VOICE = `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "talk", title: "Talk", manifest: { listen: true, commands: [{ name: "join", group: "talk", description: "Join", requires: ["manageServer"] }, { name: "kick", group: "talk", description: "Kick Bo", requires: ["kick"] }] },
+  async command(event, ctx) {
+    if (event.name === "kick") { try { await ctx.discord.kick(event.guild!, "${IDS.bo}"); await ctx.reply("kicked"); } catch (error) { await ctx.reply("refused: " + (error as Error).message); } return; }
+    const joined = await ctx.voice.join(); await ctx.reply("in " + joined.channel + " owner " + (await ctx.discord.getServer()).owner);
+  },
+  async speech(event, ctx, core) { core.log("heard", event.user.name, event.text, event.addressed); } });`;
+  const rig = await TemplateRig.start(await withProbes([], { talk: VOICE, alpha: ALPHA }), pool);
+  try {
+    // Bo without Manage Server: Discord refuses it, the bot never runs. With it, it runs.
+    const refused = await rig.command("talk join", {}, { user: bo });
+    assert.deepEqual([refused.outcome.reason, refused.outcome.error, refused.calls], ["refused", "You need Manage Server to use this command.", []]);
+    await rig.voiceChange("join", { user: bo });
+    const joined = await rig.command("talk join", {}, { user: bo, permissions: ["manageServer"] });
+    assert.equal(textOf(lastMessage(joined)), `in ${IDS.lounge} owner ${IDS.ada}`);
+    assert.deepEqual(joined.voice.map(call => call.method), ["join"]);
+    assert.deepEqual(logged(await rig.speech("hello there", { user: bo }), /heard/), ["info: [talk] heard Bo hello there true"]);
+    rig.refusals.set(`kick:${IDS.bo}`, "Discord won't let the bot kick: its app's highest role must be above the member's");
+    assert.match(textOf(lastMessage(await rig.command("talk kick"))), /^refused: Discord won't let the bot kick/);
+    const dm = await rig.click("dm", { messageId: "123456789012345678" });
+    assert.deepEqual(logged(dm, /button/), ["info: [alpha] button dm false"]);
+  } finally { rig.close(); }
+});
+
+test("post() under a backlog: Discord's fail-fast is busy, not a refusal: nothing counted or shown", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help");
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?)", IDS.guildA, JSON.stringify({ xpMin: 1000, xpMax: 1000, cooldown: 0, channel: IDS.levels }));
+    rig.refuse.set(IDS.levels, `Discord POST /channels/${IDS.levels}/messages is rate limited for 1200 ms: not waited for, as the bot's other events are waiting their turn (try it again later)`);
+    for (const text of ["a", "b", "c", "d"]) ok(await rig.message(text));
+    assert.deepEqual(rig.query("select * from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("ICU in the sandbox: a daily 9:00 in New York stays 9:00 across the DST change", { skip, timeout: 60_000 }, async () => {
+  const CLOCK = `import { defineModule, nextRepeat, zonedParts } from "../core/index.ts";
+export default defineModule({ id: "clock", title: "Clock", manifest: { commands: [{ name: "next", group: "clock", description: "Next 9:00" }] },
+  async command(event, ctx) {
+    let at = Date.UTC(2026, 9, 30, 12);
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) { at = nextRepeat({ kind: "daily", time: "09:00" }, at, "America/New_York"); const p = zonedParts(at, "America/New_York"); seen.push(new Date(at).toISOString().slice(5, 16) + "=" + p.hour + ":" + p.minute); }
+    await ctx.reply(seen.join(" ") + " " + new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(0));
+  } });`;
+  const rig = await TemplateRig.start(await withProbes([], { clock: CLOCK }), pool);
+  try {
+    // Nov 1 2026 is the fall-back day: 13:00 UTC before it, 14:00 UTC after, 9:00 local each day. Tokyo is UTC+9.
+    assert.equal(textOf(lastMessage(await rig.command("clock next"))), "10-30T13:00=9:0 10-31T13:00=9:0 11-01T14:00=9:0 11-02T14:00=9:0 09:00");
+  } finally { rig.close(); }
+});
+
+/** A template file's exports, run in Node (template code imports only types from camel-bots). */
+const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
+
+test("times in a zone: skipped and doubled local times, repeats by day, week, other week, month and hours, and zones typed or by city", async () => {
+  const { canonicalZone, localDate, nextRepeat, zonedParts, zonedTime } = await lib("core/time.ts");
+  const ny = "America/New_York";
+  // Spring forward (Mar 8 2026): 2:30 doesn't exist, so 3:30 EDT (7:30 UTC). Fall back (Nov 1): 1:30 is the first, EDT.
+  assert.equal(new Date(zonedTime({ year: 2026, month: 3, day: 8, hour: 2, minute: 30 }, ny)).toISOString(), "2026-03-08T07:30:00.000Z");
+  assert.equal(new Date(zonedTime({ year: 2026, month: 11, day: 1, hour: 1, minute: 30 }, ny)).toISOString(), "2026-11-01T05:30:00.000Z");
+  assert.equal(new Date(zonedTime({ year: 2026, month: 7, day: 1, hour: 9, minute: 0 }, "Asia/Kolkata")).toISOString(), "2026-07-01T03:30:00.000Z");
+  const iso = (at: number) => new Date(at).toISOString().slice(0, 16);
+  const wed = Date.UTC(2026, 10, 4, 19, 20); // Wed Nov 4 2026, 2:20 PM in New York
+  assert.equal(iso(nextRepeat({ kind: "daily", time: "09:00" }, wed, ny)), "2026-11-05T14:00");
+  assert.equal(iso(nextRepeat({ kind: "weekdays", time: "08:30" }, Date.UTC(2026, 10, 6, 15), ny)), "2026-11-09T13:30", "Friday after 8:30: Monday");
+  assert.equal(iso(nextRepeat({ kind: "weekly", time: "19:00", days: [1, 4] }, wed, ny)), "2026-11-06T00:00", "Thursday 7 PM");
+  const anchor = Date.UTC(2026, 9, 30, 23); // Fri Oct 30 7 PM
+  assert.equal(iso(nextRepeat({ kind: "weekly", time: "19:00", days: [5], every: 2, anchor }, wed, ny)), "2026-11-14T00:00", "every other Friday: the 13th");
+  assert.equal(iso(nextRepeat({ kind: "monthly", time: "10:00", day: 31 }, wed, ny)), "2026-11-30T15:00", "the 31st in a 30-day month: its last day");
+  assert.equal(iso(nextRepeat({ kind: "hours", every: 6, anchor: Date.UTC(2026, 10, 4, 1) }, wed, ny)), "2026-11-05T01:00");
+  assert.deepEqual([canonicalZone("america/new_york"), canonicalZone("London"), canonicalZone("new york"), canonicalZone("utc"), canonicalZone("Narnia"), canonicalZone("")], [ny, "Europe/London", ny, "UTC", null, null]);
+  assert.equal(localDate(Date.UTC(2026, 10, 5, 3), ny), "2026-11-04", "still the 4th in New York");
+  assert.equal(zonedParts(Date.UTC(2026, 10, 5, 3), ny).weekday, 3);
+});
+
+test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
+  const version = templatesCoreVersion();
+  assert.ok(version >= 2);
+  const { files } = await assembleTemplate(["leveling"]);
+  assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
+  assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });
+  const older = { ...files };
+  delete older["lib/core/version.ts"];
+  assert.deepEqual((await addModules(older, ["tickets"])).core, { bot: 1, templates: version });
+  assert.deepEqual((await addModules({ "bot.ts": "" }, ["tickets"])).core, { bot: null, templates: version });
+});

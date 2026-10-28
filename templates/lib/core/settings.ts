@@ -5,6 +5,7 @@ import type { Json } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import type { AnyModule, Setting, SettingValues, Settings } from "./module.ts";
 import { channelMention, fitText, formatDuration, formatNumber, parseDuration, roleMention } from "./text.ts";
+import { canonicalZone } from "./time.ts";
 
 type Stored = Record<string, Record<string, Json>>;
 
@@ -29,6 +30,19 @@ export async function readSettings<S extends Settings>(scope: Scope, module: Any
     values[key] = cleanValue(setting, mine[key]) ?? defaultValue(setting);
   }
   return values as SettingValues<S>;
+}
+
+/** A row of core's own kept with a server's settings (raid mode's), read with them: null when there is none. */
+export async function readRow(scope: Scope, guild: string, name: string): Promise<Record<string, Json> | null> {
+  return (await stored(scope, guild))[name] ?? null;
+}
+
+export async function writeRow(scope: Scope, guild: string, name: string, value: object): Promise<void> {
+  await scope.ctx.sql.exec(
+    "insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value",
+    guild, name, JSON.stringify(value),
+  );
+  (await stored(scope, guild))[name] = JSON.parse(JSON.stringify(value)) as Record<string, Json>;
 }
 
 /** Store one setting's value (checked): throws, saying why, when it doesn't fit. */
@@ -77,6 +91,7 @@ export function cleanValue(setting: Setting, value: unknown): Json | undefined {
     }
     case "text": return typeof value === "string" && value.length <= (setting.max ?? 1000) ? value : undefined;
     case "choice": return typeof value === "string" && Object.hasOwn(setting.choices, value) ? value : undefined;
+    case "timezone": return typeof value === "string" ? canonicalZone(value) ?? undefined : undefined;
   }
 }
 
@@ -98,6 +113,10 @@ export function parseTyped(setting: Setting, typed: string): { value: Json } | {
     const max = setting.max ?? 1000;
     return text.length > max ? { error: `${setting.label}: ${max} characters at most.` } : { value: text };
   }
+  if (setting.kind === "timezone") {
+    const zone = canonicalZone(text);
+    return zone ? { value: zone } : { error: `${setting.label}: I don't know "${fitText(text, 40)}". Type ${describeKind(setting)}.` };
+  }
   return { error: `${setting.label} is changed with its picker, not typed.` };
 }
 
@@ -111,6 +130,7 @@ export function describeKind(setting: Setting): string {
     }
     case "text": return `text, ${setting.max ?? 1000} characters at most`;
     case "choice": return `one of ${Object.keys(setting.choices).join(", ")}`;
+    case "timezone": return "a time zone like Europe/London or America/New_York, or a big city near you";
     case "toggle": return "on or off";
     case "channels": case "roles": return `up to ${setting.max ?? 25}`;
     default: return "one";
@@ -129,5 +149,6 @@ export function showValue(setting: Setting, value: unknown): string {
     case "duration": return formatDuration(Number(value));
     case "choice": return setting.choices[String(value)] ?? String(value);
     case "text": return value ? `“${fitText(String(value), 120)}”` : "(empty)";
+    case "timezone": return String(value);
   }
 }

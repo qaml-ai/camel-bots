@@ -1,16 +1,32 @@
 // Who may do what, and how often. Slash commands check permissions with `requires`; buttons and selects have no
-// `requires`, so a staff button checks the person itself (isStaff). Cooldowns keep one row per person and name.
+// `requires`, so a staff button checks the person itself (isStaff: fetchMember needs no manifest flag). Cooldowns keep
+// one row per person and name.
 import type { Scope } from "./scope.ts";
 import { moduleById } from "./scope.ts";
 import { readSettings } from "./settings.ts";
 
-/** Whether `user` has one of the server's staff roles (/settings, General) or owns the server. */
-export async function isStaff(scope: Scope, guild: string, user: string): Promise<boolean> {
+/** A General page setting (core's): undefined when no module uses it (then it isn't on the page). */
+async function general(scope: Scope, guild: string, key: "staffRoles" | "timezone"): Promise<unknown> {
   const core = moduleById(scope, "core");
-  const staffRoles = core ? ((await readSettings(scope, core, guild)).staffRoles as string[]) : [];
-  if (staffRoles.length) {
-    const member = await scope.ctx.discord.fetchMember(guild, user);
-    if (member?.roles.some(role => staffRoles.includes(role))) return true;
+  return core ? (await readSettings(scope, core, guild))[key] : undefined;
+}
+
+export async function staffRoles(scope: Scope, guild: string): Promise<string[]> {
+  const roles = await general(scope, guild, "staffRoles");
+  return Array.isArray(roles) ? (roles as string[]) : [];
+}
+
+export async function serverZone(scope: Scope, guild: string): Promise<string> {
+  const zone = await general(scope, guild, "timezone");
+  return typeof zone === "string" && zone ? zone : "UTC";
+}
+
+/** Whether `user` has one of the server's staff roles (General) or owns the server; `roles`: theirs, when known. */
+export async function isStaff(scope: Scope, guild: string, user: string, roles?: readonly string[]): Promise<boolean> {
+  const staff = await staffRoles(scope, guild);
+  if (staff.length) {
+    const held = roles ?? (await scope.ctx.discord.fetchMember(guild, user))?.roles ?? [];
+    if (held.some(role => staff.includes(role))) return true;
   }
   const server = await scope.ctx.discord.getServer(guild);
   return server.owner === user;

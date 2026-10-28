@@ -4,7 +4,7 @@
 // (LANE_CAPS, kept under camel's so a module's own direct actions still fit), each by its module's `job` handler.
 import type { Json } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import { moduleById, timeLeft } from "./scope.ts";
+import { moduleById, runOver } from "./scope.ts";
 import { setTimer } from "./timers.ts";
 import type { AnyModule, Job, Lane } from "./module.ts";
 
@@ -20,7 +20,7 @@ const CHUNK_CHARS = 96_000;
 
 type JobRow = { id: number; module: string; guild: string; kind: string; lane: Lane; data: string; tries: number };
 /** What running one job came to (compose.ts runs it in its module). */
-export type JobOutcome = { ok: true } | { ok: false; error: string };
+export type JobOutcome = { ok: true } | { ok: false; error: string; busy: boolean };
 
 export async function addJobs(scope: Scope, module: string, guild: string, kind: string, items: readonly unknown[], lane: Lane = "other"): Promise<number> {
   if (!Object.hasOwn(LANE_CAPS, lane)) throw new Error(`[${module}] queue lane ${lane} isn't one of ${Object.keys(LANE_CAPS).join(", ")}`);
@@ -47,7 +47,7 @@ export async function addJobs(scope: Scope, module: string, guild: string, kind:
   }
   await flush();
   // A second from now, or sooner when it is due sooner already: adds one after another (a join raid) never push it back.
-  if (items.length) await setTimer(scope, "core", { ...DRAIN, when: 1_000 }, { sooner: true });
+  if (items.length) await setTimer(scope, "core", { ...DRAIN, when: 1_000, sooner: true });
   return items.length;
 }
 
@@ -73,7 +73,7 @@ export async function drainQueue(scope: Scope, run: (module: AnyModule, job: Job
     if (room <= 0) continue;
     const jobs = await sql.query<JobRow>("select id, module, guild, kind, lane, data, tries from core_queue where lane = ? and not_before <= ? order by id limit ?", lane, now, room);
     for (const row of jobs) {
-      if (timeLeft(scope) < ROOM_MS) { outOfTime = true; break; }
+      if (runOver(scope, ROOM_MS)) { outOfTime = true; break; }
       const module = moduleById(scope, row.module);
       if (!module?.job || scope.broken.has(row.module)) {
         console.warn(`[core] a ${row.module} job (${row.kind}) has no module to run it: dropped`);
@@ -83,10 +83,12 @@ export async function drainQueue(scope: Scope, run: (module: AnyModule, job: Job
       recent.push(Date.now());
       const outcome = await run(module, { id: row.id, guild: row.guild, kind: row.kind, data: parse(row.data), tries: row.tries });
       if (outcome.ok) await sql.exec("delete from core_queue where id = ?", row.id);
-      else if (/slow down|rate.?limit/i.test(outcome.error)) {
-        // camel's or Discord's cap, not the job's fault: it waits a minute, untried.
-        await sql.exec("update core_queue set not_before = ? where id = ?", Date.now() + 60_000, row.id);
-        pausedUntil.set(lane, Date.now() + 60_000);
+      else if (outcome.busy) {
+        // camel's or Discord's cap, or a backlog's fail-fast, not the job's fault: it waits, untried (a minute for a
+        // cap, 15 s for a backlog, which clears sooner).
+        const wait = /try it again later/i.test(outcome.error) ? 15_000 : 60_000;
+        await sql.exec("update core_queue set not_before = ? where id = ?", Date.now() + wait, row.id);
+        pausedUntil.set(lane, Date.now() + wait);
         break;
       } else if (row.tries + 1 >= JOB_TRIES) {
         console.error(`[${row.module}] job ${row.kind} failed ${JOB_TRIES} times, dropped: ${outcome.error}`);

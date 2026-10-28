@@ -69,6 +69,16 @@ export default defineModule({
     if (job.kind === "role") await roleJob(job, ctx, core);
   },
 
+  // What other modules read (core.module("leveling")): collecting gates finds by level, welcome keeps reward roles
+  // out of its menus.
+  api: (ctx) => ({
+    levelOf: async (guild, user) => {
+      const member = await getMember(ctx, guild, user);
+      return member ? { level: member.level, xp: member.xp } : null;
+    },
+    rewardRoles: async guild => (await listRewards(ctx, guild)).map(reward => reward.role_id),
+  }),
+
   async panelText(guild, ctx) {
     const rewards = await listRewards(ctx, guild);
     const list = rewards.length ? rewards.map(reward => `Level ${reward.level}: ${roleMention(reward.role_id)}`).join(" · ") : "none yet";

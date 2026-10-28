@@ -1,11 +1,14 @@
 // lib/core: what every module of this bot is built on (README.md says how). Import from here:
 //   import { compose, defineModule, STOP, card, fitText } from "./lib/core/index.ts";
-export { compose, type Composed } from "./compose.ts";
+export { COMMAND_NAMES, compose, type Composed } from "./compose.ts";
+export { CORE_VERSION } from "./version.ts";
 export {
   defineModule, STOP,
-  type AnyModule, type Core, type Job, type Lane, type Module, type ModuleTool, type PostProblem, type PostResult, type PostTarget,
-  type Setting, type SettingValue, type SettingValues, type Settings, type Stop, type Timer, type TimerInput, type TimerRef,
+  type AnyModule, type Core, type GeneralKey, type Job, type Lane, type Listener, type Module, type ModuleTool, type PostProblem, type PostResult,
+  type PostTarget, type Raid, type RaidStart, type Setting, type SettingValue, type SettingValues, type Settings, type Stop, type Sweep, type Timer,
+  type TimerInput, type TimerRef,
 } from "./module.ts";
+export type { AnswerOf, Answers, Apis, EventName, Events, Person, TicketInfo, TicketOpen } from "./events.ts";
 export { fitMessage } from "./post.ts";
 export { hasAnyRole } from "./people.ts";
 export { commandPath } from "./help.ts";
@@ -14,3 +17,4 @@ export {
   LIMITS, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, formatDuration, formatNumber, joinList, parseDuration,
   plural, progressBar, roleMention, timestamp, userMention,
 } from "./text.ts";
+export { canonicalZone, localDate, nextRepeat, zoneOffset, zonedParts, zonedTime, type LocalTime, type Repeat, type When } from "./time.ts";

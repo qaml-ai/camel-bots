@@ -9,10 +9,11 @@ export function commandPath(command: Command): string {
   return command.group ? `${command.group} ${command.name}` : command.name;
 }
 
-export function helpCard(modules: readonly AnyModule[]): LayoutMessage {
+/** /help, from the commands as the bot registers them (`registered`: with or without their groups, compose.ts). */
+export function helpCard(modules: readonly AnyModule[], registered: ReadonlyArray<{ module: AnyModule; registered: Command }>): LayoutMessage {
   const sections: string[] = [];
   for (const module of modules) {
-    const commands = module.manifest?.commands ?? [];
+    const commands = registered.filter(route => route.module === module).map(route => route.registered);
     if (!commands.length) continue;
     const lines = commands.map(command => `\`${commandPath(command)}\` ${command.description}${command.requires ? " *(staff)*" : ""}`);
     sections.push(fitText(`### ${module.title}\n${lines.join("\n")}`, 900));

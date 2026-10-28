@@ -2,17 +2,20 @@
 // own tests. `checkBot` does what camel-builder's `check` does (the real bundle, typecheck in a worker under its limits,
 // and draft-lint), timed. `TemplateRig` runs events through the real runtime the way a preview does: v8-exec, Discord
 // as the preview's RecordingDiscordHost (messages checked as live checks them, nothing sent), and the bot's database
-// as live keeps it (src/storage/local-db.ts: the SQL guard, an event's writes kept only when it succeeds).
+// as live keeps it (src/storage/local-db.ts: the SQL guard, an event's writes kept only when it succeeds). Ada owns
+// both test servers, as the person owns a preview's: her commands pass any `requires`, Bo's and Cy's need permissions
+// given. templates/README.md ("Testing a module") says how to use it.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
-import { commandCharacters, COMMAND_LIMITS } from "../src/discord/commands.ts";
+import { commandCharacters, commandNamed, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand } from "../src/discord/commands.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
+import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { BotEvent, BotHost, BotManifest, BotVersion, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, SqlRow, SqlValue } from "../src/types.ts";
+import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, SqlRow, SqlValue } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
 /** Snowflake-shaped ids: two servers, their channels, three people. */
@@ -21,8 +24,29 @@ export const IDS = {
   general: "200000000000000001", levels: "200000000000000002", spam: "200000000000000003", otherGeneral: "200000000000000011",
   ada: "300000000000000001", bo: "300000000000000002", cy: "300000000000000003",
   roleA: "400000000000000001", roleB: "400000000000000002", roleC: "400000000000000003",
+  /** A voice channel in guild A. */
+  lounge: "200000000000000021",
 } as const;
+/** Who owns the test servers (getServer's owner, and every command's permissions): Ada, the person, as in a preview. */
+export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
+
+/**
+ * What a bot's bundled script may weigh (src/runtime/build.ts's 512 KB, unminified), and the share core and each module
+ * may take of it: core 80 KB, a module 40 KB of its own (its bot's bundle less core alone's). Seven modules and core
+ * then fit in 360 KB, leaving room for the bot's own code. Parsing is cheap (about 1.5 ms of CPU per 100 KB): size is
+ * the limit, not time.
+ */
+export const BUNDLE_BUDGET = { limit: BUNDLE_LIMITS.scriptBytes, core: 80 * 1024, module: 40 * 1024 } as const;
+
+/** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
+export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
+  const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
+  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  const { script } = await bundleBot(code, "bot.ts", { pool });
+  const bytes = Buffer.byteLength(script);
+  return { bytes, share: Math.round((bytes / BUNDLE_LIMITS.scriptBytes) * 100) / 100 };
+}
 
 /** A composed manifest's command counts and characters, against Discord's limits. */
 export function commandBudget(manifest: BotManifest) {
@@ -79,16 +103,28 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
   };
 }
 
-/** What one event did: its outcome, the Discord actions recorded, every Discord call made, its SQL and logs. */
+/** One `ctx.agent(key, name).send(text, options)`: which agent, the conversation's key, the turn's id. */
+export interface AgentSend { name: string | null; key: string; text: string; options: AgentSendOptions; turn: string }
+
+/**
+ * What one event did: its outcome, the Discord actions recorded, every Discord call made (`calls`, refused ones too),
+ * its SQL and logs, its agents' sends and its `ctx.voice` calls. A command Discord refused (`requires`) or a message
+ * camel wouldn't deliver (messageEvents "addressed") ran nothing: its outcome says why (reason "refused" or
+ * "not_delivered").
+ */
 export interface Run {
   outcome: EventOutcome;
   actions: PreviewAction[];
   calls: Array<{ method: string; args: unknown[] }>;
   sql: string[];
   logs: string[];
+  agentSends: AgentSend[];
+  voice: Array<{ method: string; args: unknown[] }>;
 }
 
 type Person = { id: string; name: string };
+/** Where an event happens and who does it (Ada in guild A's #general by default). */
+type At = { guild?: string; channel?: string; user?: Person };
 
 /**
  * A bot from templates, running event by event. Its time is real (bot code reads Date.now()); a timer's alarm is fired
@@ -106,6 +142,17 @@ export class TemplateRig {
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
   readonly refuseRoles = new Map<string, string>();
+  /**
+   * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
+   * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
+   * "agent.send" for ctx.agent().send. As camel-bots words them: "slow down: …" is a cap, "Missing Permissions" a refusal.
+   */
+  readonly refusals = new Map<string, string>();
+  /** Every agent send, across runs. */
+  readonly agentSends: AgentSend[] = [];
+  /** Who is in which voice channel (ctx.voice.channelOf), and the calls the bot is in (ctx.voice.list), by server. */
+  readonly inVoice = new Map<string, string>();
+  readonly calls = new Map<string, { channel: string; speaks: boolean; since: number }>();
   /** What fetchMessages reads back from a channel or thread, oldest first (a ticket's messages, say). */
   readonly history = new Map<string, FetchedMessage[]>();
   ai: BotHost["ai"] = async request => ({ text: `echo: ${request.prompt ?? ""}` });
@@ -151,21 +198,40 @@ export class TemplateRig {
     return String(++this.next);
   }
 
-  message(content: string, options: { guild?: string; channel?: string; user?: Person; fromBot?: true; forOtherBot?: true; mentionsBot?: boolean } = {}): Promise<Run> {
+  /** A message (Ada's in #general). With the manifest's messageEvents "addressed", one not addressed isn't delivered. */
+  message(content: string, options: At & { fromBot?: true; forOtherBot?: true; mentionsBot?: boolean; replyTo?: string } = {}): Promise<Run> {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
+    if (this.version.manifest.messageEvents === "addressed" && !options.mentionsBot) return Promise.resolve(this.skipped("not_delivered", "messageEvents \"addressed\": camel delivers only messages addressed to the bot"));
     return this.run({
       kind: "message", bot: BOT, guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, user, at: Date.now(),
-      message: { id: this.id(), content, mentionsBot: options.mentionsBot ?? false, ...(options.forOtherBot ? { forOtherBot: true } : {}), ...(options.fromBot ? { fromBot: { depth: 1 } } : {}) },
+      message: {
+        id: this.id(), content, mentionsBot: options.mentionsBot ?? false, ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+        ...(options.forOtherBot ? { forOtherBot: true } : {}), ...(options.fromBot ? { fromBot: { depth: 1 } } : {}),
+      },
     } as BotEvent);
   }
 
-  command(name: string, options: Record<string, string | number | boolean> = {}, at: { guild?: string; channel?: string; user?: Person } = {}): Promise<Run> {
-    const command = this.version.manifest.commands?.find(found => found.name === name);
+  /**
+   * A slash command, by name or by group and name ("verify setup", needed when two groups have one of that name). As
+   * Discord does, one with `requires` is refused someone without those permissions: Ada (the owner) has them all,
+   * Bo and Cy only the `permissions` given.
+   */
+  command(name: string, options: Record<string, string | number | boolean> = {}, at: At & { permissions?: CommandPermission[] } = {}): Promise<Run> {
+    const named = commandNamed(this.version.manifest.commands ?? [], name);
+    if (typeof named === "string") throw new Error(named);
+    const command = named;
+    const user = at.user ?? { id: IDS.ada, name: "Ada" };
+    if (command && user.id !== OWNER) {
+      const bits = (at.permissions ?? []).reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
+      const denied = deniedCommand(command, { permissions: String(bits) });
+      if (denied) return Promise.resolve(this.skipped("refused", denied));
+    }
     const users = Object.fromEntries(Object.values(options).filter((value): value is string => typeof value === "string" && Object.hasOwn(NAMES, value))
       .map(id => [id, { id, name: NAMES[id]!, avatar: `https://cdn.discordapp.com/embed/avatars/${Number(id.slice(-1)) % 5}.png` }]));
     return this.run({
-      kind: "command", bot: BOT, guild: at.guild ?? IDS.guildA, channel: at.channel ?? IDS.general, user: at.user ?? { id: IDS.ada, name: "Ada" }, at: Date.now(),
-      name, options, interaction: { id: this.id(), token: "rig", ...(command?.ephemeral ? { ephemeral: true } : {}) },
+      kind: "command", bot: BOT, guild: at.guild ?? IDS.guildA, channel: at.channel ?? IDS.general, user, at: Date.now(),
+      name: command?.name ?? name, ...(command?.group ? { group: command.group } : {}), options,
+      interaction: { id: this.id(), token: "rig", ...(command?.ephemeral ? { ephemeral: true } : {}) },
       ...(Object.keys(users).length ? { resolved: { users } } : {}),
     } as BotEvent);
   }
@@ -187,6 +253,63 @@ export class TemplateRig {
       customId, interaction: { id: this.id(), token: "rig" }, ...(options.messageId ? { message: { id: options.messageId } } : {}),
       ...(options.values ? { values: options.values } : {}), ...(options.modal ? { modal: options.modal } : {}), ...(options.fields ? { fields: options.fields } : {}),
     } as BotEvent);
+  }
+
+  /**
+   * An agent's turn ending, as its `agent` event: `key` the conversation (the last send's when left out), `text` the
+   * answer. `name` defaults to the agent of the last send for that key; the event's place is that send's.
+   */
+  agent(reply: { key?: string; text?: string; name?: string; phase?: "done" | "error"; error?: { code: "budget" | "service" | "failed" | "stopped"; message: string }; data?: Record<string, string>; stopped?: "time" | "budget"; messages?: string[] } & At = {}): Promise<Run> {
+    const send = [...this.agentSends].reverse().find(found => reply.key === undefined || found.key === reply.key);
+    const name = reply.name ?? send?.name ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent";
+    return this.run({
+      kind: "agent", bot: BOT, at: Date.now(), guild: reply.guild ?? IDS.guildA, channel: reply.channel ?? IDS.general, user: reply.user ?? send?.options.user ?? null,
+      agent: { name, key: reply.key ?? send?.key ?? "rig" }, turn: send?.turn ?? "turn-0", phase: reply.phase ?? (reply.error ? "error" : "done"),
+      text: reply.text ?? "", messages: reply.messages ?? [], data: reply.data ?? send?.options.data ?? {},
+      ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}),
+    } as BotEvent);
+  }
+
+  /** One of the bot's tools called by its agent (`tools[name].run(args, ctx, call)`): `outcome.result` is what it returned. */
+  tool(name: string, args: Record<string, unknown> = {}, call: At & { agent?: string; key?: string; id?: string } = {}): Promise<Run> {
+    return this.run({
+      kind: "tool", bot: BOT, at: Date.now(), name, args, guild: call.guild ?? IDS.guildA, channel: call.channel ?? IDS.general,
+      user: call.user ?? { id: IDS.ada, name: "Ada" },
+      call: { id: call.id ?? this.id(), agent: { name: call.agent ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent", key: call.key ?? "rig" }, turn: null },
+    } as BotEvent);
+  }
+
+  /** What someone said in the voice call (a `speech` event; Ada in the lounge, addressed by default). */
+  speech(text: string, options: At & { addressed?: boolean; seconds?: number; language?: string | null } = {}): Promise<Run> {
+    return this.run({
+      kind: "speech", bot: BOT, at: Date.now(), guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.lounge, user: options.user ?? { id: IDS.ada, name: "Ada" },
+      text, seconds: options.seconds ?? 2, language: options.language ?? "en", addressed: options.addressed ?? true, startedAt: Date.now() - 2_000,
+    } as BotEvent);
+  }
+
+  /** Someone joining, leaving or moving between voice channels (a `voice` event; Cy into the lounge by default). */
+  voiceChange(action: "join" | "leave" | "move", options: { guild?: string; channel?: string | null; from?: string; user?: Person; bot?: true } = {}): Promise<Run> {
+    const user = options.user ?? { id: IDS.cy, name: "Cy" };
+    const channel = action === "leave" ? null : options.channel ?? IDS.lounge;
+    if (channel) this.inVoice.set(user.id, channel); else this.inVoice.delete(user.id);
+    return this.run({
+      kind: "voice", bot: BOT, at: Date.now(), action, guild: options.guild ?? IDS.guildA, channel, ...(options.from ? { from: options.from } : {}),
+      user, member: { bot: options.bot === true },
+    } as BotEvent);
+  }
+
+  /** A manifest schedule firing (core's hourly sweep, `core:sweep`, say), whatever its time. */
+  schedule(name: string): Promise<Run> {
+    const now = Date.now();
+    return this.run({ kind: "schedule", bot: BOT, name, at: now, guild: null, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
+  }
+
+  /** A message in a channel's history, as fetchMessages reads it back (oldest first), with a Discord-like id. */
+  addHistory(channel: string, content: string, options: { user?: Person & { bot?: boolean }; at?: number } = {}): FetchedMessage {
+    const user = options.user ?? { id: IDS.ada, name: "Ada" };
+    const message: FetchedMessage = { id: this.id(), content, at: options.at ?? Date.now(), author: { id: user.id, name: user.name, avatar: `https://cdn.discordapp.com/embed/avatars/${Number(user.id.slice(-1)) % 5}.png`, bot: user.bot === true } };
+    this.history.set(channel, [...(this.history.get(channel) ?? []), message]);
+    return message;
   }
 
   /** Fire an alarm (core's timer by default) as if its time had come; undefined when it isn't set. */
@@ -223,8 +346,17 @@ export class TemplateRig {
     return last.id;
   }
 
+  /** A run that never reached the bot (Discord refused the command, camel didn't deliver the message). */
+  private skipped(reason: "refused" | "not_delivered", error: string): Run {
+    const run: Run = { outcome: { ok: false, reason, error, wallMs: 0, logs: [] }, actions: [], calls: [], sql: [], logs: [], agentSends: [], voice: [] };
+    this.runs.push(run);
+    return run;
+  }
+
   private async run(event: BotEvent): Promise<Run> {
     const calls: Run["calls"] = [];
+    const voiceCalls: Run["voice"] = [];
+    const sends: AgentSend[] = [];
     const sql: string[] = [];
     const roles = this.roles;
     const history = this.history;
@@ -232,7 +364,7 @@ export class TemplateRig {
       manifest: this.version.manifest,
       history: async (channel, query) => fetchPage(history.get(channel) ?? [], query),
       // As a preview's test server: Ada owns it (getServer), whoever the event is from.
-      people: Object.entries(NAMES).map(([id, name]) => ({ id, name })), owner: IDS.ada,
+      people: Object.entries(NAMES).map(([id, name]) => ({ id, name })), owner: OWNER,
       sent: async id => this.sent.has(id),
       sentLayout: async id => this.layouts.has(id),
       server: {
@@ -247,20 +379,25 @@ export class TemplateRig {
         },
       },
     });
-    const refuse = this.refuse, refuseRoles = this.refuseRoles;
+    const refuse = this.refuse, refuseRoles = this.refuseRoles, refusals = this.refusals;
+    const refusalFor = (method: string, args: unknown[]) => (method === "send" ? refuse.get(String(args[0])) : undefined)
+      ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
+      ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
+      ?? refusals.get(method);
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
-          const refusal = property === "send" ? refuse.get(String(args[0]))
-            : property === "addRole" || property === "removeRole" ? refuseRoles.get(String(args[2])) : undefined;
+          const refusal = refusalFor(String(property), args);
           if (refusal) throw new Error(refusal);
           return value.apply(target, args);
         };
       },
     });
+    const agentSends = this.agentSends, inVoice = this.inVoice, inCalls = this.calls;
+    let turns = this.agentSends.length;
     const db = this.db;
     const alarms = this.alarms;
     const host: BotHost = {
@@ -282,7 +419,32 @@ export class TemplateRig {
         at: async (name, when) => { alarms.set(name, typeof when === "number" ? Date.now() + when : Date.parse(when)); },
         cancel: async name => { alarms.delete(name); },
       },
-      agent: { send: async () => ({ turn: "rig" }), stop: async () => {}, reset: async () => {} },
+      agent: {
+        send: async (name, key, text, options) => {
+          const refusal = refusals.get("agent.send");
+          if (refusal) throw new Error(refusal);
+          const send = { name, key, text, options, turn: `turn-${++turns}` };
+          sends.push(send);
+          agentSends.push(send);
+          return { turn: send.turn };
+        },
+        stop: async () => {}, reset: async () => {},
+      },
+      // A call is one channel per server; joining another moves it. channelOf reads `inVoice`.
+      voice: {
+        join: async (channel, options) => {
+          voiceCalls.push({ method: "join", args: [channel, options] });
+          const guild = event.guild ?? IDS.guildA;
+          const where = channel ?? (event.user ? inVoice.get(event.user.id) : undefined);
+          if (!where) throw new Error("you aren't in a voice channel: join one first, or pick one");
+          inCalls.set(guild, { channel: where, speaks: this.version.manifest.speak === true, since: Date.now() });
+          return { channel: where, guild };
+        },
+        channelOf: async (user, guild) => { voiceCalls.push({ method: "channelOf", args: [user, guild] }); return inVoice.get(user) ?? null; },
+        leave: async guild => { voiceCalls.push({ method: "leave", args: [guild] }); return { left: inCalls.delete(guild ?? event.guild ?? IDS.guildA) }; },
+        stop: async guild => { voiceCalls.push({ method: "stop", args: [guild] }); return { stopped: inCalls.has(guild ?? event.guild ?? IDS.guildA) }; },
+        list: async () => { voiceCalls.push({ method: "list", args: [] }); return [...inCalls].map(([guild, call]) => ({ guild, ...call })); },
+      },
       // The outcome has the event's logs.
       log: () => {},
     };
@@ -297,7 +459,7 @@ export class TemplateRig {
       }
       if (action.type === "edit" && action.message.layout) this.layouts.add(action.messageId);
     }
-    const run = { outcome, actions: recording.actions, calls, sql, logs: outcome.logs.map(log => `${log.level}: ${log.message}`) };
+    const run: Run = { outcome, actions: recording.actions, calls, sql, logs: outcome.logs.map(log => `${log.level}: ${log.message}`), agentSends: sends, voice: voiceCalls };
     this.runs.push(run);
     return run;
   }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -18,6 +18,7 @@ const TYPECHECK_COLD_MS = 8_000;
 
 test("every catalog entry, and core alone, assembles to a bot that checks clean: no problems, no warnings, within limits", { skip, timeout: 120_000 }, async () => {
   const entries: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+  const sizes = new Map<string, number>();
   for (const [name, ids] of entries) {
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, [], name);
@@ -29,7 +30,18 @@ test("every catalog entry, and core alone, assembles to a bot that checks clean:
     for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
     assert.ok(checked.typecheckMs.warm <= TYPECHECK_WARM_MS && checked.typecheckMs.cold <= TYPECHECK_COLD_MS, `${name}: typecheck ${JSON.stringify(checked.typecheckMs)}`);
     console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
+    sizes.set(name, checked.bundleBytes);
   }
+  // The bundle budget (template-harness.ts): core's, each module's own share, and every module at once under the limit.
+  const core = sizes.get("core alone")!;
+  assert.ok(core <= BUNDLE_BUDGET.core, `core alone bundles to ${core} bytes: its budget is ${BUNDLE_BUDGET.core}`);
+  for (const entry of readCatalog().filter(found => found.kind === "module")) {
+    const own = sizes.get(entry.id)! - core;
+    assert.ok(own <= BUNDLE_BUDGET.module, `${entry.id} adds ${own} bytes to core's bundle: a module's budget is ${BUNDLE_BUDGET.module}`);
+  }
+  const everything = await bundleSize(readCatalog().filter(found => found.kind === "module").map(found => found.id), pool);
+  assert.ok(everything.bytes <= BUNDLE_BUDGET.limit, JSON.stringify(everything));
+  console.log(JSON.stringify({ template: "every module at once", bundleBytes: everything.bytes, ofLimit: everything.share }));
 });
 
 /** A bot of catalog modules and a test module of its own (lib/probe/index.ts), composed last. */
@@ -79,7 +91,7 @@ test("migrations run once each; a new one runs once on the next event; one that 
   const rig = await TemplateRig.start(await withProbe(["leveling"], probe(v1)), pool);
   try {
     await rig.message("one");
-    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 9 }, { module: "leveling", count: 3 }, { module: "probe", count: 1 }]);
+    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 10 }, { module: "leveling", count: 3 }, { module: "probe", count: 1 }]);
     const again = await rig.message("two");
     assert.ok(!again.sql.some(sql => /^\s*(create|alter)/i.test(sql)), "nothing made twice");
     // Released with a migration added: it runs on the next event, once.
@@ -287,7 +299,7 @@ test("a module that throws: a command answers privately and fails the event; a m
   try {
     const boom = await rig.command("boom");
     assert.equal(boom.outcome.ok, false);
-    assert.match(boom.outcome.error ?? "", /\[probe\] \/boom: kaboom/);
+    assert.match(boom.outcome.error ?? "", /\[probe\] \/probe boom: kaboom/);
     assert.match(textOf(lastMessage(boom)), /Something went wrong with that/);
     const thrown = await rig.message("throw");
     assert.equal(thrown.outcome.ok, true, thrown.outcome.error);
@@ -435,15 +447,21 @@ test("adding a module: new files only, a changed file is a conflict left alone, 
   assert.deepEqual([again.added, Object.keys(again.files), again.conflicts], [[], [], []]);
 });
 
-test("compose refuses at load (so check says so): one command name in two modules, naming both; staff checks without a roles flag", { skip, timeout: 60_000 }, async () => {
+test("compose refuses at load (so check says so): one command in two modules (same group and name), naming both; staff checks need no roles flag", { skip, timeout: 60_000 }, async () => {
   const clash = `import { defineModule } from "../core/index.ts";
-    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "rank", group: "probe", description: "Mine" }] }, async command() {} });`;
+    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "rank", group: "level", description: "Mine" }] }, async command() {} });`;
   const checked = await checkBot(await withProbe(["leveling"], clash), { pool });
   assert.equal(checked.ok, false);
-  assert.match(checked.problems.join("\n"), /leveling and probe both have a command named "rank" \(names are unique across groups\): rename one/);
+  assert.match(checked.problems.join("\n"), /leveling and probe both have the command "level rank": rename one, or put it in the module's own group/);
+  // Its own group: fine, though leveling has a rank too.
+  const own = clash.replace('group: "level"', 'group: "probe"');
+  assert.deepEqual((await checkBot(await withProbe(["leveling"], own), { pool })).problems, []);
+  // fetchMember needs no flag, so a staff check asks servers for nothing.
   const staffless = `import { defineModule } from "../core/index.ts";
     export default defineModule({ id: "probe", title: "Probe", staff: true, async interaction() {} });`;
-  assert.match((await checkBot(await withProbe([], staffless), { pool })).problems.join("\n"), /probe has staff: true: core\.isStaff reads members' roles, which needs roles: true or moderation: true/);
+  const staffOnly = await checkBot(await withProbe([], staffless), { pool });
+  assert.deepEqual(staffOnly.problems, []);
+  assert.equal(staffOnly.manifest!.roles, undefined);
 });
 
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */

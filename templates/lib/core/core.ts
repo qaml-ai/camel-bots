@@ -1,5 +1,5 @@
-// The `core` argument each handler gets: the helpers of settings.ts, post.ts, timers.ts, queue.ts and people.ts, bound
-// to its module and this event. Made once per module per event.
+// The `core` argument each handler gets: the helpers of settings.ts, post.ts, timers.ts, queue.ts, people.ts, bus.ts
+// and raid.ts, bound to its module and this event. Made once per module per event.
 import type { Scope } from "./scope.ts";
 import { timeLeft } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
@@ -7,16 +7,20 @@ import { readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
-import { cooldown, isStaff } from "./people.ts";
+import { cooldown, isStaff, serverZone, staffRoles } from "./people.ts";
+import { emit } from "./bus.ts";
+import { endRaid, getRaid, startRaid } from "./raid.ts";
 
 export function coreFor(scope: Scope, module: AnyModule): Core<any> {
   const made = scope.cores.get(module.id);
   if (made) return made as Core<any>;
   const id = module.id;
   const core: Core<any> = {
-    module: id,
+    id,
     settings: guild => readSettings(scope, module, guild),
     setSetting: (guild, key, value) => writeSetting(scope, module, guild, key, value),
+    timezone: guild => serverZone(scope, guild),
+    staffRoles: guild => staffRoles(scope, guild),
     post: (to, message) => post(scope, id, to, message),
     problem: (guild, purpose, text) => (text === null ? clearProblem(scope, guild, id, purpose) : saveProblem(scope, guild, id, purpose, { failures: 1, kind: "other", detail: text })),
     timers: {
@@ -27,11 +31,27 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
       add: (guild, kind, items, lane) => addJobs(scope, id, guild, kind, items, lane),
       pending: (guild, kind) => pendingJobs(scope, id, guild, kind),
     },
+    emit: (name, data) => emit(scope, id, name, data) as Promise<never[]>,
+    module: (other: string) => api(scope, other) as never,
+    raid: {
+      get: guild => getRaid(scope, guild),
+      start: (guild, options) => startRaid(scope, id, guild, options),
+      end: (guild, by) => endRaid(scope, id, guild, by),
+    },
     timeLeft: () => timeLeft(scope),
-    isStaff: (guild, user) => isStaff(scope, guild, user),
+    isStaff: (guild, user, roles) => isStaff(scope, guild, user, roles),
     cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
     log: (...values) => console.log(`[${id}]`, ...values),
   };
   scope.cores.set(id, core);
   return core;
+}
+
+/** Another module's api for this event, made once with its own core: null when it isn't in the bot, or is off. */
+function api(scope: Scope, id: string): unknown {
+  if (scope.apis.has(id)) return scope.apis.get(id);
+  const target = scope.modules.find(module => module.id === id);
+  const made = target?.api && !scope.broken.has(id) ? target.api(scope.ctx, coreFor(scope, target)) ?? null : null;
+  scope.apis.set(id, made);
+  return made;
 }

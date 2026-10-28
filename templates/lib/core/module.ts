@@ -5,6 +5,7 @@ import type {
   MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReactionEvent, ScheduleEvent, SpeechEvent,
   ToolCall, VoiceEvent,
 } from "camel-bots";
+import type { AnswerOf, ApiOf, Apis, EventName, Events } from "./events.ts";
 
 /** A message handler returns STOP to end the chain: later modules don't see the message (moderation deleted it). */
 export const STOP = "stop";
@@ -20,7 +21,9 @@ export type Setting =
   | { kind: "number"; label: string; help?: string; default: number; min: number; max: number; /** Whole numbers only. */ integer?: boolean }
   | { kind: "text"; label: string; help?: string; default: string; /** Characters, 1,000 at most. */ max?: number }
   | { kind: "choice"; label: string; help?: string; default: string; /** value → what it means, shown in the picker. */ choices: Readonly<Record<string, string>> }
-  | { kind: "duration"; label: string; help?: string; /** In ms, as min and max. */ default: number; min?: number; max?: number };
+  | { kind: "duration"; label: string; help?: string; /** In ms, as min and max. */ default: number; min?: number; max?: number }
+  /** An IANA time zone ("Europe/London"); people type a zone or a city. */
+  | { kind: "timezone"; label: string; help?: string; default: string };
 
 export type Settings = Readonly<Record<string, Setting>>;
 
@@ -35,10 +38,17 @@ export type SettingValue<T extends Setting> =
 
 export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: SettingValue<S[K]> };
 
+/** The General page's settings (core's), as settingsChanged names them to every module. */
+export type GeneralKey = "core.timezone" | "core.staffRoles";
+
 /** What a module waits for: its kind and key name it within the module and server (setting it again moves it). */
 export interface Timer { guild: string; kind: string; key: string; due: number; data: Json | null }
-/** `when`: a Date, or a delay in ms (as ctx.schedule.at takes). `guild` "" for a timer of no server. `data`: JSON. */
-export interface TimerInput { guild: string; kind: string; key: string; when: Date | number; data?: unknown }
+/**
+ * `when`: a Date, or a delay in ms (as ctx.schedule.at takes: a delay over a year throws, since that is a deadline
+ * passed as a number). `guild` "" for a timer of no server. `data`: JSON. `sooner`: it only ever moves earlier (a
+ * debounce a stream of changes can't keep pushing back).
+ */
+export interface TimerInput { guild: string; kind: string; key: string; when: Date | number; data?: unknown; sooner?: boolean }
 export interface TimerRef { guild: string; kind: string; key: string }
 
 /** Queued work, done a few at a time within Discord's and camel's rate caps (queue.ts). */
@@ -51,17 +61,30 @@ export interface PostTarget { guild: string; channel: string | null; purpose: st
 export type PostProblem = "no_channel" | "empty" | "stopped" | "not_added" | "no_permission" | "no_access" | "gone" | "invalid" | "busy" | "other";
 export type PostResult = { ok: true; id: string } | { ok: false; problem: PostProblem; text: string };
 
+/** Raid mode in a server (core.raid), seen by every module. `by`: a module's id, or a person's. */
+export interface Raid { since: number; until: number; by: string; reason: string }
+/** What a start did: started it, moved its end later, or nothing (staff ended one in the last hour: pass `force`). */
+export type RaidStart = "started" | "extended" | "held";
+
+/** The hourly sweep (`sweep` handlers): `daily` is true on the first one of each UTC day. */
+export interface Sweep { at: number; daily: boolean }
+
 /** The helpers a module's handlers get as their third argument, scoped to that module and this event. */
 export interface Core<S extends Settings = Settings> {
   /** The module's id. */
-  readonly module: string;
+  readonly id: string;
   /** The module's settings in a server, defaults where nobody changed them (one query per event for every module). */
   settings(guild: string): Promise<SettingValues<S>>;
   /** Change one setting (as /settings would): throws, saying why, when the value doesn't fit it. */
   setSetting<K extends Extract<keyof S, string>>(guild: string, key: K, value: SettingValue<S[K]>): Promise<void>;
+  /** The server's time zone (General page; "UTC" until staff pick one). Set `timezone: true` on the module. */
+  timezone(guild: string): Promise<string>;
+  /** The server's staff roles (General page). */
+  staffRoles(guild: string): Promise<string[]>;
   /**
    * Send to a channel a server chose: never throws for Discord's refusals. After 3 in a row to the same channel it stops
-   * trying (once every 6 hours) and shows the problem in /settings with a Recheck button.
+   * trying (once every 6 hours) and shows the problem in /settings with a Recheck button. "busy" (Discord or camel said
+   * wait, a backlog) is no refusal: nothing is counted, and the module may try again later (a timer).
    */
   post(to: PostTarget, message: Message): Promise<PostResult>;
   /** Show a problem on the module's /settings page (null clears it): a role it can't give, say. */
@@ -77,10 +100,34 @@ export interface Core<S extends Settings = Settings> {
     /** How many of its jobs wait in a server (of `kind`, or all). */
     pending(guild: string, kind?: string): Promise<number>;
   };
+  /**
+   * Tell the other modules (their `on` handlers, in compose order, in this event and its transaction). The listeners'
+   * answers, in order (those that answered nothing left out): `await core.emit(...)` alone is fire and forget. A
+   * listener that throws is logged and counted; the emitter and the others go on.
+   */
+  emit<K extends EventName>(name: K, data: Events[K]): Promise<Array<AnswerOf<K>>>;
+  /** What another module lets others read (its `api`), or null when it isn't in this bot (or is off). */
+  module<K extends keyof Apis>(id: K): Apis[K] | null;
+  /** Raid mode, one per server, shared by every module (raid.ts). */
+  raid: {
+    /** On now, or null. Free after `settings` in the same event (it is read with them). */
+    get(guild: string): Promise<Raid | null>;
+    /**
+     * Turn it on for `ms` (5 minutes to 24 hours; 30 minutes by default) or, on already, keep it on at least that long
+     * from now. It ends by itself after that (emitting raid:ended). Within an hour of staff ending one it doesn't start
+     * by itself again unless `force` (the signs are twice the line, or a person asked).
+     */
+    start(guild: string, options: { by: string; reason: string; ms?: number; force?: boolean }): Promise<RaidStart>;
+    /** End it (staff, or a module's End button): false when it wasn't on. */
+    end(guild: string, by: string): Promise<boolean>;
+  };
   /** Milliseconds left of this event before it must stop (room to answer is kept): stop a long loop below 3,000. */
   timeLeft(): number;
-  /** Whether someone has one of the server's staff roles (/settings, General) or owns the server. Needs `roles` or `moderation`. */
-  isStaff(guild: string, user: string): Promise<boolean>;
+  /**
+   * Whether someone has one of the server's staff roles (General page) or owns the server. Pass their `roles` when you
+   * have them (a fetchMember of your own): then it costs no Discord call unless they have none of them.
+   */
+  isStaff(guild: string, user: string, roles?: readonly string[]): Promise<boolean>;
   /** 0 when `user` may go now (and the cooldown starts), else the ms they still wait. */
   cooldown(guild: string, user: string, name: string, ms: number): Promise<number>;
   /** Into the bot's logs, starting with the module's id. */
@@ -98,6 +145,9 @@ export interface ModuleTool<S extends Settings = Settings> {
   run(args: any, ctx: Ctx, call: ToolCall, core: Core<S>): Result;
 }
 
+/** A bus listener: the event's data, and what it answers (for the events that ask: events.ts, Answers). */
+export type Listener<K extends EventName, S extends Settings = Settings> = (data: Events[K], ctx: Ctx, core: Core<S>) => Result<AnswerOf<K> | void>;
+
 /**
  * One feature of a bot. Everything it keeps is under its id: customIds start `<id>:`, tables `<id>_`, its commands sit
  * in their own `group`. Handlers are all optional: compose gives the bot only those some module has.
@@ -109,22 +159,43 @@ export interface Module<S extends Settings = Settings> {
   title: string;
   /** One line: what it does. */
   description?: string;
-  /** Its commands (each with `group`), modals, agents, schedules and flags: merged into the bot's manifest. */
+  /**
+   * Its commands (each with `group`), modals, agents, schedules and flags: merged into the bot's manifest.
+   * `messageEvents: "addressed"`: its message handler only gets messages addressed to the bot (compose skips it for
+   * the rest, and the whole bot asks camel for only those when every module with a message handler says so).
+   */
   manifest?: Manifest;
   /** SQL run once each, in order, never edited after release: add a new one to change a table. */
   migrations?: readonly string[];
   settings?: S;
-  /** It checks staff with core.isStaff: /settings then shows the server's staff roles. */
+  /** It checks staff with core.isStaff: /settings then shows the server's staff roles (General page). */
   staff?: boolean;
+  /** It reads core.timezone: /settings then shows the server's time zone (General page). */
+  timezone?: boolean;
+  /** Its first agent is the bot's first: the voice persona camel's calls use. One module at most. */
+  firstAgent?: boolean;
   /** Extra lines on its /settings page (its role rewards, say). */
   panelText?(guild: string, ctx: Ctx, core: Core<S>): Result<string>;
+  /**
+   * After staff changed settings in /settings: the keys of its own that changed, or General's (`core.timezone`,
+   * `core.staffRoles`), which every module hears. Not after core.setSetting (the module made that change itself).
+   */
+  settingsChanged?(guild: string, changed: ReadonlyArray<Extract<keyof S, string> | GeneralKey>, ctx: Ctx, core: Core<S>): Result;
+  /** /settings' Recheck on one of its problems (post()'s stop is cleared first): resume what it paused. A text to show. */
+  recheck?(guild: string, purpose: string, ctx: Ctx, core: Core<S>): Result<string | void>;
+  /** Hourly, across every server (one manifest schedule for all modules): tidy up, catch what timers missed. */
+  sweep?(sweep: Sweep, ctx: Ctx, core: Core<S>): Result;
+  /** Bus listeners, by event name ("tickets:open"): run in compose order, in the emitter's event (events.ts). */
+  on?: { [K in EventName]?: Listener<K, S> };
+  /** What other modules may read (`core.module(id)`): made once per event, with this module's own ctx and core. */
+  api?(ctx: Ctx, core: Core<S>): unknown;
   /** Runs for every message in the bot's channels, modules in order; return STOP to end the chain. */
   message?(event: MessageEvent, ctx: Ctx, core: Core<S>): Result<void | Stop>;
-  /** Its own commands, by name. */
+  /** Its own commands, by group and name. */
   command?(event: CommandEvent, ctx: Ctx, core: Core<S>): Result;
   /** Its buttons, selects and forms: customIds starting `<id>:`, and its commands' forms. */
   interaction?(event: InteractionEvent, ctx: Ctx, core: Core<S>): Result;
-  /** Its manifest schedules, and alarms it named `<id>:…`. Prefer timers: they cost no alarm. */
+  /** Its manifest schedules, and alarms it named `<id>:…`. Prefer timers and `sweep`: they cost no alarm or schedule. */
   schedule?(event: ScheduleEvent, ctx: Ctx, core: Core<S>): Result;
   /** Its timers coming due (core.timers.set). */
   timer?(timer: Timer, ctx: Ctx, core: Core<S>): Result;
@@ -147,7 +218,12 @@ export interface Module<S extends Settings = Settings> {
 /** Any module, whatever its settings: what compose takes. */
 export type AnyModule = Module<any>;
 
-/** A module, typed by its settings: `export default defineModule({ id: "leveling", ... })`. */
-export function defineModule<const S extends Settings = {}>(module: Module<S>): Module<S> {
+/**
+ * A module, typed by its settings: `export default defineModule({ id: "leveling", ... })`. Its `api` must be what
+ * events.ts's Apis says for its id.
+ */
+export function defineModule<const S extends Settings = {}, const I extends string = string>(
+  module: Module<S> & { id: I; api?(ctx: Ctx, core: Core<S>): ApiOf<I> },
+): Module<S> {
   return module;
 }
