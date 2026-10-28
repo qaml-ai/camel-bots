@@ -184,7 +184,7 @@ variable "app_env" {
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     HEAL_MODE          = "on"
-    SMOKE_BOT          = "b994232c8b6635fdf"
+    SMOKE_BOT          = "b38b998981b759286"
   }
 }
 

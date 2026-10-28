@@ -1,0 +1,84 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { BOT_SDK } from "../runtime/typecheck.ts";
+
+/**
+ * The bot SDK's version for camel-builder: a stamp of what read_sdk_reference and read_guide answer (the .d.ts and
+ * docs/guides.md), in its system prompt, and a note of what is new leading the person's next message when its
+ * conversation last read them at another version (src/api/builder.ts `sdkNews`).
+ *
+ * Why: a long conversation keeps what it read days ago (an SDK part, an `Object.keys(ctx)` probe in a preview, or a
+ * compaction's summary of them). On 2026-10-28 a builder that had read the SDK before ctx.decide deployed (16:23Z)
+ * wrote a moderation bot with ctx.ai at 20:00Z, sure from its old reads that ctx had no decide; its system prompt said
+ * to use it, and it trusted the types it remembered over that.
+ */
+
+/** The stamp: the .d.ts's text and docs/guides.md's, hashed. Changes with either. */
+export const SDK_STAMP = createHash("sha256")
+  .update(BOT_SDK).update("\0").update(readFileSync(new URL("../../docs/guides.md", import.meta.url), "utf8"))
+  .digest("hex").slice(0, 10);
+
+export interface SdkChange {
+  /** The day it deployed (UTC, YYYY-MM-DD). */
+  date: string;
+  /** What it is, and where to read it: one line. */
+  what: string;
+}
+
+/**
+ * The SDK's additions of the last SDK_CHANGE_DAYS days, newest first: add one with each addition bots' code can use,
+ * and delete those older than that (tests/sdk-version.test.ts fails on one). The reference holds everything; this only
+ * tells a conversation that read it before what to read again.
+ */
+export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
+  { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },
+  { date: "2026-10-21", what: "own apps: `ctx.discord.authorizeLink`, `addToServer`, the `authorized` event (`read_guide` join-servers)" },
+  { date: "2026-10-21", what: "`userInstall: true`: commands from \"Add to my apps\", `event.context` \"user\" (`read_guide` module)" },
+  { date: "2026-10-19", what: "`voiceCharacter`: a provider's own voice (ElevenLabs, Gemini, Grok), `search_voices` (`read_guide` voice-character)" },
+  { date: "2026-10-16", what: "voice: `listen`, `speak`, `autoJoin`, `ctx.voice` (join, leave, list, stop, channelOf), `speech` events (`read_guide` voice)" },
+];
+/** How old an entry of SDK_CHANGES may be. */
+export const SDK_CHANGE_DAYS = 30;
+/** A note lists this many changes at most, newest first, */
+export const SDK_NOTE_ENTRIES = 5;
+/** in about this many characters (the lines of changes). */
+export const SDK_NOTE_CHARACTERS = 600;
+
+/** The system prompt's line: the version, and what `<sdk-changed>` is. */
+export const SDK_LINE = `SDK version \`${SDK_STAMP}\`. \`<sdk-changed>\` lists what changed since you last read it: reread those parts before code using them.`;
+
+const DAY = 86_400_000;
+const day = (at: Date) => at.toISOString().slice(0, 10);
+
+/**
+ * What a conversation is told when it last read the SDK at `read.stamp` (null: never; "": before stamps were recorded),
+ * on `read.at` (null: unknown): null while it is current or never read; else a `<sdk-changed>` block with the changes
+ * since that day (all those listed when unknown; a day's changes count when it read that day), capped, or a line saying
+ * to reread when none listed is that new.
+ */
+export function sdkNote(read: { stamp: string | null; at: Date | null }, options: { now?: Date; stamp?: string; changes?: readonly SdkChange[] } = {}): string | null {
+  const { now = new Date(), stamp = SDK_STAMP, changes = SDK_CHANGES } = options;
+  if (read.stamp === null || read.stamp === stamp) return null;
+  const oldest = day(new Date(now.getTime() - SDK_CHANGE_DAYS * DAY));
+  const since = read.at ? day(read.at) : oldest;
+  const fresh = [...changes].filter(change => change.date >= since && change.date >= oldest).sort((a, b) => b.date.localeCompare(a.date));
+  const lines: string[] = [];
+  let size = 0;
+  for (const change of fresh) {
+    const line = `- ${change.date}: ${change.what}`;
+    if (lines.length >= SDK_NOTE_ENTRIES || (lines.length && size + line.length > SDK_NOTE_CHARACTERS)) break;
+    lines.push(line);
+    size += line.length + 1;
+  }
+  const more = fresh.length - lines.length;
+  return [
+    "<sdk-changed>",
+    `The bot SDK changed since your conversation last read it (now version \`${stamp}\`).`,
+    ...lines.length ? ["New since then:", ...lines, ...more ? [`…and ${more} more: reread the SDK reference`] : []] : [],
+    lines.length
+      ? "What you remember of the types, ctx's keys or the guides is out of date: before writing or changing code that touches these, reread `read_sdk_reference` (every part) and the guides named."
+      : "What you remember of the types, ctx's keys or the guides may be out of date: reread `read_sdk_reference` (every part) and the guides you rely on before writing code.",
+    "</sdk-changed>",
+  ].join("\n");
+}

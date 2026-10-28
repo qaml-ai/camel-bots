@@ -11,9 +11,9 @@ text. Await each call before the next: they run one at a time.
 
 - Each handler run is one event, and all its SQL one unit: saved when the handler returns, none when it throws.
   Transactions don't nest.
-- Messages reach a bot only with a `message` handler. In its channels it gets every message: one answering only when
-  addressed checks `event.message.mentionsBot` (its mention, name or prefix, a reply to it, a DM). A server's staff can
-  add it to all channels there: then every channel and thread its app can view is one of its channels.
+- Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
+  addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
+  to it, a DM). A server's staff can add it to all channels there: every channel and thread its app can view.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or
@@ -78,10 +78,7 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
-- Voice: `listen: true` joins calls muted; its `speech` handler gets transcripts. With `speak: true` a realtime voice
-  model talks as the bot's persona (its first agent's instructions, the join's `style`), asking that agent for more;
-  code never writes what it says (no `ctx.voice.say`, `converse`, `voiceReplies`, `speechEvents`, `followUpSeconds`).
-  Give talking bots `autoJoin: true`: join when a person enters (`/join`, `/leave` are extras).
-  Never recall IDs: use `search_voices` IDs. Offer 2–3 previews or pick; save name, previewUrl, publicOwnerId.
-  For a character voice: `voiceCharacter: { provider: "elevenlabs", id: "<voice_id>" }`; `read_guide` voice-character.
-  Before building or changing a voice bot, `read_guide` voice.
+- Voice: `listen: true` joins calls muted (`speech` handler: transcripts); `speak: true` talks through a realtime model
+  as its persona (its first agent's instructions); code never writes what it says (no `ctx.voice.say`). Give talking
+  bots `autoJoin: true`. Never recall voice IDs: use `search_voices` IDs; save name, previewUrl, publicOwnerId.
+  Before building or changing a voice bot, `read_guide` voice (`voiceCharacter`: `read_guide` voice-character).

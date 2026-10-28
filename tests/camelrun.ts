@@ -71,6 +71,8 @@ export interface FakeAgent {
   history?: unknown[];
   /** Its OpenRouter data policy, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
   dataCollection?: string;
+  /** Its primary language, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
+  language?: string;
   /** Its end-user credit bucket, as its create (or an upsert) or PATCH /v1/agents/:id/configuration set it. */
   bucket?: string;
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
@@ -565,6 +567,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
         if (body?.bucket !== undefined) agent.bucket = body.bucket ?? undefined;
         if (body?.dataCollection !== undefined) agent.dataCollection = body.dataCollection ?? undefined;
+        if (body?.language !== undefined) agent.language = body.language ?? undefined;
         return [200, { id: agent.id }];
       }
       if (rest === "events" && method === "GET") {

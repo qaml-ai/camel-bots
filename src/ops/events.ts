@@ -21,8 +21,11 @@ export type OpsEventKind =
   // After a sign-up (src/shared/app-start.ts): the web app started for someone signed in (once an account), it
   // couldn't start or a page failed, and Allow or Deny on the MCP consent page (the ChatGPT app connecting).
   | "app_booted" | "app_error" | "mcp_consent"
-  // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words.
-  | "smoke_ok" | "smoke_failed"
+  // The MCP OAuth server's steps on a node in one hour, by step, client and outcome (src/api/oauth-counts.ts).
+  | "mcp_oauth"
+  // The post-deploy smoke's result (src/ops/smoke.ts), for its bot: the release, what failed and camelRun's words; or
+  // skipped: SMOKE_BOT can't be smoked (deleted, unpublished, no agents), and why.
+  | "smoke_ok" | "smoke_failed" | "smoke_skipped"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
   | "ai_calls"
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
@@ -93,6 +96,11 @@ const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
   mcp_consent: MCP_CONSENT_PER_MINUTE,
 };
 const kindCount = new Map<OpsEventKind, number>();
+/**
+ * Kinds outside PER_MINUTE: a node writes one an hour at most, holding counts it has already let go of, so a flood of
+ * other kinds at that minute mustn't drop it.
+ */
+const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth"]);
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
 export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";
@@ -142,7 +150,7 @@ export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, det
     kindCount.set(kind, counted);
     if (counted > own) return Promise.resolve();
   }
-  if (++count > PER_MINUTE) return Promise.resolve();
+  if (!UNLIMITED.has(kind) && ++count > PER_MINUTE) return Promise.resolve();
   const failed = (error: unknown) => console.error(JSON.stringify({ type: "ops_event_failed", kind, error: (error as Error).message }));
   try {
     return db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)", [kind, subject, detail && JSON.stringify(detail), node])

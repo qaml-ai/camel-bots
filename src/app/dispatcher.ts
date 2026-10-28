@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, addressedOnly, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
@@ -21,6 +21,7 @@ import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
+import { BotOrder, type Place } from "./bot-order.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -45,16 +46,45 @@ export const FORWARD_WAIT_MS = 30_000;
 export const TURN_WAIT_LOG_MS = 10_000;
 /** More than this many waiting events: shed new gateway background work. */
 export const BACKLOG_CAP = 200;
+/**
+ * More than this many interactive events waiting (commands, clicks, messages addressed to the bot): shed new addressed
+ * messages too, against a flood of mentions. Commands and clicks are never shed.
+ */
+export const ADDRESSED_CAP = 50;
+/** This many waiting events or more: a bot is backlogged, and its background events' Discord calls don't wait long. */
+export const BACKLOGGED = 10;
+/**
+ * The longest a background event's Discord call waits on a rate limit while its bot is BACKLOGGED: past it the call
+ * fails at once, rather than hold the bot's turn, and every event behind it, up to the REST client's 30 s. A message
+ * delete's short wait still goes through. Before, aegis (2026-10-26) held each turn on channel deletes until its
+ * handler's 30 s ran out, and shed 628 events in five minutes.
+ */
+export const BACKLOGGED_RATE_WAIT_MS = 2_000;
 
+/**
+ * Which lane of its bot's turn queue an event waits in (BotDatabase.beginEvent): a person waiting on the bot
+ * (a command, a click, a message addressed to it: its mention, name or prefix, a reply to it, a DM) passes background
+ * work; an agent turn's or a tool's keeps its place.
+ */
 export function eventLane(event: BotEvent): "interactive" | "background" | "barrier" {
   if (event.kind === "agent" || event.kind === "tool") return "barrier";
   return event.kind === "command" || event.kind === "interaction" || event.kind === "authorized" || ("interaction" in event && !!event.interaction)
+    || (event.kind === "message" && event.message?.mentionsBot === true)
     ? "interactive" : "background";
 }
 
-export function shedAtBacklog(event: BotEvent, waiting: number): boolean {
-  return waiting > BACKLOG_CAP && eventLane(event) === "background"
-    && ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"].includes(event.kind);
+const SHED_KINDS: readonly string[] = ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"];
+
+/**
+ * Whether a new gateway event is shed, given the bot's waiting events (`waiting`) and how many of them are interactive
+ * (`interactive`): background work past BACKLOG_CAP; a message addressed to the bot only past ADDRESSED_CAP of its own
+ * lane, never for background work queued ahead of it.
+ */
+export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0): boolean {
+  if (!SHED_KINDS.includes(event.kind)) return false;
+  const lane = eventLane(event);
+  if (lane === "background") return waiting > BACKLOG_CAP;
+  return lane === "interactive" && event.kind === "message" && !("interaction" in event && event.interaction) && interactive > ADDRESSED_CAP;
 }
 
 /** The owner a forward went to is draining or gone: worth asking again where the bot is. */
@@ -203,17 +233,20 @@ export class Dispatcher {
   private readonly delivering = new Map<string, Promise<Dispatched>>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
+  /** Each bot's events in the order they arrived, up to its turn queue (bot-order.ts): the inbox takes their places. */
+  readonly order = new BotOrder();
 
   constructor(options: DispatcherOptions) { this.options = options; }
 
-  dispatch(event: BotEvent, hops = 0): Promise<Dispatched> {
-    const run = this.route(event, hops);
+  /** Run `event` on its bot's owner, queued there in its `place` in the bot's line (taken now when not given). */
+  dispatch(event: BotEvent, hops = 0, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
+    const run = this.route(event, hops, place).finally(() => place.go());
     this.running.add(run);
     void run.finally(() => this.running.delete(run)).catch(() => {});
     return run;
   }
 
-  private async route(event: BotEvent, hops: number): Promise<Dispatched> {
+  private async route(event: BotEvent, hops: number, place: Place): Promise<Dispatched> {
     const { versions, db } = this.options;
     const version = await versions.releasedMetadata(event.bot);
     if (!version) {
@@ -246,7 +279,7 @@ export class Dispatcher {
       return { ran: false, reason: `the bot's own Discord app ${status}` };
     }
     try {
-      return await this.onOwner(event.bot, hops, () => this.runOnce(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
+      return await this.onOwner(event.bot, hops, () => this.runOnce(event, place), "/internal/events", { event }, response => response.json() as Promise<Dispatched>, place);
     } catch (error) {
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
@@ -310,18 +343,19 @@ export class Dispatcher {
 
   /**
    * `here` on the node that owns `id` (this one when it does, or when nobody live does), or `path` on the owner over
-   * internal HTTP, which goes through this again there with one more hop.
+   * internal HTTP, which goes through this again there with one more hop. An event's `place` in its bot's line is let go
+   * as it is sent there: the owner queues it in the order it gets it.
    */
-  private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>): Promise<T> {
+  private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
     const deadline = Date.now() + (this.options.forwardWaitMs ?? FORWARD_WAIT_MS);
     for (let wait = 100, tries = 1; ; wait = Math.min(wait * 2, 2_000), tries++) {
       try {
         const route = await this.options.store.route(id);
         if (route === "self") {
           try { return await here(); }
-          catch (error) { if (!(error instanceof NotOwner)) throw error; return await this.remote(error.owner, path, payload, hops, read); }
+          catch (error) { if (!(error instanceof NotOwner)) throw error; return await this.remote(error.owner, path, payload, hops, read, place); }
         }
-        return await this.remote(route.node, path, payload, hops, read);
+        return await this.remote(route.node, path, payload, hops, read, place);
       } catch (error) {
         // Its owner is draining or gone: ask again where the bot is, shortly, until it has let it go.
         // A draining node doesn't wait: it would take the bot itself once the other lets it go, as it closes.
@@ -332,18 +366,22 @@ export class Dispatcher {
     }
   }
 
-  private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>): Promise<T> {
+  private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
     if (hops >= MAX_HOPS) throw new Error(`ownership kept moving while this was forwarded`);
     const { rows } = await this.options.db.query("select url from app_nodes where node = $1", [node]);
     if (!rows[0]) throw new Error(`node ${node} has no internal address`);
     let response: Response;
     try {
-      response = await fetch(new URL(path, rows[0].url), {
+      // Sent in its bot's order; the owner runs it, so the next event of the bot needn't wait for its answer.
+      if (place) await place.ready;
+      const sent = fetch(new URL(path, rows[0].url), {
         method: "POST",
         headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.options.internalSecret },
         body: JSON.stringify({ ...payload, hops: hops + 1 }),
         signal: AbortSignal.timeout(150_000),
       });
+      place?.go();
+      response = await sent;
     } catch (error) {
       // Not answered at all (refused, reset: the node is gone or going) is worth trying again; a timeout may have run.
       const away = (error as Error).name !== "TimeoutError" && (error as Error).name !== "AbortError";
@@ -370,7 +408,7 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], rateWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -388,12 +426,12 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}) }), shared: false };
   }
 
   /** A shared-app bot's host options for DMs: its name line, and its button there (src/discord/dm-chat.ts). */
@@ -423,21 +461,25 @@ export class Dispatcher {
    * inbox retries it while it still waits here; before (2026-10-19's backlog), each retry queued one more copy behind
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
-  private runOnce(event: BotEvent): Promise<Dispatched> {
+  private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
     const delivery = event.kind === "tool" ? undefined : event.delivery;
-    if (!delivery) return this.runHere(event);
+    if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
-    if (running) return running;
-    const run = this.runHere(event).finally(() => this.delivering.delete(key));
+    if (running) {
+      // Queued (or running) already in the place it took.
+      place?.go();
+      return running;
+    }
+    const run = this.runHere(event, place).finally(() => this.delivering.delete(key));
     this.delivering.set(key, run);
     return run;
   }
 
-  private async runHere(event: BotEvent): Promise<Dispatched> {
+  private async runHere(event: BotEvent, place?: Place): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     const database = await store.open(event.bot);
-    if (shedAtBacklog(event, database.backlog)) {
+    if (shedAtBacklog(event, database.backlog, database.waitingIn("interactive"))) {
       // Counting it must not turn the shed into a retry: a raid's database hiccup would re-send what was shed.
       await this.options.db.query(`insert into bot_overloads (bot) values ($1)
         on conflict (bot) do update set
@@ -456,9 +498,16 @@ export class Dispatcher {
     }
     const version = await versions.shared(event.bot, metadata.version);
     if (!version) return { ran: false, reason: "the bot has no released version" };
+    // Routing gives a bot that takes only messages addressed to it no others (src/discord/messages.ts); this catches a
+    // release since, and a retry.
+    if (event.kind === "message" && !event.message.mentionsBot && addressedOnly(version.manifest)) {
+      return { ran: false, reason: "the bot takes only messages addressed to it", skipped: true };
+    }
     if (event.kind === "message" && !metadata.handlers) void this.learnHandlers(version);
     const hostLogs: EventOutcome["logs"] = [];
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs);
+    // A background event's Discord calls don't wait long on a rate limit while its bot is backlogged.
+    const rateWaitMs = eventLane(event) === "background" ? () => database.backlog >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, rateWaitMs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
@@ -492,8 +541,14 @@ export class Dispatcher {
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
-    const waiting = database.queued, asked = Date.now();
-    await database.beginEvent(eventLane(event));
+    // Its bot's events take their turns in the order they came (bot-order.ts): once those before it have queued, so does
+    // it, and the next may.
+    const asked = Date.now();
+    if (place) await place.ready;
+    const waiting = database.queued;
+    const turn = database.beginEvent(eventLane(event));
+    place?.go();
+    await turn;
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.

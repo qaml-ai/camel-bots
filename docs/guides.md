@@ -5,10 +5,10 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 ## Messages
 
 - A bot hears ordinary messages only with a `message` handler; slash commands, buttons and forms come without one.
-- In a channel it is added to (and its threads) it gets **every** message, not just those for it. A bot that should
-  answer only when addressed starts with `if (!event.message.mentionsBot) return;` (true for its mention, name or
-  prefix, a reply to it, and a DM). Answering everything (a filter, a counter, XP, a chat bot for
-  the whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
+- In its channels (and their threads) it gets **every** message, not just those for it. A bot that should answer only
+  when addressed sets `messageEvents: "addressed"`: only those come (`mentionsBot`: its mention, name or prefix, a
+  reply to it, a DM), and the rest cost nothing. Answering everything (a filter, a counter, XP, a chat bot for the
+  whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
 - Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
   only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
   bots that work together (a game master and a dice bot) or react to another app's posts; skip what it shouldn't
@@ -27,8 +27,8 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   have it on until set. Own app: none of this.
 - On an own app without Message Content, a preview message not mentioning the bot arrives blank.
 - **All channels**: every channel and thread its app can view in a server, voice channels' text chat and channels
-  made later too; ones its role can't view stay unheard. It reads every message there (any AI on them counts toward
-  its daily AI budget), so it answers only what it must (`mentionsBot`, `forOtherBot`). **An own-app bot starts in
+  made later too; ones its role can't view stay unheard. It reads every message there (AI on them costs its budget),
+  so it answers only what it must (`messageEvents`, `forOtherBot`). **An own-app bot starts in
   All channels in each server that adds its app** (its invite link) unless it has channels there, so it works there
   with no setup; channels picked there replace that. Else only when the person asks (a moderation bot, a logger;
   Manage Server): own app, `add_all_channels` (they approve a card); camel app, `request_install` with `allChannels`;
@@ -64,14 +64,28 @@ Any decision with a typed answer (moderate, classify, route, triage, score) is `
 a fraction of a cent, calibrated probabilities instead of free text a model can make up. Ask all of a message's
 questions in one call and act on thresholds; use `ctx.ai` only when someone needs an explanation written.
 
-- `const { answers } = await ctx.decide({ state: event.message.content, questions: RULES })`, `RULES` a `Questions`
-  (`import type`) whose each question has `type` and `instructions`: `noul` is yes or no (`answers.spam.noul`, 0 to 1);
-  `score` rates on its `criteria` list (`["none", "teasing", "targeted", "severe"]`: `answers.harassment.score`, 0 to 3);
-  `choice` picks a key of its `criteria` object (`answers.topic.choice`).
+The shapes exactly (types `Questions`, `DecisionAnswer`, `DecisionResult` in `read_sdk_reference`):
+
+```ts
+// One state: up to 32 questions by id. A state is text or JSON, 64,000 characters at most.
+ctx.decide({ state: "text or JSON", questions: {
+  spam: { type: "noul", instructions: "It is spam.", criteria: { true: "ads, scams", false: "normal chat" } }, // criteria optional
+  topic: { type: "choice", instructions: "Its topic.", criteria: { billing: "payments", bug: "", other: "" } }, // 2-255 options
+  urgency: { type: "score", instructions: "How urgent.", criteria: ["low", "medium", "high"] }, // 2-10 levels, lowest first
+} });
+// → { answers: {
+//   spam: { type: "noul", noul: 0.97 },  // the probability it is true
+//   topic: { type: "choice", choice: "bug", confidence: 0.8, probabilities: { billing: 0.1, bug: 0.8, other: 0.1 } },
+//   urgency: { type: "score", score: 1.4, confidence: 0.6, probabilities: [0.1, 0.4, 0.5] } } } // score: expected level, 0 = first
+// Up to 100 states, answered in parallel, in order; one failing doesn't fail the others (and isn't billed):
+ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", questions: RULES }] });
+// → { results: [{ answers: { … as above } }, { error: { message: "…" } }] }
+```
+
 - A moderation bot starts from the `moderation` template (`use_template`), and changes its rules to fit.
 - Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
   (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
-- `{ items }` decides up to 100 states in one call (a backlog from `fetchMessages`), each with its own `answers` or `error`.
+- `{ items }` is for a backlog (`fetchMessages`): check each result's `error` before its `answers`.
 - `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). Same budget as `ctx.ai`.
 
 ## Limits
@@ -208,7 +222,8 @@ plays no music or sound files.
   from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
   is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
-  which calls it is in (one per server, any number of servers). Joining another channel in the same server moves it.
+  which calls it is in (one per server, any number of servers); `ctx.voice.channelOf(user, guild?)` which voice
+  channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel in the same server moves it.
   It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect (or Speak) there, or
   another camel bot is in voice (camel app: one per server): catch it and reply with the message.
 - Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`

@@ -218,9 +218,10 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   assert.deepEqual(Object.keys(off).sort(), Object.keys(on).filter(name => name !== "use_template").sort());
 });
 
-test("the builder and its workers are told a bot gets every message in its channels, and to check mentionsBot", () => {
-  // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot.
-  const said = /In its channels it gets every message: one answering only when addressed checks `event\.message\.mentionsBot` \(its mention, name or prefix, a reply to it, a DM\)\./;
+test("the builder and its workers are told a bot gets every message in its channels, and to take only those addressed to it", () => {
+  // 2026-10-14 eval: 4 of 5 chatty builds answered every message in their channel, never checking mentionsBot. Since
+  // 2026-10-28 a bot can leave the rest out altogether (messageEvents), which also spares big servers' queues.
+  const said = /In its channels it gets every message; one answering only when addressed sets `messageEvents: "addressed"` and gets only those \(`mentionsBot`: its mention, name or prefix, a reply to it, a DM\)\./;
   assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), said);
   assert.match(WORKER_INSTRUCTIONS.replace(/\s+/g, " "), said);
 });

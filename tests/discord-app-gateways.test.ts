@@ -354,6 +354,47 @@ test("a bot whose released code has no message handler gets no message, so no in
   assert.deepEqual(inboxed.map(entry => entry.bots), [["mochi"], ["mochi"]]);
 });
 
+test("a bot that takes only messages addressed to it gets no event, so no inbox row, for others; they aren't unheard either", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  await pg!.db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ('mochi', 1, '', '{}', $1)", [["message"]]);
+  await pg!.db.query("insert into bot_releases (bot, version) values ('mochi', 1)");
+  await directory.setManifest("mochi", { messageEvents: "addressed" });
+  const inboxed: Array<{ bot: string; mentionsBot: boolean }> = [];
+  const unheard: string[][] = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: () => { throw new Error("the inbox takes them"); },
+    inbox: async (_key, events) => { inboxed.push(...events.map(event => ({ bot: event.bot, mentionsBot: (event as MessageEvent).message.mentionsBot }))); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (fields: object) => gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), guild_id: GUILD, content: "hi", ...fields });
+  const OWNER = { id: ANA, username: "ana" };
+
+  // Its channel's chatter, its owner's too: nothing written, and not unheard (it is added there).
+  send({ channel_id: CHANNEL, author: USER });
+  send({ channel_id: CHANNEL, author: OWNER });
+  // A mention, its name, a DM: its.
+  send({ channel_id: CHANNEL, author: USER, content: `<@${app.botUserId}> hi` });
+  send({ channel_id: OTHER, author: USER, content: "mochi, hi" });
+  send({ channel_id: "400000000000000001", guild_id: undefined, author: USER });
+  // Its owner where it isn't added: unheard, as before.
+  send({ channel_id: OTHER, author: OWNER });
+  await until(() => inboxed.length === 3 && unheard.length === 1);
+  await gateways.handoff();
+  assert.deepEqual(inboxed, [{ bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }]);
+  assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
+});
+
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });

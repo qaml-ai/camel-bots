@@ -75,7 +75,10 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   payloads, logs, events, agents, versions, schedules and preview data (`Bots.remove`, src/api/bots.ts). The days it
   was used and the day it went live stay, anonymized, so retention counts the bots people gave up on: within one
   watcher round (about 5 minutes) its `bot_days` and `bot_lifetimes` rows lose the bot's id (a random one instead, not
-  made from it) and its owner, and their times are cut to the UTC day; the team's bots' rows are deleted.
+  made from it) and its owner, and their times are cut to the UTC day; the team's bots' rows are deleted. Its id, name,
+  owner, when and how it was deleted stay 48 hours in `deleted_bots`, for the owner's camel-builder: told that the
+  person deleted it, it stops taking a bot gone from under it for a camel-bots fault and making it again. Older rows
+  are deleted at the next bot's deletion and never read; the owner's account deletion takes them too.
 - When a member deletes a Discord message, bots that ask for `edits` get an ids-only event; whether the bot deletes its
   own copy is up to its code.
 - Removing the app from a server does not delete what bots saved: that is the owner's data, deleted with the bot.

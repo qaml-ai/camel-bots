@@ -41,6 +41,7 @@ import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
 import { FrontDoorCounts } from "../api/front-door.ts";
 import { OAuth } from "../api/oauth.ts";
+import { OAuthCounts } from "../api/oauth-counts.ts";
 import { Auth, sealWith } from "../api/auth.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
@@ -399,6 +400,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   const aiStats = new AiCallStats();
+  // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
+  const oauthCounts = new OAuthCounts({ db, node: config.node });
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
@@ -460,7 +463,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   // Events from outside (gateway messages, interactions, repeating schedules): written before their bots run, retried
   // until an owner runs them, once into each bot (docs/operations/deploy-safety.md).
-  const inbox = new Inbox({ db, node: config.node, session: () => ownership.sessionId, dispatch: event => dispatcher.dispatch(event), onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}) });
+  // Each event takes its place in its bot's line as it is submitted (src/app/bot-order.ts), so a bot's events queue in
+  // the order they came.
+  const inbox = new Inbox({
+    db, node: config.node, session: () => ownership.sessionId, dispatch: (event, place) => dispatcher.dispatch(event, 0, place), order: bot => dispatcher.order.take(bot),
+    onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}),
+  });
   const interactionInbox = (event: CommandEvent | InteractionEvent) => inbox.submit(`interaction:${event.interaction.id}`, [event]).then(() => {});
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran && !result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
@@ -662,7 +670,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
-    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
+    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     opsMcp = createOpsMcp({ db, oauth, team, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret } });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
@@ -1044,9 +1052,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "authorizations_sweep_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
-  // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing.
-  const flushAiStats = () => void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
-  const aiStatsTimer = setInterval(flushAiStats, 60_000);
+  // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing; and the OAuth steps' once their hour is over.
+  const flushStats = () => {
+    void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
+    void oauthCounts.flush();
+  };
+  const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
   journeyTimer?.unref();
   aiStatsTimer.unref();
@@ -1084,7 +1095,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     clearInterval(previewAlarms);
     clearInterval(aiStatsTimer);
     if (journeyTimer) clearInterval(journeyTimer);
-    flushAiStats();
+    flushStats();
     scheduler.stop();
     serverProfiles?.stop();
     inbox.stop();
@@ -1123,6 +1134,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await Promise.allSettled([...inbox.running]);
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
+      // The OAuth steps' hour so far, as soon as no request can count more: the next node starts its own.
+      await oauthCounts.close();
       // What DM clicks set off after their answer (a Chat in DMs click hands its event to the inbox once the DM is open).
       await dmChat.settled();
       phase("work_finished");
@@ -1143,6 +1156,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     async crash() {
       clearTimeout(smokeTimer);
       stopTaking();
+      // The OAuth steps' hour so far: logged at once, its event written if the database still takes it.
+      void oauthCounts.close();
       turns!.crash();
       await builderDm?.crash();
       for (const shared of sharedGateways.values()) shared.stop();

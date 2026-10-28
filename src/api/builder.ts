@@ -7,6 +7,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
+import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
@@ -27,9 +28,9 @@ import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, un
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { crowdWarnings, TEMPLATE, type Bots } from "./bots.ts";
+import { crowdWarnings, TEMPLATE, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
-import { discordLocale } from "./signup-context.ts";
+import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
@@ -54,6 +55,8 @@ import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  // The SDK's version (src/api/sdk-version.ts): a new one is a new revision, applied to live builders.
+  `${SDK_LINE}\n`,
 ].join("\n");
 /** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
 const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
@@ -282,6 +285,18 @@ const notAddedOf = (listed: { notAddedChannels: z.infer<typeof S.Bot>["notAddedC
       `and ask whether to add the bot there (${listed.app ? "list_channels, then add_channel" : "request_install"}) or to change the code to post in its own channels.`,
   },
 } : {};
+/**
+ * A bot deleted lately (Bots.deleted), as camel-builder is told of it: by whom and when. A bot it was working on that the
+ * person deleted on its page just disappears from under it, and it took that for a camel-bots fault (reports of
+ * "vanished" bots, 2026-10-23..26) and made it again from the template.
+ */
+const deletedLine = (bot: DeletedBot) => `@${bot.name} (${bot.id}) at ${bot.deletedAt.slice(0, 16).replace("T", " ")} UTC`;
+const DELETED_IS_CHOSEN = "Its code, versions and data are gone, as they chose. It is not a camel-bots problem: don't report it, and don't make it again unless they ask.";
+const deletedNote = (bot: DeletedBot) => bot.via === "page"
+  ? `The person deleted ${deletedLine(bot)}, on its page. ${DELETED_IS_CHOSEN}`
+  : `You deleted ${deletedLine(bot)} with delete_bot, which the person approved. ${DELETED_IS_CHOSEN}`;
+/** Deleted bots one `<deleted-bots>` block names at most. */
+const DELETED_NEWS = 10;
 const MAX_PROBLEMS = 20;
 /** Runs preview_transcript returns at most. */
 const TRANSCRIPT_LIMIT = 50;
@@ -493,8 +508,10 @@ export class Builder {
 
   /**
    * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
-   * messages waiting for them (each taken once: claimTeamMessages), then problems with their bots they may not know
-   * about (appNews), then what they tried in their bots' test channels (previewNews). `team` is what was taken, for
+   * messages waiting for them (each taken once: claimTeamMessages), then what is new in the bot SDK since its
+   * conversation last read it (sdkNews, once a version), then bots they deleted on their pages (deletedNews),
+   * then problems with their bots they may not know about (appNews), then what they tried in their bots' test channels
+   * (previewNews). `team` is what was taken, for
    * the entrance to show them. Never fails the message: what can't be read is left out (and a team message left
    * waiting). The web chat shows the person's message from camelRun's history, blocks and all: a new block's tag goes in
    * web/src/lib/preview-news.ts too, or the person sees it.
@@ -503,10 +520,66 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [news, apps, unpublished, noServer] = await Promise.all([this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner)]);
-    const blocks = [...team.map(teamMessageBlock), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
+    const blocks = [...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * That the bot SDK changed since the person's camel-builder conversation last read it (read_sdk_reference or
+   * read_guide at another version: src/api/sdk-version.ts `sdkNote`), as a block leading their next message, once per
+   * version (`sdk_told`, claimed as it is read). Null when it is current, never read it, was told already, or when it
+   * can't be read (never stops the message).
+   */
+  async sdkNews(owner: string): Promise<string | null> {
+    try {
+      const { rows: [row] } = await this.config.db.query<{ sdk_read: string | null; sdk_read_at: Date | null }>(`
+        update builder_agents set sdk_told = $2
+        where owner = $1 and sdk_read is not null and sdk_read <> $2 and sdk_told is distinct from $2
+        returning sdk_read, sdk_read_at`, [owner, SDK_STAMP]);
+      return row ? sdkNote({ stamp: row.sdk_read, at: row.sdk_read_at }) : null;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "sdk_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * What camel-builder's conversation read of the SDK (read_sdk_reference, read_guide): this version, now. A worker's
+   * reads are its own short task's, not recorded. A failure is logged, never the tool's.
+   */
+  private async sdkRead(actor: { owner: string; agent: string; bot?: string }): Promise<void> {
+    if (actor.bot !== undefined) return;
+    try {
+      await this.config.db.query("update builder_agents set sdk_read = $2, sdk_read_at = now() where owner = $1 and agent = $3", [actor.owner, SDK_STAMP, actor.agent]);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "sdk_read_failed", owner: actor.owner, error: (error as Error).message }));
+    }
+  }
+
+  /**
+   * The bots the person deleted on their pages (the web app's Settings) that camel-builder wasn't told of, as a block
+   * leading their next message once (Bots.untoldDeleted): the one it was working on left /bot unexplained. Not the
+   * ones it deleted itself (delete_bot), which its history holds. Null when none, or when it can't be read.
+   */
+  async deletedNews(owner: string): Promise<string | null> {
+    try {
+      const deleted = await this.config.bots.untoldDeleted(owner);
+      if (!deleted.length) return null;
+      return [
+        "<deleted-bots>",
+        "The person deleted these bots on their pages since your last message:",
+        // The latest (the one open at /bot, likely) named when there are many.
+        ...(deleted.length > DELETED_NEWS ? [`- ${deleted.length - DELETED_NEWS} more before these`] : []),
+        ...deleted.slice(-DELETED_NEWS).map(bot => `- ${deletedLine(bot)}`),
+        "Their code, versions and data are gone, as they chose. It is not a camel-bots problem: don't report it, and don't make them again unless they ask. One that was open at /bot left nothing open there.",
+        "</deleted-bots>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "deleted_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**
@@ -672,24 +745,36 @@ export class Builder {
    * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
   async ensureAgent(owner: string): Promise<string> {
-    const [definition, { rows }] = await Promise.all([
+    const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
+      this.config.db.query<{ locale: string | null }>("select locale from users where id = $1", [owner]),
     ]);
-    // The setup names the credit bucket: an agent set up before credits were on is set up again.
-    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET]);
+    // Its language: the person's Discord locale (users.locale, from a sign-in or an interaction), so it answers in their
+    // language unless they write in another; none without one. A locale that changes sets it again on their next turn.
+    const language = localeLanguage(user?.locale);
+    // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
+    // only when there is one, so a person without one keeps the setup they had.
+    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, ...language ? [language] : []]);
     if (rows[0]?.setup === setup) return rows[0].agent;
+    const hadLanguage = (() => { try { return (JSON.parse(rows[0]?.setup ?? "[]") as unknown[]).length > 4; } catch { return false; } })();
     // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
     // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
     // agent's bucket, and `default` has no allowance. camelRun limits that bucket: no spend limit of its own.
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner, bucket: BUILDER_BUCKET });
-    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`, { bucket: BUILDER_BUCKET, spendLimit: null }, INPUTS_CALL_MS, "set the agent's credit bucket");
+    // The language goes by PATCH: @camelai/run 0.22's upsert drops it, and camelRun keeps it through upserts without one.
+    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
+      { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
       if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
-        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
+        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
+          -- A new conversation (an agent made again) has read no SDK: what the old one read is not its.
+          sdk_read = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read end,
+          sdk_read_at = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read_at end,
+          sdk_told = case when builder_agents.agent = excluded.agent then builder_agents.sdk_told end`, [owner, session.id, setup]);
     });
     return session.id;
   }
@@ -1191,8 +1276,9 @@ export class Builder {
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
     if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
     if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) return false;
+    const [gone] = await this.deleted(owner, bot);
     try {
-      await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot) } }, { id: owner });
+      await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot, gone && deletedNote(gone)) } }, { id: owner });
     } catch (error) {
       // Answered or closed meanwhile: nothing left to decline.
       if ((error as { status?: number }).status === 409) return true;
@@ -1708,7 +1794,10 @@ export class Builder {
     const { rows } = await this.config.db.query(`
       select b.bot, d.name from app_bots b join discord_bots d using (bot)
       where b.owner = $1 and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
-    if (!rows.length) throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
+    if (!rows.length) {
+      await this.notDeleted(owner, wanted);
+      throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
+    }
     if (rows.length > 1) throw new Error(`"${wanted}" names ${rows.length} bots (${rows.map(row => row.bot).join(", ")}): pass the id`);
     return { id: rows[0].bot, name: rows[0].name };
   }
@@ -1985,8 +2074,29 @@ export class Builder {
     if (!BOT_ID.test(ref)) throw new Error(`Pass the bot's id (list_bots), not "${ref.slice(0, 100)}"`);
     // By its id alone: never a name, even one shaped like an id.
     const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot = $2", [owner, ref]);
-    if (!rows[0]) throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
+    if (!rows[0]) {
+      await this.notDeleted(owner, ref);
+      throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
+    }
     return { id: rows[0].bot, name: rows[0].name };
+  }
+
+  /**
+   * A bot `ref` names that the owner has no more because it was deleted lately: an error saying who deleted it and
+   * when, not "No bot" (which check, save and preview take as the open bot). Nothing when no bot of theirs by that id or
+   * name was.
+   */
+  private async notDeleted(owner: string, ref: string) {
+    const [gone] = await this.deleted(owner, ref);
+    if (gone) throw new Error(deletedNote(gone));
+  }
+
+  /** Bots.deleted, for what camel-builder is told: none when it can't be read (the tool answers as it did without). */
+  private deleted(owner: string, ref?: string): Promise<DeletedBot[]> {
+    return this.config.bots.deleted(owner, ref).catch(error => {
+      console.error(JSON.stringify({ type: "deleted_bots_failed", owner, error: (error as Error).message }));
+      return [];
+    });
   }
 
   /**
@@ -2244,11 +2354,11 @@ export class Builder {
         },
       }),
       list_bots: tool({
-        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot`,
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
-          const [listed, open] = await Promise.all([bots.list(owner), this.mounted(owner, agent)]);
+          const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
@@ -2258,6 +2368,7 @@ export class Builder {
               open: typeof open === "object" && entry.id === open.id,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
+            ...(deleted.length ? { deleted: deleted.slice(0, DELETED_NEWS).map(deletedNote) } : {}),
           };
         },
       }),
@@ -2283,7 +2394,7 @@ export class Builder {
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
         execute: async (args, context) => {
-          await this.actor(context.identity);
+          await this.sdkRead(await this.actor(context.identity));
           return { content: [{ type: "text", text: sdkReference(args.part ?? 1) }] };
         },
       }),
@@ -2295,7 +2406,9 @@ export class Builder {
         input: schema.Object({ topic: schema.String({ description: "The guide's topic, as the index names it" }) }),
         resultFormat: "content",
         execute: async (args, context) => {
-          const { bot: worker } = await this.actor(context.identity);
+          const actor = await this.actor(context.identity);
+          const worker = actor.bot;
+          await this.sdkRead(actor);
           return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder", templates) }] };
         },
       }),
@@ -3019,7 +3132,7 @@ export class Builder {
           // Once: a call made again after a lost connection hears it was deleted, not that there is no such bot.
           return this.once(context, caller, "delete_bot", async () => {
             const found = await this.botById(caller.owner, args.bot);
-            await bots.remove(caller.owner, found.id);
+            await bots.remove(caller.owner, found.id, "builder");
             return { deleted: found };
           }, async kept => kept);
         },

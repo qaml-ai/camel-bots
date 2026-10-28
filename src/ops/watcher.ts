@@ -39,6 +39,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   gateway: "platform_fault",
   gateway_missing: "platform_fault",
   smoke: "platform_fault",
+  /** SMOKE_BOT can't be smoked (deleted, unpublished, no agents): deploys go ungated until it's changed. */
+  smoke_skipped: "platform_fault",
   agent_turns: "platform_fault",
   /** camelRun refusing bots' agent definitions at the tenant's limit (issue #311): publishing fails for everyone with agents. */
   agent_definitions: "platform_fault",
@@ -347,7 +349,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
   return results.flat();
 }
 
@@ -385,6 +387,22 @@ async function smoke(db: Db): Promise<Finding[]> {
       detail: { release: row.release, bot: row.bot, agent: row.detail?.agent ?? null, ai: row.detail?.ai ?? null },
     };
   });
+}
+
+/**
+ * The latest post-deploy smoke in a day was skipped: SMOKE_BOT can't be smoked (deleted, unpublished, no agents), so
+ * deploys and settings rolls aren't gated on bots' AI working. Open until a smoke runs on a bot that can be.
+ */
+async function smokeSkipped(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select kind, subject as bot, detail from ops_events
+    where kind in ('smoke_ok', 'smoke_failed', 'smoke_skipped') and at > now() - interval '24 hours'
+    order by id desc limit 1`);
+  return rows.filter(row => row.kind === "smoke_skipped").map(row => ({
+    key: `smoke_skipped:${row.bot}`, check: "smoke_skipped", severity: "warn",
+    summary: `The post-deploy smoke is skipped: ${clip(String(row.detail?.reason ?? "SMOKE_BOT can't be smoked"), 160)}. Deploys aren't gated on bots' AI: set SMOKE_BOT to a released team bot with an agent`,
+    detail: { bot: row.bot, release: row.detail?.release ?? null, reason: row.detail?.reason ?? null },
+  }));
 }
 
 /**

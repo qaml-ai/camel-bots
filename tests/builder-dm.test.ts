@@ -148,6 +148,14 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   });
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
 };
+/**
+ * A test's bot deleted when it's done, on its page (DELETE /api/bots/:id), and camel-builder marked told of it: its
+ * person's next DM would lead with a <deleted-bots> block, which isn't what the next test looks at.
+ */
+const cleanUp = async (cookie: string, who: Who, ...bots: string[]) => {
+  for (const bot of bots) await call(cookie, "DELETE", `/api/bots/${bot}`);
+  await db.query("update deleted_bots set told_at = now() where owner = $1", [USERS[who].id]);
+};
 
 /** A DM from `who` to the camel app, through the gateway: to the shard's session wherever it is, live or resuming. */
 const dm = (who: Who, content: string, extra: Record<string, unknown> = {}) => {
@@ -653,7 +661,7 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   const again = await interact("ana", `cb:p:${bot.id}`, {}, { content: card.body.content });
   await until(() => rest.find("PATCH", `/webhooks/${APP}/${again.token}/messages/@original`).length === 1);
   assert.match(rest.find("PATCH", `/webhooks/${APP}/${again.token}/messages/@original`)[0].body.content, /Already published: version 1 is live$/);
-  await call(ana, "DELETE", `/api/bots/${bot.id}`);
+  await cleanUp(ana, "ana", bot.id);
 });
 
 test("Try it here: after camel-builder publishes a bot that chats in DMs, a card switches its owner to it there; only theirs, only while it chats", async () => {
@@ -721,7 +729,7 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   // Counted: the one switch by Try it here.
   await node.dms.settled();
   assert.equal((await db.query("select coalesce(sum(count), 0)::int as n from dm_counts where kind = 'try_here'")).rows[0].n, 1);
-  await call(xy, "DELETE", `/api/bots/${bot.id}`);
+  await cleanUp(xy, "xy", bot.id);
 });
 
 test("Try it here after the Publish card's click too; a card Discord refuses there is logged, never said as the publish failing", async () => {
@@ -762,8 +770,7 @@ test("Try it here after the Publish card's click too; a card Discord refuses the
   assert.match(published(refused.token)[0]!, /✅ Published version 1 by Xy$/);
   assert.deepEqual([followUps(refused.token), posts("xy").filter(isTry(echo2.bot)).length], [[], 1], "no follow-up; the card's one try, refused");
   assert.equal((await call(xy, "GET", `/api/bots/${echo2.bot.id}`)).body.releasedVersion, 1);
-  await call(xy, "DELETE", `/api/bots/${echo.bot.id}`);
-  await call(xy, "DELETE", `/api/bots/${echo2.bot.id}`);
+  await cleanUp(xy, "xy", echo.bot.id, echo2.bot.id);
 });
 
 test("a page to open (a token's, an install's, a client secret's) is a link button, named for what it does; uninstall, publishing an earlier version and any other tool ask first", async () => {
@@ -771,10 +778,11 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, token, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
-    // A client secret: its page, never pasted into Discord.
+    // A client secret and a bot token: their pages, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
+    { kind: "url", message: "Connect your Discord app for @dice: add its bot token", detail: { url: `${publicUrl}/connect/t1` } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__uninstall", arguments: { bot: "b0000000000000001", guild: "100000000000000002", channel: "200000000000000002" } } },
     // Its look: its own card, not "Allow set_bot_profile to run?".
     { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
@@ -783,6 +791,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
+  await carded(prompt.requestId, token.id);
   await carded(prompt.requestId, uninstall.id);
   await carded(prompt.requestId, look.id);
   await carded(prompt.requestId, again.id);
@@ -791,6 +800,8 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   const secretCard = posts("ed").find(request => request.body.content?.startsWith("**Add Tally's client secret**"))!;
   assert.deepEqual(secretCard.body.components[0].components[0], { type: 2, label: "Add the client secret", style: 5, url: `${publicUrl}/client-secret/s1` });
+  const tokenCard = posts("ed").find(request => request.body.content?.startsWith("**Connect your Discord app for @dice"))!;
+  assert.deepEqual(tokenCard.body.components[0].components[0], { type: 2, label: "Add the bot token", style: 5, url: `${publicUrl}/connect/t1` });
   const uninstallCard = posts("ed").find(request => request.body.content?.startsWith("**Remove this bot?**"))!;
   assert.match(uninstallCard.body.content, /From <#200000000000000002>: it stops reading and answering there\./);
   assert.deepEqual(uninstallCard.body.components[0].components.map((button: any) => [button.label, button.style]), [["Remove it", 4], ["Keep it", 2]]);
@@ -1278,7 +1289,15 @@ test("an approval about a bot the person doesn't have gets no card: it's decline
   const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: "b00000000000000ff" } } }]);
   await until(() => input.state === "declined", 8000);
   assert.match(String((input.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000ff", so they weren't asked\. Call list_bots/);
-  const resumed = camelRun.resumeOf(prompt.requestId);
+  const asked = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === asked, 8000);
+  // One they deleted on its page lately (camel-builder told of it already): the reason says so, and when.
+  await db.query("insert into deleted_bots (bot, owner, name, via, told_at) values ('b00000000000000fe', $1, 'raxy', 'page', now())", [USERS.hy.id]);
+  const [gone] = camelRun.suspend(agent.id, asked, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b00000000000000fe" } } }]);
+  await until(() => gone.state === "declined", 8000);
+  assert.match(String((gone.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000fe", so they weren't asked\. The person deleted @raxy \(b00000000000000fe\) at .* UTC, on its page\. .*don't make it again unless they ask\.$/);
+  await db.query("delete from deleted_bots where bot = 'b00000000000000fe'");
+  const resumed = camelRun.resumeOf(asked);
   await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
   camelRun.end(agent.id, resumed, { reply: "Which bot do you mean?" });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
@@ -1420,7 +1439,7 @@ test("camel-builder's Publish card closed unanswered (its expiry, a new message)
   const isCard = (request: { body: { content?: string } }) => request.body.content?.startsWith("**Publish @echo as version 1?**");
   await until(() => posts("hy").slice(before).some(isCard), 8000);
   assert.deepEqual(posts("hy").slice(before).find(isCard)!.body.components[0].components[0], { type: 2, label: "Publish v1", style: 3, custom_id: `cb:p:${bot.id}` });
-  await call(hy, "DELETE", `/api/bots/${bot.id}`);
+  await cleanUp(hy, "hy", bot.id);
 });
 
 test("keys in a DM are hidden before camel-builder gets it, and the person is told to reset them", async () => {

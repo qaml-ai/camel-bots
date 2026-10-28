@@ -7,6 +7,7 @@ import { localPath } from "./auth.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { opsEvent } from "../ops/events.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
+import { clientOfAgent, type OAuthClient, type OAuthCounts, type OAuthStep } from "./oauth-counts.ts";
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -22,6 +23,12 @@ import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
  * Clients have no rows: a client_id is its registration, signed, and a confidential client's secret is an HMAC of its id
  * (keys derived from SESSION_SECRET). Each registration's id carries a random nonce, so registering the same metadata
  * again makes another client, never one whose secret is someone else's.
+ *
+ * Each step a client takes is counted by hour (`counts`, src/api/oauth-counts.ts): the metadata, registration, the
+ * authorization page, the consent form and the token endpoint, by client and how it went. Not the team's operations
+ * (resource ops) where the request says it is for them, but someone off the team refused it (not_team). A request
+ * that doesn't say (a registration, the server's metadata, another site's consent form, a token request refused
+ * before its grant is read that names no resource) is counted whoever sent it.
  */
 export interface OAuthConfig {
   db: Db;
@@ -33,6 +40,8 @@ export interface OAuthConfig {
   secret: string;
   /** The users who may connect to /ops/mcp (OPS_MCP_USERS); nobody without it. */
   opsUsers?: ReadonlySet<string>;
+  /** Where the steps are counted: the node's, which its minute tick flushes. */
+  counts: OAuthCounts;
 }
 
 /**
@@ -58,6 +67,8 @@ const AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as co
 type AuthMethod = typeof AUTH_METHODS[number];
 interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string }
 interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string; resource: Resource }
+/** What a token request turned out to be, as far as it got: for counting it. */
+interface TokenSeen { grant?: "code" | "refresh" | "other"; client?: Client; resource?: Resource }
 /** Who an access token acts for. */
 export interface McpPrincipal { owner: string; grantId: string; /** The client's registered name (ChatGPT's, say): for logs. */ client: string }
 
@@ -105,6 +116,10 @@ class OAuthError extends Error {
   redirect?: { redirectUri: string; state?: string };
   constructor(code: string, description: string, status: 400 | 401 = 400) { super(description); this.code = code; this.status = status; }
 }
+/** An error as counted: its OAuth code (one of ours, written in this file), or failed for anything else (a 500). */
+const codeOf = (error: unknown) => error instanceof OAuthError ? error.code : "failed";
+/** How the authorization endpoint answered an error (`shown`): the "Can't connect" page, or back to the client. */
+const shownAs = (error: unknown) => error instanceof OAuthError ? `${error.redirect ? "error_redirected" : "error_shown"}:${error.code}` : "failed";
 
 /** Clients in browsers call the metadata, registration, token and revocation endpoints directly: they take no cookies. */
 const OPEN = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "Authorization, Content-Type, MCP-Protocol-Version", "cache-control": "no-store" };
@@ -118,9 +133,12 @@ export class OAuth {
   readonly issuer: string;
   /** The first bot the consent page may start (src/api/mcp.ts sets it); without it, the page doesn't ask. */
   firstBuild?: FirstBuild;
+  /** Each step's count this hour (src/api/mcp.ts counts /mcp's 401s here too). */
+  readonly counts: OAuthCounts;
 
   constructor(config: OAuthConfig) {
     this.config = config;
+    this.counts = config.counts;
     this.issuer = new URL(config.publicUrl).origin;
     this.origins = [this.issuer, ...(config.publicAliases ?? []).map(alias => new URL(alias).origin)];
   }
@@ -159,6 +177,14 @@ export class OAuth {
       select g.id, g.owner, g.client_name from mcp_tokens t join mcp_grants g on g.id = t.grant_id
       where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now() and g.resource = $2`, [sha(authorization.slice(7)), resource]);
     return row ? { owner: row.owner, grantId: row.id, client: row.client_name } : undefined;
+  }
+
+  /** The resource an authorization request asks for: the one named, else by its scope (undefined: one not ours named). */
+  private resourceAsked(params: URLSearchParams): Resource | undefined {
+    // The resource named, else the scope: ops only when asked for (a client that names neither gets /mcp, as before).
+    const named = this.resourceNamed(params.get("resource"));
+    if (named === undefined) return undefined;
+    return named ?? ((params.get("scope") ?? "").split(" ").includes(RESOURCES.ops.scope) ? "ops" : "bots");
   }
 
   /** The resource a `resource` parameter names (null: none named; undefined: not one of ours). */
@@ -217,10 +243,8 @@ export class OAuth {
     if (params.get("response_type") !== "code") throw fail("unsupported_response_type", "response_type must be code");
     const challenge = params.get("code_challenge") ?? "";
     if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9._~-]{43,128}$/.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge with code_challenge_method S256");
-    // The resource named, else the scope: ops only when asked for (a client that names neither gets /mcp, as before).
-    const named = this.resourceNamed(params.get("resource"));
-    if (named === undefined) throw fail("invalid_target", `The resource is ${this.issuer}/mcp or ${this.issuer}/ops/mcp`);
-    const resource = named ?? ((params.get("scope") ?? "").split(" ").includes(RESOURCES.ops.scope) ? "ops" : "bots");
+    const resource = this.resourceAsked(params);
+    if (!resource) throw fail("invalid_target", `The resource is ${this.issuer}/mcp or ${this.issuer}/ops/mcp`);
     if ((request.state?.length ?? 0) > 2000) throw fail("invalid_request", "state is too long");
     return { ...request, challenge, resource };
   }
@@ -270,8 +294,13 @@ export class OAuth {
     return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_MS / 1000, refresh_token: refresh, scope: RESOURCES[resource].scope };
   }
 
-  private async exchange(request: Request, form: URLSearchParams) {
+  /** A token request answered. `seen` gets what it turned out to be as it goes: its grant, client and resource. */
+  private async exchange(request: Request, form: URLSearchParams, seen: TokenSeen = {}) {
+    const grant = form.get("grant_type");
+    seen.grant = grant === "authorization_code" ? "code" : grant === "refresh_token" ? "refresh" : "other";
+    seen.resource = this.resourceNamed(form.get("resource")) ?? undefined;
     const { clientId, client } = this.authenticateClient(request, form);
+    seen.client = client;
     const db = this.config.db;
     // A token request may name the resource again (RFC 8707): it must be the grant's.
     const target = (resource: Resource) => {
@@ -284,6 +313,7 @@ export class OAuth {
         const { rows: [row] } = await db.query("delete from mcp_tokens where sha256 = $1 and kind = 'code' returning expires_at > now() as fresh, data", [sha(form.get("code") ?? "")]);
         if (!row?.fresh) throw new OAuthError("invalid_grant", "The code is unknown, used or expired");
         const data = row.data;
+        seen.resource = data.resource ?? "bots";
         if (data.clientId !== clientId) throw new OAuthError("invalid_grant", "The code was issued to another client");
         if ((form.get("redirect_uri") ?? data.redirectUri) !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri differs from the authorization request's");
         const verifier = form.get("code_verifier") ?? "";
@@ -301,6 +331,7 @@ export class OAuth {
           select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id, g.resource from mcp_tokens t join mcp_grants g on g.id = t.grant_id
           where t.sha256 = $1 and t.kind = 'refresh'`, [hash]);
         if (!current) throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
+        seen.resource = current.resource;
         if (current.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");
         if (!current.fresh) throw new OAuthError("invalid_grant", "The refresh token expired; connect again");
         target(current.resource);
@@ -341,6 +372,26 @@ export class OAuth {
     return this.page(400, "Cannot connect", `<h1>Can't connect this application</h1><p>${escapeHtml(error.message)}</p>`);
   }
 
+  /** Count a step for `client` (a registered client's name), or else the client its User-Agent names. Never throws. */
+  private counted(request: Request, step: OAuthStep, outcome: string, client?: string) {
+    try {
+      const who: OAuthClient = client === undefined ? clientOfAgent(request.headers.get("user-agent")) : mcpSignupRef(client);
+      this.counts.count(step, who, outcome);
+    } catch { /* counting never fails a request */ }
+  }
+
+  /**
+   * Count an authorization step (the page, or the consent form posted) for the client and resource its parameters name,
+   * as far as they are known (`authorization` once checked). The team's operations aren't counted, but a refusal of
+   * someone off the team (not_team).
+   */
+  private countAuthorization(request: Request, step: "authorize" | "consent", params: URLSearchParams, outcome: string, authorization?: AuthorizationRequest) {
+    try {
+      if ((authorization?.resource ?? this.resourceAsked(params)) === "ops" && outcome !== "not_team") return;
+      this.counted(request, step, outcome, (authorization?.client ?? this.client(params.get("client_id")))?.name);
+    } catch { /* counting never fails a request */ }
+  }
+
   /** The OAuth routes and the password sign-in page; null for any other path. */
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
@@ -361,19 +412,42 @@ export class OAuth {
       return new URLSearchParams(text);
     };
 
-    if (method === "GET" && (path === open[0] || path === open[1])) return json(this.protectedResource(this.reached(request)), 200, { "cache-control": "public, max-age=300" });
+    // Counted: /mcp's metadata (resource) and the server's (server, which the team's connector reads too). Not /ops/mcp's.
+    if (method === "GET" && (path === open[0] || path === open[1])) {
+      this.counted(request, "metadata", "resource");
+      return json(this.protectedResource(this.reached(request)), 200, { "cache-control": "public, max-age=300" });
+    }
     if (method === "GET" && path === open[6]) return json(this.protectedResource(this.reached(request), "ops"), 200, { "cache-control": "public, max-age=300" });
-    if (method === "GET" && path === open[2]) return json(this.metadata(), 200, { "cache-control": "public, max-age=300" });
+    if (method === "GET" && path === open[2]) {
+      this.counted(request, "metadata", "server");
+      return json(this.metadata(), 200, { "cache-control": "public, max-age=300" });
+    }
     if (method === "POST" && path === "/oauth/register") {
+      // Counted for the name it registers, else its User-Agent. A registration doesn't say which resource it is for, so
+      // the team's connector registering is counted too.
+      let body: any;
       try {
-        let body: unknown;
         try { body = JSON.parse(await request.text()); } catch { throw new OAuthError("invalid_client_metadata", "Send the client's metadata as JSON"); }
-        return json(this.register(body), 201);
-      } catch (error) { return oauthError(error); }
+        const registered = this.register(body);
+        this.counted(request, "register", "ok", registered.client_name);
+        return json(registered, 201);
+      } catch (error) {
+        this.counted(request, "register", codeOf(error), typeof body?.client_name === "string" && body.client_name.trim() ? body.client_name : undefined);
+        return oauthError(error);
+      }
     }
     if (method === "POST" && path === "/oauth/token") {
-      try { return json(await this.exchange(request, await form()), 200, { pragma: "no-cache" }); }
-      catch (error) { return oauthError(error); }
+      // Counted by grant (code, refresh or other) and how it went, for the client it authenticated as; not for ops.
+      const seen: TokenSeen = {};
+      const counted = (outcome: string) => { if (seen.resource !== "ops") this.counted(request, "token", outcome, seen.client?.name); };
+      try {
+        const tokens = await this.exchange(request, await form(), seen);
+        counted(`${seen.grant}_ok`);
+        return json(tokens, 200, { pragma: "no-cache" });
+      } catch (error) {
+        counted(`${seen.grant ?? "other"}:${codeOf(error)}`);
+        return oauthError(error);
+      }
     }
     // Revoking a token ends its grant, and every token of it (RFC 7009 answers 200 whatever the token was).
     if (method === "POST" && path === "/oauth/revoke") {
@@ -386,42 +460,61 @@ export class OAuth {
       } catch (error) { return oauthError(error); }
     }
 
+    // Counted (authorize): sign_in, consent (the page shown), not_team, or an error shown or sent back to the client.
     if (path === "/oauth/authorize" && method === "GET") {
+      const counted = (outcome: string, authorization?: AuthorizationRequest) => this.countAuthorization(request, "authorize", url.searchParams, outcome, authorization);
       let authorization: AuthorizationRequest;
-      try { authorization = this.authorization(url.searchParams); } catch (error) { return this.shown(error); }
-      const session = await this.config.auth.session(request);
-      const here = `/oauth/authorize?${url.searchParams}`;
-      if (!session) return this.signInPage(authorization, here);
-      if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
-      return this.consentPage(session.user, authorization, url.searchParams);
+      try { authorization = this.authorization(url.searchParams); } catch (error) { counted(shownAs(error)); return this.shown(error); }
+      // Each outcome is counted just before its answer, so an error of ours on the way (a 500) is counted once, as failed.
+      try {
+        const session = await this.config.auth.session(request);
+        const here = `/oauth/authorize?${url.searchParams}`;
+        if (!session) { counted("sign_in", authorization); return this.signInPage(authorization, here); }
+        if (authorization.resource === "ops" && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
+        const page = await this.consentPage(session.user, authorization, url.searchParams);
+        counted("consent", authorization);
+        return page;
+      } catch (error) { counted("failed", authorization); throw error; }
     }
+    // Counted (consent): allowed, denied, signed_out, not_team, token_in_idea, forbidden, changed_form, or an error.
     if (path === "/oauth/authorize" && method === "POST") {
-      if (!this.sameOrigin(request)) return this.forbidden();
+      if (!this.sameOrigin(request)) { this.countAuthorization(request, "consent", new URLSearchParams(), "forbidden"); return this.forbidden(); }
       const params = new URLSearchParams(await request.text());
+      const counted = (outcome: string, authorization?: AuthorizationRequest) => this.countAuthorization(request, "consent", params, outcome, authorization);
       // One button pressed, and the one version the page showed, if any (one idea at most): more is a form someone made up.
       if (params.getAll("decision").length !== 1 || [TERMS_FIELD, IDEA_FIELD, STARTER_FIELD].some(field => params.getAll(field).length > 1)) {
+        counted("changed_form");
         return this.page(400, "Cannot connect", "<h1>Can't connect this application</h1><p>This form was changed. Start connecting again from the application.</p>");
       }
       const decision = params.get("decision"), terms = params.get(TERMS_FIELD), idea = this.ideaOf(params);
       for (const field of ["decision", TERMS_FIELD, IDEA_FIELD, STARTER_FIELD]) params.delete(field);
       let authorization: AuthorizationRequest;
-      try { authorization = this.authorization(params); } catch (error) { return this.shown(error); }
-      const session = await this.config.auth.session(request);
-      if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
-      // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
-      void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
-      if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
-      if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
-      // A bot token never goes to camel-builder: the page again, saying so (what they typed isn't shown back).
-      if (idea && containsToken(idea)) return this.consentPage(session.user, authorization, params, TOKEN_IN_MESSAGE, 400);
-      // Allowed under "By allowing, you agree to our Terms": their agreement, if those are still the Terms now.
-      if (terms === TERMS_VERSION) await this.config.auth.agreeToTerms(session.user.id, "mcp");
-      // Their first bot, started now: it builds while they go back to the application. Connecting never waits on it failing.
-      if (idea && authorization.resource === "bots" && this.firstBuild && await this.firstBuild.offered(session.user.id)) {
-        await this.firstBuild.start(session.user, idea).catch(error => console.error(JSON.stringify({ type: "mcp_first_build_failed", owner: session.user.id, error: (error as Error).message })));
-      }
-      console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name, resource: authorization.resource }));
-      return this.redirectTo(authorization, { code: await this.code(session.user.id, authorization) });
+      try { authorization = this.authorization(params); } catch (error) { counted(shownAs(error)); return this.shown(error); }
+      // Each outcome is counted just before its answer, so an error of ours on the way (a 500) is counted once, as failed.
+      try {
+        const session = await this.config.auth.session(request);
+        if (!session) { counted("signed_out", authorization); return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } }); }
+        // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
+        void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
+        if (decision !== "allow") { counted("denied", authorization); return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" }); }
+        if (authorization.resource === "ops" && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
+        // A bot token never goes to camel-builder: the page again, saying so (what they typed isn't shown back).
+        if (idea && containsToken(idea)) {
+          const page = await this.consentPage(session.user, authorization, params, TOKEN_IN_MESSAGE, 400);
+          counted("token_in_idea", authorization);
+          return page;
+        }
+        // Allowed under "By allowing, you agree to our Terms": their agreement, if those are still the Terms now.
+        if (terms === TERMS_VERSION) await this.config.auth.agreeToTerms(session.user.id, "mcp");
+        // Their first bot, started now: it builds while they go back to the application. Connecting never waits on it failing.
+        if (idea && authorization.resource === "bots" && this.firstBuild && await this.firstBuild.offered(session.user.id)) {
+          await this.firstBuild.start(session.user, idea).catch(error => console.error(JSON.stringify({ type: "mcp_first_build_failed", owner: session.user.id, error: (error as Error).message })));
+        }
+        console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name, resource: authorization.resource }));
+        const code = await this.code(session.user.id, authorization);
+        counted("allowed", authorization);
+        return this.redirectTo(authorization, { code });
+      } catch (error) { counted("failed", authorization); throw error; }
     }
 
     // Sign in with an email and password (accounts an operator made), then on to `next`: the consent page, or the app.

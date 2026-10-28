@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Auth, HOLD_COOKIE } from "../src/api/auth.ts";
-import { countryOf, discordLocale } from "../src/api/signup-context.ts";
+import { countryOf, discordLocale, localeLanguage } from "../src/api/signup-context.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -86,6 +86,16 @@ test("discordLocale: Discord's locales as they are; anything else is none", () =
   for (const none of [undefined, null, 42, {}, "", "EN-us", "en_US", "english", "en-", "-US", "en-US-x-twain", "en-USAAA", "e".repeat(11), "<b>en</b>", "en US"]) {
     assert.equal(discordLocale(none), null, JSON.stringify(none));
   }
+});
+
+test("localeLanguage: Discord's locales as BCP 47 language tags, regions kept; none for anything else", () => {
+  // Every locale Discord has (https://discord.com/developers/docs/reference#locales).
+  for (const locale of ["id", "da", "de", "en-GB", "en-US", "es-ES", "es-419", "fr", "hr", "it", "lt", "hu", "nl", "no", "pl", "pt-BR", "ro", "fi", "sv-SE", "vi", "tr", "cs", "el", "bg", "ru", "uk", "hi", "th", "zh-CN", "ja", "zh-TW", "ko"]) {
+    assert.equal(localeLanguage(locale), locale);
+  }
+  assert.equal(localeLanguage("pt-br"), "pt-BR");
+  assert.equal(localeLanguage("zh_TW"), "zh-TW");
+  for (const none of [undefined, null, 42, "", "zz", "english", "x-private", "en--US"]) assert.equal(localeLanguage(none), null, JSON.stringify(none));
 });
 
 test("a web sign-in keeps the country once and the locale each time; values that don't look right change nothing", async () => {

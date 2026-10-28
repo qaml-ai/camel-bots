@@ -16,9 +16,13 @@ interface Hit { rule: string; path: string; line: number; text: string }
 
 const MENTIONS = "The `message` handler answers without checking `event.message.mentionsBot`. In a channel the bot is added to " +
   "it gets every message, not just those for it, so as written it answers (and spends AI on) everything said there. Unless " +
-  "that is the point (a filter, a counter), start it with `if (!event.message.mentionsBot) return;` (true for its mention, " +
-  "name or prefix, a reply to it, and a DM) or another explicit condition, and preview a message that isn't for it. A chat " +
-  "bot meant to answer its whole channel skips `event.message.forOtherBot` (another camel bot's message) instead.";
+  "that is the point (a filter, a counter), set `messageEvents: \"addressed\"` in the manifest (then only messages for it " +
+  "come: its mention, name or prefix, a reply to it, a DM), or start it with `if (!event.message.mentionsBot) return;` or " +
+  "another explicit condition, and preview a message that isn't for it. A chat bot meant to answer its whole channel skips " +
+  "`event.message.forOtherBot` (another camel bot's message) instead.";
+const ADDRESSED = "The `message` handler returns at once unless `event.message.mentionsBot`: add `messageEvents: \"addressed\"` " +
+  "to the manifest, so the other messages in its channels never run it. In a busy server that is most of them, and each " +
+  "takes a turn ahead of the ones for it. The check can stay.";
 const KEY_FIX = "Give each table `id INTEGER PRIMARY KEY`, or a key declared NOT NULL (`name TEXT PRIMARY KEY NOT NULL`, " +
   "`PRIMARY KEY (a, b)` with both NOT NULL), or make it WITHOUT ROWID: ctx.sql refuses the table otherwise.";
 const SNOWFLAKE = (column: string) => `Column ${column} is an INTEGER but holds Discord ids, which are past 2^53: stored as ` +
@@ -433,6 +437,24 @@ function moderationUnits(sources: Sources): Span[][] {
   return units;
 }
 
+/**
+ * Whether a handler starts by returning unless the message addresses the bot (`if (!event.message.mentionsBot) return;`),
+ * perhaps after other such guards (`if (event.message.fromBot) return;`): it does nothing with any other message.
+ */
+function returnsUnlessAddressed(handler: ts.Node): boolean {
+  const body = ts.isFunctionLike(handler) ? (handler as ts.FunctionLikeDeclaration).body : undefined;
+  if (!body || !ts.isBlock(body)) return false;
+  const bare = (node: ts.Expression): ts.Expression => ts.isParenthesizedExpression(node) ? bare(node.expression) : node;
+  for (const statement of body.statements) {
+    if (!ts.isIfStatement(statement) || statement.elseStatement) return false;
+    const then = statement.thenStatement;
+    if (!(ts.isReturnStatement(then) || (ts.isBlock(then) && then.statements.length === 1 && ts.isReturnStatement(then.statements[0]!)))) return false;
+    const condition = bare(statement.expression);
+    if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken && /(^|\.)mentionsBot$/.test(bare(condition.operand).getText())) return true;
+  }
+  return false;
+}
+
 /** Calls that answer or spend: a message handler without a mentionsBot check that makes one answers every message. */
 const ANSWERS = /\bctx\.(ai|agent|reply|images\.generate)\s*\(|\.discord\.send\s*\(/;
 /**
@@ -458,15 +480,25 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
   }
   const sources = parsedSources(code);
   const lineOf = (path: string, at: number) => sources.get(path)!.getLineAndCharacterOfPosition(at).line + 1;
-  // Each message handler, with what it calls: one that answers, doesn't check mentionsBot, and isn't a filter (deleting,
-  // warning, punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers
-  // its whole channel on purpose (bot-authoring.md: a chat bot).
+  const texts = [...sources.values()].map(source => source.text);
   if (handlers.includes("message")) {
-    const unaddressed = messageHandlers(sources).filter(({ path, node }) => {
+    const all = messageHandlers(sources);
+    // Each message handler, with what it calls: one that answers, doesn't check mentionsBot, and isn't a filter (deleting,
+    // warning, punishing). One that only records or counts messages answers nothing; one that skips forOtherBot answers
+    // its whole channel on purpose (bot-authoring.md: a chat bot); a bot that takes only messages addressed to it
+    // (messageEvents "addressed", the whole bot's) needs no check.
+    const addressed = texts.some(text => /\bmessageEvents\s*:\s*["'`]addressed["'`]/.test(text));
+    const unaddressed = addressed ? [] : all.filter(({ path, node }) => {
       const text = reach(path, node, sources);
       return !/\b(mentionsBot|forOtherBot)\b/.test(text) && ANSWERS.test(text) && !MODERATES.test(text);
     });
     hits.unshift(...unaddressed.map(({ path, node }) => ({ rule: "mentions", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: MENTIONS })));
+    // Handlers that each do nothing unless addressed, in a bot whose manifest doesn't say which messages it takes
+    // (either way): camel can leave the others out (messageEvents "addressed"). It is the whole bot's, so a composed bot
+    // gets this only when every module that reads messages returns unless addressed (not with leveling's XP, or a filter).
+    if (all.length && all.every(({ node }) => returnsUnlessAddressed(node)) && !texts.some(text => /\bmessageEvents\b/.test(text))) {
+      hits.unshift(...all.map(({ path, node }) => ({ rule: "addressed", path, line: lineOf(path, node.getStart(sources.get(path)!)), text: ADDRESSED })));
+    }
   }
   // Moderation nobody's permission guards (a builder once opened prefix bans to everyone as a workaround), per unit.
   for (const unit of moderationUnits(sources)) {

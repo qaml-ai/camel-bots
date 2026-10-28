@@ -50,6 +50,8 @@ export const OpsRows = z.object({
   people: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: who drove the most, with their camel-builder, previews and bots' AI"),
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
   stalled: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: up to 40 new accounts that built nothing, newest first, with how they were made, how their sign-in went, whether the web app started or failed, and where they stopped"),
+  signins: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: every sign-in with Discord in those days outside the team, by the kinds of browser it started and finished in: completed, other_browser, confirmed and held"),
+  connects: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: MCP clients connecting (the OAuth server's steps, counted hourly on each node: mcp_oauth), by UTC day, client (chatgpt, codex, mcp or unknown), step (mcp_401, metadata, register, authorize, consent, token) and outcome: count, over the last days whole UTC days (today's so far included)"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({

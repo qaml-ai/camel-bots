@@ -47,10 +47,19 @@ export interface RequestOptions {
    * hasn't reached Discord yet", so it isn't tried again.
    */
   ownWebhook?: boolean;
+  /**
+   * The longest it may wait on a rate limit, or for the requests ahead of it in its route (ms; Infinity: until the
+   * deadline), asked again as it waits: past it, it fails at once (RateLimitedError, `impatient`). A bot's background
+   * event's while the bot is backlogged (src/app/dispatcher.ts), so a slow bucket fails one call instead of holding up
+   * the bot's other events.
+   */
+  maxWaitMs?: () => number;
 }
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
+/** How often a wait with `maxWaitMs` asks it again. */
+const PATIENCE_TICK_MS = 250;
 /** Tries again of an interaction webhook Discord doesn't know yet (250, 500 and 1000 ms apart). */
 const UNKNOWN_WEBHOOK_RETRIES = 3;
 
@@ -82,11 +91,15 @@ export class RateLimitedError extends Error {
   readonly retryAfterMs: number;
   /** Discord's global limit (every request made with the token), not one route's bucket. */
   readonly global: boolean;
-  constructor(route: string, retryAfterMs: number, global = false) {
-    super(`Discord ${route} is ${global ? "globally " : ""}rate limited for ${Math.ceil(retryAfterMs)} ms`);
+  /** Not waited for: longer than the request's `maxWaitMs` allowed then. */
+  readonly impatient: boolean;
+  constructor(route: string, retryAfterMs: number, global = false, impatient = false) {
+    super(`Discord ${route} is ${global ? "globally " : ""}rate limited for ${Math.ceil(retryAfterMs)} ms` +
+      (impatient ? ": not waited for, as the bot's other events are waiting their turn (try it again later)" : ""));
     this.name = "RateLimitedError";
     this.retryAfterMs = retryAfterMs;
     this.global = global;
+    this.impatient = impatient;
   }
 }
 
@@ -211,18 +224,36 @@ export class DiscordRest {
     return this.request<T>("DELETE", path, options);
   }
 
+  /**
+   * This client, each request of it waiting on a rate limit no longer than `maxWaitMs` allows (RequestOptions), unless
+   * it says otherwise.
+   */
+  patient(maxWaitMs: () => number): DiscordRest {
+    const request = (method: string, path: string, options: RequestOptions = {}) => this.request(method, path, { maxWaitMs, ...options });
+    const verbs: Record<string, string> = { get: "GET", post: "POST", patch: "PATCH", put: "PUT", delete: "DELETE" };
+    return new Proxy(this, {
+      get: (target, key) => {
+        if (key === "request") return request;
+        if (typeof key === "string" && verbs[key]) return (path: string, options?: RequestOptions) => request(verbs[key]!, path, options);
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
   async request<T = unknown>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     if (this.#pending >= this.#maxQueue) throw new QueueFullError(this.#maxQueue);
     this.#pending++;
     const { route, major, interaction } = routeOf(method, path);
     const lockKey = `${route}|${major}`;
     const deadline = Date.now() + this.#deadlineMs;
-    const previous = this.#locks.get(lockKey) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.#send<T>(method, path, options, route, major, interaction, deadline),
-      () => this.#send<T>(method, path, options, route, major, interaction, deadline),
-    );
-    const tail = run.catch(() => undefined);
+    // Its turn in its route: once the requests before it there are done.
+    const previous = this.#locks.get(lockKey);
+    const turn = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
+    const run = (previous && options.maxWaitMs ? this.#waitTurn(turn, options.maxWaitMs, route) : turn)
+      .then(() => this.#send<T>(method, path, options, route, major, interaction, deadline));
+    // One that gave up before its turn leaves the next waiting for the requests before it.
+    const tail = run.then(() => {}, () => turn);
     this.#locks.set(lockKey, tail);
     try {
       return await run;
@@ -237,15 +268,31 @@ export class DiscordRest {
     return hash ? `${hash}|${major}` : `${route}|${major}`;
   }
 
-  async #waitUntil(at: number, deadline: number, route: string, global = false): Promise<void> {
-    const wait = at - Date.now();
-    if (wait <= 0) return;
-    if (at > deadline) throw new RateLimitedError(route, wait, global);
-    await sleep(wait);
+  /** Wait until `at`, failing at once when that is past the deadline, or longer than `maxWaitMs` allows (asked again as it waits). */
+  async #waitUntil(at: number, deadline: number, route: string, global = false, maxWaitMs?: () => number): Promise<void> {
+    for (;;) {
+      const wait = at - Date.now();
+      if (wait <= 0) return;
+      if (at > deadline) throw new RateLimitedError(route, wait, global);
+      if (maxWaitMs && wait > maxWaitMs()) throw new RateLimitedError(route, wait, global, true);
+      await sleep(maxWaitMs ? Math.min(wait, PATIENCE_TICK_MS) : wait);
+    }
   }
 
-  async #waitGlobal(deadline: number, route: string): Promise<void> {
-    await this.#waitUntil(this.#globalUntil, deadline, route, true);
+  /** Wait for `turn` (the requests before this one in its route) while `maxWaitMs` allows, asked again as it waits. */
+  async #waitTurn(turn: Promise<void>, maxWaitMs: () => number, route: string): Promise<void> {
+    const started = Date.now();
+    const done = turn.then(() => true);
+    for (;;) {
+      const waited = Date.now() - started;
+      const left = maxWaitMs() - waited;
+      if (left < 0) throw new RateLimitedError(route, waited, false, true);
+      if (await Promise.race([done, sleep(Math.min(left, PATIENCE_TICK_MS) + 1, false)])) return;
+    }
+  }
+
+  async #waitGlobal(deadline: number, route: string, maxWaitMs?: () => number): Promise<void> {
+    await this.#waitUntil(this.#globalUntil, deadline, route, true, maxWaitMs);
     for (;;) {
       const now = Date.now();
       while (this.#globalWindow.length && this.#globalWindow[0]! <= now - 1000) this.#globalWindow.shift();
@@ -254,7 +301,7 @@ export class DiscordRest {
         this.#globalSent++;
         return;
       }
-      await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route, true);
+      await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route, true, maxWaitMs);
     }
   }
 
@@ -272,9 +319,9 @@ export class DiscordRest {
 
     for (let attempt = 0; ; attempt++) {
       // Interaction webhooks aren't bound by the bot's global limit.
-      if (!interaction) await this.#waitGlobal(deadline, route);
+      if (!interaction) await this.#waitGlobal(deadline, route, options.maxWaitMs);
       const bucket = this.#buckets.get(this.#bucketKey(route, major));
-      if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route);
+      if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route, false, options.maxWaitMs);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
       const timeout = Math.min(this.#timeoutMs * (options.files?.length ? UPLOAD_TIME : 1), deadline - Date.now());

@@ -1,12 +1,16 @@
 // After a sign-up (docs/operations/observability.md, "After a sign-up"): what a sign-in records about where it went,
 // where it started and whether it came back to the same browser; how an account was made; the web app's start and
 // failures; and the watcher's funnel_drop and the ops connector's after_signin saying where a new account stopped. A real
-// node on Postgres, with Discord faked (OAuth and who signed in) and camelRun faked (tests/camelrun.ts).
-import { test, after } from "node:test";
+// node on Postgres, with Discord faked (OAuth and who signed in) and camelRun faked (tests/camelrun.ts). And before an
+// account exists: an MCP client's steps through the OAuth server, counted by hour (src/api/oauth-counts.ts).
+import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { signinTo } from "../src/api/auth.ts";
+import { signinTo, type Auth } from "../src/api/auth.ts";
+import { createMcp } from "../src/api/mcp.ts";
+import { OAuth } from "../src/api/oauth.ts";
+import { OAUTH_STEPS, OAuthCounts } from "../src/api/oauth-counts.ts";
 import { browserOf } from "../src/ops/browser.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -347,4 +351,135 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   assert.deepEqual(signins("phone", "instagram", "phone"), { start_device: "phone", start_in_app: "instagram", device: "phone", in_app: null, completed: 1, other_browser: 1, confirmed: 1, held: 1 });
   assert.deepEqual(signins("phone", "discord", "phone"), { start_device: "phone", start_in_app: "discord", device: "phone", in_app: null, completed: 1, other_browser: 1, confirmed: 0, held: 0 });
   assert.equal(signins("desktop", null, "desktop")!.other_browser, 0);
+});
+
+test("an MCP client's OAuth steps, counted by hour and client (not the team's operations), logged and written when the hour turns; after_signin's connects", async () => {
+  // A clock at 13:20 UTC five days ago: that hour's day is no other test's (the node's own counts are of now).
+  const day = new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000 - 5 * 86_400_000);
+  let clock = day.getTime() + 13 * 3600_000 + 20 * 60_000;
+  const counts = new OAuthCounts({ db, node: "counts-test", now: () => clock });
+  // Password accounts (pw_): the team's in the readouts, so no other test's counts change.
+  const team = { id: "pw_counts_team", name: "Team" }, person = { id: "pw_counts_person", name: "Person" };
+  await db.query("insert into users (id, name) values ($1, $2), ($3, $4)", [team.id, team.name, person.id, person.name]);
+  const sessions: Record<string, { id: string; name: string }> = { team, person };
+  const auth = {
+    async session(request: Request) {
+      const who = /who=(\w+)/.exec(request.headers.get("cookie") ?? "")?.[1];
+      return who && sessions[who] ? { id: "session", user: sessions[who] } : null;
+    },
+    async termsAgreed() { return true; },
+    async agreeToTerms() {},
+  } as unknown as Auth;
+  const oauth = new OAuth({ db, auth, publicUrl, secret: "a-session-secret-of-at-least-32-characters", opsUsers: new Set([team.id]), counts });
+  const answer = async (path: string, init: RequestInit = {}) => (await oauth.handle(new Request(`${publicUrl}${path}`, init)))!;
+  const CHATGPT = { "user-agent": "openai-mcp/1.0.0" }, CODEX = { "user-agent": "codex-mcp-client/0.40.0" }, BROWSER = { "user-agent": UA.macChrome };
+  const register = (body: unknown, headers: Record<string, string> = CHATGPT) =>
+    answer("/oauth/register", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+
+  // Discovery and registration, as ChatGPT's server does them; /ops/mcp's metadata isn't counted.
+  assert.equal((await answer("/.well-known/oauth-protected-resource/mcp", { headers: CHATGPT })).status, 200);
+  assert.equal((await answer("/.well-known/oauth-authorization-server", { headers: CHATGPT })).status, 200);
+  assert.equal((await answer("/.well-known/oauth-protected-resource/ops/mcp", { headers: CHATGPT })).status, 200);
+  const chatgpt = await (await register({ client_name: "ChatGPT", redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_post" })).json();
+  // The team's connector registering: a registration doesn't say what it is for, so it counts (mcp).
+  const claude = await (await register({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"], token_endpoint_auth_method: "client_secret_post" }, BROWSER)).json();
+  assert.equal((await register({ client_name: "Codex", redirect_uris: ["javascript:alert(1)"] }, CODEX)).status, 400);
+  assert.equal((await register("not json", CODEX)).status, 400);
+
+  const authorization = (client: { client_id: string; redirect_uris: string[] }, verifier: string, resource = "mcp", drop?: string) => {
+    const params = new URLSearchParams({
+      response_type: "code", client_id: client.client_id, redirect_uri: client.redirect_uris[0]!, scope: resource === "mcp" ? "bots" : "ops", state: "s",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${publicUrl}/${resource}`,
+    });
+    if (drop) params.delete(drop);
+    return params;
+  };
+  const authorize = (params: URLSearchParams, who?: string) => answer(`/oauth/authorize?${params}`, { headers: { ...BROWSER, ...(who ? { cookie: `who=${who}` } : {}) } });
+  const consent = (params: URLSearchParams, decision: string, who: string, origin = publicUrl) => answer("/oauth/authorize", {
+    method: "POST", headers: { ...BROWSER, cookie: `who=${who}`, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...Object.fromEntries(params), decision }),
+  });
+  const token = (client: { client_id: string; client_secret: string }, body: Record<string, string>) => answer("/oauth/token", {
+    method: "POST", headers: { ...CHATGPT, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, ...body }),
+  });
+
+  // The authorization page: an unknown client's "Can't connect", an error sent back, signed out, then signed in.
+  assert.equal((await authorize(new URLSearchParams({ client_id: "mcp_nope", response_type: "code" }))).status, 400);
+  const verifier = randomBytes(32).toString("base64url");
+  assert.equal(new URL((await authorize(authorization(chatgpt, verifier, "mcp", "code_challenge"))).headers.get("location")!).searchParams.get("error"), "invalid_request");
+  assert.match(await (await authorize(authorization(chatgpt, verifier))).text(), /Sign in with Discord/);
+  assert.match(await (await authorize(authorization(chatgpt, verifier), "person")).text(), /Connect an application\?/);
+  // Consent: another site's form, Deny, then Allow; the code exchanged once, a second time refused, then a refresh.
+  assert.equal((await consent(authorization(chatgpt, verifier), "allow", "person", "https://evil.example")).status, 403);
+  assert.equal(new URL((await consent(authorization(chatgpt, verifier), "deny", "person")).headers.get("location")!).searchParams.get("error"), "access_denied");
+  const code = new URL((await consent(authorization(chatgpt, verifier), "allow", "person")).headers.get("location")!).searchParams.get("code")!;
+  const exchange = { grant_type: "authorization_code", code, redirect_uri: REDIRECT, code_verifier: verifier };
+  const tokens = await (await token(chatgpt, exchange)).json();
+  assert.ok(tokens.access_token);
+  assert.equal((await (await token(chatgpt, exchange)).json()).error, "invalid_grant");
+  assert.equal((await token(chatgpt, { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status, 200);
+
+  // The team's operations connector, all the way through: never counted. Someone off the team refused it is.
+  const opsVerifier = randomBytes(32).toString("base64url"), ops = authorization(claude, opsVerifier, "ops/mcp");
+  assert.equal((await authorize(ops)).status, 200);
+  assert.match(await (await authorize(ops, "team")).text(), /production operations data/);
+  const opsCode = new URL((await consent(ops, "allow", "team")).headers.get("location")!).searchParams.get("code")!;
+  assert.equal((await token(claude, { grant_type: "authorization_code", code: opsCode, redirect_uri: claude.redirect_uris[0], code_verifier: opsVerifier })).status, 200);
+  assert.equal((await authorize(ops, "person")).status, 403);
+
+  // /mcp without a valid token: none from ChatGPT, a wrong one from Codex.
+  const mcp = createMcp({ db, oauth, bots: {} as never, builder: {} as never, camelRun: {} as never, publicUrl, installLink: async () => "" });
+  const call = (headers: Record<string, string>) => mcp(new Request(`${publicUrl}/mcp`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" }));
+  assert.equal((await call(CHATGPT)).status, 401);
+  assert.equal((await call({ ...CODEX, authorization: "Bearer cbo_not-a-token" })).status, 401);
+
+  const hour = new Date(day.getTime() + 13 * 3600_000).toISOString();
+  const expected = {
+    "mcp_401 chatgpt missing": 1, "mcp_401 codex invalid": 1,
+    "metadata chatgpt resource": 1, "metadata chatgpt server": 1,
+    "register chatgpt ok": 1, "register mcp ok": 1, "register codex invalid_redirect_uri": 1, "register codex invalid_client_metadata": 1,
+    "authorize unknown error_shown:invalid_client": 1, "authorize chatgpt error_redirected:invalid_request": 1, "authorize chatgpt sign_in": 1,
+    "authorize chatgpt consent": 1, "authorize mcp not_team": 1,
+    "consent unknown forbidden": 1, "consent chatgpt denied": 1, "consent chatgpt allowed": 1,
+    "token chatgpt code_ok": 1, "token chatgpt code:invalid_grant": 1, "token chatgpt refresh_ok": 1,
+  };
+  const keyed = (entries: Array<{ step: string; client: string; outcome: string; count: number }>) =>
+    Object.fromEntries(entries.map(entry => [`${entry.step} ${entry.client} ${entry.outcome}`, entry.count]));
+  const events = async (at: string) => (await db.query("select detail, node from ops_events where kind = 'mcp_oauth' and detail->>'hour' = $1", [at])).rows;
+
+  // Nothing is written within the hour; once it turns (the node's minute tick), one line a key and one event.
+  await counts.flush();
+  assert.deepEqual(await events(hour), []);
+  const logged = mock.method(console, "log", () => {});
+  try {
+    clock += 45 * 60_000;
+    await counts.flush();
+  } finally { logged.mock.restore(); }
+  const lines = logged.mock.calls.flatMap(call => { try { return [JSON.parse(String(call.arguments[0]))]; } catch { return []; } }).filter(line => line.type === "mcp_oauth");
+  assert.deepEqual(lines.map(line => Object.keys(line)), lines.map(() => ["type", "hour", "step", "client", "outcome", "count"]));
+  assert.deepEqual(keyed(lines.filter(line => line.hour === hour)), expected);
+  const [event, ...more] = await events(hour);
+  assert.deepEqual([more.length, event?.node, Object.keys(event?.detail ?? {})], [0, "counts-test", ["hour", "counts"]]);
+  assert.deepEqual(keyed(event.detail.counts), expected);
+  // Within the next hour nothing more is written; once it is over, the next count writes it, as the minute tick would.
+  await counts.flush();
+  assert.equal((await events(hour)).length, 1);
+  assert.equal((await answer("/.well-known/oauth-authorization-server")).status, 200);
+  clock += 3600_000;
+  assert.equal((await answer("/.well-known/oauth-protected-resource/mcp")).status, 200);
+  const next = new Date(day.getTime() + 14 * 3600_000).toISOString();
+  for (let tries = 0; tries < 100 && !(await events(next)).length; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  const [written] = await events(next);
+  assert.ok(written, "the hour before is written once a count comes in the next");
+  assert.deepEqual(keyed(written.detail.counts), { "metadata unknown server": 1 });
+
+  // after_signin's connects: by the UTC day of the hours counted, summed over them, the steps in order.
+  const tool = opsTools(db, []).find(entry => entry.name === "after_signin")!;
+  const { connects } = await tool.run({ days: 7 }) as { connects: Array<{ day: string; client: string; step: string; outcome: string; count: number }> };
+  const ours = connects.filter(row => row.day === hour.slice(0, 10));
+  assert.deepEqual(keyed(ours), { ...expected, "metadata unknown server": 1 });
+  assert.deepEqual(Object.keys(ours[0]!), ["day", "client", "step", "outcome", "count"]);
+  const chatgptSteps = ours.filter(row => row.client === "chatgpt").map(row => OAUTH_STEPS.indexOf(row.step as never));
+  assert.deepEqual(chatgptSteps, [...chatgptSteps].sort((a, b) => a - b));
 });

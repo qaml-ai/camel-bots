@@ -551,6 +551,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(tripped.outcome.reason, "not_delivered");
   assert.match(tripped.outcome.error, /more than 6 of Pip's messages reached it in a minute/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "x", as: "pip" })).status, 400);
+  // A bot that takes only messages addressed to it: live, no other reaches it, and its preview says so.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { messageEvents: "addressed" } satisfies Manifest;
+    export default { async message(event, ctx) { await ctx.reply("you called?"); } } satisfies Bot;`);
+  const chatter = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "nice weather" })).body;
+  assert.deepEqual([chatter.outcome.ok, chatter.outcome.reason, chatter.actions], [false, "not_delivered", []]);
+  assert.match(chatter.outcome.error, /messageEvents "addressed", and the message doesn't address it/);
+  const called = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: `${bot.name}, hi` })).body;
+  assert.equal(called.outcome.ok, true, called.outcome.error);
+  assert.equal(called.actions[0].message.content, "you called?");
   // Voice time, boost thanks and an anti-nuke: publishing shows what they ask; previews run each kind.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { voice: true, boosts: true, audit: true } satisfies Manifest;

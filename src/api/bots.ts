@@ -42,7 +42,7 @@ import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
-import { HostError } from "../discord/index.ts";
+import { HostError, addressedOnly } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -58,6 +58,13 @@ export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
+
+/** How long a deleted bot's id and name are kept for its owner's camel-builder (deleted_bots, migrations/132). */
+const DELETED_KEEP = "48 hours";
+/** A bot deleted lately: on its page (`page`) or by camel-builder's delete_bot (`builder`), at `deletedAt`. */
+export interface DeletedBot { id: string; name: string; via: "page" | "builder"; deletedAt: string }
+const deletedOf = (row: Record<string, unknown>): DeletedBot =>
+  ({ id: row.bot as string, name: row.name as string, via: row.via as DeletedBot["via"], deletedAt: (row.deleted_at as Date).toISOString() });
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
@@ -760,10 +767,29 @@ export class Bots {
   /**
    * Delete a bot: its commands leave every guild, and its versions, schedules, files, databases, logs and events go. The
    * days it was in use and the day it went live stay for the team's retention figures, anonymized within a watcher round
-   * (keepDeletedBot, then rollUpBots: no id, no owner, days only; the team's bots' go).
+   * (keepDeletedBot, then rollUpBots: no id, no owner, days only; the team's bots' go). Its id and name stay 48 hours in
+   * deleted_bots, with `via` (its page, or camel-builder's delete_bot), for its owner's camel-builder (`deleted`).
    */
-  async remove(user: string, bot: string) {
+  async remove(user: string, bot: string, via: DeletedBot["via"]) {
     const { previewGeneration } = await this.owned(user, bot);
+    // Noted first, before the bot leaves camel-builder's /bot and its list: a turn under way that looks for it then hears
+    // who deleted it, not "No bot". A note can't fail the delete. A delete that fails while the bot's profile is still
+    // there (camel-builder still finds it) takes its note back; asked again, it notes it again.
+    await this.deps.db.query(`
+      with pruned as (delete from deleted_bots where deleted_at < now() - interval '${DELETED_KEEP}')
+      insert into deleted_bots (bot, owner, name, via)
+      select $1, $2, coalesce((select name from discord_bots where bot = $1), $1), $3 on conflict (bot) do nothing`, [bot, user, via])
+      .catch(error => console.error(JSON.stringify({ type: "deleted_bot_note_failed", bot, error: (error as Error).message })));
+    try { await this.erase(bot, previewGeneration); }
+    catch (error) {
+      await this.deps.db.query("delete from deleted_bots where bot = $1 and exists (select 1 from discord_bots where bot = $1)", [bot])
+        .catch(undo => console.error(JSON.stringify({ type: "deleted_bot_note_failed", bot, error: (undo as Error).message })));
+      throw error;
+    }
+  }
+
+  /** Everything of a bot's, in the order a failure can be asked again (remove). */
+  private async erase(bot: string, previewGeneration: number) {
     await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
     await removeBot(this.deps.admin, bot);
     // Its live and preview databases, before its row: a failure leaves the bot to delete again (destroy is idempotent).
@@ -784,6 +810,30 @@ export class Bots {
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
+  }
+
+  /**
+   * The owner's bots deleted in the last DELETED_KEEP, newest first (`ref`: only the one with that id or name), for
+   * camel-builder: a bot it asks about that is gone was deleted by the person, not lost.
+   */
+  async deleted(owner: string, ref?: string): Promise<DeletedBot[]> {
+    const { rows } = await this.deps.db.query(`
+      select bot, name, via, deleted_at from deleted_bots
+      where owner = $1 and deleted_at > now() - interval '${DELETED_KEEP}' and ($2::text is null or bot = $2 or name = lower($2))
+      order by deleted_at desc, bot`, [owner, ref ?? null]);
+    return rows.map(deletedOf);
+  }
+
+  /**
+   * The owner's bots deleted on their pages that camel-builder wasn't told of yet, oldest first: marked told as they are
+   * read, so each leads one message only, whichever place it comes from.
+   */
+  async untoldDeleted(owner: string): Promise<DeletedBot[]> {
+    const { rows } = await this.deps.db.query(`
+      update deleted_bots set told_at = now()
+      where owner = $1 and via = 'page' and told_at is null and deleted_at > now() - interval '${DELETED_KEEP}'
+      returning bot, name, via, deleted_at`, [owner]);
+    return rows.map(deletedOf).sort((a, b) => a.deletedAt.localeCompare(b.deletedAt) || a.id.localeCompare(b.id));
   }
 
   /**
@@ -1264,6 +1314,11 @@ export class Bots {
         ...(replyTo ? { replyTo } : {}), ...(heard.blank ? { blank: true } : {}), ...(fromBot ? { depth: fromBot.depth } : {}), ...where,
       };
       event = bundled => {
+        // As live, a bot that takes only messages addressed to it gets no other (src/discord/messages.ts).
+        if (!heard.mentionsBot && addressedOnly(bundled.manifest)) {
+          throw new ApiError(400, "not_delivered", "Live, this message wouldn't reach the bot: its manifest has messageEvents \"addressed\", and the message " +
+            "doesn't address it (its name or prefix first, an @mention, or a reply to it). The bot didn't run (not an error)");
+        }
         if (fromBot) this.deliversBotMessage(bot, channel, bundled.manifest, fromBot.depth);
         return { ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(fromBot ? { fromBot } : {}) } };
       };
@@ -1479,7 +1534,8 @@ export class Bots {
       return restricted.length ? { ...run, requires: restricted } : run;
     } catch (error) {
       // Discord refusing someone a command is what the run shows, not an error of the request's.
-      // So is a bot's message live routing wouldn't deliver (no hearBots, the chain's depth, the breaker).
+      // So is a message live routing wouldn't deliver (a bot's: no hearBots, the chain's depth, the breaker; or one not
+      // addressed to a bot that takes only those).
       if (error instanceof ApiError && (error.code === "refused" || error.code === "not_delivered")) {
         return await runs.finish(bot, seq, { ok: false, reason: error.code, error: error.message, wallMs: 0, logs: decision ? [{ level: "info", message: `camel: ${decision}`, at: Date.now() }] : [] }, []);
       }

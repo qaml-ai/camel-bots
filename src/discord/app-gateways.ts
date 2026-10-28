@@ -62,7 +62,7 @@ import {
 import type { GatewayLeases } from "./gateway-leases.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildPlaced, appGuildRemoved, logAutoBound, type AppGuildEvent } from "./guilds.ts";
-import { hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
+import { addressedOnly, hearsMessages, routeAppMessage, type BotMessageOptions } from "./messages.ts";
 import { VoiceStates, routeAppAudit, routeAppBoost, routeAppVoice, type RawAuditLogEntry } from "./server-events.ts";
 import { DiscordTimeoutError } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -399,6 +399,8 @@ export class AppGateways {
           // A message it would hear, but its released code has no message handler (when known): nothing would run, so
           // no inbox row either. Heard all the same (it is added there), so not `unheard`.
           if (type === "MESSAGE_CREATE" && !hearsMessages(bot)) events.length = 0;
+          // Likewise one that takes only messages addressed to it (messageEvents "addressed"), for any other message.
+          if (type === "MESSAGE_CREATE" && addressedOnly(bot) && events.some((event) => event.kind === "message" && !event.message.mentionsBot)) events.length = 0;
           events.push(...boosts);
           if (!events.length) return;
           const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;

@@ -89,5 +89,11 @@ export function setupErrorText(error: unknown): string {
   }
 }
 
+/** Checking or connecting failed: Discord refusing the token as the token field says it, anything else saying what to click. */
+export const setupFailed = (error: unknown): never => {
+  if (error instanceof ApiError && error.code === "invalid_token") throw error;
+  throw new Error(setupErrorText(error));
+};
+
 /** An app of yours on Discord's developer site: its Bot page, or its General Information page. */
 export const portalPage = (appId: string, page: "bot" | "information" | "oauth2" = "bot") => `${PORTAL}/${appId}/${page}`;

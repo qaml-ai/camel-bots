@@ -135,17 +135,27 @@ done
 
 # The post-deploy smoke (src/ops/smoke.ts): the release's first node runs one real agent turn and ctx.ai call of a team
 # bot (SMOKE_BOT) on camelRun. Healthy targets don't show that bots' AI works (2026-10-15: every agent turn failed while
-# /healthz was green), so its result is a release gate. "off": SMOKE_BOT unset. A dirty or superseded tag isn't waited for.
+# /healthz was green), so its result is a release gate. "off": SMOKE_BOT unset. "skipped": SMOKE_BOT can't be smoked
+# (deleted, unpublished, no agents): a setting to fix, said loudly (and the watcher's smoke_skipped), not a failed
+# release. A dirty or superseded tag isn't waited for.
 if [[ -z "${superseded:-}" && "$tag" != *-dirty-* ]]; then
   # The web service's revision: its nodes answer at the public name (src/app/main.ts, smokeRelease).
   web=${revision[${SERVICES[0]}]##*/}
   smoke_url="https://${HOSTNAMES[0]}/healthz/smoke?release=${tag:0:12}-${web%:*}-r${web##*:}"
   smoke_deadline=$((SECONDS + 600))
   while :; do
-    state=$(curl -sS -m 10 "$smoke_url" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state","none"))' 2>/dev/null || echo unreachable)
+    body=$(curl -sS -m 10 "$smoke_url" 2>/dev/null || true)
+    state=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("state","none"))' <<<"$body" 2>/dev/null || echo unreachable)
     case "$state" in
       ok) echo "smoke: ok"; break ;;
       off) echo "smoke: off (SMOKE_BOT is unset)"; break ;;
+      skipped)
+        reason=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("reason",""))' <<<"$body" 2>/dev/null || true)
+        echo "smoke: SKIPPED (${reason:-SMOKE_BOT cannot be smoked}). Nothing checked bots' agent turns or ctx.ai on this release:" >&2
+        echo "set SMOKE_BOT to a released team bot with an agent (docs/operations/staged-rollouts.md, \"The smoke bot\")." >&2
+        # A warning on the Actions run's summary, where a passing deploy's log isn't read.
+        [[ -z "${GITHUB_ACTIONS:-}" ]] || echo "::warning title=Post-deploy smoke skipped::${reason:-SMOKE_BOT cannot be smoked}"
+        break ;;
       failed)
         echo "smoke FAILED for ${tag:0:12} (${web}): bots' agent turns or ctx.ai fail on camelRun. Logs: smoke_failed, agent_turn_ended (camelRunError)." >&2
         echo "Roll back: infra/ecs-deploy.sh <previous tag>, or undo the app_env change and apply." >&2

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Info, Loader2, RotateCw, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Info, Loader2, RotateCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useAppGuilds } from "@/api/queries";
+import { errorText, keys, storeApp, useApp, useAppGuilds, useApps } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { checksDone, PORTAL, portalPage, setupChecks, type CheckState, type SetupCheck } from "@/lib/app-setup";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./copy-button";
@@ -112,6 +113,43 @@ export function TokenHelp() {
       </p>
     </>
   );
+}
+
+/**
+ * Before the token field of a token request (camel-builder's card, or its page at /connect/<id>): the steps on Discord's
+ * developer site, open for someone who has connected no app yet, folded away (one click) for someone who has. The whole
+ * guide, with checks as they go, is /apps/new.
+ */
+export function NewAppSteps() {
+  const apps = useApps();
+  if (apps.isPending) return null;
+  return (
+    <Collapsible defaultOpen={!apps.data?.length}>
+      <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+        Step by step on Discord's developer site
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2">
+        <ol className="grid">
+          <SetupStep n={1} state="todo" title="Create an application">
+            <CreateAppHelp />
+          </SetupStep>
+          <SetupStep n={2} state="todo" title="Copy its bot token">
+            <TokenHelp />
+          </SetupStep>
+          <SetupStep n={3} state="current" title="Paste it below" last>
+            <span className="text-[13px] text-muted-foreground">Then we check its settings and switch on what it needs.</span>
+          </SetupStep>
+        </ol>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** A token request's new app once connected: its live checks (intents one click each) and the button adding it to a server. */
+export function LiveAppChecks({ app, codeGrant }: { app: DiscordApp; codeGrant: boolean }) {
+  const live = useApp(app.id).data ?? app;
+  return <AppChecks app={live} codeGrant={codeGrant} invite />;
 }
 
 const ICON: Record<CheckState, ReactNode> = {

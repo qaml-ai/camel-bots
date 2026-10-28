@@ -8,12 +8,14 @@ import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, TOPICS, bulletsOf, guideIndex, leanBuilderInstructions, leanWorkerInstructions, promptMode, readGuide, sectionsOf, topicNames } from "../src/api/guides.ts";
+import { SDK_LINE } from "../src/api/sdk-version.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 
 const doc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
 
 test("full: camel-builder's and its workers' prompts are what they were before BUILDER_PROMPT", () => {
-  assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md")].join("\n"));
+  // Then the SDK's version line (src/api/sdk-version.ts).
+  assert.equal(BUILDER_INSTRUCTIONS, [doc("builder.md"), doc("bot-authoring.md"), `${SDK_LINE}\n`].join("\n"));
   const workerSections = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
   assert.equal(WORKER_INSTRUCTIONS, [doc("bot-worker.md"), guideSections(doc("builder.md"), workerSections), doc("bot-authoring.md")].join("\n"));
 });
@@ -95,7 +97,7 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
     assert.ok(text.startsWith(`# ${topic}\n\n## `), topic);
     assert.ok(text.length > 200 && text.length < 4_000, `${topic}: ${text.length}`);
   }
-  assert.match(readGuide("messages"), /if \(!event\.message\.mentionsBot\) return;/);
+  assert.match(readGuide("messages"), /sets `messageEvents: "addressed"`: only those come \(`mentionsBot`/);
   assert.match(readGuide("storage"), /a table without a `PRIMARY KEY`/);
   assert.match(readGuide("ai"), /`ctx\.ai`, `ctx\.transcribe`/);
   assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
@@ -138,11 +140,27 @@ const one = (files: Record<string, string>, pattern: RegExp) => {
   return warnings.find(warning => pattern.test(warning))!;
 };
 
+const ADDRESSED = 'export const manifest = { messageEvents: "addressed" };';
+
+test("check suggests messageEvents \"addressed\" for a message handler that returns at once unless addressed", () => {
+  const guarded = bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`);
+  assert.match(one(guarded, /messageEvents/), /^bot\.ts:4: The `message` handler returns at once unless `event\.message\.mentionsBot`: add `messageEvents: "addressed"` to the manifest/);
+  // After other guards, in braces or parentheses.
+  assert.match(one(bot(`    if (event.message.fromBot) return;\n    if (!(event.message.mentionsBot)) { return; }\n    await ctx.reply("hi");`), /messageEvents/), /^bot\.ts:4: /);
+  // Quiet once the manifest says which messages it takes, either way.
+  for (const value of ["addressed", "all"]) assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply("hi");`, `export const manifest = { messageEvents: "${value}" };`)), []);
+  // Quiet for one that does something with every message first (XP, a log), or returns on a wider condition.
+  assert.deepEqual(warned(bot(`    await ctx.kv.set("last", event.at);\n    if (!event.message.mentionsBot) return;\n    await ctx.reply("hi");`)), []);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot && !event.message.replyTo) return;\n    await ctx.reply("hi");`)), []);
+});
+
 test("check warns of a message handler that answers without checking mentionsBot", () => {
   const warning = one(bot(`    const { text } = await ctx.ai(event.message.content);\n    await ctx.reply(text);`), /mentionsBot/);
   assert.match(warning, /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`\. In a channel the bot is added to it gets every message/);
   assert.match(one(bot(`    await ctx.agent(event.channel).send(event.message.content, { stream: true });`), /mentionsBot/), /if \(!event\.message\.mentionsBot\) return;/);
-  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`)), []);
+  assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;\n    await ctx.reply((await ctx.ai(event.message.content)).text);`, ADDRESSED)), []);
+  // Or no check at all, once the manifest takes only messages addressed to it.
+  assert.deepEqual(warned(bot(`    await ctx.reply((await ctx.ai(event.message.content)).text);`, ADDRESSED)), []);
   // A chat bot for its whole channel skips other camel bots' messages (bot-authoring.md's forOtherBot): on purpose.
   assert.deepEqual(warned(bot(`    if (event.message.forOtherBot) return;\n    await ctx.agent(event.channel).send(event.message.content, { stream: true });`)), []);
   assert.match(readGuide("messages"), /if \(event\.message\.forOtherBot\) return;/);
@@ -246,7 +264,7 @@ export default {
   assert.deepEqual(warned(bot(`    if (!event.message.mentionsBot) return;
     const member = await ctx.discord.fetchMember(event.guild!, event.user.id);
     if (!member?.roles.includes("123")) return;
-    await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`)), []);
+    await ctx.discord.timeout(event.guild!, event.message.content.split(" ")[1]!, 600);`, ADDRESSED)), []);
   // Deleting one message (a filter) is no moderation of a member.
   assert.deepEqual(warned(bot("    if (/spam/.test(event.message.content)) await ctx.discord.deleteMessage(event.message.id);")), []);
 });
@@ -324,10 +342,10 @@ test("the templates guide is the module contract for changing a composed bot; of
   for (const topic of topicNames(false)) assert.doesNotMatch(readGuide(topic, "worker", false), /use_template/, topic);
   assert.match(readGuide("module"), /`use_template`/);
   assert.match(readGuide("ai"), /the `moderation` template \(`use_template`\)/);
-  // The ai guide keeps what ctx.decide needs without its example bot (now examples/decide-moderation): the call, its kinds.
+  // The ai guide keeps what ctx.decide needs without its example bot (now examples/decide-moderation): the shapes, its kinds.
   const ai = readGuide("ai", "builder", false).replace(/\s+/g, " ");
-  assert.match(ai, /ctx\.decide\(\{ state: event\.message\.content, questions: RULES \}\)/);
-  for (const said of [/`noul` is yes or no/, /`score` rates on its `criteria` list/, /`choice` picks a key of its `criteria` object/, /Thresholds \(delete above 0\.9, flag 0\.5 to 0\.9\)/]) assert.match(ai, said);
+  assert.doesNotMatch(ai, /deleteMessage/);
+  for (const said of [/ctx\.decide\(\{ state: "text or JSON", questions: \{/, /type: "noul"/, /type: "choice"/, /type: "score"/, /ctx\.decide\(\{ items: \[/, /Thresholds \(delete above 0\.9, flag 0\.5 to 0\.9\)/]) assert.match(ai, said);
   assert.ok(leanBuilderInstructions(false).length < LEAN_BUILDER_INSTRUCTIONS.length && leanWorkerInstructions(false).length < LEAN_WORKER_INSTRUCTIONS.length);
 });
 
