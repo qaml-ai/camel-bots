@@ -106,11 +106,11 @@ export function teamMessageBlock(message: TeamMessage): string {
 }
 
 /**
- * The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<app-news>`,
- * `<unpublished>`, `<no-server>`, `<hello-card>` or `<dm>` they typed).
+ * The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<deleted-bots>`,
+ * `<app-news>`, `<unpublished>`, `<no-server>`, `<hello-card>` or `<dm>` they typed).
  */
 export function ownWords(text: string): string {
-  return text.replace(/<(\/?)(team-message|preview-news|app-news|unpublished|no-server|hello-card|dm(?=[\s\/>]))/gi, "‹$1$2");
+  return text.replace(/<(\/?)(team-message|preview-news|deleted-bots|app-news|unpublished|no-server|hello-card|dm(?=[\s\/>]))/gi, "‹$1$2");
 }
 
 /** A DM from camel with a message from the team: plain, quoted, and said to be the team's. */

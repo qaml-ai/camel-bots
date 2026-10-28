@@ -880,7 +880,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id", async (_request, params, context) => ok(S.Bot, await bots.get(signedIn(context).user.id, params.id)));
   route("PATCH", "/api/bots/:id", async (request, params, context) => ok(S.Bot, await bots.update(signedIn(context).user.id, params.id, await body(request, S.UpdateBot))));
   route("DELETE", "/api/bots/:id", async (_request, params, context) => {
-    await bots.remove(signedIn(context).user.id, params.id);
+    await bots.remove(signedIn(context).user.id, params.id, "page");
     return new Response(null, { status: 204 });
   });
 

@@ -466,7 +466,11 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   assert.equal((await api(ana, "GET", `/api/bots/${pebble}`)).status, 404);
   assert.equal(await mountedAt(asAna.agent), undefined);
   assert.deepEqual((await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna })).value, deleted.value);
-  assert.match((await tool("delete_bot", { bot: pebble }, { key: "del-2", approvedBy: byAna })).value, /No bot/);
+  // Asked about again, it hears it deleted it, with the person's approval (its own deletions never lead their next
+  // message: only those on a bot's page, `via` page).
+  assert.match((await tool("delete_bot", { bot: pebble }, { key: "del-2", approvedBy: byAna })).value,
+    new RegExp(`^Error: You deleted @pebble-rock \\(${pebble}\\) at \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC with delete_bot, which the person approved\\. Its code, versions and data are gone, as they chose\\.`));
+  assert.deepEqual((await db.query("select via, name from deleted_bots where bot = $1", [pebble])).rows, [{ via: "builder", name: "pebble-rock" }]);
 });
 
 test("publish_bot makes one version per call from the saved code; rollback_bot one from an earlier version", { skip: skipV8 }, async () => {
