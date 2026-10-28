@@ -87,6 +87,10 @@ export class MadeWithOff {
   #claim?: Claim;
   #timer?: ReturnType<typeof setInterval>;
   #running?: Promise<MadeWithRound | undefined>;
+  /** Wallets being read again at a purchase's word (refreshOwner), which a drain waits for. */
+  readonly #refreshing = new Set<Promise<unknown>>();
+  /** Stopped (a drain): no round starts; the one under way finishes (settled). */
+  #stopped = false;
 
   constructor(options: MadeWithOffOptions) {
     this.#options = options;
@@ -96,17 +100,25 @@ export class MadeWithOff {
   get #store(): string { return storeUrl(this.#options.paidCredits.applicationId); }
 
   start(): void {
+    this.#stopped = false;
     this.#timer ??= setInterval(() => void this.run(), this.#options.intervalMs ?? 5 * 60_000);
     this.#timer.unref();
   }
 
   stop(): void {
+    this.#stopped = true;
     clearInterval(this.#timer);
     this.#timer = undefined;
   }
 
-  /** One round, when this node holds (or can take) the lease; undefined when another node does, or it failed. */
+  /** Once the round and the wallet reads under way (if any) are over: a drain waits for them. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([this.#running, ...this.#refreshing]);
+  }
+
+  /** One round, when this node holds (or can take) the lease; undefined when another node does, it failed, or it's stopped. */
   run(): Promise<MadeWithRound | undefined> {
+    if (this.#stopped) return this.#running ?? Promise.resolve(undefined);
     return this.#running ??= (async () => {
       const { ownership } = this.#options;
       if (ownership && (!this.#claim || !ownership.holds(this.#claim))) {
@@ -146,14 +158,14 @@ export class MadeWithOff {
         console.error(JSON.stringify({ type: "made_with_wallet_failed", owner, error: (error as Error).message }));
       }
     }
-    const { rows: due } = await this.#db.query<{ bot: string; owner: string; name: string }>(`
-      select m.bot, b.owner, coalesce(d.name, m.bot) as name from made_with_off m join app_bots b using (bot) left join discord_bots d using (bot)
+    const { rows: due } = await this.#db.query<{ bot: string; owner: string }>(`
+      select m.bot, b.owner from made_with_off m join app_bots b using (bot)
       where m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
         and not exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan)
       order by m.paid_through nulls first limit $1`, [batch, RENEW_LEAD_MS / 1000]);
     for (const row of due) {
       try {
-        const outcome = await this.#renew(row.owner, row.bot, row.name, changed);
+        const outcome = await this.#renew(row.owner, row.bot, changed);
         if (outcome === "renewed") result.renewed++;
         if (outcome === "short") result.short++;
       } catch (error) {
@@ -182,11 +194,16 @@ export class MadeWithOff {
    * Read a person's wallet again now (a purchase or a refund of the plan, from the code that grants it), and when their
    * plan began or ended, send all their bots again. Their wallet.
    */
-  async refreshOwner(owner: string): Promise<Wallet> {
-    const changed = new Set<string>();
-    const wallet = await this.#checkOwner(owner, changed);
-    await this.apply([...changed]);
-    return wallet;
+  refreshOwner(owner: string): Promise<Wallet> {
+    const work = (async () => {
+      const changed = new Set<string>();
+      const wallet = await this.#checkOwner(owner, changed);
+      await this.apply([...changed]);
+      return wallet;
+    })();
+    this.#refreshing.add(work);
+    void work.catch(() => undefined).finally(() => this.#refreshing.delete(work));
+    return work;
   }
 
   /** A bot's line as its Settings show it. Reads its owner's wallet (at most VIEW_WALLET_MS; else what was last read). */
@@ -230,8 +247,7 @@ export class MadeWithOff {
       // Switched back on within a paid period: off again until its end, at no cost; renewed from then.
       await this.#db.query(`update made_with_off set off = true, short_at = null, updated_at = now() where bot = $1`, [bot]);
     } else {
-      const name = (await this.#db.query<{ name: string }>("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
-      if (!await this.#charge(owner, bot, name, { switchOff: true })) {
+      if (!await this.#charge(owner, bot, { switchOff: true })) {
         const credits = (await this.#options.paidCredits.wallet(owner).catch(() => wallet)).credits;
         throw new MadeWithCreditsShort(credits, this.#store);
       }
@@ -278,10 +294,10 @@ export class MadeWithOff {
     if (was === plan) return wallet;
     console.log(JSON.stringify({ type: plan ? "made_with_plan_started" : "made_with_plan_ended", owner }));
     if (!plan) {
-      const { rows: off } = await this.#db.query<{ bot: string; name: string }>(`
-        select m.bot, coalesce(d.name, m.bot) as name from made_with_off m join app_bots b using (bot) left join discord_bots d using (bot)
+      const { rows: off } = await this.#db.query<{ bot: string }>(`
+        select m.bot from made_with_off m join app_bots b using (bot)
         where b.owner = $1 and m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))`, [owner, RENEW_LEAD_MS / 1000]);
-      for (const entry of off) await this.#renew(owner, entry.bot, entry.name, changed, wallet);
+      for (const entry of off) await this.#renew(owner, entry.bot, changed, wallet);
     }
     const { rows: bots } = await this.#db.query<{ bot: string }>("select bot from app_bots where owner = $1", [owner]);
     for (const { bot } of bots) changed.add(bot);
@@ -293,10 +309,10 @@ export class MadeWithOff {
    * credits, or, too few, back on (its note says why, and its paid time ends now, so switching off again starts a new
    * period). `wallet`: one just read, else it is read here.
    */
-  async #renew(owner: string, bot: string, name: string, changed: Set<string>, wallet?: Wallet): Promise<"plan" | "renewed" | "short"> {
+  async #renew(owner: string, bot: string, changed: Set<string>, wallet?: Wallet): Promise<"plan" | "renewed" | "short"> {
     const now = wallet ?? await this.#checkOwner(owner, changed);
     if (now.plan) return "plan";
-    if (await this.#charge(owner, bot, name, { switchOff: false })) return "renewed";
+    if (await this.#charge(owner, bot, { switchOff: false })) return "renewed";
     await this.#db.query(`update made_with_off set off = false, short_at = now(), paid_through = least(paid_through, now()), updated_at = now() where bot = $1`, [bot]);
     console.log(JSON.stringify({ type: "made_with_short", bot, credits: now.credits }));
     changed.add(bot);
@@ -306,23 +322,26 @@ export class MadeWithOff {
   /**
    * Pay for a bot's next period: from the end of the one paid (or now, when that's past or there's none). Its start is
    * kept before the spend, to the millisecond, so the same period always has the same key: a retry after no answer,
-   * or a click while another is under way, spends with it and takes nothing more. Whether it was paid. `switchOff`:
-   * its owner's click, which switches it off once paid; a renewal leaves the switch as it is (switched on meanwhile,
-   * the days are theirs to switch off again for free).
+   * or a click while another is under way, spends with it and takes nothing more. The reference names the bot by its
+   * id, which never changes (camelRun refuses a key used again with other words). The period runs from that start, or
+   * from when the spend's answer is recorded if that's later: a spend that threw and is asked again days later (by a
+   * click, a renewal) pays for 30 days from then, not from days ago. Whether it was paid. `switchOff`: its owner's
+   * click, which switches it off once paid; a renewal leaves the switch as it is (switched on meanwhile, the days are
+   * theirs to switch off again for free).
    */
-  async #charge(owner: string, bot: string, name: string, { switchOff }: { switchOff: boolean }): Promise<boolean> {
+  async #charge(owner: string, bot: string, { switchOff }: { switchOff: boolean }): Promise<boolean> {
     const { rows: [row] } = await this.#db.query<{ start: Date }>(`
       insert into made_with_off (bot, renewing_from) values ($1, date_trunc('milliseconds', now()))
       on conflict (bot) do update set renewing_from = coalesce(made_with_off.renewing_from, date_trunc('milliseconds', greatest(made_with_off.paid_through, now()))), updated_at = now()
       returning renewing_from as start`, [bot]);
     const start = new Date(row!.start);
     const key = `made-with:${bot}:${start.toISOString()}`;
-    const paid = await this.#options.paidCredits.spend(owner, MADE_WITH_OFF_CREDITS, key, `No Made with camelAI line on @${name} for ${MADE_WITH_OFF_DAYS} days`);
+    const paid = await this.#options.paidCredits.spend(owner, MADE_WITH_OFF_CREDITS, key, `No Made with camelAI line on bot ${bot} for ${MADE_WITH_OFF_DAYS} days`);
     if (paid) {
-      await this.#db.query(`
-        update made_with_off set off = off or $4, paid_through = $2::timestamptz + make_interval(days => $3), renewing_from = null, short_at = null, updated_at = now()
-        where bot = $1 and renewing_from = $2::timestamptz`, [bot, start, MADE_WITH_OFF_DAYS, switchOff]);
-      console.log(JSON.stringify({ type: "made_with_paid", bot, from: start.toISOString() }));
+      const { rows: [from] } = await this.#db.query<{ from: Date }>(`
+        update made_with_off set off = off or $4, paid_through = greatest($2::timestamptz, now()) + make_interval(days => $3), renewing_from = null, short_at = null, updated_at = now()
+        where bot = $1 and renewing_from = $2::timestamptz returning paid_through - make_interval(days => $3) as from`, [bot, start, MADE_WITH_OFF_DAYS, switchOff]);
+      console.log(JSON.stringify({ type: "made_with_paid", bot, from: (from?.from ?? start).toISOString() }));
     } else {
       await this.#db.query(`update made_with_off set renewing_from = null, updated_at = now() where bot = $1 and renewing_from = $2::timestamptz`, [bot, start]);
     }

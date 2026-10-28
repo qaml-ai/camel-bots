@@ -1171,6 +1171,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
+      // Paid credits' rounds under way (none starts after stopTaking, a purchase event included), and the wallets a plan's
+      // start or end sent to be read again, while this node still holds their leases.
+      await purchases?.settled();
+      await madeWithOff?.settled();
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();
@@ -1178,7 +1182,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       help?.close();
       await reports?.settled();
       await help?.settled();
-      await purchases?.settled();
       await dms.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();

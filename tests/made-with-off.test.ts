@@ -25,7 +25,11 @@ const G2 = "100000000000000012";
 const STORE = storeUrl(APP);
 const DAY_MS = 86_400_000;
 
-/** PaidCredits as its interface says: a balance per person, the plan, and each key spent once (a short answer takes nothing). */
+/**
+ * PaidCredits as its interface says, and as camelRun keys a spend: a balance per person, the plan, and each key spent
+ * once (a short answer takes nothing; the same key with other words is refused, as camelRun's 409 IDEMPOTENCY_CONFLICT).
+ * `failNext`: the next spend gets no answer (throws), having taken the credits first or not (`posted`).
+ */
 class FakeCredits implements PaidCredits {
   readonly skus: CreditSkus = { sku: { pack500: "1", pack1000: "2", pack2500: "3", plan: "4" }, product: new Map() };
   readonly applicationId = APP;
@@ -33,17 +37,27 @@ class FakeCredits implements PaidCredits {
   readonly plans = new Map<string, NonNullable<Wallet["plan"]>>();
   /** Every spend asked, in order: who, the key, and the reference. */
   readonly asked: Array<{ owner: string; key: string; reference: string }> = [];
-  readonly #paid = new Set<string>();
+  failNext: { posted: boolean } | null = null;
+  /** Each key spent, and its words. */
+  readonly #paid = new Map<string, string>();
   async wallet(owner: string): Promise<Wallet> {
     return { credits: this.balance.get(owner) ?? 0, plan: this.plans.get(owner) ?? null };
   }
   async spend(owner: string, credits: number, key: string, reference: string): Promise<boolean> {
     this.asked.push({ owner, key, reference });
-    if (this.#paid.has(key)) return true;
+    const known = this.#paid.get(key);
+    if (known !== undefined) {
+      if (known !== reference) throw new Error("409 IDEMPOTENCY_CONFLICT: this key was used for another entry");
+      return true;
+    }
+    const failing = this.failNext;
+    this.failNext = null;
+    if (failing && !failing.posted) throw new Error("camelRun didn't answer");
     const have = this.balance.get(owner) ?? 0;
     if (have < credits) return false;
     this.balance.set(owner, have - credits);
-    this.#paid.add(key);
+    this.#paid.set(key, reference);
+    if (failing) throw new Error("camelRun didn't answer");
     return true;
   }
 }
@@ -111,7 +125,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   assert.equal(w.credits.balance.get(ANA), 50);
   assert.equal(w.credits.asked.length, 1);
   assert.match(w.credits.asked[0]!.key, new RegExp(`^made-with:${pebble}:\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$`));
-  assert.equal(w.credits.asked[0]!.reference, "No Made with camelAI line on @pebble for 30 days");
+  assert.equal(w.credits.asked[0]!.reference, `No Made with camelAI line on bot ${pebble} for 30 days`);
   const paid = await w.madeWith.view(ANA, pebble);
   assert.deepEqual([paid.shown, paid.why], [false, "paid"]);
   const until = Date.parse(paid.until!);
@@ -265,6 +279,85 @@ test("camelBot Plus: every bot of theirs goes without the line, free; when it en
   await w.db.query("delete from discord_bots where bot = $1", [roll.id]);
   await w.db.query("delete from app_bots where bot = $1", [roll.id]);
   assert.equal((await w.db.query("select count(*)::int as n from made_with_off where bot = $1", [roll.id])).rows[0].n, 0);
+});
+
+test("a switch-off whose spend got no answer: asked again (days later, renamed), it pays once, for 30 days from then", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const pebble = await w.lookBot("b0000000000000001", ANA, "pebble", G1, "Rolls dice.");
+  const kit = await w.lookBot("b0000000000000003", ANA, "kit", G2, "Fetches.");
+  w.credits.balance.set(ANA, 300);
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    // Three days ago a click's spend got no answer, and took nothing: its start is still kept.
+    w.credits.failNext = { posted: false };
+    await assert.rejects(w.madeWith.set(ANA, pebble, false), /didn't answer/);
+    assert.equal(w.credits.balance.get(ANA), 300);
+    assert.equal((await w.madeWith.view(ANA, pebble)).why, "shown");
+    await w.db.query("update made_with_off set renewing_from = renewing_from - interval '3 days' where bot = $1", [pebble]);
+    const { rows: [{ start }] } = await w.db.query("select renewing_from as start from made_with_off where bot = $1", [pebble]);
+    // Renamed since, and switched off now: the kept start's key, the same words, paid once, for 30 days from now.
+    await w.db.query("update discord_bots set name = 'pebble-two' where bot = $1", [pebble]);
+    const before = Date.now();
+    await w.madeWith.set(ANA, pebble, false);
+    assert.equal(w.credits.balance.get(ANA), 200);
+    assert.deepEqual(w.credits.asked.at(-1), { owner: ANA, key: `made-with:${pebble}:${(start as Date).toISOString()}`, reference: `No Made with camelAI line on bot ${pebble} for 30 days` });
+    const paid = await w.madeWith.view(ANA, pebble);
+    assert.equal(paid.why, "paid");
+    assert.ok(Date.parse(paid.until!) >= before + 30 * DAY_MS, `${paid.until} is 30 days from now, not from three days ago`);
+
+    // The other's spend went through but its answer was lost; asked again after a rename, camelRun finds the same key
+    // with the same words: nothing more is taken, and it's off.
+    w.credits.failNext = { posted: true };
+    await assert.rejects(w.madeWith.set(ANA, kit, false), /didn't answer/);
+    assert.equal(w.credits.balance.get(ANA), 100);
+    await w.db.query("update discord_bots set name = 'kit-two' where bot = $1", [kit]);
+    await w.madeWith.set(ANA, kit, false);
+    assert.equal(w.credits.balance.get(ANA), 100);
+    assert.equal((await w.madeWith.view(ANA, kit)).why, "paid");
+    assert.equal(new Set(w.credits.asked.filter(entry => entry.key.startsWith(`made-with:${kit}:`)).map(entry => entry.key)).size, 1);
+  } finally { console.error = quiet; }
+});
+
+test("camelBot Plus cancelled (ending): kept until its end, read again then; once over, the line comes back", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const mochi = await w.lookBot("b0000000000000011", BO, "mochi", G2, "Bakes.");
+  const endsAt = new Date(Date.now() + 5 * DAY_MS).toISOString();
+  w.credits.plans.set(BO, { left: 1_250, renewsAt: null, endsAt });
+  await w.madeWith.refreshOwner(BO);
+  const kept = async () => (await w.db.query("select plan, plan_through from made_with_owners where owner = $1", [BO])).rows[0];
+  assert.deepEqual([(await kept()).plan, (await kept()).plan_through.toISOString()], [true, endsAt]);
+  assert.equal((await w.madeWith.view(BO, mochi)).why, "plan");
+  // Not read again before its end draws near.
+  assert.equal((await w.madeWith.round()).owners, 0);
+  // Its end comes: read again, the wallet has no plan, and the line is back.
+  w.credits.plans.delete(BO);
+  await w.db.query("update made_with_owners set plan_through = now() + interval '10 minutes', checked_at = now() - interval '11 minutes' where owner = $1", [BO]);
+  assert.equal((await w.madeWith.round()).owners, 1);
+  assert.equal((await kept()).plan, false);
+  await w.run();
+  assert.equal(w.bio(G2), aboutMeForDiscord("Bakes.", "camelApp"));
+});
+
+test("stopped (a drain): no round starts; settled waits for a wallet read under way", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const pebble = await w.lookBot("b0000000000000001", ANA, "pebble", G1, "Rolls dice.");
+  w.credits.balance.set(ANA, 200);
+  await w.madeWith.set(ANA, pebble, false);
+  // Due for renewal, but stopped: nothing runs.
+  await w.db.query("update made_with_off set paid_through = now() + interval '10 minutes' where bot = $1", [pebble]);
+  w.madeWith.stop();
+  assert.equal(await w.madeWith.run(), undefined);
+  assert.equal(w.credits.balance.get(ANA), 100);
+  // A purchase's word under way is waited for.
+  let read = false;
+  void w.madeWith.refreshOwner(ANA).then(() => { read = true; });
+  await w.madeWith.settled();
+  assert.equal(read, true);
+  // Started again, the round renews it.
+  w.madeWith.start();
+  assert.equal((await w.madeWith.run())?.renewed, 1);
+  w.madeWith.stop();
 });
 
 test("a lost re-send is found at the next node start; paid credits off, every look keeps the line, whatever the tables hold", { timeout: 60_000 }, async () => {
