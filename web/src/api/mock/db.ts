@@ -70,6 +70,8 @@ export interface MockState {
   openBot?: string | null;
   /** Bot tokens camel-builder asked for. */
   tokenRequests?: TokenRequest[];
+  /** Of those, the ones it asked for in a Discord DM (`?mock=dm-token`): it waits there, and their page takes the token. */
+  dmTokenRequests?: string[];
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
   /**
@@ -468,6 +470,12 @@ export function seedState(scenario: string | null): MockState {
   // Discord apps you connected before that run no bot: one (`free-app`), or MAX_APPS, the most there can be
   // (`apps-full`), the last of them needing a new token.
   if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));
+  // `?mock=dm-token`: camel-builder asked in a Discord DM for the token of penny's own app (`t1`), so its page,
+  // /connect/t1, is where it goes.
+  if (scenario === "dm-token") {
+    state.tokenRequests = [{ id: "t1", purpose: "connect", bot: { id: "bot_penny", name: "penny" }, app: null, state: "pending", expiresAt: now + 86_400_000 }];
+    state.dmTokenRequests = ["t1"];
+  }
   if (scenario === "apps-full") {
     const names = ["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Clockwork"];
     names.slice(-MAX_APPS).forEach((name, index, all) => {
