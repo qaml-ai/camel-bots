@@ -14,6 +14,11 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
   Plan credits are spent before pack credits and end with the month: what is left of them when the next month's
   credits come (or the plan ends) is taken away.
 - **A day's cap**: at most 500 credits of paid spend a person a UTC day, so a runaway bot can't empty a balance.
+- **No "Made with camelAI" line** (added 2026-10-28 by the founder): Camel ends every bot's About me with "Made with
+  camelAI · bots.camelai.com" (src/shared/made-with.ts). With the plan, none of the person's bots has it while the
+  plan lasts. Without it, a switch in a bot's Settings takes the line off that bot for 100 credits per 30 days,
+  renewed by itself while the credits are there; when they aren't, or the plan ends, the line comes back. It costs us
+  nothing to run, so it is all margin.
 
 Payments are Discord's only (docs: the founder's Discord-only decision of 2026-10-19). Discord's Developer Policy
 requires the same final price anywhere else we sell, so a web checkout added later must not be cheaper.
@@ -94,10 +99,10 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    Monetization Terms require it): the credits, and for the plan that its credits end with the month.
    | SKU | Type | Price | Name | Description |
    |---|---|---|---|---|
-   | `pack500` | consumable | $4.99 | 500 AI credits | 500 credits for camel-builder and your bots, used after your free daily AI. They never expire. |
-   | `pack1000` | consumable | $9.99 | 1,000 AI credits | 1,000 credits for camel-builder and your bots, used after your free daily AI. They never expire. |
-   | `pack2500` | consumable | $24.99 | 2,500 AI credits | 2,500 credits for camel-builder and your bots, used after your free daily AI. They never expire. |
-   | `plan` | user subscription | $9.99 a month | Monthly AI credits | 1,250 credits every month for camel-builder and your bots. Used before pack credits; unused ones end with the month. |
+   | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `pack1000` | consumable | $9.99 | 1,000 credits | 1,000 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `pack2500` | consumable | $24.99 | 2,500 credits | 2,500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `plan` | user subscription | $9.99 a month | camelAI Plus | 1,250 credits every month, and no "Made with camelAI" on your bots. Plan credits are used first and end with the month. |
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
    the subscription group Discord makes beside it).

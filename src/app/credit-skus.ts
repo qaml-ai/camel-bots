@@ -19,6 +19,13 @@ export const CREDIT_MARKUP_BPS = 7_500;
 /** The most a person's paid spend may be in a UTC day, in credits, so a runaway bot can't empty a balance. */
 export const CREDIT_DAILY_LIMIT = 500;
 
+/**
+ * What 30 days of one bot without the "Made with camelAI" line cost someone without the plan (src/shared/made-with.ts).
+ * With the plan, every bot of theirs goes without it while the plan lasts.
+ */
+export const MADE_WITH_OFF_CREDITS = 100;
+export const MADE_WITH_OFF_DAYS = 30;
+
 /** A balance in camelRun's units, as whole credits (rounded down: never shows more than there is). */
 export const creditsOf = (microUsd: number) => Math.max(0, Math.floor(microUsd / CREDIT_MICRO_USD));
 /** Credits in camelRun's units. */
@@ -65,6 +72,11 @@ export interface PaidCredits {
   applicationId: string;
   /** A person's wallet now: camelRun's balance, and the plan from our records. */
   wallet(owner: string): Promise<Wallet>;
+  /**
+   * Takes `credits` from a person's balance, once per `key` (the same key again takes nothing and answers as the first
+   * time did). False, taking nothing, when their balance (less what calls in flight hold) is short: never below zero.
+   */
+  spend(owner: string, credits: number, key: string, reference: string): Promise<boolean>;
 }
 
 /** Our store in the App Directory: every product, or one. A link people can open anywhere (web, the ChatGPT app). */
