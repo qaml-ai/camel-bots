@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import { BIO_TEST, bioArm, type BioArm } from "../discord/bio-test.ts";
+import { BIO_TEST, CONTROL_LINES, bioArm, type BioArm } from "../discord/bio-test.ts";
 import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { TEAM_SQL } from "./queries.ts";
 
@@ -12,7 +12,9 @@ import { TEAM_SQL } from "./queries.ts";
  *   days, and so on, up to its stop (bio_tests.stopped_at) or now. Not UTC calendar weeks.
  * - Arms: `camel-create` and `control` are the servers where a bot has a look, split by bioArm (only there does the
  *   line differ). `outside` is the servers where none has one: they show camelBot's own About me, the same in both
- *   halves of the split, so they're outside the test (counted for scale).
+ *   halves of the split, so they're outside the test (counted for scale). A server whose look shows no line at all, as
+ *   Discord last took it (its bot goes without one: paid credits, src/discord/made-with-off.ts), is in no arm, nor are
+ *   its runs (`shown` none) and sign-ups: the summary counts them (servers.no_line, no_line_runs).
  * - Servers and members are as they are now (Camel's app installed, joined before the week ended; members are
  *   Discord's approximate counts, read every 6 hours), and so is whether a server has a look, except for /camel create
  *   runs, which keep what their server's About me showed when run (camel_create_runs.shown). A run in a server Camel's
@@ -65,19 +67,22 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
   const { rows: [{ since: webSince }] } = await db.query<{ since: Date | null }>("select min(created_at) as since from signup_servers");
 
   // Camel's app's servers now: which have a look (the only ones the split changes), and which show the test's line.
-  const { rows: servers } = await db.query<{ guild: string; members: number | null; joined_at: Date | null; look: boolean; test_line: boolean }>(`
+  const { rows: servers } = await db.query<{ guild: string; members: number | null; joined_at: Date | null; look: boolean; test_line: boolean; no_line: boolean }>(`
     select g.guild, g.member_count as members, g.joined_at,
       exists (select 1 from discord_bindings b join discord_bots d using (bot) join bot_profiles p using (bot) where b.guild = g.guild and d.app is null) as look,
-      coalesce(right(q.applied->>'bio', char_length($1::text)) = $1::text, false) as test_line
+      coalesce(right(q.applied->>'bio', char_length($1::text)) = $1::text, false) as test_line,
+      q.applied->>'bio' is not null and not exists (
+        select 1 from unnest(array[$1::text] || $2::text[]) as l (line) where right(q.applied->>'bio', char_length(l.line)) = l.line) as no_line
     from discord_guilds g left join guild_bot_profiles q using (guild)
-    where g.installed`, [BIO_TEST_LINE]);
-  const armOf = new Map(servers.map(server => [server.guild, server.look ? bioArm(server.guild) : "outside" as BioReadoutArm]));
+    where g.installed`, [BIO_TEST_LINE, CONTROL_LINES]);
+  // A look without any line (paid for) is in no arm: undefined here, so neither its servers nor its sign-ups count.
+  const armOf = new Map(servers.flatMap(server => server.look && server.no_line ? [] : [[server.guild, server.look ? bioArm(server.guild) : "outside" as BioReadoutArm] as const]));
   const armServers = Object.fromEntries(ARMS.map(arm => [arm, servers.filter(server => armOf.get(server.guild) === arm).length]));
   const showing = servers.filter(server => server.test_line).length;
   const known = {
-    servers: armServers, showing_test_line: showing, web_signups_since: webSince ? new Date(webSince).toISOString() : null,
+    servers: { ...armServers, no_line: servers.filter(server => server.look && server.no_line).length }, showing_test_line: showing, web_signups_since: webSince ? new Date(webSince).toISOString() : null,
   };
-  if (!test) return { summary: { ...base, state: "not started", started_at: null, stopped_at: null, ...known, dm_runs: 0, user_app_runs: 0 }, rows: [] };
+  if (!test) return { summary: { ...base, state: "not started", started_at: null, stopped_at: null, ...known, dm_runs: 0, user_app_runs: 0, no_line_runs: 0 }, rows: [] };
 
   const start = new Date(test.started_at), end = test.stopped_at ? new Date(Math.min(new Date(test.stopped_at).getTime(), now.getTime())) : now;
   const begun = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / WEEK_MS));
@@ -100,7 +105,7 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
     where u.created_at >= $2 and u.created_at < $3 and coalesce(u.signup_ref, '') <> 'camel-create' and not ${TEAM_SQL("u.id")}`, [team, first, end]);
 
   const runArm = (run: { guild: string | null; app_installed: boolean | null; shown: string | null }): BioReadoutArm | null =>
-    !run.guild || !run.app_installed ? null : run.shown === null ? "outside" : bioArm(run.guild);
+    !run.guild || !run.app_installed || run.shown === "none" ? null : run.shown === null ? "outside" : bioArm(run.guild);
   const people = [...new Set([...runs.filter(run => run.new_account && run.user_id && runArm(run)).map(run => run.user_id!), ...web.map(row => row.user_id)])];
   const liveAt = await firstLiveInServer(db, people);
   const weekOf = (at: Date) => weeks.find(week => at >= week.from && at < week.to) ?? null;
@@ -134,6 +139,7 @@ export async function bioTestReadout(db: Db, team: string[], now = new Date()): 
       ...known,
       dm_runs: runs.filter(run => !run.guild).length,
       user_app_runs: runs.filter(run => run.guild && !run.app_installed).length,
+      no_line_runs: runs.filter(run => run.guild && run.app_installed && run.shown === "none").length,
     },
     rows,
   };

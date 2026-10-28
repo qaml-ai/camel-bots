@@ -30,6 +30,8 @@ import { ABOUT_ME_MAX } from "@shared/made-with";
 import { useFirstCommand } from "./channels";
 import { RemoveApp, small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
+import { MadeWithSwitch } from "./made-with-switch";
+import { madeWithShown } from "@/lib/made-with";
 import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { InviteLink } from "./invite-link";
@@ -591,8 +593,9 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
               className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
             />
           </label>
-          <AboutMeNotes id={aboutNotesId} text={about} app="ownApp" />
+          <AboutMeNotes id={aboutNotesId} text={about} app="ownApp" line={madeWithShown(bot)} />
         </div>
+        <MadeWithSwitch bot={bot} />
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1 text-[13px] text-muted-foreground">
             <label htmlFor={statusId}>Status</label>

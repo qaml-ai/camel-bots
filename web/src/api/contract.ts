@@ -148,6 +148,11 @@ export interface Api {
   serverProfile(id: string): Promise<ServerProfile>;
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
+  /**
+   * Show its "Made with camelAI" line, or take it off (paid credits): off costs 100 credits every 30 days without
+   * camelBot Plus, the first now (402 credits_short when there aren't enough); 503 credits_unavailable while they're off.
+   */
+  setMadeWith(id: string, shown: boolean): Promise<Bot>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   /** Out of a channel, or (`channelId` "all") out of the server where it hears every channel. */

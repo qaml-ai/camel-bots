@@ -34,6 +34,7 @@ import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type EndUserCredits } from "../app/credits.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
 import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
@@ -61,6 +62,16 @@ const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
 if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
 /** The full prompt, with or without its web line. */
 export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+/**
+ * docs/builder.md's words that the made-with line can't be turned off ("Settings", in the full prompt and the
+ * `settings` guide): true while paid credits are off. While they're on (BuilderConfig.madeWithOff), MADE_WITH_SWITCH
+ * says how it can be instead (src/app/made-with-off.ts).
+ */
+const MADE_WITH_FIXED = "(it can't be turned off)";
+if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line can't be turned off");
+export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and it's free on all their bots with camelBot Plus)`;
+/** A prompt's or guide's text, saying how the made-with line comes off while paid credits are on. */
+export const withMadeWithSwitch = (text: string, on: boolean) => on ? text.replaceAll(MADE_WITH_FIXED, MADE_WITH_SWITCH) : text;
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
@@ -118,6 +129,11 @@ export interface BuilderConfig {
   prompt?: PromptMode;
   /** The About me line test is on (src/discord/bio-test.ts): set_bot_profile says its line too. */
   bioTest?: boolean;
+  /**
+   * Paid credits are on, so a bot's made-with line can be taken off (src/app/made-with-off.ts): the prompt, the
+   * `settings` guide and the About me tools say how (MADE_WITH_SWITCH). Off unless true: they say it can't be.
+   */
+  madeWithOff?: boolean;
   /**
    * camelRun's end-user credits (src/app/credits.ts), which keep each person's camel-builder day (bucket "builder": their
    * builder's turns, its workers, drawings, pictures described and previews' AI) and refuse or stop their work at the
@@ -673,7 +689,7 @@ export class Builder {
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web),
+      systemPrompt: withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web), this.config.madeWithOff === true),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -2354,7 +2370,7 @@ export class Builder {
           const actor = await this.actor(context.identity);
           const worker = actor.bot;
           await this.sdkRead(actor);
-          return { content: [{ type: "text", text: readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder") }] };
+          return { content: [{ type: "text", text: withMadeWithSwitch(readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder"), this.config.madeWithOff === true) }] };
         },
       }),
       check: tool({
@@ -2641,7 +2657,7 @@ export class Builder {
         execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
       }),
       set_bot_profile: tool({
-        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
+        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most; not a well-known bot's or Discord's own); \"\" for its own name" })),
@@ -2889,7 +2905,7 @@ export class Builder {
         },
       }),
       update_app_profile: tool({
-        description: `Change what Discord shows for a bot's own Discord app (or \`app\`'s): its About me (\`description\`: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me: never write that line; too long, shorten it and show the person) and its presence: \`status\` (online, idle, dnd, invisible), \`activity\` (its text, 128 at most, empty to clear), \`activityType\` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and \`url\` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.`,
+        description: `Change what Discord shows for a bot's own Discord app (or \`app\`'s): its About me (\`description\`: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person) and its presence: \`status\` (online, idle, dnd, invisible), \`activity\` (its text, 128 at most, empty to clear), \`activityType\` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and \`url\` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.`,
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),

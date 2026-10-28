@@ -15,10 +15,12 @@ import { pictureColor } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
 import { LOOK_LIMITS, profileImage } from "@/lib/look";
 import { lookInstead, sharesAServer } from "@/lib/look-shown";
+import { madeWithShown } from "@/lib/made-with";
 import { cn } from "@/lib/utils";
 import { ABOUT_ME_MAX } from "@shared/made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
+import { MadeWithSwitch } from "./made-with-switch";
 
 /** Discord's limit for a member's nick; a bio's is Discord's less the made-with line Camel adds at its end (@shared/made-with). */
 const NAME_MAX = LOOK_LIMITS.name;
@@ -147,6 +149,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
     }
   };
   const pending = busy || save.isPending;
+  // Paid credits: whether its About me gets the made-with line (the preview and the hint follow it).
+  const line = madeWithShown(bot);
   // The preview shows the look it has, or the one being typed (before Save, as it would be).
   const previewing = !!saved || textChanged;
   // The preview never shows a refused name: it keeps the one saved.
@@ -160,7 +164,8 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   return (
     <div className="grid gap-3">
       {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own,
-          but its About me always ends with the made-with line (the line alone without one), as it's typed. */}
+          but its About me ends with the made-with line (the line alone without one), as it's typed, unless its owner took
+          the line off (paid credits: `line`). */}
       <ProfileCard
         role="group"
         aria-label="Preview"
@@ -180,7 +185,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         name={previewing ? shownName : camel.name}
         tag={<AppTag />}
         username={camel.tag}
-        bio={previewing ? <AboutMeLines text={bio} app="camelApp" /> : camel.bio}
+        bio={previewing ? <AboutMeLines text={bio} app="camelApp" line={line} /> : camel.bio}
       />
       {/* Its picture has one place, Settings' Picture above: in Camel, and in its look here. */}
       <p className="-mt-1 text-[13px] text-muted-foreground">Uses its picture from above.</p>
@@ -243,8 +248,11 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
               className={cn(field, "resize-none py-2")}
             />
           </label>
-          <AboutMeNotes id={bioNotesId} text={bio} app="camelApp" />
+          <AboutMeNotes id={bioNotesId} text={bio} app="camelApp" line={line} />
         </div>
+        {/* Paid credits: the line comes off only where a look shows (without one, camelBot's own About me does), so the
+            switch is there once it has a look, or while its line is off (to put it back). */}
+        {saved || !line ? <MadeWithSwitch bot={bot} /> : null}
         {problem ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
             {problem}

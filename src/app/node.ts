@@ -63,6 +63,8 @@ import { BotProfiler } from "../ops/profiler.ts";
 import { Healer } from "../ops/healer.ts";
 import { HEAL_BUCKET, type HealMode } from "../ops/heal-verdict.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { MadeWithOff } from "./made-with-off.ts";
+import type { PaidCredits } from "./credit-skus.ts";
 import { FirstUsers, tipsStopUrl } from "../api/first-users.ts";
 import { FirstUserNotices, camelRunIdeas } from "../ops/first-user-notices.ts";
 import { channelAs, postAsBot } from "../discord/post-as.ts";
@@ -363,10 +365,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const nodesTimer = setInterval(publishRest, 5_000);
   nodesTimer.unref?.();
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
+  // Paid credits (docs/paid-credits.md; src/app/credit-skus.ts), only when CREDIT_SKUS is set. Undefined, every bot
+  // keeps its "Made with camelAI" line and nothing below changes.
+  // TODO(integrator): the real PaidCredits here, once its builder's branch is merged (undefined until then).
+  const paidCredits = undefined as PaidCredits | undefined;
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
   const apps = config.apps && config.web
-    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) })
+    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(paidCredits ? { madeWithOff: true } : {}) })
     : undefined;
+  // No "Made with camelAI" line for people who pay (src/app/made-with-off.ts): renewals on its own lease.
+  const madeWithOff = paidCredits ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) }) : undefined;
   // People's authorizations of bots' own apps (ctx.discord.authorizeLink, addToServer): their state is signed as the
   // web's install links are, and Discord's screen comes back to the same install callback.
   const authorizations = apps && config.web && config.apps
@@ -378,7 +386,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
-    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}), ...(paidCredits ? { madeWithOff: true } : {}) })
     : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
@@ -599,6 +607,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts,
       ...(voice ? { voice } : {}),
       firstUsers: hellos,
+      ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
@@ -609,6 +618,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.bioTest ? { bioTest: true } : {}),
+      ...(madeWithOff ? { madeWithOff: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
@@ -1025,6 +1035,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  madeWithOff?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
   // a timer; each email is claimed, so one node sends it.
   help?.start();
@@ -1078,6 +1089,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     watcher.stop();
     profiler?.stop();
     ownerNotices?.stop();
+    madeWithOff?.stop();
     triage?.stop();
     accepting = false;
     dispatcher.draining = true;

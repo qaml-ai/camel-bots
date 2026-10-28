@@ -24,7 +24,9 @@
  * The bio Discord gets ends with the made-with line (src/shared/made-with.ts), added when it is sent: a profile keeps the bio as
  * its owner wrote it. A server whose look was set before the line, or that shows an earlier line, is queued once when a
  * node starts (`backfill`). Which line is per server: the About me line test's in its test servers while it is on
- * (src/discord/bio-test.ts), the usual one everywhere else.
+ * (src/discord/bio-test.ts), the usual one everywhere else. While paid credits are on (`madeWithOff`), a server whose
+ * identity bot goes without the line (src/discord/made-with-off.ts: its owner's plan, or paid for) gets none, test or
+ * not; a change to that is queued like any other (queueBotGuilds, from src/app/made-with-off.ts).
  */
 
 import { createHash } from "node:crypto";
@@ -34,6 +36,7 @@ import { newNameRefusal } from "../shared/known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
 import { ABOUT_ME_MAX, aboutMeForDiscord, aboutMeTooLong, fitAboutMe, ownAboutMe } from "../shared/made-with.ts";
 import { BIO_TEST, madeWithLineFor, recordBioTest } from "./bio-test.ts";
+import { LINE_OFF_SQL } from "./made-with-off.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
@@ -299,6 +302,11 @@ export interface ServerProfilesOptions {
   batch?: number;
   /** The About me line test (src/discord/bio-test.ts): its servers' looks end with its line. Off unless true. */
   bioTest?: boolean;
+  /**
+   * Paid credits are on (docs/paid-credits.md): a bot that goes without the made-with line (src/discord/made-with-off.ts)
+   * shows its About me without it, in every server it is the look of. Off unless true: every look has the line.
+   */
+  madeWithOff?: boolean;
 }
 
 export class ServerProfiles {
@@ -309,6 +317,7 @@ export class ServerProfiles {
   readonly #batch: number;
   /** The About me line test: BIO_TEST, until settleBioTest finds it stopped for good. */
   #bioTest: boolean;
+  readonly #madeWithOff: boolean;
   #timer: ReturnType<typeof setInterval> | undefined;
   #secondLook: ReturnType<typeof setTimeout> | undefined;
   #running: Promise<number> | null = null;
@@ -320,6 +329,7 @@ export class ServerProfiles {
     this.#tickMs = options.tickMs ?? 5_000;
     this.#batch = options.batch ?? 5;
     this.#bioTest = options.bioTest === true;
+    this.#madeWithOff = options.madeWithOff === true;
   }
 
   /** The made-with line `guild`'s looks end with (madeWithLineFor). */
@@ -426,20 +436,22 @@ export class ServerProfiles {
   // Servers.
 
   /** The shared app's camel bots in a server, oldest there first (byAdded). */
-  async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; pictureHash: string | null; profile: Record<string, any> | null }>> {
+  async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; pictureHash: string | null; profile: Record<string, any> | null; lineOff: boolean }>> {
     const { rows } = await sql.query(`
-      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, a.picture_hash, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
+      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, a.picture_hash, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile,
+        ${this.#madeWithOff ? LINE_OFF_SQL("g.bot", "a.owner") : "false"} as line_off
       from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
       where g.guild = $1 and d.app is null`, [guild]);
     return rows.map(row => ({
       bot: row.bot, name: row.name, boundAt: row.created_at, madeAt: row.made_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji, pictureHash: row.picture_hash ?? null,
-      profile: row.has_profile ? row : null,
+      profile: row.has_profile ? row : null, lineOff: row.line_off === true,
     })).sort(byAdded);
   }
 
   /**
    * What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one).
-   * Its bio ends with the server's made-with line (lineFor), the line alone when it has none.
+   * Its bio ends with the server's made-with line (lineFor), the line alone when it has none; a bot that goes without
+   * the line (`madeWithOff`) has its own text alone there, in a test server too: it is out of the About me line test.
    */
   async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
     const bots = await this.#serverBots(this.#db, guild);
@@ -447,7 +459,7 @@ export class ServerProfiles {
     const found = identity && bots.find(entry => entry.bot === identity.bot)!;
     if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
     const profile = found.profile;
-    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp", { madeWith: this.lineFor(guild) }) } };
+    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp", found.lineOff ? { line: false } : { madeWith: this.lineFor(guild) }) } };
   }
 
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
@@ -509,23 +521,25 @@ export class ServerProfiles {
    * them; a change meanwhile is applied at once (queueGuilds). Returns how many it queued.
    *
    * First, a bio saved before the line that no longer fits (up to 190 characters then) is cut to fit, ending in "…",
-   * and kept so: the profile shows what Discord shows, and saving it never fails on the bio it has.
+   * and kept so: the profile shows what Discord shows, and saving it never fails on the bio it has. With paid credits
+   * on, a server with a bot that goes without the line is compared whole, so its look matches what was paid for.
    */
   async backfill({ delayMs = 5 * 60_000 }: { delayMs?: number } = {}): Promise<number> {
     const { rows: long } = await this.#db.query<{ bot: string; bio: string }>("select bot, bio from bot_profiles where char_length(bio) > $1", [ABOUT_ME_MAX.camelApp]);
     for (const row of long) await this.#db.query("update bot_profiles set bio = $2 where bot = $1 and bio = $3", [row.bot, fitAboutMe(row.bio, "camelApp"), row.bio]);
     if (long.length) console.log(JSON.stringify({ type: "server_profiles_bios_fitted", bios: long.length }));
-    const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null }>(`
-      select g.guild, (array_agg(q.applied))[1] as applied
-      from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
+    const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null; line_off: boolean }>(`
+      select g.guild, (array_agg(q.applied))[1] as applied, ${this.#madeWithOff ? `bool_or(${LINE_OFF_SQL("g.bot", "a.owner")})` : "false"} as line_off
+      from discord_bindings g join discord_bots d using (bot) left join app_bots a using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
         left join guild_bot_profiles q on q.guild = g.guild
       where d.app is null and q.due_at is null and q.error is null
       group by g.guild`);
     const due: Snowflake[] = [];
     for (const row of rows) {
       // Each server against its own line: one ending with it is settled, whatever else differs (a name Discord refused
-      // is tried again when camel's roles change: retryRefusedName).
-      if ((row.applied?.bio ?? "").endsWith(this.lineFor(row.guild))) continue;
+      // is tried again when camel's roles change: retryRefusedName). One where a bot goes without the line (paid
+      // credits) is looked at whole: a change to that whose queueing was lost (a node stopped between) is sent too.
+      if (!row.line_off && (row.applied?.bio ?? "").endsWith(this.lineFor(row.guild))) continue;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       if (FIELDS.some(field => applied[field] !== member[field])) due.push(row.guild);

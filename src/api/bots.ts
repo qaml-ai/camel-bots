@@ -22,6 +22,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { MadeWithCreditsShort, type MadeWithOff, type MadeWithView } from "../app/made-with-off.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
@@ -172,6 +173,11 @@ export interface BotsDeps {
   voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
+  /**
+   * No "Made with camelAI" line for people who pay (src/app/made-with-off.ts): there only while paid credits are on.
+   * A bot then has `madeWith` (withMadeWith) and its switch (setMadeWith).
+   */
+  madeWith?: MadeWithOff;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -635,6 +641,33 @@ export class Bots {
   async get(user: string, bot: string) {
     await this.owned(user, bot);
     return (await this.list(user, bot))[0];
+  }
+
+  /**
+   * A bot as the web app gets one (GET /api/bots/{id}, and what a change answers with): with `madeWith`, its "Made
+   * with camelAI" line, while paid credits are on (src/app/made-with-off.ts). It reads the owner's wallet, so only these
+   * answers have it, not the list nor camel-builder's tools.
+   */
+  async withMadeWith<T extends { id: string }>(user: string, bot: T): Promise<T & { madeWith?: MadeWithView }> {
+    if (!this.deps.madeWith) return bot;
+    return { ...bot, madeWith: await this.deps.madeWith.view(user, bot.id) };
+  }
+
+  /**
+   * Show its "Made with camelAI" line, or take it off (paid credits: src/app/made-with-off.ts). Off charges the first
+   * 30 days without the plan (402 credits_short, nothing taken, when there aren't enough); on stops renewing. 503
+   * while paid credits are off.
+   */
+  async setMadeWith(user: string, bot: string, shown: boolean) {
+    await this.owned(user, bot);
+    if (!this.deps.madeWith) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
+    try { await this.deps.madeWith.set(user, bot, shown); }
+    catch (error) {
+      if (error instanceof MadeWithCreditsShort) throw new ApiError(402, "credits_short", error.message);
+      throw error;
+    }
+    void opsEvent(this.deps.db, "bot_made_with_set", bot, { by: user, shown });
+    return this.withMadeWith(user, await this.get(user, bot));
   }
 
   /** Whether a bot chats in DMs now (BotDirectory.dmChats: on the camel app, released with `dmChat`, not paused). */
