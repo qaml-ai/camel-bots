@@ -1699,7 +1699,16 @@ export class Builder {
     const { owner, agent } = actor;
     // A heal worker's /bot is its attempt's scratch copy, never a draft.
     if (actor.heal) return { owner, agent, bot: await this.actorBot(actor, ref), heal: actor.heal };
-    const [bot, open] = await Promise.all([this.actorBot(actor, ref), this.mounted(owner, agent)]);
+    const [named, open] = await Promise.all([
+      this.actorBot(actor, ref).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
+      this.mounted(owner, agent),
+    ]);
+    // These tools work on the open bot only, so a name that is no bot of theirs ("camel-builder", "bot", a tool's name, a
+    // misremembered id: ~160 failed calls 2026-10-24..28) means the bot at /bot. A name of another of their bots is
+    // still refused below.
+    const bot = named instanceof Error
+      ? (named.message.startsWith("No bot ") && typeof open === "object" ? { id: open.id, name: open.name } : (() => { throw named; })())
+      : named;
     if (typeof open === "object" && open.id === bot.id) {
       await this.notHeld(actor, bot);
       return { owner, agent, bot };

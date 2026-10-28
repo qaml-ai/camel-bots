@@ -920,7 +920,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Another user's agent, a per-bot agent, or another bot: refused.
   assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
   assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
-  assert.match((await tool("check", { bot: "bnope" })).value, /No bot "bnope" among this person's bots/);
+  // A name that is no bot of theirs ("camel-builder", "bot", a misremembered id) means the open bot.
+  for (const ref of ["bnope", "camel-builder", "bot__check"]) assert.equal((await tool("check", { bot: ref })).value.ok, true);
   // A token for another tenant is not accepted at all.
   const foreign = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: { bot: bot.id } } }, { subject: USERS.ana.id, context: { builder: "user" }, agent: agent.id, tenant: "someone-else" });
   assert.equal((await mcp(foreign)).status, 401);
