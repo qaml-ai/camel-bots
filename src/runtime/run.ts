@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
@@ -138,7 +138,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -193,6 +193,31 @@ const audioList = (value: unknown, own: ReadonlySet<string>) => {
   if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments");
   if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
   return value.map((entry, index) => audioInput(entry, `audio[${index}]`, own));
+};
+/** camelRun's most states in one decisions request (the prelude splits a larger batch's calls under the bridge's 128 KB). */
+export const DECISION_ITEMS = 100;
+const QUESTION_TYPES = ["noul", "choice", "score"];
+/** One state and its questions, by shape: camelRun checks the rest (ids, criteria, sizes) and says what is wrong. */
+const decisionItem = (value: unknown, at: string): DecisionItem => {
+  const given = record(value, at || "ctx.decide's request");
+  const { state, questions } = given;
+  if (typeof state !== "string" && (!state || typeof state !== "object")) throw new TypeError(`${at}state must be text, or a JSON object or array`);
+  const asked = record(questions, `${at}questions`);
+  if (!Object.keys(asked).length) throw new TypeError(`${at}questions needs a question: { id: { type: "noul" | "choice" | "score", instructions } }`);
+  for (const [id, entry] of Object.entries(asked)) {
+    const question = record(entry, `${at}questions.${id}`);
+    if (!QUESTION_TYPES.includes(question.type as string)) throw new TypeError(`${at}questions.${id}.type must be "noul", "choice" or "score"`);
+    if (typeof question.instructions !== "string") throw new TypeError(`${at}questions.${id}.instructions must be a string`);
+  }
+  return { state: state as DecisionState, questions: asked as Record<string, DecisionQuestion> };
+};
+/** ctx.decide's request: one state (`{state, questions}`) or a batch (`{items}`, 1 to 100). */
+const decisionRequest = (value: unknown): DecisionRequest => {
+  const given = record(value, "ctx.decide's request");
+  if (given.items === undefined) return decisionItem(given, "");
+  if (given.state !== undefined || given.questions !== undefined) throw new TypeError("ctx.decide takes { state, questions } or { items }, not both");
+  if (!Array.isArray(given.items) || !given.items.length || given.items.length > DECISION_ITEMS) throw new TypeError(`items must be 1 to ${DECISION_ITEMS} { state, questions }`);
+  return { items: given.items.map((item, index) => decisionItem(item, `items[${index}].`)) };
 };
 /**
  * The URLs of an event's own attachments, from the host's copy of it: a message's files, a command's attachment options,
@@ -453,6 +478,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       const language = optional(options.language, "language", string), prompt = optional(options.prompt, "prompt", string);
       return host.transcribe(audioInput(args.audio, "the attachment", own), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
     },
+    // As ctx.ai's: it gives up in time for the handler to answer.
+    decide: args => host.decide(decisionRequest(args.request), { deadline: aiDeadline }),
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
       return host.schedule.every(string(args.name, "name"), args.spec, args.data as Json | undefined);

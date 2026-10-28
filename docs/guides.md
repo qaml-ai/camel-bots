@@ -58,6 +58,40 @@ open a Discord screen. Read the bot's manifest and previous preview actions for 
   once, so set it again before testing it again. Say when you fired one by hand.
 - A refusal says which input is missing: correct it before trying again; never repeat the same invalid call.
 
+## Deciding with ctx.decide: moderation, classifying, routing
+
+Any decision with a typed answer (moderate, classify, route, triage, score) is `ctx.decide`, not `ctx.ai`: about 0.3 s,
+a fraction of a cent, calibrated probabilities instead of free text a model can make up. Ask all of a message's
+questions in one call and act on thresholds; use `ctx.ai` only when someone needs an explanation written. A moderation
+bot (the mod log is one of its channels):
+
+```ts
+import type { Bot, Manifest, Questions } from "camel-bots";
+export const manifest = { messages: true } satisfies Manifest; // to delete anyone's message
+const RULES = {
+  toxic: { type: "noul", instructions: "Insults, slurs or threats against someone." },
+  spam: { type: "noul", instructions: "Spam, a scam, or a phishing or scam link." },
+  nsfw: { type: "noul", instructions: "Sexual or graphic content." },
+  harassment: { type: "score", instructions: "How much it harasses a member.", criteria: ["none", "teasing", "targeted", "severe"] },
+} satisfies Questions;
+const MOD_LOG = "<mod-log channel id>";
+export default {
+  async message(event, ctx) {
+    if (!event.guild || !event.message.content.trim()) return;
+    const { answers } = await ctx.decide({ state: event.message.content, questions: RULES });
+    const scores = { toxic: answers.toxic.noul, spam: answers.spam.noul, nsfw: answers.nsfw.noul, harassment: answers.harassment.score / 3 };
+    const [rule, p] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0]!;
+    if (p > 0.9) await ctx.discord.deleteMessage(event.message.id, event.channel, { reason: `${rule} ${p.toFixed(2)}` });
+    if (p > 0.5) await ctx.discord.send(MOD_LOG, `${p > 0.9 ? "Deleted" : "Flagged"} (${rule} ${p.toFixed(2)}) from <@${event.user.id}>: ${event.message.content.slice(0, 300)}`);
+  },
+} satisfies Bot;
+```
+
+- Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
+  (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
+- `{ items }` decides up to 100 states in one call (a backlog from `fetchMessages`), each with its own `answers` or `error`.
+- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). Same budget as `ctx.ai`.
+
 ## Limits
 
 Before telling someone a bot can't do something, check `read_sdk_reference`: what bots can do grows every week. Discord

@@ -1,6 +1,6 @@
 import type pg from "pg";
-import { Agents } from "@camelai/run";
-import type { AiImage, AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
+import { AgentError, Agents } from "@camelai/run";
+import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, DecisionResult, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -18,11 +18,12 @@ export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
  */
 export type AiPayer = string | { bot: string; preview?: { owner: string }; heal?: { left(): number }; spent?(usd: number): void };
 
-/** `ctx.ai`, `ctx.transcribe` and `ctx.images` for a bot: what the dispatcher calls. */
+/** `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` for a bot: what the dispatcher calls. */
 export interface Ai {
   run(payer: AiPayer, request: AiRequest, options?: AiCallOptions): Promise<{ text: string; json?: unknown }>;
   transcribe(payer: AiPayer, audio: AudioInput, options?: TranscribeOptions): Promise<Transcript>;
   image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage>;
+  decide(payer: AiPayer, request: DecisionRequest, options?: AiCallOptions): Promise<DecisionResult>;
 }
 
 /**
@@ -207,6 +208,31 @@ export const AI_TOO_SLOW = `The AI didn't answer in time: ctx.ai stops ${EVENT_L
 /** The least time a fallback run is tried in. */
 const FALLBACK_MIN_MS = 3_000;
 
+/** What a bot is told when ctx.decide gave up at its deadline, as ctx.ai's. */
+export const DECIDE_TOO_SLOW = `The decision didn't come in time: ctx.decide stops ${EVENT_LIMITS.aiRoomMs / 1000} s before the event's time limit, so the handler can still answer. ` +
+  "Catch this and reply, or decide about fewer states at once";
+/**
+ * The longest one ctx.decide waits for camelRun (within the event's deadline): its decision model answers in well under a
+ * second, a batch of 100 in a few, and camelRun gives a request 60 s with its retries, more than an event has.
+ */
+export const DECIDE_TIMEOUT_MS = 15_000;
+/**
+ * A decision's answers as a preview's log lines (one per state, 20 states at most): each question's probability, so
+ * the builder tunes a bot's thresholds from a preview. `ctx.decide: toxic 0.97, spam 0.02, topic billing (0.90), urgency 1.4/3`.
+ */
+export function decisionLines(result: DecisionResult): string[] {
+  const shown = (answers: Record<string, DecisionAnswer>) => Object.entries(answers).map(([id, answer]) =>
+    answer.type === "noul" ? `${id} ${answer.noul.toFixed(2)}`
+    : answer.type === "choice" ? `${id} ${answer.choice} (${answer.confidence.toFixed(2)})`
+    : `${id} ${answer.score.toFixed(1)}/${answer.probabilities.length - 1}`).join(", ");
+  if ("answers" in result) return [`ctx.decide: ${shown(result.answers)}`];
+  const lines = result.results.slice(0, 20).map((item, index) => `ctx.decide items[${index}]: ${"answers" in item ? shown(item.answers) : `error: ${item.error.message}`}`);
+  return result.results.length > 20 ? [...lines, `ctx.decide: ${result.results.length - 20} more items`] : lines;
+}
+
+/** What a bot is told when camelRun's decisions are off or its provider's alpha API is unavailable. */
+export const DECIDE_UNAVAILABLE = "ctx.decide is not available right now: try again later, or fall back to ctx.ai";
+
 /**
  * The JSON object a model wrote as its answer's text rather than as its output (a JSON-mode run camelRun failed with
  * output_missing): alone, or in a ``` fence, or between its first { and last }. Null when there is none.
@@ -348,6 +374,81 @@ export class CamelRunAi implements Ai {
     const image = result.images[0];
     if (typeof image?.data !== "string") throw new HostError("Making the image failed; try again");
     return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width ?? 0, height: image.height ?? 0 };
+  }
+
+  /**
+   * `ctx.decide`: camelRun's decisions (`POST /v1/decisions`, its docs/guides/decisions.md), typed questions about one
+   * state or a batch of up to 100, answered with probabilities by its decision model (TypeSafe's Jev, through
+   * OpenRouter). Paid as ctx.ai is: camelRun holds the payer's credit (the bot's bucket, or a preview's camel-builder's)
+   * and refuses at the line, and what it cost goes on the bot's (or preview's) day; a heal replay's within what the
+   * attempt has left (`maxUsd`). Counted with ctx.ai's calls for the watcher (AiCallStats).
+   */
+  async decide(payer: AiPayer, request: DecisionRequest, options: AiCallOptions = {}): Promise<DecisionResult> {
+    const { stats } = this.options;
+    const bot = typeof payer === "string" ? payer : payer.bot;
+    let failure: string | undefined;
+    try {
+      const answer = await this.decision(payer, request, options, kind => { failure = kind; });
+      stats?.answered();
+      return answer;
+    } catch (error) {
+      if (failure) stats?.failure(bot, failure);
+      throw error;
+    }
+  }
+
+  private async decision(payer: AiPayer, request: DecisionRequest, options: AiCallOptions, failed: (kind: string) => void): Promise<DecisionResult> {
+    const remaining = () => options.deadline === undefined ? Infinity : options.deadline - Date.now();
+    const wallet = await this.wallet(payer);
+    const { bot } = wallet;
+    if (remaining() < 500) throw new HostError(DECIDE_TOO_SLOW);
+    const left = typeof payer === "object" && payer.heal ? payer.heal.left() : undefined;
+    let answered: Record<string, any>;
+    try {
+      answered = await this.decisions({ ...request, context: { bot }, ...wallet.credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
+    } catch (error) {
+      const { status, code } = error as AgentError;
+      const message = (error as Error).message;
+      console.error(JSON.stringify({ type: "decide_failed", bot, status, code, error: message }));
+      if ((error as Error).name === "TimeoutError" || remaining() <= 100) {
+        failed("decide_timeout");
+        throw new HostError(DECIDE_TOO_SLOW);
+      }
+      // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused it.
+      if (creditRefused(error)) throw new HostError(wallet.used);
+      // Past what a heal attempt has left (its maxUsd), or the tenant's monthly cap.
+      if (status === 402 && left !== undefined) throw new HostError(HEAL_BUDGET_USED);
+      if (status === 402) {
+        failed("service");
+        throw new HostError(SERVICE_LIMIT);
+      }
+      if (status === 429) {
+        failed("decide_busy");
+        throw new HostError("The AI service is busy; try again in a moment");
+      }
+      // camelRun's own words for a request it won't take (a question's type, criteria, ids; a state too large), or the
+      // provider's refusal (without the state): the bot's to fix.
+      if ((status === 400 && code !== "DECISIONS_UNAVAILABLE") || status === 413) throw new HostError(`ctx.decide's request was refused: ${maskModel(message)}`);
+      failed(`decide_${status || "network"}`);
+      if (code === "DECISIONS_UNAVAILABLE" || status === 404) throw new HostError(DECIDE_UNAVAILABLE);
+      throw new HostError("The decision failed; try again");
+    }
+    await wallet.record(Number(answered.costUsd ?? 0));
+    if (!("items" in request)) return { answers: answered.answers ?? {} };
+    const results: Array<Record<string, any>> = Array.isArray(answered.results) ? answered.results : [];
+    return { results: results.map(result => result?.error ? { error: { message: maskModel(String(result.error.message ?? "The decision failed")) } } : { answers: result?.answers ?? {} }) };
+  }
+
+  /** `POST /v1/decisions` with the node's key (the SDK has no call for it), failing as the SDK's calls do (AgentError). */
+  private async decisions(body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, any>> {
+    const response = await (this.options.fetch ?? globalThis.fetch)(`${this.options.url.replace(/\/+$/, "")}/v1/decisions`, {
+      method: "POST", headers: { Authorization: `Bearer ${this.options.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+    });
+    const value: Record<string, any> = await response.json().catch(() => ({}));
+    if (response.ok) return value;
+    const fields = Object.fromEntries(["code", "reason", "bucket", "endUser"].filter(key => typeof value[key] === "string").map(key => [key, value[key]]));
+    throw Object.assign(new AgentError(typeof value.error === "string" ? value.error : `HTTP ${response.status}`, response.status), fields);
   }
 
   /**

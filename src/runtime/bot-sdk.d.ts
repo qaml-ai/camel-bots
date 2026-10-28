@@ -611,6 +611,27 @@ declare module "camel-bots" {
     images?: Array<Attachment | BotFile>;
   }
 
+  /** ctx.decide: a yes/no question or statement; the answer's `noul` is the probability it is true. `criteria`: what counts as yes, and as no. */
+  export interface NoulQuestion { type: "noul"; instructions: string; criteria?: { true?: string; false?: string } }
+  /** ctx.decide: one of 2 to 255 options, `{ option: description }` ("" judges it by its name). */
+  export interface ChoiceQuestion { type: "choice"; instructions: string; criteria: Record<string, string> }
+  /** ctx.decide: a level on a scale of 2 to 10, lowest first; the answer's `score` is the expected level from 0 (may be fractional). */
+  export interface ScoreQuestion { type: "score"; instructions: string; criteria: readonly string[] }
+  export type DecisionQuestion = NoulQuestion | ChoiceQuestion | ScoreQuestion;
+  /** Questions by id (letters, digits, `_`, `-`; 32 at most): define shared ones with `satisfies Questions`. */
+  export type Questions = Record<string, DecisionQuestion>;
+  /** What the questions are about: text (a message), or JSON. 64,000 characters at most. */
+  export type DecisionState = string | { [key: string]: Json } | Json[];
+  /** A question's answer, typed by its question: probabilities are calibrated, so act on thresholds (`noul > 0.9`). */
+  export type DecisionAnswer<Q extends DecisionQuestion = DecisionQuestion> =
+    Q extends { type: "noul" } ? { type: "noul"; noul: number }
+    : Q extends { type: "choice"; criteria: infer C } ? { type: "choice"; choice: keyof C & string; confidence: number; probabilities: Record<keyof C & string, number> }
+    : Q extends { type: "score" } ? { type: "score"; score: number; confidence: number; probabilities: number[] }
+    : never;
+  export type DecisionAnswers<Q extends Questions> = { [K in keyof Q]: DecisionAnswer<Q[K]> };
+  /** A batch's item: its answers, or why it alone failed (the others still answer; a failed one isn't billed). */
+  export type DecisionResult<Q extends Questions> = { answers: DecisionAnswers<Q>; error?: undefined } | { error: { message: string }; answers?: undefined };
+
   export interface Ctx {
     /** Answer the event: a reply to a message, or the response to a command or component. */
     reply(message: Message): Promise<{ id: Snowflake | null }>;
@@ -799,6 +820,24 @@ declare module "camel-bots" {
       /** Make an image, or edit `images`, billed to the AI budget (about $0.01 at medium, $0.05 at high); about 10 s. */
       generate(request: ImageRequest): Promise<Image>;
     };
+    /**
+     * Typed answers from a decision model, not text: yes/no (`noul`), one of a set of options (`choice`) or a level on
+     * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent, billed to the AI
+     * budget as ctx.ai is: use it, not ctx.ai, to moderate, classify, route, triage or score (spam, toxicity, topic,
+     * urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
+     * Throws as ctx.ai does (the budget used, no answer 5 s before the event's time limit, a request it refused).
+     *
+     *   const { answers } = await ctx.decide({ state: event.message.content, questions: {
+     *     spam: { type: "noul", instructions: "This message is spam or a scam." },
+     *     topic: { type: "choice", instructions: "The message's topic.", criteria: { billing: "payments", bug: "something broken", other: "" } },
+     *   } });
+     *   if (answers.spam.noul > 0.9) await ctx.discord.deleteMessage(event.message.id);
+     *
+     * `{ items }` asks about up to 100 states at once (a channel's backlog), answered in parallel: `results` in the same
+     * order, each item's `answers` or its own `error`.
+     */
+    decide<const Q extends Questions>(request: { state: DecisionState; questions: Q }): Promise<{ answers: DecisionAnswers<Q> }>;
+    decide<const Q extends Questions>(request: { items: Array<{ state: DecisionState; questions: Q }> }): Promise<{ results: Array<DecisionResult<Q>> }>;
     /**
      * Schedules and alarms the bot sets itself, each running the `schedule` handler with its name. Schedules and alarms
      * share names: setting a name replaces what had it (but a manifest schedule's), and `cancel` removes either.

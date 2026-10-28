@@ -7,7 +7,7 @@ import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOpt
 import { DiscordBotHost, HostError, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
-import type { Ai } from "./ai.ts";
+import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
@@ -480,6 +480,7 @@ export class Dispatcher {
       ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
       images: { generate: request => working(ai.image(event.bot, request)) },
+      decide: (request, options) => working(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data)),
         at: (name, when, data) => working(schedules.at(event.bot, name, when, data)),
@@ -720,6 +721,12 @@ export class Dispatcher {
       ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
       images: { generate: request => ai.image(payer, request) },
+      // Each answer's probabilities in the preview's logs, so the builder (and the person) can tune the bot's thresholds.
+      decide: async (req, options) => {
+        const decided = await ai.decide(payer, req, options);
+        for (const line of decisionLines(decided)) previewLogs.push({ level: "info", message: `camel: ${line}`, at: Date.now() });
+        return decided;
+      },
       // A preview's schedules are its test data's own: they never fire the live bot.
       schedule: request.preview
         ? new PreviewSchedules(this.options.db).host({ bot, generation: request.preview.generation, code: request.preview.code, actor: request.preview.actor })

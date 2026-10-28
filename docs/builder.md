@@ -137,9 +137,9 @@ export default {
   `modal`.
 - Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (`{ layout: [...] }`, Components V2), not
   embeds unless asked.
-- `ctx.ai`, `ctx.transcribe` and `ctx.images.generate` bill the owner's daily budget (previews: their camel-builder
-  budget). `ctx.ai` needs a prompt saying what to do. A voice message is `content` "" with a `voice` attachment: pass
-  it as `audio`. A generated image is attached in the same event.
+- `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` bill the owner's daily budget (previews:
+  camel-builder's). `ctx.ai` needs a prompt saying what to do. Moderate or classify with `ctx.decide` (`read_guide`
+  ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
 

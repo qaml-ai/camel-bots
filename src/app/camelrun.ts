@@ -66,7 +66,8 @@ export interface CamelRunModel { id: string; available?: boolean; reasoning?: bo
 
 /**
  * One row of camelRun's meter (GET /v1/usage): a UTC day's (YYYY-MM-DD) spend on one model, of one kind (turn: agents'
- * own responses; compaction: summaries of older context; transcription; image). `cost` is what the monthly cap counts
+ * own responses; compaction: summaries of older context; transcription; image; decision: ctx.decide's questions answered,
+ * as `responses`). `cost` is what the monthly cap counts
  * (provider-reported, or a catalog estimate); `platformCost` the part on camelRun's keys, paid from credit.
  */
 export interface UsageDay {

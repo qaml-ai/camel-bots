@@ -304,7 +304,10 @@ export class Healer {
       const replay = (script: string, manifest: BotManifest) => replayEvents({
         bot, script, manifest, events: [...events, ...successes], database, signal, workers: this.workers,
         ...(this.options.pool ? { pool: this.options.pool } : {}),
-        ...(this.options.ai ? { ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options) } : {}),
+        ...(this.options.ai ? {
+          ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),
+          decide: (request, options) => this.options.ai!.decide({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),
+        } : {}),
         ...(this.options.fetch ? { fetch: (url, init) => this.options.fetch!(bot, url, init) } : {}),
       });
       const old = kept(await replay(live.script, live.manifest)), fixedRuns = kept(await replay(bundled.script, bundled.manifest));

@@ -13,7 +13,7 @@
   // The bridge takes a call's arguments up to 128 KB of JSON; past that it throws a bare "Sandbox bridge string exceeds
   // size limit". Say which call, and what to do, instead.
   const ARGUMENT_CHARS = 128 * 1024;
-  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch" };
+  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide" };
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
     if (size > ARGUMENT_CHARS) {
@@ -208,6 +208,23 @@
       return sent;
     },
     transcribe: (attachment, options = {}) => call("transcribe", { audio: attachment, options }),
+    // A batch over the bridge's 128 KB goes as several calls (camelRun requests, at once), its results joined in order.
+    decide: request => {
+      if (!request || typeof request !== "object" || !Array.isArray(request.items) || request.items.length > 100) return call("decide", { request });
+      const chunks = [[]];
+      let size = 0;
+      for (const item of request.items) {
+        const length = (JSON.stringify(item) ?? "").length + 1;
+        if (chunks.at(-1).length && size + length > ARGUMENT_CHARS - 4096) { chunks.push([]); size = 0; }
+        chunks.at(-1).push(item);
+        size += length;
+      }
+      if (chunks.length === 1) return call("decide", { request });
+      const answered = Promise.all(chunks.map(items => call("decide", { request: { items } })))
+        .then(parts => ({ results: parts.flatMap(part => part.results) }));
+      calls.push(answered);
+      return answered;
+    },
     images: Object.freeze({
       generate: (request = {}) => {
         // Its images' bytes upload first, as ctx.ai's do: the event waits for both, awaited or not. Bad input (null) is a

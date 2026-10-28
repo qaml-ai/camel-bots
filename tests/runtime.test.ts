@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
-import type { BotEvent, BotHost, BotVersion, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
+import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
@@ -110,6 +110,12 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
     transcribe: async (audio, options) => (record("transcribe", audio, options), { text: "heard", language: "en", seconds: audio.seconds ?? 1 }),
     images: { generate: async request => (record("image", request), { data: new Uint8Array([137, 80, 78, 71, request.images?.length ?? 0]), contentType: "image/png", width: 1024, height: 1024 }) },
+    decide: async (request, options) => {
+      record("decide", "items" in request ? request.items.length : 1, typeof options?.deadline);
+      // Each noul answers yes when its state says "spam".
+      const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: JSON.stringify(item.state).includes("spam") ? 0.99 : 0.01 }])) });
+      return "items" in request ? { results: request.items.map(answer) } : answer(request);
+    },
     schedule: { every: async (name, spec, data) => record("every", name, spec, data), at: async (name, when, data) => record("at", name, when, data), cancel: async name => record("cancel", name) },
     agent: {
       send: async (name, key, text, options) => (record("agent_send", name, key, text, options), { turn: "t1" }),
@@ -998,6 +1004,41 @@ test("an agent event reaches the agent handler without its delivery id; ctx.agen
     ["agent_reset", null, "c1"],
   ]);
   assert.match(logs[1], /refused: data's values must be strings/);
+});
+
+test("ctx.decide: one state or a batch reach the host checked, with ctx.ai's deadline; a batch over 128 KB goes as several calls", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const questions = { spam: { type: "noul", instructions: "This message is spam." } };
+        const { answers } = await ctx.decide({ state: event.message.content, questions });
+        ctx.log(answers.spam.noul);
+        const { results } = await ctx.decide({ items: ["hello", "buy spam now"].map(state => ({ state, questions })) });
+        ctx.log(results.map(result => result.answers.spam.noul).join(","));
+        // 59 states of 4,000 characters and one of 16,000: past one call's 128 KB.
+        const big = await ctx.decide({ items: Array.from({ length: 60 }, (_, i) => ({ state: (i === 59 ? "spam" : "x").repeat(4000), questions })) });
+        ctx.log(big.results.length, big.results[59].answers.spam.noul, big.results[0].answers.spam.noul);
+        const refuse = async request => { try { await ctx.decide(request); } catch (error) { ctx.log(error.message); } };
+        await refuse({ state: "hi", questions: { spam: { type: "yesno", instructions: "Spam?" } } });
+        await refuse({ state: "hi", questions: {} });
+        await refuse({ state: 5, questions });
+        await refuse({ items: [] });
+        await refuse({ state: "hi", questions, items: [{ state: "hi", questions }] });
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, { ...events.message, message: { ...events.message.message, content: "free spam" } }, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["decide", 1, "number"], ["decide", 2, "number"], ["decide", 31, "number"], ["decide", 28, "number"], ["decide", 1, "number"]]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
+    "0.99", "0.01,0.99", "60 0.99 0.01",
+    `questions.spam.type must be "noul", "choice" or "score"`,
+    `questions needs a question: { id: { type: "noul" | "choice" | "score", instructions } }`,
+    "state must be text, or a JSON object or array",
+    "items must be 1 to 100 { state, questions }",
+    "ctx.decide takes { state, questions } or { items }, not both",
+  ]);
 });
 
 test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai and agent.send take them checked", { skip, timeout: 30_000 }, async () => {

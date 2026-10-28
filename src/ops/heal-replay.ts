@@ -23,7 +23,8 @@ import type { ReplayRun } from "./heal-verdict.ts";
  * - Its data is a copy of the bot's database (Dispatcher.exportDatabase, read on its owner), opened in a scratch
  *   directory on a SQLite worker thread (`workers`), as a live bot's is, so a slow statement never stalls the node's
  *   main thread; each event runs in its own transaction, rolled back after it, so each starts from the same copy.
- * - ctx.ai is real (an AI timeout reproduces only so), paid by the attempt (`ai`); without it, it fails.
+ * - ctx.ai and ctx.decide are real (an AI timeout reproduces only so), paid by the attempt (`ai`, `decide`); without
+ *   them, they fail.
  * - ctx.fetch: GET and HEAD go out through the outbound policy (`fetch`); any other method gets an empty 200 and does
  *   nothing. Schedules, agent turns, voice, images and transcription do nothing (each says so, the same on both
  *   versions, so a difference between them is the fix's).
@@ -40,6 +41,8 @@ export interface ReplayInput {
   workers: SqliteWorkers;
   pool?: CodeExecutor;
   ai?: BotHost["ai"];
+  /** ctx.decide, real as ctx.ai is, paid by the attempt; without it, it fails. */
+  decide?: BotHost["decide"];
   fetch?: BotHost["fetch"];
   /** Stops between events. */
   signal?: AbortSignal;
@@ -111,6 +114,7 @@ function replayHost(input: ReplayInput, event: BotEvent, slot: ReturnType<Sqlite
     ai: input.ai ?? off("ctx.ai"),
     transcribe: off("ctx.transcribe"),
     images: { generate: off("ctx.images.generate") },
+    decide: input.decide ?? off("ctx.decide"),
     schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
     agent: { send: async () => ({ turn: "replay" }), stop: async () => {}, reset: async () => {} },
     log: () => {},

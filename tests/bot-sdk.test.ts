@@ -204,9 +204,48 @@ test("the builder's example module typechecks as it is", async () => {
   assert.deepEqual(await typecheck({ "bot.ts": example }), []);
 });
 
+test("ctx.decide's answers are typed by their questions, single and batch", async () => {
+  const source = `
+    import type { Bot, Questions } from "camel-bots";
+    const shared = { spam: { type: "noul", instructions: "This message is spam." } } satisfies Questions;
+    export default {
+      async message(event, ctx) {
+        const { answers } = await ctx.decide({ state: event.message.content, questions: {
+          spam: { type: "noul", instructions: "This message is spam." },
+          topic: { type: "choice", instructions: "The topic.", criteria: { billing: "payments", bug: "something broken", other: "" } },
+          toxicity: { type: "score", instructions: "How abusive.", criteria: ["not at all", "rude", "hateful"] },
+        } });
+        const spam: number = answers.spam.noul;
+        const topic: "billing" | "bug" | "other" = answers.topic.choice;
+        const level: number = answers.toxicity.score + answers.topic.probabilities.bug + spam;
+        const { results } = await ctx.decide({ items: ["a", "b"].map(state => ({ state, questions: shared })) });
+        for (const result of results) if (!result.error && result.answers.spam.noul > 0.9 && topic && level >= 0) await ctx.reply("spam");
+        await ctx.decide({ state: { author: "alex", text: "hi" }, questions: shared });
+      },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  for (const [from, to] of [
+    ["answers.topic.choice", "answers.topic.noul"],
+    ['"bug" | "other" = answers', '"bug" | "nope" = answers'],
+    [`type: "noul", instructions: "This message is spam." },\n          topic`, `type: "yesno", instructions: "This message is spam." },\n          topic`],
+    ["result.answers.spam.noul", "result.answers.ham.noul"],
+  ] as const) {
+    assert.ok(source.includes(from), from);
+    assert.ok((await typecheck({ "bot.ts": source.replace(from, to) })).length > 0, to);
+  }
+});
+
 test("the support agent and draw bot examples typecheck against the SDK (tsconfig leaves them to this)", async () => {
   for (const example of ["support-agent", "draw-bot"]) {
     const source = readFileSync(new URL(`../examples/${example}/bot.ts`, import.meta.url), "utf8");
     assert.deepEqual(await typecheck({ "bot.ts": source }), [], example);
   }
+});
+
+test("the guide's ctx.decide moderation bot (docs/guides.md) typechecks against the SDK", async () => {
+  const guide = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
+  const section = guide.split(/^## /m).find(part => part.startsWith("Deciding with ctx.decide"));
+  const code = /```ts\n([\s\S]*?)```/.exec(section ?? "")?.[1];
+  assert.ok(code);
+  assert.deepEqual(await typecheck({ "bot.ts": code.replace("<mod-log channel id>", "200000000000000002") }), []);
 });

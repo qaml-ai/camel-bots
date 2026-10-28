@@ -26,6 +26,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `preview_runs` | What the owner typed into their own test panel, not Discord members' messages | Newest 300 a bot | Yes |
 | The bot's own database (SQLite, `ctx.sql`/`kv`; changesets in `bot_log`, snapshots in S3) | Only what the owner's code saves | As long as the bot exists: the owner's data, which the owner can export (`GET /api/bots/{id}/export`) | Yes |
 | camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
+| camelRun: `ctx.decide` decisions (src/app/ai.ts) | The states the bot's code asks about (often message text) and its questions | Not kept: camelRun logs neither states nor answers (only counts, sizes and costs), and TypeSafe, the decision model's provider, is zero data retention | n/a |
 | camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
@@ -49,7 +50,7 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   as its length and attachments' metadata only, never its text; never who sent it. Raw payloads stay team only.
 - **Operators** (production AWS access): the database, through IAM only. RDS is not public; storage is encrypted at
   rest (RDS, S3 AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
-- **Model providers**, only when a bot uses `ctx.ai` or agents, and camel-builder's conversations: the bots' model
+- **Model providers**, only when a bot uses `ctx.ai` (or `ctx.decide`, below) or agents, and camel-builder's conversations: the bots' model
   (`BOT_MODEL`) and camel-builder's (`BUILDER_MODEL`) through OpenRouter, and the bots' fallback on Azure OpenAI with
   `store: false`. Every definition, agent and run camel-bots makes on camelRun sets `dataCollection: "deny"`
   (`DATA_POLICY`, src/app/camelrun.ts; camelRun's opt-in, qaml-ai/run#228): bots, their agents and previews,
@@ -61,6 +62,11 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   best knowledge, not a definitive source. DeepSeek V4.1 Flash 1017 (the bots' and camel-builder's model) has no host
   list since 2026-10-23: OpenRouter routes it among all its hosts that pass that filter. A model camelRun lists hosts
   for is limited to them (`provider.only`, its OPENROUTER_HOSTS).
+- **The decision model provider**, only when a bot uses `ctx.decide`: TypeSafe's Jev (`typesafe/jev-1.14`), through
+  OpenRouter's decisions API (alpha), which camelRun calls (`POST /v1/decisions`, qaml-ai/run#470) with each state and
+  its questions. That API takes no data policy (`dataCollection` is runs' and agents'): TypeSafe is its only host, so
+  there is no other host to route around. TypeSafe is zero data retention: it keeps none of the states, questions or
+  answers (confirmed by Miguel, 2026-10-28), and camelRun caches, logs and keeps none of them either.
 - **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
 
 ## Deletion

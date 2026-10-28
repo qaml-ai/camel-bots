@@ -6,14 +6,14 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { CamelRunAi } from "../src/app/ai.ts";
+import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
 import { EndUserCredits, bucketOfAgent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
 import { detect } from "../src/ops/watcher.ts";
 import type { Versions } from "../src/app/versions.ts";
-import type { BotEvent, BotManifest } from "../src/types.ts";
+import type { BotEvent, BotManifest, DecisionQuestion } from "../src/types.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { captureBuilderSpend, creditBuilderSpent } from "../src/ops/spend.ts";
@@ -114,6 +114,69 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   camelRun.endUser("ana").spent.builder = 10_000_000;
   await assert.rejects(quiet(() => ai.run(preview, { prompt: "more" })), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up/);
   await assert.rejects(ai.run({ bot: "on-bot", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
+});
+
+test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch, its cost on the bot's day; refused once the day is used; previews on camel-builder's; a heal within the attempt", async () => {
+  await creditsOf().configure();
+  await db.query("insert into users (id, name) values ('dee', 'Dee')");
+  await db.query("insert into app_bots (bot, owner) values ('mod-bot', 'dee')");
+  camelRun.settings.decisionCostUsd = 0.25;
+  const stats = new AiCallStats();
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10, stats });
+  const questions = {
+    spam: { type: "noul", instructions: "This message is spam." },
+    topic: { type: "choice", instructions: "The topic.", criteria: { billing: "payments", other: "" } },
+  } satisfies Record<string, DecisionQuestion>;
+
+  // One state: camelRun's strict body (the fake refuses any other field), the bot's bucket, its answers as given.
+  assert.deepEqual(await ai.decide("mod-bot", { state: "buy spam", questions }, { deadline: Date.now() + 25_000 }), { answers: {
+    spam: { type: "noul", noul: 0.97 }, topic: { type: "choice", choice: "billing", confidence: 0.9, probabilities: { billing: 0.9, other: 0.1 } },
+  } });
+  assert.deepEqual(camelRun.decisions.at(-1), { state: "buy spam", questions, context: { bot: "mod-bot" }, subject: "dee", bucket: "bot:mod-bot" });
+  // A batch: results in order; its cost (two states) on the bot's day, camelRun's and the dashboard's.
+  const { results } = await ai.decide("mod-bot", { items: [{ state: "hello", questions }, { state: { text: "spam" }, questions }] }) as { results: any[] };
+  assert.deepEqual(results.map(result => result.answers.spam.noul), [0.02, 0.97]);
+  assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 750_000);
+  assert.equal(await spent("mod-bot"), 0.75);
+  // A batch item camelRun failed alone is that item's error, the model's name masked.
+  camelRun.settings.decisionReply = () => [200, { model: "typesafe/jev-1.14-20261014", results: [{ error: { status: 400, code: "DECISION_REFUSED", message: "OpenRouter refused typesafe/jev-1.14's request" } }], usage: { inputTokens: 0, outputTokens: 0 }, costUsd: 0, ms: 5 }];
+  assert.deepEqual(await ai.decide("mod-bot", { items: [{ state: "x", questions }] }), { results: [{ error: { message: "OpenRouter refused the model's request" } }] });
+  camelRun.settings.decisionReply = undefined;
+
+  // The day used ($1): refused before anything is asked, in ctx.ai's words.
+  await ai.decide("mod-bot", { state: "x", questions });
+  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget \(\$1\); it resets at midnight UTC$/);
+  assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 1_000_000);
+
+  // A preview's: its owner's camel-builder bucket, its own row, never the bot's day.
+  const heard: number[] = [];
+  const preview = { bot: "mod-bot", preview: { owner: "dee" }, spent: (usd: number) => heard.push(usd) };
+  await ai.decide(preview, { state: "try it", questions });
+  assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).bucket], ["dee", "builder"]);
+  assert.deepEqual(heard, [0.25]);
+  assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = 'dee'")).rows[0]?.usd), 0.25);
+  assert.equal(await spent("mod-bot"), 1);
+  camelRun.endUser("dee").spent.builder = 10_000_000;
+  await assert.rejects(quiet(() => ai.decide(preview, { state: "more", questions })), /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up/);
+
+  // A heal replay's: no end user, at most what the attempt has left.
+  await assert.rejects(quiet(() => ai.decide({ bot: "mod-bot", heal: { left: () => 0.1 } }, { state: "x", questions })), new RegExp(HEAL_BUDGET_USED));
+  assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).maxUsd], [undefined, 0.1]);
+
+  // Its refusals, in words the bot can act on.
+  camelRun.settings.decisionReply = () => [400, { error: "questions.topic.criteria has 2 to 255 options", code: "invalid_request" }];
+  await assert.rejects(quiet(() => ai.decide("other-mod", { state: "x", questions })), /ctx.decide's request was refused: questions.topic.criteria has 2 to 255 options$/);
+  camelRun.settings.decisionReply = () => [502, { error: "OpenRouter's decisions API is not available", code: "DECISIONS_UNAVAILABLE" }];
+  await assert.rejects(quiet(() => ai.decide("other-mod", { state: "x", questions })), { message: DECIDE_UNAVAILABLE });
+  camelRun.settings.decisionReply = () => [402, { error: "This tenant has reached its monthly spend limit", code: "SPEND_LIMIT" }];
+  await assert.rejects(quiet(() => ai.decide("other-mod", { state: "x", questions })), /the AI service's spending limit has been reached/);
+  camelRun.settings.decisionReply = undefined;
+  // Too little of the event left: given up on before it is asked.
+  const asked = camelRun.decisions.length;
+  await assert.rejects(ai.decide("other-mod", { state: "x", questions }, { deadline: Date.now() + 100 }), { message: DECIDE_TOO_SLOW });
+  assert.equal(camelRun.decisions.length, asked);
+  // The watcher counts the service's failures, not the bot's (a budget used, a request refused).
+  assert.deepEqual(stats.take(), { ok: 5, failed: 2, bots: ["other-mod"], kinds: { decide_502: 1, service: 1 } });
 });
 
 test("the dashboard's camel-builder spend: camelRun's builder bucket less previews' own row; a day over closes on its last reading", async () => {

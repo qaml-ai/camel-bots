@@ -185,11 +185,16 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   });
   /** The images asked for on their own (POST /v1/images): each request's body. */
   const images: any[] = [];
+  /** Decisions asked (POST /v1/decisions): each request's body. */
+  const decisions: any[] = [];
   const settings: {
     runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>>;
     imageBytes: number; imageCostUsd: number; imageReply?: (body: any) => [number, unknown] | undefined;
+    /** What one state's decision costs; `decisionReply` answers instead (a status and body: a refusal). */
+    decisionCostUsd: number; decisionReply?: (body: any) => [number, unknown] | undefined;
   } = {
     runCostUsd: 0.02, imageBytes: 120 * 1024, imageCostUsd: 0.0132, models: [model("openai/gpt-6-luna"), model("openrouter/openai/gpt-6-luna"), model("anthropic/claude-sonnet-5-5")],
+    decisionCostUsd: 0.00002,
   };
   const toolCalls: FakeToolCall[] = [];
   /** End-user credits: the tenant's settings, its end users by id, and how long a metered stateless run holds its credit. */
@@ -390,6 +395,36 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const data = Buffer.concat([Buffer.from(jpeg ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(settings.imageBytes)]);
       const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
       return [200, { images: [{ contentType: jpeg ? "image/jpeg" : "image/png", width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
+    }
+    // Decisions (POST /v1/decisions, camelRun's docs/guides/decisions.md): its strict body, one state or a batch of 1 to
+    // 100; each noul is yes (0.97) when its state says "spam", each choice its first option, each score 0; at
+    // `decisionCostUsd` a state, charged to the subject's bucket, refused (402 END_USER_CREDIT) when it is used.
+    if (path === "/v1/decisions" && method === "POST") {
+      decisions.push(body);
+      const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket"].includes(key));
+      if (extra.length) return refuse(400, "invalid_request", `Unknown fields: ${extra.join(", ")}`);
+      const replied = settings.decisionReply?.(body);
+      if (replied) return replied;
+      const batch = body.items !== undefined;
+      if (batch === (body.state !== undefined || body.questions !== undefined)) return refuse(400, "invalid_request", "Ask about one state (state and questions) or a batch (items), one of them");
+      const items: any[] = batch ? body.items : [{ state: body.state, questions: body.questions }];
+      if (!items.length || items.length > 100) return refuse(400, "invalid_request", "items is 1 to 100 {state, questions}");
+      for (const item of items) for (const [id, question] of Object.entries<any>(item.questions ?? {})) {
+        if (!["noul", "choice", "score"].includes(question?.type)) return refuse(400, "invalid_request", `questions.${id}.type is noul, choice or score`);
+      }
+      const cost = Math.round(settings.decisionCostUsd * items.length * 1e6) / 1e6;
+      if (body.maxUsd !== undefined && cost > body.maxUsd) return refuse(402, "SPEND_LIMIT", `The estimate is more than maxUsd ($${body.maxUsd})`);
+      const bucket = body.bucket ?? "default";
+      const left = creditLeft(body.subject, bucket);
+      if (left !== null && left <= 0) return creditRefusal(body.subject, bucket);
+      if (left !== null) charge(body.subject, bucket, Math.round(cost * 1e6), "decision");
+      const answer = (item: any) => Object.fromEntries(Object.entries<any>(item.questions).map(([id, question]) => [id,
+        question.type === "noul" ? { type: "noul", noul: JSON.stringify(item.state).includes("spam") ? 0.97 : 0.02 }
+        : question.type === "choice" ? { type: "choice", choice: Object.keys(question.criteria)[0], confidence: 0.9, probabilities: Object.fromEntries(Object.keys(question.criteria).map((option, i) => [option, i === 0 ? 0.9 : 0.1 / (Object.keys(question.criteria).length - 1)])) }
+        : { type: "score", score: 0, confidence: 1, probabilities: question.criteria.map((_: unknown, i: number) => i === 0 ? 1 : 0) }]));
+      const usage = { inputTokens: 444 * items.length, outputTokens: 0 };
+      const facts = { model: "typesafe/jev-1.14-20261014", usage, costUsd: cost, ms: 300 };
+      return [200, batch ? { ...facts, results: items.map(item => ({ answers: answer(item), usage: { inputTokens: 444, outputTokens: 0 }, costUsd: settings.decisionCostUsd })) } : { ...facts, answers: answer(items[0]) }];
     }
     // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
     if (path === "/v1/runs" && method === "POST") {
@@ -792,7 +827,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, settings, model, credits, endUser,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

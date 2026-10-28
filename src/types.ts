@@ -422,6 +422,29 @@ export interface ImageRequest {
   images?: Array<{ url: string } | { data: Uint8Array; contentType: string }>;
 }
 
+/**
+ * `ctx.decide`'s questions (camelRun's decisions, its docs/guides/decisions.md): yes/no (`noul`), one of a set of options
+ * (`choice`, `{option: description}`), or a level on a scale (`score`, levels lowest first).
+ */
+export type DecisionQuestion =
+  | { type: "noul"; instructions: string; criteria?: { true?: string; false?: string } }
+  | { type: "choice"; instructions: string; criteria: Record<string, string> }
+  | { type: "score"; instructions: string; criteria: string[] };
+/** What a decision's questions are about: text, or JSON (an object or an array). */
+export type DecisionState = string | { [key: string]: Json } | Json[];
+export interface DecisionItem { state: DecisionState; questions: Record<string, DecisionQuestion> }
+/** An answer: `noul` the probability it is true; `choice` the likeliest option; `score` the expected level from 0. */
+export type DecisionAnswer =
+  | { type: "noul"; noul: number }
+  | { type: "choice"; choice: string; confidence: number; probabilities: Record<string, number> }
+  | { type: "score"; score: number; confidence: number; probabilities: number[] };
+/** `ctx.decide`'s request, as the bridge checked its shape (camelRun checks the rest): one state, or a batch of `items`. */
+export type DecisionRequest = DecisionItem | { items: DecisionItem[] };
+/** One state's answers, or a batch's in order: each item's answers, or why it alone failed. */
+export type DecisionResult =
+  | { answers: Record<string, DecisionAnswer> }
+  | { results: Array<{ answers: Record<string, DecisionAnswer> } | { error: { message: string } }> };
+
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
 
@@ -528,6 +551,11 @@ export interface BotHost {
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
   /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */
   images: { generate(request: ImageRequest): Promise<GeneratedImage> };
+  /**
+   * Typed answers with probabilities from camelRun's decision model, billed to the bot's daily AI budget as `ai` is.
+   * `deadline` (epoch ms): when the call gives up, as `ai`'s.
+   */
+  decide(request: DecisionRequest, options?: { deadline?: number }): Promise<DecisionResult>;
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */

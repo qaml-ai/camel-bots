@@ -136,7 +136,8 @@ export function profilerFromEnv(env: Record<string, string | undefined>): { sett
 
 /** The bundle's ctx calls (src/types.ts BotHost), by the shape of the call: esbuild keeps names, and doesn't minify. */
 const SCRIPT_FEATURES: Array<[(typeof FEATURES)[number], RegExp]> = [
-  ["ai", /\.ai\s*\(/],
+  // ctx.decide is AI too (a decision model), on the same budget.
+  ["ai", /\.(?:ai|decide)\s*\(/],
   ["images", /\.images\s*\.\s*generate\s*\(/],
   ["transcribe", /\.transcribe\s*\(/],
   ["web_fetch", /\.fetch\s*\(/],
