@@ -33,7 +33,8 @@
 //   (POST /v1/end-users/:id/entries: grant, refund, adjustment) are idempotent by key (the same entry again is
 //   `replayed`; another with that key a 409 IDEMPOTENCY_CONFLICT); a refund takes at most the balance (409
 //   INSUFFICIENT_BALANCE with `refundable`, taking nothing); an adjustment checks no balance and may take it below 0.
-//   GET /v1/end-users/:id/days answers each UTC day's spend by bucket and what entries moved, newest first.
+//   GET /v1/end-users/:id/days answers each UTC day's spend by bucket and what entries moved, newest first; a person's
+//   `today.paidSpent` is what the balance paid today (charged).
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -241,7 +242,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const endUserView = (user: FakeEndUser, buckets: string[]) => ({
     id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit,
     markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, dailyLimit: user.dailyLimit },
-    today: { day: new Date().toISOString().slice(0, 10), paidSpent: 0, buckets: buckets.map(bucket => bucketDay(user, bucket)) },
+    today: { day: new Date().toISOString().slice(0, 10), paidSpent: [...(user.days.get(new Date().toISOString().slice(0, 10))?.buckets.values() ?? [])].reduce((sum, spent) => sum + spent.paidCharged, 0), buckets: buckets.map(bucket => bucketDay(user, bucket)) },
   });
   /** What the subject's bucket can still hold now (allowance left, then balance), or null when credits are off or there is no subject. */
   const creditLeft = (subject: unknown, bucket: string): number | null => {

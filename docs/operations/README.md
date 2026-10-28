@@ -251,17 +251,22 @@ charges credits, and camelRun's settings are sent as before.
   lease (any node) grants it in seconds: a pack's credits then its consume, a plan month's 1,250 credits after taking
   away what was left of the last month, what was granted back on a refund. Every 5 minutes it reconciles with
   Discord's lists, so a missed event is made up. Every camelRun entry has a key (`discord:<entitlement>`,
-  `discord-plan:<subscription>:<period start>`, `discord-plan-expire:…`, `discord-refund:<entitlement>`), so nothing
-  is granted twice. Application Test Mode purchases are granted, and recorded as tests.
+  `discord-plan:<subscription>:<period start>`, `discord-plan-expire:…`, `discord-refund:<entitlement>`,
+  `discord-refund-debt:<entitlement>`), so nothing is granted twice. A refund of credits already spent leaves the
+  balance below zero (owed), and the person's next purchase repays it. Application Test Mode purchases are granted,
+  and recorded as tests.
 - **Seeing purchases**: the ops tool `purchases` (the ops MCP connector, or `GET /api/ops/purchases` with the team's
   session; not with an `OPS_READ_TOKEN`): by UTC day, packs sold by product, plan starts and renewals, credits
   granted, expired and spent, refunds and what they took back, gross at list price, tests apart; and now, live
   plans, events waiting or failing, packs not consumed. One person: `scripts/ops.ts budget <user>` shows their
   balance and ledger (each entry's key names its purchase). The records are `credit_purchases`,
-  `credit_plan_months`, `credit_events` and `credit_spends` (migrations/134_paid_credits.sql).
+  `credit_plan_months`, `credit_subscriptions`, `credit_events` and `credit_spends` (migrations/134_paid_credits.sql).
 - **Logs**: `purchase_granted`, `plan_month_granted`, `plan_month_expired`, `plan_ended`, `purchase_refunded` (an
-  error line when the balance had less than was granted), `purchase_event_failed`, `purchase_consume_failed`,
-  `credit_spent`, `credit_skus_wrong`, and `purchases_reconciled` (a metric) each round of the reconciler.
+  error line when the balance had less than was granted: the rest is owed), `purchase_event_failed`,
+  `purchase_event_abandoned` (an event that failed 30 times, given up; an ops event too: the reconciler still grants
+  what Discord lists), `purchase_consume_failed`, `credit_spent`, `credit_skus_wrong`, `buy_buttons_refused` (Discord
+  refused a message's buy buttons: it went again with the store's link), and `purchases_reconciled` (a metric) each
+  round of the reconciler.
 
 ### Voice calls (`VOICE`)
 

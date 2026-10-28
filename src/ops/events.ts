@@ -61,8 +61,8 @@ export type OpsEventKind =
   // The win-back to someone who connected an MCP app and left, once their first bot was built (MCP_WIN_BACK=on).
   | "win_back_sent" | "schedule_paused" | "schedule_resumed"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
-  // product's purchases are held (which, and what Discord said).
-  | "credit_skus_wrong";
+  // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
+  | "credit_skus_wrong" | "purchase_event_abandoned";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take

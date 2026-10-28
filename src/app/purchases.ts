@@ -39,7 +39,7 @@ export interface Entitlement {
   starts_at?: string | null; ends_at?: string | null; consumed?: boolean; subscription_id?: string;
 }
 
-/** Discord's subscription, the fields read here. Status 0 active, 1 ending (cancelled, paid to the period's end), 2 inactive. */
+/** Discord's subscription, the fields read here. Status ACTIVE 0, INACTIVE 1, ENDING 2 (cancelled, paid to the period's end). */
 export interface Subscription {
   id: string; user_id: string; sku_ids: string[]; entitlement_ids?: string[]; current_period_start: string; current_period_end?: string; status: number;
 }
@@ -53,6 +53,8 @@ export const TEST_MODE = 4;
  * (ENDING: cancelled, still paid to its period's end); its docs had 1 and 2 swapped until their changelog fixed them.
  */
 const INACTIVE = 1;
+/** A subscription cancelled and paid to its period's end: it doesn't renew. */
+const ENDING = 2;
 /** The SKU type each product must have in Discord: consumable for packs, subscription for the plan. */
 export const SKU_TYPE: Readonly<Record<CreditProduct, number>> = Object.freeze({ pack500: 3, pack1000: 3, pack2500: 3, plan: 5 });
 /** What each sells at in Discord, in USD (docs/paid-credits.md): the ops tool's gross. */
@@ -60,6 +62,8 @@ export const LIST_PRICE_USD: Readonly<Record<CreditProduct, number>> = Object.fr
 export const PURCHASES_ACTOR = "ops:purchases";
 /** How often a node that doesn't hold the lease tries for it. */
 const LEASE_TRY_MS = 30_000;
+/** How many times an event that keeps failing is tried (about 4 hours at the backoff's 10 minutes) before it is given up, loudly. */
+const EVENT_TRIES = 30;
 /** Discord's epoch, for an entitlement id from a time (the reconciler's window). */
 const DISCORD_EPOCH = 1_420_070_400_000n;
 const DAY_MS = 24 * 3600_000;
@@ -92,7 +96,7 @@ interface PurchaseRow {
 /** A credit_plan_months row, as read. */
 interface MonthRow {
   subscription: string; period_start: Date; owner: string; entitlement: string | null; test: boolean; period_end: Date | null; credits: number;
-  granted_at: Date | null; expired: string | null; expired_at: Date | null;
+  granted_at: Date | null; expired: string | null; expired_at: Date | null; paid_before: string;
 }
 
 /** A product whose SKU id Discord doesn't list with its type: its purchases wait (checkSkus). */
@@ -125,6 +129,8 @@ export class Purchases implements PaidCredits {
   private triedAt = 0;
   /** Products whose SKU Discord lists with the right type (checkSkus); the others are held. */
   private readonly confirmed = new Set<CreditProduct>();
+  /** Stopped (a drain): no round starts, an event received included; the one under way finishes (settled). */
+  private stopped = false;
 
   constructor(options: PurchasesOptions) {
     this.options = options;
@@ -133,12 +139,13 @@ export class Purchases implements PaidCredits {
   }
 
   start() {
+    this.stopped = false;
     this.timer ??= setInterval(() => void this.run(), this.options.tickMs ?? 3_000);
     this.timer.unref();
     void this.run();
   }
 
-  stop() { clearInterval(this.timer); this.timer = undefined; }
+  stop() { this.stopped = true; clearInterval(this.timer); this.timer = undefined; }
 
   /** Once the round under way (if any) is over: a drain waits for it. */
   async settled(): Promise<void> { await this.running; }
@@ -159,8 +166,9 @@ export class Purchases implements PaidCredits {
     return true;
   }
 
-  /** One round, if this node holds (or can take) the lease; undefined when another node does, or it failed. */
+  /** One round, if this node holds (or can take) the lease; undefined when another node does, it failed, or it's stopped. */
   run(): Promise<{ events: number } | undefined> {
+    if (this.stopped) return this.running ?? Promise.resolve(undefined);
     return this.running ??= this.round().catch(error => {
       console.error(JSON.stringify({ type: "purchases_failed", error: (error as Error).message }));
       return undefined;
@@ -219,18 +227,30 @@ export class Purchases implements PaidCredits {
     if (!this.confirmed.has(product)) throw new Held(product);
   }
 
-  /** Events due, oldest first: each handled, or tried again later (5 s, doubling to 10 minutes; a held product's in a minute). */
+  /**
+   * Events due, oldest first: each handled, or tried again later (5 s, doubling to 10 minutes; a held product's in a
+   * minute, not counted as a try). One that failed EVENT_TRIES times is given up (done, its error kept) and said loudly
+   * (purchase_event_abandoned): the reconciler still grants what Discord lists.
+   */
   private async handleEvents(): Promise<number> {
-    const { db } = this.options;
+    const { db, node } = this.options;
     const { rows } = await db.query("select id, type, data, tries from credit_events where done_at is null and next_at <= now() order by id limit 50");
     for (const row of rows) {
       try {
         await this.handle(row.type, row.data);
         await db.query("update credit_events set done_at = now(), error = null where id = $1", [row.id]);
       } catch (error) {
-        const waitS = error instanceof Held ? 60 : Math.min(600, 5 * 2 ** row.tries);
-        await db.query("update credit_events set tries = tries + 1, next_at = now() + make_interval(secs => $2), error = $3 where id = $1", [row.id, waitS, clip(error)]);
-        console.error(JSON.stringify({ type: "purchase_event_failed", event: row.type, id: row.data?.id ?? null, tries: row.tries + 1, retryInS: waitS, error: clip(error) }));
+        const held = error instanceof Held;
+        const tries = row.tries + (held ? 0 : 1);
+        if (tries >= EVENT_TRIES) {
+          await db.query("update credit_events set tries = $2, done_at = now(), error = $3 where id = $1", [row.id, tries, `given up after ${tries} tries: ${clip(error)}`]);
+          console.error(JSON.stringify({ type: "purchase_event_abandoned", event: row.type, id: row.data?.id ?? null, tries, error: clip(error) }));
+          await opsEvent(db, "purchase_event_abandoned", null, { event: row.type, id: row.data?.id ?? null, tries, error: clip(error) }, node);
+          continue;
+        }
+        const waitS = held ? 60 : Math.min(600, 5 * 2 ** row.tries);
+        await db.query("update credit_events set tries = $2, next_at = now() + make_interval(secs => $3), error = $4 where id = $1", [row.id, tries, waitS, clip(error)]);
+        console.error(JSON.stringify({ type: "purchase_event_failed", event: row.type, id: row.data?.id ?? null, tries, retryInS: waitS, error: clip(error) }));
       }
     }
     return rows.length;
@@ -339,14 +359,20 @@ export class Purchases implements PaidCredits {
   }
 
   /**
-   * A plan subscription now: its entitlements linked to it, and its period's month granted when one of them is live and
-   * it pays for the period (not inactive). Discord sends no entitlement event when a plan renews: this is how a month
-   * after the first comes.
+   * A plan subscription now: its status and period's end kept (credit_subscriptions: the wallet says an ending plan
+   * doesn't renew), its entitlements linked to it, and its period's month granted when one of them is live and it pays
+   * for the period (not inactive). Discord sends no entitlement event when a plan renews: this is how a month after the
+   * first comes.
    */
   async subscription(s: Subscription): Promise<void> {
     if (!s?.id || !s.user_id || !Array.isArray(s.sku_ids) || !s.sku_ids.includes(this.skus.sku.plan)) return;
     this.hold("plan");
     const { db } = this.options;
+    await db.query(`
+      insert into credit_subscriptions (subscription, owner, status, period_end) values ($1, $2, $3, $4)
+      on conflict (subscription) do update set owner = excluded.owner, status = coalesce(excluded.status, credit_subscriptions.status),
+        period_end = coalesce(excluded.period_end, credit_subscriptions.period_end), updated_at = now()`,
+    [s.id, s.user_id, Number.isInteger(s.status) ? s.status : null, iso(s.current_period_end)]);
     const ids = Array.isArray(s.entitlement_ids) ? s.entitlement_ids.map(String) : [];
     if (ids.length) await db.query("update credit_purchases set subscription = $1 where entitlement = any($2) and subscription is null", [s.id, ids]);
     const start = iso(s.current_period_start);
@@ -368,7 +394,9 @@ export class Purchases implements PaidCredits {
 
   /**
    * A plan month's 1,250 credits (key `discord-plan:<subscription>:<period start>`), once. What is left of the person's
-   * earlier months goes first: plan credits are spent first and end with their month.
+   * earlier months goes first: plan credits are spent first and end with their month. The person's paid spend so far on
+   * the grant's UTC day (camelRun's `today.paidSpent`, read just before) is kept with it (`paid_before`): earlier months'
+   * or packs' credits paid for it, not this month's (leftover).
    */
   private async grantMonth(s: Subscription, entitlement: PurchaseRow, start: string, end: string | null): Promise<void> {
     const { db, credits } = this.options;
@@ -386,19 +414,23 @@ export class Purchases implements PaidCredits {
       insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
     [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount]);
+    const { today } = await credits.get(s.user_id);
     await credits.grant(s.user_id, {
       amount: microOfCredits(amount), key: `discord-plan:${s.id}:${start}`, reference: `camelBot Plus: ${amount} credits for the month from ${start.slice(0, 10)}${entitlement.test ? " (test)" : ""}`,
       metadata: { subscription: s.id, entitlement: entitlement.entitlement, periodStart: start, test: entitlement.test },
     });
-    await db.query("update credit_plan_months set granted_at = now() where subscription = $1 and period_start = $2 and granted_at is null", [s.id, start]);
+    // That day's spend before it, only if the grant is on the same UTC day (a read just before midnight: none of it).
+    await db.query(`
+      update credit_plan_months set granted_at = now(), paid_before = case when to_char((now() at time zone 'utc')::date, 'YYYY-MM-DD') = $3 then $4::bigint else 0 end
+      where subscription = $1 and period_start = $2 and granted_at is null`, [s.id, start, today.day, Math.max(0, Math.round(today.paidSpent))]);
     console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: amount, test: entitlement.test }));
     this.onPlan?.(s.user_id);
   }
 
   /**
-   * What is left of a plan month, in camelRun's units: its grant less the paid spend since its UTC day (plan credits are
-   * spent first; camelRun's `paidCharged`) and the credits spent since on other things (`spend`), never below 0 nor above
-   * the balance calls in flight don't hold.
+   * What is left of a plan month, in camelRun's units: its grant less the paid spend since it (plan credits are spent
+   * first; camelRun's per-day `paidCharged` from its UTC day, less what that day spent before the grant) and the credits
+   * spent since on other things (`spend`), never below 0 nor above the balance calls in flight don't hold.
    */
   private async leftover(month: MonthRow, user?: EndUser): Promise<number> {
     const { credits, db } = this.options;
@@ -413,6 +445,7 @@ export class Purchases implements PaidCredits {
       if (!page.next) break;
       to = page.next;
     }
+    if (from === utcDay(granted)) paid = Math.max(0, paid - Number(month.paid_before ?? 0));
     const { rows: [spent] } = await db.query("select coalesce(sum(credits), 0)::int as credits from credit_spends where owner = $1 and spent_at >= $2", [month.owner, new Date(granted)]);
     const left = microOfCredits(month.credits) - paid - microOfCredits(spent.credits);
     return Math.max(0, Math.min(left, person.balance - person.held));
@@ -460,7 +493,9 @@ export class Purchases implements PaidCredits {
   /**
    * A refund (Discord deleted the entitlement): what was granted for it taken back (key `discord-refund:<entitlement>`),
    * a pack's credits or a plan's months not yet ended, at most what camelRun lets a refund take (the balance calls in
-   * flight don't hold). What it couldn't take is recorded (`unrecovered`) and logged. A pack never granted takes nothing.
+   * flight don't hold). What it couldn't take (spent already) is owed: recorded (`unrecovered`), logged, and taken with a
+   * negative adjustment (key `discord-refund-debt:<entitlement>`; camelRun checks no balance for one), so the balance
+   * goes below zero and the person's next purchase repays it first. A pack never granted takes nothing.
    */
   private async clawback(row: PurchaseRow): Promise<void> {
     if (row.clawed_back_at) return;
@@ -474,28 +509,38 @@ export class Purchases implements PaidCredits {
       months = rows;
       total = months.reduce((sum, month) => sum + microOfCredits(month.credits), 0);
     } else if (row.granted_at) total = microOfCredits(row.credits ?? PRODUCT_CREDITS[row.product]);
-    // What to take, decided before camelRun is asked: a retry, or another node, asks the same.
+    // What to take, and what is owed, decided before camelRun is asked: a retry, or another node, asks the same.
     await db.query("update credit_purchases set clawback = $2 where entitlement = $1 and clawback is null", [row.entitlement, total]);
-    let amount = Number((await db.query("select clawback from credit_purchases where entitlement = $1", [row.entitlement])).rows[0].clawback);
+    const { rows: [decided] } = await db.query("select clawback, unrecovered from credit_purchases where entitlement = $1", [row.entitlement]);
+    let amount = Number(decided.clawback);
+    let owed = Number(decided.unrecovered ?? 0);
+    const product = row.product === "plan" ? "camelBot Plus" : `${PRODUCT_CREDITS[row.product]} credits`;
     for (let attempt = 0; amount > 0; attempt++) {
       const posted = await credits.refund(row.owner, {
-        amount, key: `discord-refund:${row.entitlement}`, reference: `Refunded in Discord: ${row.product === "plan" ? "camelBot Plus" : `${PRODUCT_CREDITS[row.product]} credits`}`,
+        amount, key: `discord-refund:${row.entitlement}`, reference: `Refunded in Discord: ${product}`,
         metadata: { entitlement: row.entitlement, product: row.product, test: row.test },
       });
       if ("entry" in posted) break;
       if (attempt >= 2) throw new Error(`camelRun refused the refund of ${row.entitlement} three times (refundable ${posted.refundable})`);
-      // Less there than was granted: take what there is (camelRun took nothing, so the key is still free).
-      amount = Math.min(amount, posted.refundable);
-      await db.query("update credit_purchases set clawback = $2 where entitlement = $1", [row.entitlement, amount]);
+      // Less there than was granted: take what there is (camelRun took nothing, so the key is still free); the rest is owed.
+      const less = Math.min(amount, posted.refundable);
+      owed += amount - less;
+      amount = less;
+      await db.query("update credit_purchases set clawback = $2, unrecovered = $3 where entitlement = $1", [row.entitlement, amount, owed]);
     }
-    const unrecovered = Math.max(0, total - amount);
+    if (owed > 0) {
+      await credits.adjust(row.owner, {
+        amount: -owed, key: `discord-refund-debt:${row.entitlement}`, reference: `Refunded in Discord: ${product}, credits already spent`,
+        metadata: { entitlement: row.entitlement, product: row.product, test: row.test, owed: true },
+      });
+    }
     await db.query(`update credit_purchases set clawed_back_at = now(), clawed_back = $2, unrecovered = $3, ended_at = case when product = 'plan' then coalesce(ended_at, now()) end
-      where entitlement = $1 and clawed_back_at is null`, [row.entitlement, amount, unrecovered]);
+      where entitlement = $1 and clawed_back_at is null`, [row.entitlement, amount, owed]);
     for (const month of months) {
       await db.query("update credit_plan_months set expired = 0, expired_at = now(), clawed_back = true where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
     }
-    const line = { type: "purchase_refunded", owner: row.owner, entitlement: row.entitlement, product: row.product, test: row.test, credits: amount / CREDIT_MICRO_USD, unrecovered: unrecovered / CREDIT_MICRO_USD };
-    if (unrecovered > 0) console.error(JSON.stringify({ ...line, reason: "the balance had less than was granted: the rest was spent" }));
+    const line = { type: "purchase_refunded", owner: row.owner, entitlement: row.entitlement, product: row.product, test: row.test, credits: amount / CREDIT_MICRO_USD, unrecovered: owed / CREDIT_MICRO_USD };
+    if (owed > 0) console.error(JSON.stringify({ ...line, reason: "the balance had less than was granted: the rest was spent, and is owed (the balance is below zero until a purchase repays it)" }));
     else console.log(JSON.stringify(line));
     if (row.product === "plan") this.onPlan?.(row.owner);
   }
@@ -509,7 +554,7 @@ export class Purchases implements PaidCredits {
     const packs = CREDIT_PRODUCTS.filter(product => product !== "plan" && this.confirmed.has(product)).map(product => this.skus.sku[product]);
     const listed = [
       ...packs.length ? await this.list(packs, snowflakeAt(Date.now() - (this.options.packWindowDays ?? 31) * DAY_MS)) : [],
-      ...this.confirmed.has("plan") ? await this.list([this.skus.sku.plan]) : [],
+      ...this.confirmed.has("plan") ? await this.list([this.skus.sku.plan], "0") : [],
     ];
     let failed = 0;
     for (const e of listed) {
@@ -522,12 +567,16 @@ export class Purchases implements PaidCredits {
     console.log(JSON.stringify({ type: "metric", name: "purchases_reconciled", entitlements: listed.length, failed }));
   }
 
-  /** Our app's entitlements to `skus`, deleted ones too, a page of 100 at a time from `after`. */
-  private async list(skus: string[], after?: string): Promise<Entitlement[]> {
+  /**
+   * Our app's entitlements to `skus`, deleted ones too, oldest first from the entitlement id `after` (`"0"`: all), a page
+   * of 100 at a time. Always with `after`: without it Discord lists the newest first, and paging on from there misses
+   * the older ones.
+   */
+  private async list(skus: string[], after: string): Promise<Entitlement[]> {
     const all: Entitlement[] = [];
     for (let cursor = after; ;) {
       const page = await this.options.rest.get<Entitlement[]>(`/applications/${this.applicationId}/entitlements`, {
-        query: { sku_ids: skus.join(","), exclude_deleted: false, limit: 100, ...(cursor ? { after: cursor } : {}) },
+        query: { sku_ids: skus.join(","), exclude_deleted: false, limit: 100, after: cursor },
       });
       all.push(...page);
       if (page.length < 100) return all;
@@ -537,20 +586,31 @@ export class Purchases implements PaidCredits {
 
   /**
    * A person's wallet: their balance from camelRun, in whole credits; and their plan while it is live (not deleted, not
-   * past its end), with what is left of its latest month and when the next comes (null once it ends, at endsAt).
+   * past its end), with what is left of its latest month and when the next comes (null once it ends, at endsAt). A plan
+   * cancelled in Discord (its subscription ENDING) doesn't renew: it ends at its period's end, and is over once that
+   * has passed, though Discord's word that its entitlement ended may come later.
    */
   async wallet(owner: string): Promise<Wallet> {
     const user = await this.options.credits.get(owner);
     const { db } = this.options;
     const { rows: [plan] } = await db.query(`
-      select ends_at from credit_purchases where owner = $1 and product = 'plan' and not deleted and ended_at is null and (ends_at is null or ends_at > now())
-      order by received_at desc limit 1`, [owner]);
-    if (!plan) return { credits: creditsOf(user.balance), plan: null };
+      select p.ends_at, s.status, s.period_end from credit_purchases p
+      left join lateral (
+        select status, period_end from credit_subscriptions s where s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)
+        order by s.updated_at desc limit 1) s on true
+      where p.owner = $1 and p.product = 'plan' and not p.deleted and p.ended_at is null and (p.ends_at is null or p.ends_at > now())
+      order by p.received_at desc limit 1`, [owner]);
+    const ending = plan?.status === ENDING;
+    const endsAt = (plan?.ends_at ?? (ending ? plan.period_end : null)) as Date | null;
+    if (!plan || (endsAt && endsAt.getTime() <= Date.now())) return { credits: creditsOf(user.balance), plan: null };
     const { rows: [month] } = await db.query("select * from credit_plan_months where owner = $1 and granted_at is not null and expired_at is null order by period_start desc limit 1", [owner]);
-    const endsAt = plan.ends_at ? (plan.ends_at as Date).toISOString() : null;
     return {
       credits: creditsOf(user.balance),
-      plan: { left: month ? creditsOf(await this.leftover(month, user)) : 0, renewsAt: endsAt ? null : (month?.period_end as Date | null)?.toISOString() ?? null, endsAt },
+      plan: {
+        left: month ? creditsOf(await this.leftover(month, user)) : 0,
+        renewsAt: endsAt || ending ? null : (month?.period_end as Date | null)?.toISOString() ?? null,
+        endsAt: endsAt?.toISOString() ?? (ending ? (month?.period_end as Date | null)?.toISOString() ?? null : null),
+      },
     };
   }
 

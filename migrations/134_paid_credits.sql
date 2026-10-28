@@ -9,7 +9,8 @@
 -- Mode, `test`). `deleted`: Discord deleted it (a refund). A pack is granted (granted_at, `credits`), then consumed in
 -- Discord (consumed_at; a failed consume tried again from consume_after). A plan has ended_at once its last month's
 -- credits were taken away. A refund takes back what was granted: `clawback` is what was set out to take (decided before
--- camelRun is asked, so a retry asks the same), `clawed_back` what was taken, `unrecovered` what the balance didn't have.
+-- camelRun is asked, so a retry asks the same), `clawed_back` what was taken, `unrecovered` what the balance didn't have
+-- (spent already: owed, taken with a negative adjustment, so the balance goes below zero and the next purchase repays it).
 create table credit_purchases (
   entitlement text primary key,
   owner text not null,
@@ -42,6 +43,8 @@ create index credit_purchases_plans on credit_purchases (ends_at) where product 
 -- Each plan month granted, by subscription and the period's start: its credits (granted_at null while the grant is
 -- under way), and once the next month came or the plan ended, what was left of them taken away (`expired`, decided
 -- before camelRun is asked; expired_at once done). `clawed_back`: taken back with a refund of the plan instead.
+-- `paid_before`: the person's paid spend on the grant's UTC day before the grant (camelRun's units), which the month's
+-- credits didn't pay for.
 create table credit_plan_months (
   subscription text not null,
   period_start timestamptz not null,
@@ -55,9 +58,22 @@ create table credit_plan_months (
   expired bigint,
   expired_at timestamptz,
   clawed_back boolean not null default false,
+  paid_before bigint not null default 0,
   primary key (subscription, period_start)
 );
 create index credit_plan_months_open on credit_plan_months (owner) where expired_at is null;
+
+-- Each plan subscription as Discord last said (its SUBSCRIPTION_* events, the reconciler's reads): its status (ACTIVE 0,
+-- INACTIVE 1, ENDING 2: cancelled, paid to its period's end) and when its period ends. The wallet reads it: an ending
+-- plan doesn't renew.
+create table credit_subscriptions (
+  subscription text primary key,
+  owner text not null,
+  status int,
+  period_end timestamptz,
+  updated_at timestamptz not null default now()
+);
+create index credit_subscriptions_owner on credit_subscriptions (owner);
 
 -- Discord's purchase events (ENTITLEMENT_*, SUBSCRIPTION_*) as a gateway node received them, once each (`key`: the type,
 -- the object's id and a hash of the payload, so two connections' copies are one row), handled by whichever node holds

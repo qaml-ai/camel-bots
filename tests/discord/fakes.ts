@@ -387,7 +387,7 @@ export interface FakeEntitlement {
   id: string; sku_id: string; application_id: string; user_id: string; type: number; deleted: boolean; consumed: boolean;
   starts_at: string | null; ends_at: string | null;
 }
-/** A user subscription as Discord keeps it (status 0 active, 1 ending, 2 inactive). */
+/** A user subscription as Discord keeps it (status ACTIVE 0, INACTIVE 1, ENDING 2). */
 export interface FakeSubscription {
   id: string; user_id: string; sku_ids: string[]; entitlement_ids: string[]; renewal_sku_ids: string[] | null;
   current_period_start: string; current_period_end: string; status: number; canceled_at: string | null;
@@ -395,10 +395,11 @@ export interface FakeSubscription {
 
 /**
  * One application's Premium Apps store on a FakeRest (paid credits, src/app/purchases.ts), as Discord answers it: its
- * SKUs (GET /applications/:app/skus), its entitlements (listed oldest first by `sku_ids`, `user_id`, `after`, `limit`
- * (100), `exclude_deleted` (true by default) and `exclude_ended`; one by id; POST .../consume answers 204, and 404 for
- * one it doesn't have), and user subscriptions (GET /skus/:sku/subscriptions?user_id=). `consumeFails` refuses that
- * many consumes with a 500. Other requests return undefined (the FakeRest's own handling).
+ * SKUs (GET /applications/:app/skus), its entitlements (listed by `sku_ids`, `user_id`, `before`, `after`, `limit`
+ * (100), `exclude_deleted` (true by default) and `exclude_ended`: with `after`, the oldest after it first; without, the
+ * newest first; one by id; POST .../consume answers 204, and 404 for one it doesn't have), and user subscriptions
+ * (GET /skus/:sku/subscriptions?user_id=). `consumeFails` refuses that many consumes with a 500. Other requests return
+ * undefined (the FakeRest's own handling).
  */
 export class FakeStore {
   readonly applicationId: string;
@@ -444,12 +445,13 @@ export class FakeStore {
     if (req.method === "GET" && path === `/applications/${app}/skus`) return { body: this.skus };
     if (req.method === "GET" && path === `/applications/${app}/entitlements`) {
       const skus = query.get("sku_ids")?.split(",") ?? null;
-      const after = query.get("after"), user = query.get("user_id");
+      const after = query.get("after"), before = query.get("before"), user = query.get("user_id");
       const limit = Math.min(100, Number(query.get("limit") ?? 100));
       const listed = [...this.entitlements.values()]
-        .filter((e) => (!skus || skus.includes(e.sku_id)) && (!user || e.user_id === user) && (!after || BigInt(e.id) > BigInt(after)))
+        .filter((e) => (!skus || skus.includes(e.sku_id)) && (!user || e.user_id === user) && (!after || BigInt(e.id) > BigInt(after)) && (!before || BigInt(e.id) < BigInt(before)))
         .filter((e) => (query.get("exclude_deleted") === "false" || !e.deleted) && (query.get("exclude_ended") !== "true" || !e.ends_at || Date.parse(e.ends_at) > Date.now()))
-        .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+        // As Discord: ascending from `after`; without it, newest first.
+        .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1) * (after ? 1 : -1));
       return { body: listed.slice(0, limit) };
     }
     const one = new RegExp(`^/applications/${app}/entitlements/(\\d+)(/consume)?$`).exec(path);
