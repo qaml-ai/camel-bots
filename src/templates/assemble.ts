@@ -55,6 +55,11 @@ export interface Added {
   botTs: { rewritten: boolean; imports: string[]; compose: string[] };
   /** NOTES.md lines about the added modules, to append. */
   notes: string;
+  /**
+   * lib/core's version in the bot (null: before versions, 1) and in the templates. A bot's older core explains its
+   * lib/core conflicts (the templates' core changed since); the same version means the builder changed those files.
+   */
+  core: { bot: number | null; templates: number };
   problems: string[];
 }
 
@@ -122,6 +127,17 @@ export function resolveModules(ids: readonly string[], catalog: readonly Catalog
   return { modules: placed, problems };
 }
 
+/** lib/core's version in a version.ts's text (`export const CORE_VERSION = 2`), or null without one. */
+export function coreVersion(versionTs: string | undefined): number | null {
+  const found = /\bCORE_VERSION\s*=\s*(\d+)/.exec(versionTs ?? "");
+  return found ? Number(found[1]) : null;
+}
+
+/** The templates' lib/core version. */
+export function templatesCoreVersion(dir = TEMPLATES): number {
+  return coreVersion(readFileSync(posix.join(dir, "lib", "core", "version.ts"), "utf8")) ?? 1;
+}
+
 /** A module id as a name in bot.ts: "ai-helpdesk" → aiHelpdesk. */
 export function importName(id: string): string {
   return id.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
@@ -176,19 +192,20 @@ export async function notesFor(modules: readonly CatalogEntry[], dir = TEMPLATES
   return lines.join("\n");
 }
 
-const NOTES_HEAD = [
+const notesHead = (version: number) => [
   "## Modules",
   "",
   "This bot is put together from modules (`lib/`), listed in `bot.ts`'s `compose([...])`; messages go through them in that",
   "order. Each module's README.md says what it does and where to change it; `lib/core/README.md` says how modules work",
-  "(settings, posting, timers, the queue). Staff change settings with `/settings`; `/help` lists the commands.",
+  "(settings, posting, timers, the queue, the bus). Staff change settings with `/settings`; `/help` lists the commands.",
   "The bot's own features go in a module of their own, last in the list.",
+  `lib/core is version ${version} (\`lib/core/version.ts\`): modules added later expect at least that.`,
   "",
 ].join("\n");
 
 /** NOTES.md's `## Modules` section for these modules (what each is, where to change it), ending with a newline. */
 export async function modulesSection(modules: readonly CatalogEntry[], dir = TEMPLATES): Promise<string> {
-  return `${NOTES_HEAD}${await notesFor(modules, dir)}\n`;
+  return `${notesHead(templatesCoreVersion(dir))}${await notesFor(modules, dir)}\n`;
 }
 
 /**
@@ -251,6 +268,7 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
   problems.push(...sizeProblems({ ...existing, ...files }));
   return {
     files, conflicts, added: added.map(entry => entry.id), problems,
+    core: { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) },
     botTs: { rewritten: rewritten && added.length > 0, imports: added.map(entry => importLine(entry.id)), compose: added.map(entry => importName(entry.id)) },
     notes: await notesFor(added, dir),
   };
