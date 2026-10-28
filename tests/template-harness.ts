@@ -12,7 +12,7 @@ import { commandCharacters, COMMAND_LIMITS } from "../src/discord/commands.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { BotEvent, BotHost, BotManifest, BotVersion, DecisionItem, EventOutcome, HandlerName, Json, SqlRow, SqlValue } from "../src/types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, DecisionItem, EventOutcome, FetchedMessage, FetchOptions, HandlerName, Json, SqlRow, SqlValue } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
 /** Snowflake-shaped ids: two servers, their channels, three people. */
@@ -106,6 +106,8 @@ export class TemplateRig {
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
   readonly refuseRoles = new Map<string, string>();
+  /** What fetchMessages reads back from a channel or thread, oldest first (a ticket's messages, say). */
+  readonly history = new Map<string, FetchedMessage[]>();
   ai: BotHost["ai"] = async request => ({ text: `echo: ${request.prompt ?? ""}` });
   decide: BotHost["decide"] = async request => {
     const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: 0.01 }])) });
@@ -168,6 +170,16 @@ export class TemplateRig {
     } as BotEvent);
   }
 
+  /** Someone joining or leaving a server (the `member` handler; Cy by default). */
+  member(action: "join" | "leave", options: { guild?: string; user?: Person; bot?: true } = {}): Promise<Run> {
+    const user = options.user ?? { id: IDS.cy, name: "Cy" };
+    return this.run({
+      kind: "member", bot: BOT, guild: options.guild ?? IDS.guildA, channel: null, at: Date.now(), action,
+      user: { ...user, avatar: `https://cdn.discordapp.com/embed/avatars/${Number(user.id.slice(-1)) % 5}.png` },
+      member: { bot: options.bot === true, ...(action === "join" ? { joinedAt: Date.now() } : {}) },
+    } as BotEvent);
+  }
+
   /** A click (or a form's submit, with `modal` and `fields`) on a component of the bot's message `messageId`. */
   click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; guild?: string; channel?: string; user?: Person } = {}): Promise<Run> {
     return this.run({
@@ -215,8 +227,10 @@ export class TemplateRig {
     const calls: Run["calls"] = [];
     const sql: string[] = [];
     const roles = this.roles;
+    const history = this.history;
     const recording = new RecordingDiscordHost(event, {
       manifest: this.version.manifest,
+      history: async (channel, query) => fetchPage(history.get(channel) ?? [], query),
       // As a preview's test server: Ada first, so she owns it (getServer).
       people: Object.entries(NAMES).map(([id, name]) => ({ id, name })),
       sent: async id => this.sent.has(id),
@@ -287,6 +301,14 @@ export class TemplateRig {
     this.runs.push(run);
     return run;
   }
+}
+
+/** Messages as Discord pages them: the newest `limit`, or the `limit` before or after a message; oldest first. */
+function fetchPage(messages: readonly FetchedMessage[], query: FetchOptions & { limit: number }): FetchedMessage[] {
+  const before = query.before ? BigInt(query.before) : null, after = query.after ? BigInt(query.after) : null;
+  const sorted = [...messages].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+  if (after !== null) return sorted.filter(message => BigInt(message.id) > after).slice(0, query.limit);
+  return sorted.filter(message => before === null || BigInt(message.id) < before).slice(-query.limit);
 }
 
 /** Every text of a message (content, embeds, a layout's texts and button labels), joined: what a test reads. */
