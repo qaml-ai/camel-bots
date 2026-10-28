@@ -508,6 +508,7 @@ export interface BotHost {
     deleteRole(role: Snowflake): Promise<void>;
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /** Any of the bot's servers (null: the event's, or the bot's only one): its name, icon, owner, member and boost counts. */
     getServer(guild: Snowflake | null): Promise<ServerInfo>;

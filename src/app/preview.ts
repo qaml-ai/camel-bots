@@ -664,7 +664,6 @@ export class RecordingDiscordHost implements DiscordHost {
 
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */
   async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember> {
-    requireCapability(this.manifest, ["roles", "moderation"], "fetchMember");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
     return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: this.rolesOf(id), joinedAt: Date.now() - 30 * 86_400_000 };

@@ -736,7 +736,7 @@ declare module "camel-bots" {
        * elsewhere, which throws "this bot isn't added to channel …".
        */
       fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
-      // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
+      // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; fetchMember nothing). Only in the bot's
       // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
       // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
       // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
@@ -764,7 +764,10 @@ declare module "camel-bots" {
       deleteRole(role: Snowflake): Promise<void>;
       /** The server's roles, highest first (@everyone, whose id is the server's, last). */
       listRoles(guild: Snowflake): Promise<GuildRole[]>;
-      /** A member's roles and when they joined; null when they aren't in the server. */
+      /**
+       * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
+       * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
+       */
       fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
       // Reads of the bot's servers (`guild`: the event's by default, or the bot's only one).
       /** Its name, icon, owner, member and online counts, and boosts: needs nothing in the manifest. */
