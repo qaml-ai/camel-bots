@@ -237,10 +237,11 @@ since 2026-10-19 (no text-to-speech of replies, no `ctx.voice.say`). camelRun ho
 DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the
 speakers' names to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance`
 webhooks into `speech` events (transcripts) for bots with a speech handler. What a call costs (the model's tokens,
-transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`, once per
-`voice.speech.ended` in `voice_speech_costs`). Calls in progress are `voice_calls` rows; logs say `voice_joined`,
-`voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status and code:
-`REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
+transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`: each
+`voice.utterance`'s and `voice.speech.ended`'s cost as it comes, once per event, and the rest of the call's total at
+`voice.session.ended`, once per call, in `voice_session_spend`). Calls in progress are `voice_calls` rows; logs say
+`voice_joined`, `voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status
+and code: `REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
 `voice_realtime_agent_failed`. camelRun's own logs time the model (`voice_turn_latency` `Path=realtime`) and its
 ask_agent (`voice_realtime_ask_agent`). `scripts/ops.ts voice` lists the released bots that listen and the removed
 APIs their code still calls.

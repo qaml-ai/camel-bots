@@ -27,8 +27,9 @@
  *   kicked…) sends the leave OP 4 and says why in the bot's logs. A call whose realtime brain lost its provider
  *   (`realtime_failed`) joins again once: in its own voice, or in the default voice when its voice was what failed
  *   (`realtimeFailure`; a voice camelRun refuses at the start, `voiceRefused`, too). camelRun's end-user credits keep
- *   the bot's day: the session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. Each
- *   utterance's cost is recorded on the bot's day (bot_ai_spend) for the dashboard.
+ *   the bot's day: the session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. What a
+ *   call costs is recorded on the bot's day (bot_ai_spend) for the dashboard: each utterance's and speech's as it comes,
+ *   and the rest of its total when it ends (voice_session_spend).
  *
  * The voice token is passed to camelRun and never logged or stored here.
  */
@@ -930,7 +931,7 @@ export class VoiceCalls {
       };
       if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
     } else if (!(await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, 0) on conflict do nothing", [id, call.bot])).rowCount) return;
-    await this.#spent(call.bot, Number(data.costUsd) || 0);
+    await this.#spent(call.bot, call.session!, Number(data.costUsd) || 0);
   }
 
   /** Servers an auto-join is being tried in (app:guild), so one person's moves try once at a time. */
@@ -959,12 +960,40 @@ export class VoiceCalls {
     })());
   }
 
-  /** What a call cost the bot, on its day for the dashboard (bot_ai_spend). */
-  async #spent(bot: string, usd: number): Promise<void> {
+  /**
+   * Part of what a call cost the bot (an utterance's, a speech's), on its day for the dashboard (bot_ai_spend) and
+   * counted on the call (voice_session_spend), so that its end adds only the rest. Nothing once the call has ended: its
+   * total had this part already.
+   */
+  async #spent(bot: string, session: string, usd: number): Promise<void> {
     if (!(usd > 0)) return;
     await this.#options.db.query(`
-      insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
+      with counted as (
+        insert into voice_session_spend as s (session, bot, counted_usd) values ($2, $1, $3::numeric)
+        on conflict (session) do update set counted_usd = s.counted_usd + excluded.counted_usd, updated_at = now() where s.total_usd is null
+        returning s.bot
+      )
+      insert into bot_ai_spend (bot, day, usd) select bot, (now() at time zone 'utc')::date, $3::numeric from counted
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, session, usd]);
+  }
+
+  /**
+   * A call ended: the rest of its total (camelRun's costUsd less what its utterances and speeches put on the bot's day),
+   * on the bot's day for the dashboard, once per call. camelRun sends no event for most of a realtime call's cost (the
+   * model listening to everyone, choosing to stay silent, answers cut off or never played): only its total has it.
+   * The rest goes on the day the call ended, so a call that crossed midnight UTC puts its earlier day's part on the next
+   * (a call lasts 4 hours at most, camelRun's maxMinutes, and the bot's day ends it on `budget`).
+   */
+  async #spentRest(bot: string, session: string, total: number): Promise<void> {
+    if (!(total > 0)) return;
+    await this.#options.db.query(`
+      with ended as (
+        insert into voice_session_spend as s (session, bot, total_usd) values ($2, $1, $3::numeric)
+        on conflict (session) do update set total_usd = excluded.total_usd, updated_at = now() where s.total_usd is null
+        returning s.bot, greatest(s.total_usd - s.counted_usd, 0) as rest
+      )
+      insert into bot_ai_spend (bot, day, usd) select bot, (now() at time zone 'utc')::date, rest from ended where rest > 0
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, session, total]);
   }
 
   /**
@@ -976,14 +1005,12 @@ export class VoiceCalls {
     const { rows: [call] } = await db.query<Call>("select * from voice_calls where session = $1", [data.session]);
     const bot = call?.bot ?? (typeof data.metadata?.botId === "string" ? data.metadata.botId : null);
     log("voice_spoke", { bot, session: data.session, speech: data.speechId ?? null, reason: data.reason ?? null, by: data.by ?? null, seconds: data.seconds ?? null });
-    if (!bot) return;
+    if (!bot || typeof data.session !== "string") return;
     const usd = Number(data.costUsd) || 0;
     if (!(usd > 0)) return;
     const counted = await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, $3) on conflict do nothing", [id, bot, usd]);
     if (!counted.rowCount) return;
-    await db.query(`
-      insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
+    await this.#spent(bot, data.session, usd);
   }
 
   /**
@@ -1014,7 +1041,10 @@ export class VoiceCalls {
     return { user: { id: user, name: "" }, roles: [] };
   }
 
-  /** camelRun ended a session: the bot leaves the channel (on the node holding its connection), and its logs say why. */
+  /**
+   * camelRun ended a session: the rest of its cost goes on the bot's day, the bot leaves the channel (on the node holding
+   * its connection), and its logs say why.
+   */
   async #sessionEnded(data: Record<string, any>): Promise<void> {
     const { rows: [call] } = await this.#options.db.query<Call>("select * from voice_calls where session = $1", [data.session]);
     const reason = typeof data.reason === "string" ? data.reason : "error";
@@ -1028,7 +1058,10 @@ export class VoiceCalls {
       [data.session, bot, String(data.guildId ?? call?.guild ?? ""), reason, Number(data.startedAt) || null, Number(data.endedAt) || Date.now(), Number(data.utterances) || 0, Number(data.speechSeconds) || 0, Number(data.costUsd) || 0])
         .then(() => this.#options.db.query("delete from voice_turns where asked_at < now() - interval '30 days'"))
         .then(() => this.#options.db.query("delete from voice_sessions_ended where ended_at < now() - interval '30 days'"))
+        .then(() => this.#options.db.query("delete from voice_session_spend where updated_at < now() - interval '30 days'"))
         .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
+      // The rest of its cost on the bot's day: a failure fails the webhook, and camelRun's retry adds it (once).
+      await this.#spentRest(bot, data.session, Number(data.costUsd) || 0);
     }
     if (!call) return;
     const failure = call.speak && call.realtime ? realtimeFailure(data, call.options?.voiceProvider) : null;

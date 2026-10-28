@@ -19,11 +19,13 @@ import { BUILDER_BUCKET, bucketSpent, type EndUserCredits } from "../app/credits
  *    while the day lasts (Builder.admit, and the watcher's rounds).
  *  - previews: a person's test runs' AI, ctx.ai and their preview agents' turns (builder_preview_spend), and the pictures
  *    their camel-builder drew (draw_picture charges them on the same row).
- *  - bots: each bot's own AI in production, ctx.ai and its agents' turns (bot_ai_spend).
+ *  - bots: each bot's own AI in production, ctx.ai, its agents' turns and its voice calls (bot_ai_spend; a call's
+ *    utterances and speeches as they come, the rest of its total when it ends: src/app/voice.ts).
  *  - the profiler (profiler_spend_daily), reading published bots for the dashboard.
  * The rest of the day's total is "other" ("not matched to anyone"): staging's and dev's, which share the tenant; turns
- * read too late; days before a record began. Our records can come to more than camelRun's meter for a day (a turn
- * that crosses midnight, a catalog estimate against the provider's price): never a negative "other", but `over_usd`.
+ * read too late; voice calls still going; days before a record began. Our records can come to more than camelRun's
+ * meter for a day (a turn or a voice call that crosses midnight, a catalog estimate against the provider's price):
+ * never a negative "other", but `over_usd`.
  */
 
 /** Today, as a UTC date, in SQL. */

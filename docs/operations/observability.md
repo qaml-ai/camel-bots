@@ -245,15 +245,15 @@ wrote):
 | camelRun's total | `camelrun_usage_daily` (day, model, kind) | the watcher, every round: `GET /v1/usage`, the month so far (yesterday at least). The month's total is saved first, on its own, as `camelrun_spend` (the cap's 50% and 80% findings read it), then the rows, each replaced as it grows: a failure keeping the rows (`ops_camelrun_usage_failed`) never leaves the cap's reading stale. Rows that aren't a real day are left out; a day, model and kind met twice is summed. Once, in the watcher's background reads, a year back (a two-minute read; `ops_state` `camelrun_usage` keeps the first day read). | a year, from the first read |
 | camel-builder | `builder_spend_daily` (owner, day, agent) | each person's `builder` bucket of camelRun's end-user credits today (which counts their turns, compactions, audio, workers, drawings, pictures described and previews' AI), less their `builder_preview_spend` row; camelRun answers for today only, so it is read while the day lasts: as a message is let through (`Builder.admit` reads it anyway; the write is never waited for and never fails the message), and by the watcher for those writing in the last 20 minutes. A day is closed on its last reading once it is over (2 minutes past midnight: `closed`, `unread` when it had none: what earlier limits that day counted, before credits). A day only grows, so its highest reading is kept, and only while their `builder_agents` row still says that day and agent: a reading taken as their next day began counts for nothing. An agent made again mid-day has its own row; the day's is their sum. A timeout, a network failure, a 429 or a 5xx ends the watcher's round, and the next goes on. | read from `ops_state` `spend_capture_from` (the release), each person's last day before it too; before that, rebuilt from history |
 | test runs | `builder_preview_spend` (owner, day) | ctx.ai and preview agents' turns, as they are charged to the person's builder budget | all time |
-| bots' own AI | `bot_ai_spend` (bot, day) | ctx.ai, audio, images and agents' turns in production | all time (a deleted bot's stays, with no owner) |
+| bots' own AI | `bot_ai_spend` (bot, day) | ctx.ai, audio, images and agents' turns in production, and voice calls: each utterance's and speech's cost as camelRun reports it, and the rest of the call's total (the realtime model listening, staying silent, answers cut off or never played) when it ends, on that day (`voice_session_spend`, once per call; src/app/voice.ts) | all time (a deleted bot's stays, with no owner); voice calls' whole cost since `voice_session_spend`'s first row; before it, only what was heard and what played (about 40% of it; the rest is in "not matched") |
 | the profiler | `profiler_spend_daily` (day) | each run, as its month's spend is added | from its start (2026-10-12; seeded from its `bot_insight` events) |
 | not matched to anyone | (the rest) | camelRun's total less all of the above | |
 
 "Not matched to anyone" (the tool's `other_usd`) is staging and dev (if they share the tenant), a builder day's spend
-after its last reading (the last 20 minutes before midnight of someone who then stopped writing), and any day before a
-record began.
-Our records can come to more than camelRun's meter for a day (a reply that crosses midnight, a catalog estimate against
-the provider's price): it is then 0, never negative, and `over_usd` says by how much.
+after its last reading (the last 20 minutes before midnight of someone who then stopped writing), voice calls still
+going (most of a call's cost is recorded when it ends), and any day before a record began.
+Our records can come to more than camelRun's meter for a day (a reply or a voice call that crosses midnight, a catalog
+estimate against the provider's price): it is then 0, never negative, and `over_usd` says by how much.
 
 **The spend backfill.** Once, after `builder_daily`'s backfill and the same way (claimed in `ops_state`
 `builder_spend_backfill`, a person a second, resumable after a drain, a failing person tried 5 times then given up on,

@@ -468,6 +468,17 @@ test("a call's realtime brain: the owner's voice, who speaks by name, transcript
   assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1/speak"));
   assert.equal(await w.command("mochi", "leave"), "left");
 
+  // The call ends: the rest of its total (the model listening, staying silent, the answer cut off: camelRun reports
+  // those in no event of their own) goes on the bot's day, once, whichever node has it. A speech that ended before the
+  // end but reached us after it adds nothing: the total had it.
+  const end = { id: "evt_end", type: "voice.session.ended", created: 1, data: { session: "vs_1", guildId: GUILD, reason: "requested", startedAt: Date.now() - 60_000, endedAt: Date.now(), utterances: 2, speechSeconds: 3, costUsd: 1.25, metadata: { botId: "mochi" } } };
+  assert.equal((await w.webhook(b, end)).status, 204);
+  assert.ok(Math.abs(await spent() - 1.25) < 1e-9, "the call's whole cost");
+  assert.equal((await w.webhook(a, end)).status, 204);
+  assert.equal((await w.webhook(b, ended("evt_5", 0.05))).status, 204);
+  assert.ok(Math.abs(await spent() - 1.25) < 1e-9, "once");
+  assert.deepEqual((await a.db.query("select bot, counted_usd::float, total_usd::float from voice_session_spend")).rows, [{ bot: "mochi", counted_usd: 0.2504, total_usd: 1.25 }]);
+
   // camelRun can't start a realtime brain (no provider key): the bot hears voice isn't available, and the shard leaves.
   camelRun.state.refuse = { status: 400, code: "REALTIME_UNAVAILABLE" };
   assert.equal(await w.join("mochi", VOICE, "vsess-2"), "no: Voice isn't available right now");
@@ -667,6 +678,10 @@ test("voice options: a session made as the bot asked (its style in the persona, 
   const end = { id: "evt_e1", type: "voice.session.ended", created: 1, data: { session: "vs_1", guildId: GUILD, reason: "requested", startedAt: Date.now() - 60_000, endedAt: Date.now(), utterances: 5, speechSeconds: 12, costUsd: 0.004, metadata: { botId: "talky" } } };
   assert.equal((await w.webhook(b, end)).status, 204);
   assert.deepEqual((await a.db.query("select bot, reason, utterances from voice_sessions_ended")).rows, [{ bot: "talky", reason: "requested", utterances: 5 }]);
+  // And the rest of its total on the bot's day, once: its three utterances were $0.003 of $0.004.
+  assert.ok(Math.abs(await spent() - 0.004) < 1e-9);
+  assert.equal((await w.webhook(a, end)).status, 204);
+  assert.ok(Math.abs(await spent() - 0.004) < 1e-9);
 });
 
 test("previews do voice as live: only voice channels join, stop needs a call, and a channel option picks Lounge", { skip, timeout: 120_000 }, async () => {
