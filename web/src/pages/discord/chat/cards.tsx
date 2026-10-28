@@ -2,7 +2,7 @@ import type { ChatInput, InputAnswer, InputValue, ToolPart } from "@camelai/run/
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Bot, type BuilderChat, type DiscordApp } from "@/api";
+import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
 import { errorText, keys, storeApp, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
@@ -380,7 +380,8 @@ function TokenCard({ part, chat, bots }: CardProps) {
   const client = useQueryClient();
   const input = part.state === "input_required" ? part.input : undefined;
   const id = tokenRequestId(input?.detail.url);
-  const request = useQuery({ queryKey: ["builder", "token-requests", id], queryFn: () => api.tokenRequest(id!), enabled: !!id, retry: false });
+  // Read again on coming back to the tab: the token may have gone in on its page meanwhile (a DM's link).
+  const request = useQuery({ queryKey: ["builder", "token-requests", id], queryFn: () => api.tokenRequest(id!), enabled: !!id, retry: false, refetchOnWindowFocus: true });
   const [connected, setConnected] = useState<DiscordApp | null>(null);
   const [codeGrant, setCodeGrant] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -456,7 +457,11 @@ function TokenCard({ part, chat, bots }: CardProps) {
             setChecking(true);
             try {
               const check = await api.checkAppToken(token).catch(setupFailed);
-              const done = await api.submitTokenRequest(id, token).catch(setupFailed);
+              const done = await api.submitTokenRequest(id, token).catch((error: unknown) => {
+                // Closed meanwhile (a token went in on its page): read it again, so the card shows where it stands.
+                if (error instanceof ApiError && error.status === 409) void client.invalidateQueries({ queryKey: ["builder", "token-requests", id] });
+                return setupFailed(error);
+              });
               setCodeGrant(check.requiresCodeGrant);
               storeApp(client, done.app);
               void client.invalidateQueries({ queryKey: keys.apps });

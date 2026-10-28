@@ -52,7 +52,11 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
               appId={asked.app?.id}
               onToken={async (token) => {
                 const check = await api.checkAppToken(token).catch(setupFailed);
-                const done = await api.submitTokenRequest(requestId, token).catch(setupFailed);
+                const done = await api.submitTokenRequest(requestId, token).catch((error: unknown) => {
+                  // Closed meanwhile (a token went in elsewhere, or it expired): read it again, so the page says so.
+                  if (error instanceof ApiError && error.status === 409) void client.invalidateQueries({ queryKey: ["builder", "token-requests", requestId] });
+                  return setupFailed(error);
+                });
                 storeApp(client, done.app);
                 void client.invalidateQueries({ queryKey: keys.apps });
                 void client.invalidateQueries({ queryKey: ["builder", "token-requests", requestId] });
