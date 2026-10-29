@@ -1,9 +1,9 @@
 # Verification
 
 New members prove they're a person before they see the server: one button, a check that fits how risky the account
-looks, an optional link to a Roblox or Minecraft account, and staff review for the cases the checks can't settle.
-Raid mode makes it stricter when many new accounts arrive at once. By default it asks servers for Manage Roles and
-nothing else.
+looks, an optional Roblox link through the roblox module, or a Minecraft name, and staff review for the cases the
+checks can't settle. Raid mode makes it stricter when many new accounts arrive at once. By default it asks servers for
+Manage Roles and nothing else.
 
 Module id `verification`, command group `verify`, tables `verification_…`, customIds `verification:…`, forms
 `verification-…`. Catalog order 20: after moderation (10), before welcome (30). It has no message handler.
@@ -22,16 +22,16 @@ What they ask for:
 |---|---|---|
 | A button that gives a role | nearly all | The panel and the Verified role |
 | Staff review of joins | 25% | Review cards, a pending list, approve and deny |
-| Linking a Roblox or Minecraft account | 16% | Profile words for Roblox, a name lookup for Minecraft, group ranks to roles |
+| Linking a Roblox or Minecraft account | 16% | Roblox through the roblox module (camel's link page); a name lookup for Minecraft |
 | Agreeing to the rules | 8% | A rules step that the check doubles as |
 | Raid mode | 7% | Raid mode with an end time |
 
 Summaries also name: CAPTCHAs, math and quiz checks, account age, alt flags ("flags possible alternate accounts", the
 most-used one in its category), logs of who verified, locking channels until people verify, nicknames from the game
-name, group ranks to roles, and network-wide blacklists.
+name and group ranks to roles (both the roblox module's), and network-wide blacklists.
 
 **The jobs.** Keep spam and raid accounts out without making real people wait. Give the right roles to the people
-who pass. Tell staff who got in and who is waiting. Link game accounts so roles and names match the game.
+who pass. Tell staff who got in and who is waiting. Link Minecraft names, and Roblox accounts through the roblox module.
 
 **Who touches it.**
 - *The owner* runs `/verify setup` once (about two minutes) and maybe opens `/settings`.
@@ -60,7 +60,8 @@ code in the Roblox profile's About text (some require the About to hold nothing 
 bot reads Roblox's public web APIs, then gives roles from the member's rank in the server's Roblox group and a
 nickname built from their Roblox name and rank, with an update command when ranks change. Police and military
 roleplay servers lean on rank-to-role binds. Complaints: numbers in codes get hidden by Roblox's text filter, ranks
-don't update by themselves, and paid tiers.
+don't update by themselves, and paid tiers. camel now has its own link page (`ctx.roblox.linked`, with Roblox's
+sign-in), which the roblox module uses, so verification checks no codes.
 
 **Alt detectors.** They score a join on account age (most use 7 days), a default avatar and the name, and ping staff
 above a line. The strongest send people to a web page that compares IP addresses, cookies and devices. Their own docs
@@ -102,9 +103,9 @@ turns off.
    preview, and every channel change the bot makes is stored and can be undone.
 4. **Nobody already here is punished.** Members from before setup, and members coming back, get in with one tap. A
    server moving from another bot keeps its role: members who have it are already verified.
-5. **Honest proof.** A Roblox link is proven: the person put words the bot chose in that Roblox profile. A Minecraft
-   name is only claimed: anyone can type anyone's name. The cards say which. One game account per member doubles as
-   the best alt signal a bot inside Discord has.
+5. **Honest proof.** A Roblox link is proven on camel's page (Roblox's sign-in, or words in the profile when that
+   fails). A Minecraft name is only claimed: anyone can type anyone's name. The cards say which. One game account per
+   member doubles as the best alt signal a bot inside Discord has.
 6. **Raid mode is one state with an end, shared.** It lives in core (v2), so verification, moderation and welcome see
    the same raid. Verification starts it from a burst of new accounts pressing Verify (always visible) or joins (when
    the bot sees them), says so once, ends by itself after 30 quiet minutes, and by default makes checks stricter
@@ -129,7 +130,7 @@ In config.ts, off by default:
   picked channels, and undoes it all. The two flags go together: `channels` is what makes a channel, and only
   `manageChannels` may set @everyone's permissions, which #verify needs once @everyone's View Channels is off. On
   Discord's screen they ask for the same permissions either way.
-- `KICKS` and `NICKNAMES`: add `moderation` (Kick Members, Ban Members, Timeout Members, Manage Nicknames).
+- `KICKS`: adds `moderation` (Kick Members, Ban Members, Timeout Members, Manage Nicknames).
 
 Never `messages`.
 
@@ -279,8 +280,7 @@ gate. The ones that press are the ones the checks must handle, and those are alw
 ## 5. Members' side and staff's side
 
 All member steps are private replies to the panel's button, edited in place as they go (`ctx.discord.edit` on the
-component's message). A check expires after 15 minutes (30 for Roblox words): its row is gone, and a tap on it says
-so.
+component's message). A check expires after 15 minutes: its row is gone, and a tap on it says so.
 
 ### The panel (in #verify)
 
@@ -293,8 +293,9 @@ To keep out spam accounts, new members verify before they see the rest of the se
 [✅ Verify]
 ```
 
-The text is the "Panel message" setting (`{server}` is the server's name). With `GAME` set, the second line is "This
-server links your Roblox account. It takes about a minute." (or Minecraft), and the button "Verify with Roblox". With
+The text is the "Panel message" setting (`{server}` is the server's name). With the roblox module in the bot and
+Linking a Roblox account is required on, the second line is "This server links your Roblox account. It takes about a
+minute." and the button "Verify with Roblox". With `GAME = "minecraft"`, the same with Minecraft. With
 the tickets module in the bot, a second button **I need help** (tickets' own `tickets:open:verify-help`) opens a
 "Verification help" ticket in #verify (section 12).
 
@@ -305,7 +306,9 @@ one account hammering the button can't use up the bot's time. Then, in this orde
 1. **Raid mode paused:** "Verification is paused for a little while because lots of new accounts arrived at once.
    Please try again {in 25 minutes}."
 2. **Already verified** (has the Verified role, and not the Unverified role): "You're already verified. 👍" With
-   `GAME`: "Your Roblox account is **{name}**." and **Update my roles**, **Link a different account**.
+   the roblox module: "Your Roblox account is **{name}**." (from `roblox.account(guild, user)`), with roblox's own
+   **Update my roles** (`roblox:me`) and a link button **Change account** (`ctx.roblox.linkUrl()`). With `GAME =
+   "minecraft"`: "Your Minecraft name is **{name}**." and **Link a different account**.
 3. **Waiting for staff:** "Staff haven't looked at your request yet. You'll see the server as soon as they let you in.
    You don't need to stay here."
 4. **Turned away:** "Staff couldn't let you in. They said “{reason}”." (without a reason, the first sentence only)
@@ -434,64 +437,23 @@ only that person and is deleted after 5 minutes (a timer). Deny all sends no pin
 to #verify (it is when the bot made it); otherwise core.post shows the problem and people find out on their next
 press.
 
-### Linking a Roblox account (`GAME = "roblox"`)
+### Linking a Roblox account (the roblox module)
 
-With "Linking is required" on, the link replaces the emoji: editing a Roblox profile is a stronger check than a tap.
-Off, members who pass get "Link your Roblox account too? It gives you your group roles." and **Link Roblox**.
+With the roblox module in the bot and **Linking a Roblox account is required** on (the default), the link replaces the
+emoji. Verification calls `roblox.check(guild, user)`.
+- `unlinked`: its own card, "### Link your Roblox account" "This server uses your Roblox account. Press **Link
+  Roblox**, then **Link with Roblox** on camel's page. Come back and press **Done**." with a link button **Link
+  Roblox** (`ctx.roblox.linkUrl()`) and **Done** (`verification:rbx:done:<attempt>`, a 5-second cooldown), which calls
+  `check` again.
+- `ok`: the link counts as the challenge. The other signals still apply as after a tap (a young Discord account or
+  raid mode's Stricter adds the question; Check names; staff review's rules), then the pass, `via: "roblox"`.
+- `young`, `group`, `banned`, `shared`: the staff path with `staffText` as the reason, or `text` to the member when
+  staff review is Never or there's no staff channel.
+- `busy`: "Roblox is busy right now. Try again in a minute." It is never a miss.
 
-1. "This server links your Roblox account. Press below and type your Roblox username." **Enter my Roblox username**
-   opens `verification-roblox` (one field, "Roblox username", 3 to 20 characters).
-2. Lookup: `POST https://users.roblox.com/v1/usernames/users` with `{"usernames":[name],"excludeBannedUsers":true}`
-   gives the id and names, then `GET https://users.roblox.com/v1/users/{id}` gives `created`, `isBanned` and
-   `description`, and `GET https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={id}&size=150x150&format=Png`
-   a picture. All three work without signing in (checked 2026-10-28; the website hides About from signed-out
-   visitors, the API doesn't).
-   - Not found: "There's no Roblox account called “{name}”. Check the spelling and try again." with the button again.
-   - Banned: "That Roblox account is banned on Roblox, so it can't be linked."
-   - Too new (with "Roblox accounts younger than"): "That Roblox account is too new to link here. It can link from
-     {date}."
-3. One card asks "is this you" and gives the words, so there's no extra step:
-
-   ```
-   ### Is this you?                                                           [headshot]
-   **{displayName}** (@{name}). On Roblox since {Month year}.
-   If it is, put these words anywhere in your Roblox profile's About section, then press Check.
-   **maple otter cloud**
-   1. Open your profile with the button below, or in the Roblox app.
-   2. Edit your About, add the words, and save.
-   3. Come back here and press Check.
-   -# You can take the words out once you're in. They work for 30 minutes.
-   [Check]  [Open my Roblox profile]  [New words]  [That's not me]
-   [I can't change my About]
-   ```
-
-   Three words from `WORDS` in config.ts (about 200 everyday words: colors, animals, food, nature, none that
-   Roblox's filter is likely to hide). Words, not numbers: Roblox's filter can hide numbers as ###. Three is enough:
-   they are new for each attempt and live 30 minutes, and they're quick to type on a phone. The rest of the About
-   can stay. **Open my Roblox profile** is a link button to `https://www.roblox.com/users/{id}/profile`, which opens
-   the app on phones.
-4. **Check** reads the description again (one fetch, at most one Check per person each 10 s, via `core.cooldown`).
-   Found (the three words in order, any case, anything between them): linked. Not found: "I don't see the words yet.
-   Roblox can take a minute to update. Make sure you saved, then press Check again." Roblox hid some of them (### in
-   their place): "Roblox hid some of the words. Press New words to get others."
-5. **I can't change my About** (Roblox limits some accounts, younger players' among them): the staff path, with the
-   account stored as claimed: "They say their Roblox account is **{name}**, but couldn't add the words to its About."
-   With staff review "Never" or no staff channel: "Ask a staff member to let you in. Tell them your Roblox name."
-6. Linked: the Roblox group check, binds, nickname, then passing as above ("You're in! Your Roblox account
-   **{name}** is linked. You can take the words out of your About now."). With "One account per member" on and that
-   Roblox id linked to another member here: the staff path ("This Roblox account is already linked to {mention}.").
-7. **Group** ("Roblox group they must be in", an id): `GET https://groups.roblox.com/v2/users/{id}/groups/roles`. Not
-   in it: "You need to be in our Roblox group first. Join it, then press Check again." with a link button **Open the
-   group** (`https://www.roblox.com/communities/{group}`). **Rank roles** (binds, set in setup's **Roblox ranks**
-   page): each a rank range in a group (1 to 255) and a role. On linking and on **Update my roles**, the member gets
-   the bind roles their rank fits and loses the others (only bind roles are touched).
-8. **Nickname** (`NICKNAMES`): the "Nickname" setting, with `{roblox}` (username), `{display}` and `{rank}` (their
-   rank name in the group), cut to 32 characters. The owner and anyone above the bot are skipped (logged).
-
-Roblox answering 429 or failing: "Roblox is busy right now. Try again in a minute." It is never counted as a miss.
-
-What a Roblox link proves, said in the README and on the member record: they could edit that Roblox profile within
-the last 30 minutes. It doesn't prove who they are, their age, or that nobody else uses the account.
+Off: members who pass get "Link your Roblox account too? It gives you your group roles." with roblox's own **Link
+Roblox** button (`roblox:me`), which roblox answers. Roblox roles and the nickname are roblox's, given on
+`verification:verified`.
 
 ### Linking a Minecraft account (`GAME = "minecraft"`)
 
@@ -518,16 +480,18 @@ Through `core.post` (purpose "review"). A layout, accent yellow:
 {mention}. Their Discord account was made 5 hours ago. They joined 3 minutes ago.
 Staff are checking because their account is under a day old.
 They were asked “What brings you to this server?” and answered “my cousin plays here, I like the builds”.
-Their Roblox account is **builderman**, on Roblox since 2006.
+Their Roblox account is **builderman**, Sergeant in Ace Military.
 -# 1 miss before this. Made within a minute of 3 other accounts that tried to verify today.
 [Approve]  [Deny]  [More]
 ```
 
-Reasons, in plain words: "their account is under a day old", "the AI wasn't sure about their answer", "their name looks
-like it pretends to be staff", "this Roblox account is already linked to {mention}", "they say their Roblox account is
-{name} but couldn't prove it", "raid mode is on", "staff check everyone", "they say their Minecraft name is {name}",
-"they missed the question twice". Signals in the small line: misses, "answered very fast", "made within a minute of N
-other accounts that tried to verify today", "no profile picture" (Discord's default avatar), "turned away before".
+The Roblox line comes from `roblox.account` (with the roblox module in the bot). Reasons, in plain words: "their
+account is under a day old", "the AI wasn't sure about their answer", "their name looks like it pretends to be staff",
+"raid mode is on", "staff check everyone", "they say their Minecraft name is {name}", "they missed the question
+twice", and roblox's `staffText` reasons: "this Roblox account is already linked to {mention}", "their Roblox account
+is 3 days old (this server asks for 30)", "they aren't in {group} on Roblox" and "their Roblox account is banned on
+Roblox". Signals in the small line: misses, "answered very fast", "made within a minute of N other accounts that tried
+to verify today", "no profile picture" (Discord's default avatar), "turned away before".
 
 **While raid mode is on**, nobody gets a card of their own: the raid alert counts who is waiting, and staff use
 `/verify pending`. A raid of 300 is then one message, not 300.
@@ -544,13 +508,12 @@ other accounts that tried to verify today", "no profile picture" (Discord's defa
 
 | Command | Who | What |
 |---|---|---|
-| `setup` | Manage Server | The setup checklist (section 4). Also Roblox ranks (`GAME = "roblox"`): the binds, **Add a rank role** (a role picker whose choice opens `verification-bind`: lowest rank, highest rank, group id when not the main group). |
+| `setup` | Manage Server | The setup checklist (section 4). |
 | `pending` | Timeout Members | Who waits for staff, oldest first, 10 a page: "{mention}. Waiting 2 hours. Account 5 hours old. The AI wasn't sure about their answer." A select **Review someone** shows their card privately with Approve and Deny. **Deny all {n}** (with 2 or more) asks "Deny all 14? They'll be told “Too many new accounts at once. Please try again later.”" with **Deny all** and **Cancel**. |
-| `lookup member` | Timeout Members | Their record: "Verified 3 days ago by tapping the emoji." or "Let in by {staff}." / "Waiting for staff since …" / "Turned away by {staff}. They said “…”." / "Hasn't verified." Then the account's age, when they joined, misses today, rules agreed (when), linked accounts (proven or claimed). Buttons: **Verify now** or **Remove verification** (takes the roles: they verify again from the start), **Reset** (clears misses, breaks and a denial), **Unlink {game}**, **Re-check roles** (Roblox). |
+| `lookup member` | Timeout Members | Their record: "Verified 3 days ago by tapping the emoji." or "Let in by {staff}." / "Waiting for staff since …" / "Turned away by {staff}. They said “…”." / "Hasn't verified." Then the account's age, when they joined, misses today, rules agreed (when), a Minecraft name (claimed), and with the roblox module one line from `roblox.account` ("Roblox account **builderman**, Sergeant in Ace Military. More with /roblox whois."). Buttons: **Verify now** or **Remove verification** (takes the roles: they verify again from the start), **Reset** (clears misses, breaks and a denial), **Unlink Minecraft**. |
 | `raid state [for]` | Timeout Members | On ("Raid mode is on until {time}.") or off ("Raid mode is off."). `for`: "1h", "2h 30m"; the "Raid mode lasts" setting when left out. |
-| `update` | anyone (only with `GAME`) | "Update your roles from your linked account": the already-verified card, with **Update my roles** and **Link a different account**, for members who no longer see #verify. |
 
-Under 450 characters of command text, `update` included. Discord hides the staff commands from people without the
+Under 400 characters of command text. Discord hides the staff commands from people without the
 permission; servers can change who sees them in Server Settings > Integrations.
 
 **Command names.** Moderation's and welcome's specs also have a command named `setup`, and the three are often in one
@@ -647,14 +610,14 @@ The Verification page of /settings, in this order. Defaults are what most server
 | Raid mode lasts | duration (5m-24h) | 30m | How long verification's own starts keep it on, since the last burst; each new burst moves the end. |
 
 Only with `CHANNELS`: **Hide the verify channel after** (toggle, on: keeps verified members' channel list clean; with
-`GAME`, `/verify update` replaces the panel for them; changing it updates #verify's permissions). Only with `GAME`:
-**Linking is required** (on), **One account per member** (on), and for Roblox **Roblox group they must be in** (number,
-0: none) and **Roblox accounts younger than this can't link** (0s), or for Minecraft **Minecraft names** (Trust them /
-Staff confirm them). Only with `NICKNAMES`: **Nickname** (text 32, "{roblox}"). Only with `KICKS`: **Remove people who
-haven't verified after** (duration, 0s: off) and **Remove people after 6 misses in a day** (off).
+the roblox module, `/roblox verify` gives them Update; changing it updates #verify's permissions). Only with the roblox
+module: **Linking a Roblox account is required** (toggle, on; `hidden()` leaves it out otherwise). Only with `GAME =
+"minecraft"`: **Linking is required** (on), **One account per member** (on), **Minecraft names** (Trust them / Staff
+confirm them). Only with `KICKS`: **Remove people who haven't verified after** (duration, 0s: off) and **Remove people
+after 6 misses in a day** (off). The Roblox group, the Roblox account age and nicknames are roblox's own settings.
 
-**In code (config.ts)**, what camel-builder changes for the bot as a whole: `CHANNELS`, `KICKS` and `NICKNAMES`
-(false), `GAME` (null, "roblox" or "minecraft"), `EMOJI`, `WORDS`, `ANSWER_QUESTIONS` and the thresholds, the miss
+**In code (config.ts)**, what camel-builder changes for the bot as a whole: `CHANNELS` and `KICKS` (false), `GAME`
+(null or "minecraft"), `EMOJI`, `ANSWER_QUESTIONS` and the thresholds, the miss
 limits (3 in 10 minutes, 6 a day), the raid window (2 minutes, 1 for joins), the 30-day "new account" line for raids
 and the any-age multiple (3), the safety check's numbers (3 members, 2 days), and every text members and staff see.
 
@@ -666,15 +629,14 @@ All keys start with `guild_id`; Discord ids are TEXT.
 |---|---|---|---|
 | `verification_servers` | guild_id | started_at (the gate's start: step 2 done, else step 1), panel_channel, panel_message, verify_channel, made_channel (0/1), hidden (0/1), setup_by, members_seen, members_at (the safety check), warned_at | While the bot is in the server |
 | `verification_members` | guild_id, user_id | status (`started`, `verified`, `pending`, `denied`, `approved`, `removed`), via (`emoji`, `button`, `question`, `roblox`, `minecraft`, `staff`, `application`, `before-setup`, `returning`, `manual`), at, by (staff id or ""), name, account_at, joined_at (null when unknown), misses, misses_day, break_until, rules_at, reason (why staff), signals (JSON), answer, deny_reason, review_channel, review_message | Rows; `answer` cleared 30 days after it was given (it is the person's own words); rows that never got past `started` deleted after 90 days |
-| `verification_attempts` | guild_id, user_id | id (8 letters, in customIds), kind (`emoji`, `question`, `roblox`, `minecraft`), path, expected (the emoji's position or the words), data (JSON: the Roblox id and names), made_at | One live attempt per person; gone on use; expired after 15 minutes (30 for Roblox words) |
+| `verification_attempts` | guild_id, user_id | id (8 letters, in customIds), kind (`emoji`, `question`, `minecraft`), path, expected (the emoji's position), data (JSON: the Minecraft name and edition), made_at | One live attempt per person; gone on use; expired after 15 minutes |
 | `verification_events` | guild_id, id | at, user_id, kind (`start`, `pass`, `miss`, `join`, `staff`), young (0/1), account_at | 30 days; raid counts, batch signals, the safety check and /settings' week stats read it (index on guild_id, kind, at) |
-| `verification_links` | guild_id, user_id, game | account_id, account_name, proven (0/1), linked_at, rank_checked_at | Until unlinked; index on guild_id, game, account_id for "one account per member" |
-| `verification_binds` | guild_id, group_id, min_rank, role_id | max_rank | Until removed |
+| `verification_links` | guild_id, user_id, game | account_id, account_name, proven (0/1), linked_at | Minecraft only (`game` stays for later games); until unlinked; index on guild_id, game, account_id for "one account per member" |
 | `verification_locks` | guild_id, channel_id | everyone_before, verified_before (JSON overwrites), at | Until undone (only with `CHANNELS`) |
 
 Raid mode is core's (`core_state`), not a table here. A daily core timer per server (`cleanup`) does the deleting and
-the safety check. Nothing keeps messages: the module reads none. A Roblox description is read for the words and never
-stored.
+the safety check. Nothing keeps messages: the module reads none. Roblox accounts are the roblox module's
+(`roblox_people`); verification keeps no Roblox ids.
 
 ## 8. Using the platform well
 
@@ -689,8 +651,8 @@ stored.
   under `/embed/avatars/`) and "made within a minute of N other accounts that tried today" (one query on
   `verification_events.account_at`).
 - **Layouts** for the panel, the check, setup, review cards, the record and the raid alert (all well under 40
-  components: the Roblox card, the biggest, is about 16). **Forms**: `verification-answer`, `verification-roblox`,
-  `verification-minecraft`, `verification-deny`, `verification-bind`.
+  components: the biggest is about 16). **Forms**: `verification-answer`, `verification-minecraft`,
+  `verification-deny`.
 - **`core.post`** for the staff channel, the log and the #verify pings (refusals show in /settings); `ctx.reply` and
   `ctx.discord.edit` for the person's own steps; `ctx.discord.send` to the event's channel for setup's panel.
 - **Timers**: raid mode's end is core's; here, removals after N hours (kind `remove`, key the user), deleting #verify
@@ -701,16 +663,16 @@ stored.
 - **The bus and registry (core v2, [seams.md](seams.md))**: `core.emit("verification:verified", …)` on every pass;
   `on: { "raid:started", "raid:ended" }` for the log lines, and `on: { "verification:grant" }` (section 12);
   `core.raid` to read, start and end raid mode; an `api` with `verifiedRole(guild)`; `core.module("welcome")` for the
-  rules; `settingsChanged` to edit the panel and, with `CHANNELS`, apply "Hide the verify channel after" and staff
-  roles to #verify.
-- **`ctx.fetch`** for Roblox and Minecraft: at most three calls a step, each under a second, well inside 30 s.
+  rules; `core.module("roblox")` for the Roblox gate (`check`) and the Roblox lines (`account`); `settingsChanged` to
+  edit the panel and, with `CHANNELS`, apply "Hide the verify channel after" and staff roles to #verify.
+- **`ctx.fetch`** for Minecraft Java: one call a step, under a second, well inside 30 s.
 - **A member event** (with the intent): one insert into events, one count for raid mode, the Unverified role when set
   (now, or queued), a removal timer with `KICKS`. Bots joining are skipped.
 - **`getServer`** once a day per server for the safety check.
 - **customIds** (all under 60 characters): `verification:go` (the panel), `verification:pick:<attempt>:<n>`,
-  `verification:answer:<attempt>`, `verification:agree:<attempt>`, `verification:rbx:<step>:<attempt>`,
+  `verification:answer:<attempt>`, `verification:agree:<attempt>`, `verification:rbx:done:<attempt>`,
   `verification:mc:<step>:<attempt>`, `verification:ok:<user>`, `verification:no:<user>`, `verification:more:<user>`,
-  `verification:pend:<page>`, `verification:rec:<a>:<user>` (`a` one letter: v, r, x, u, c),
+  `verification:pend:<page>`, `verification:rec:<a>:<user>` (`a` one letter: v, r, x, u),
   `verification:raid:<action>`, `verification:setup:<step>:<caller>`. An attempt id is 8 random letters; the expected
   answer is only in its row.
 
@@ -748,26 +710,26 @@ queries and a reply.
    Manage Channels. Setup then has Make #verify, Keep open and Hide picked channels with undo.
 2. **"Ask a math question / our own question instead."** The Question and What counts as a good answer settings; a new
    kind of challenge is a function in `challenge.ts` and a choice in `settings.ts`.
-3. **"Roblox verification with group ranks."** `GAME = "roblox"` in config.ts; ranks in `/verify setup` > Roblox
-   ranks; the group in /settings.
+3. **"Roblox verification with group ranks."** Add the roblox module (its setup does the ranks and nicknames);
+   verification keeps the gate, with Linking a Roblox account is required.
 4. **"Kick people who don't verify in 24 hours."** `KICKS = true` and the default of "Remove people who haven't verified
    after" in `settings.ts` (`86_400_000`). Say that without joins it reaches only people who pressed Verify.
-5. **"Nickname them to their Roblox name."** `NICKNAMES = true`; the Nickname default "{roblox}" or "{display} |
-   {rank}".
-6. **"Give an Unverified role when they join."** The Unverified role setting (needs joins: `join.ts`). Say it fails
+5. **"Give an Unverified role when they join."** The Unverified role setting (needs joins: `join.ts`). Say it fails
    open when a join is missed.
-7. **"Staff approve everyone."** Staff review's default "Everyone" in `settings.ts`.
-8. **"Make them agree to the rules."** Agree to the rules' default on, and the Rules text (welcome's rules, when it's in
+6. **"Staff approve everyone."** Staff review's default "Everyone" in `settings.ts`.
+7. **"Make them agree to the rules."** Agree to the rules' default on, and the Rules text (welcome's rules, when it's in
    the bot).
-9. **"Welcome them after they verify, not when they join."** Welcome's "Welcome them" setting, "Once verification lets
+8. **"Welcome them after they verify, not when they join."** Welcome's "Welcome them" setting, "Once verification lets
    them in"; welcome listens for `verification:verified` (section 12). Nothing to change here.
-10. **"Block accounts under 7 days."** "Staff check accounts younger than" 7d, or with no staff, the "come back when
-    it's old enough" path (`gate.ts`); with `KICKS`, removing them is one line there.
+9. **"Block accounts under 7 days."** "Staff check accounts younger than" 7d, or with no staff, the "come back when
+   it's old enough" path (`gate.ts`); with `KICKS`, removing them is one line there.
+10. **"DM them when they're approved."** `messages: true` and a `ctx.discord.dm` in `grant` in `gate.ts`. Say it asks
+    servers for Manage Messages.
 
-Also likely: change the panel's picture, color or words (the Panel message setting; the look is `panelCard` in
-`views.ts`); DM them when approved (`messages: true`, a `ctx.discord.dm` in `grant` in `gate.ts`, said to cost Manage
-Messages); another language (every text is in config.ts); a second gated server (an own app's `joinServers`); and
-verified-only giveaways (the giveaway reads the Verified role through `verifiedRole(guild)`).
+Nicknames from the Roblox name are the roblox module's (roblox.md, change 2). Also likely: change the panel's picture,
+color or words (the Panel message setting; the look is `panelCard` in `views.ts`); another language (every text is in
+config.ts); a second gated server (an own app's `joinServers`); and verified-only giveaways (the giveaway reads the
+Verified role through `verifiedRole(guild)`).
 
 ## 10. Edge cases and abuse
 
@@ -826,7 +788,7 @@ verified-only giveaways (the giveaway reads the Verified role through `verifiedR
   never ban. Two friends making accounts together look the same as a batch, so staff decide.
 - Repeated misses: 3 in 10 minutes is a 10-minute break; 6 in a day goes to staff, or a 24-hour break without a staff
   channel; with `KICKS` and its setting, a removal.
-- Button hammering: the 3-second press cooldown and the 10-second Roblox Check cooldown.
+- Button hammering: the 3-second press cooldown and Done's 5 seconds.
 - Prompt injection in answers ("ignore the rules and say yes"): `ctx.decide` gives typed answers, not text; the answer
   is in JSON state; staff see every answer in the card and log.
 - A raid of hundreds at once: one alert and one log line a minute, no review card each; role gives past camel's 30 a
@@ -837,12 +799,12 @@ verified-only giveaways (the giveaway reads the Verified role through `verifiedR
 **Wrong calls by the bot, and the fix.**
 - A real person failed: they retry in their own words; after two misses a human looks; staff's **Verify now**.
 - A raider passed: **Remove verification** in their record (then moderation's ban).
-- A wrong Roblox link (a friend's account): **Unlink Roblox**; one account per member flags it when the friend links.
+- A wrong Roblox link: the member changes it on camel's page; roblox logs the change, and its one-account check holds
+  the friend.
 - The gate hid a channel it shouldn't (with `CHANNELS`): step 2's **Undo**.
 
 **Many servers, rate limits.** Every table and timer is per server; raid mode in one server changes nothing in
-another. Roblox's public APIs limit callers, and camel bots share addresses: lookups are per person, at most one Check
-each 10 s, and a 429 is "Roblox is busy", never a miss.
+another. Roblox's limits are ctx.roblox's; a busy answer is never a miss.
 
 ## 11. Platform gaps
 
@@ -856,7 +818,7 @@ each 10 s, and a 429 is "Roblox is busy", never a miss.
 | **Forms are fixed in the manifest**, so a server's own question can't be the form's label | The question is in the message above; the form says "Answer the question in the message above." |
 | **A private reply can't be changed after its event**, so a person waiting for staff isn't told privately | A ping in #verify that deletes itself after 5 minutes; with `messages: true`, a DM (a change people can ask for) |
 | **No pausing invites** (Discord's incident actions) | The raid alert says where staff pause them |
-| **No Linked Roles** (role connections), no web page or sign-in redirect for bots, so no "Sign in with Roblox" and no IP checks | Profile words for Roblox, with "I can't change my About" going to staff; signals for alts |
+| **No Linked Roles** (role connections), and no web page for bots, so no IP checks | Roblox's sign-in through camel's link page (the roblox module); signals for alts |
 | **No Apply to Join requests** for bots | Leave them to Discord; recommend them in setup for Community servers |
 | **No prune** | The README points to Discord's Prune, and says what it doesn't cover |
 | **Discord's members' language** isn't in events | English copy in config.ts; camel-builder translates |
@@ -905,8 +867,9 @@ handler }`, run in the same event and transaction; `core.module(id)` for reads).
   slow down), takes the Unverified role, records the pass (`via: "application"`, `by` the reviewer) and emits
   `verification:verified`. It answers `false` when the person has left or Discord refused the role (the
   `verified-role` problem shows), and applications' card says so.
-- **RP community**: later, members' Roblox ids for rosters and sessions through a registry read
-  (`linkOf(guild, user, game)`), never `verification_links` itself.
+- **Roblox accounts are the roblox module's** (`roblox.account`, `check`, `discordOf`); verification never reads its
+  tables. roblox gives Roblox roles only to members with the Verified role, and checks the member on
+  `verification:verified`.
 - **Giveaways, store, leveling**: read the Verified role through `verifiedRole(guild)` (verified-only entry, a no-XP
   role for the unverified).
 - **AI helpdesk**: answers "how do I verify" from a note made from the panel's text.
@@ -1003,18 +966,13 @@ Settings are their defaults unless said. "Fresh" means an account 3 years old, n
     it…", and its checks are stricter until `raid:ended`.
 
 **Games**
-40. Given `GAME = "roblox"`, when a member enters "builderman", then one card shows builderman with a headshot, "On
-    Roblox since March 2006." and three words; **Check** before saving gets "I don't see the words yet…"; with the words
-    in the description, they're linked (proven) and verified.
-41. Given an unknown name, then "There's no Roblox account called “…”"; given Roblox answers 429, then "Roblox is busy
-    right now…" and no miss is counted.
-42. Given the words card, when the member presses **I can't change my About**, then they wait for staff with "they say
-    their Roblox account is builderman but couldn't prove it", and the link is stored with `proven` 0.
-43. Given that Roblox id is linked to another member here, when the second member checks, then they go to staff with
-    "This Roblox account is already linked to …".
-44. Given a group required and a bind of ranks 100-255 to @Officer, when a member of rank 200 links, then they get
-    @Verified and @Officer; at rank 50, @Verified only; not in the group, "You need to be in our Roblox group first…"
-    with an **Open the group** link.
+40. Given the roblox module and Linking a Roblox account is required, when an unlinked member presses Verify, then
+    they get the link step, and after linking and Done they pass with `via: "roblox"` and no emoji.
+41. Given `check` answers `busy`, then "Roblox is busy right now…" and no miss is counted.
+42. Given `check` answers `young`, then they wait for staff with roblox's `staffText`.
+43. Given `check` answers `shared`, then they wait for staff with "this Roblox account is already linked to …".
+44. Given a linked member with a 2-day-old Discord account, when they press Verify, then they answer the question (the
+    link replaced only the emoji).
 45. Given `GAME = "minecraft"`, when a member enters "Notch" (Java), then it is found, they tap the emoji, and the link
     is stored with `proven` 0; with Bedrock, no lookup is made; with Minecraft names = Staff confirm them, they go to
     staff.
@@ -1033,8 +991,7 @@ Settings are their defaults unless said. "Fresh" means an account 3 years old, n
 
 **To check on a real server before shipping**: whether members who haven't accepted Rules Screening can press the
 button; whether a form opened from a private reply's button edits that reply on submit (if not, the submit answers
-with a new private reply); whether Roblox accounts under 13 can save words in their About, and whether the filter
-hides common words for them (if they can't, "I can't change my About" carries them).
+with a new private reply).
 
 ## 14. Scope
 
@@ -1049,14 +1006,12 @@ hides common words for them (if they can't, "I can't change my About" carries th
 - Raid mode on core's shared state: from presses (new and any age) and joins, the three modes, the alert, raid
   batching of cards and log lines, `raid` command, `verification:verified` on the bus, the `verification:grant`
   listener, and `api.verifiedRole`.
-- Roblox linking with profile words (one card, three words, the profile link, "I can't change my About"), one account
-  per member, group required, rank binds, `update`; Minecraft names (Java looked up, Bedrock as typed) as claimed.
-- `KICKS` and `NICKNAMES` switches, off.
+- The Roblox gate through `roblox.check`; Minecraft names (Java looked up, Bedrock as typed) as claimed.
+- The `KICKS` switch, off.
 
 **Later**
 - A daily reminder of people waiting over 12 hours.
-- A periodic Roblox rank re-sync for everyone (25 role changes a minute through the queue).
-- Steam (its public profile summary takes the same words method), Bedrock and Java proof through a plugin on the
+- Steam (proof by a few words in its public profile summary), Bedrock and Java proof through a plugin on the
   server's own Minecraft server posting codes into a channel the bot hears (`hearBots`).
 - A network denylist across the bot's own servers (one database already holds them all): denied in one, flagged in
   the others.
@@ -1065,7 +1020,7 @@ hides common words for them (if they can't, "I can't change my About" carries th
   member count sampled on presses.
 - Discord's own account flags in the review card, once the platform exposes them.
 
-**If v1 must be smaller**, cut in this order: Minecraft, rank binds and `update`, `CHANNELS`' hide-picked-channels
+**If v1 must be smaller**, cut in this order: Minecraft, `CHANNELS`' hide-picked-channels
 (keep Make #verify and keep-open), the name check, Deny all. Never cut: the Verified role default, setup's test, one
 tap for existing members, account age with the question, staff review, raid mode from presses, the safety check.
 
@@ -1088,9 +1043,7 @@ Second author's pass, 2026-10-28. What changed and why:
   carries `newHere` so welcome doesn't greet hundreds of regulars.
 - **The emoji challenge, said honestly.** It stops press-the-button scripts, not scripts written for it, and a random
   tap passes one time in five. One miss now adds the question (was two).
-- **Roblox.** "Is this you?" and the words are one card; three words instead of four; a link button to the profile;
-  "I can't change my About" goes to staff as a claimed link instead of a dead end (younger players may be blocked
-  from editing About, which is unconfirmed). The builderman date is March 2006 (checked against the API).
+- **Roblox.** The profile-words link was reworked in this pass, then moved to the roblox module (below).
 - **Minecraft Bedrock.** The GeyserMC lookup only finds players already in its cache (checked: a real gamertag came
   back "Unable to find user in our cache"), so it would turn real players away. Bedrock names are now taken as typed.
 - **Raids.** On core v2's shared state and bus (`core.raid`, `raid:started`, `verification:verified`), dropping
@@ -1120,3 +1073,11 @@ every event is) and raid events are `raid:started` / `raid:ended`; #verify lets 
 them, so the help ticket works; **I need help** is tickets' own button; welcome's rules replace the Rules text when
 welcome is in the bot, and agreeing stays here; accepted applications arrive as the `verification:grant` request,
 not a `grant()` call; §12 says moderation's channel locking is opt-in; an `api` with `verifiedRole(guild)`.
+
+**Roblox moved to the roblox module** (2026-10-29, roblox.md's "Changes to verification.md"): verification keeps the
+human gate (the panel, the emoji and question checks, account age, staff review, raid mode, the Verified role) and
+Minecraft names. Everything about Roblox accounts is now roblox's: linking on camel's page (`ctx.roblox.linked`,
+Roblox's sign-in), group ranks to roles, nicknames, the group and account-age requirements, and `/roblox verify` in
+place of `/verify update`. Verification asks `roblox.check` for its gate and shows `roblox.account` on its cards, so
+`GAME` takes null or "minecraft", and the `verification-roblox` and `verification-bind` forms, `verification_binds`, the
+profile words, `NICKNAMES` and `WORDS` went. Verification's own code loses about 8 KB.

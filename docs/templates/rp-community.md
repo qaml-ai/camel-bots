@@ -15,7 +15,7 @@ parts of it alone ("a shift tracker for my cafe staff", "staff infractions and p
 | Duty, shifts, quotas, leaderboard | `shifts` | `duty` | `shifts_…` / `shifts:…` / `shifts-…` | `roles` |
 | Sessions: vote, live, attendance | `sessions` | `session` | `sessions_…` / `sessions:…` / `sessions-…` | none (its Hosts check reads roles with `fetchMember`, which needs no flag) |
 | Staff discipline | `discipline` | `discipline` | `discipline_…` / `discipline:…` / `discipline-…` | `roles` |
-| Live game server data (plug-in, opt-in) | `erlc` | `erlc` | `erlc_…` / `erlc:…` / `erlc-…` | none (`core.isStaff` needs no flag) |
+| Live game server data (plug-in, opt-in) | `erlc` | `erlc` | `erlc_…` / `erlc:…` / none | `erlc` (its private server's logs; asks servers for nothing); `erlcCommands` only with `COMMANDS` |
 
 Catalog: modules with `order` roster 71, discipline 72, shifts 73, sessions 74, erlc 75 (after events at 70; none
 has a message handler or an agent, so the place only keeps every order unique, [seams.md](seams.md)); combo
@@ -40,8 +40,9 @@ Catalog summaries (one line each, for the builder's tool description):
   asked; need players, full, attendance, end. Planned sessions with sign-ups are the events module's."
 - `discipline`: "Staff discipline separate from moderation: notes, warnings, strikes and suspensions that take and
   give back ranks, with expiry, a notice in a staff channel, revoke, and records."
-- `erlc`: "Opt-in live data from a private game server through its API key: players, queue and join code on session
-  posts and a status command."
+- `erlc`: "Opt-in live data from an ER:LC private server through camel, its key a bot secret: players, queue and
+  join code on session posts, a status command, and its in-game commands and mod calls posted in channels. Read-only;
+  in-game commands from Discord are a code switch."
 - combo `rp-community`: applications, roster, shifts, sessions, discipline.
 
 ## 1. Who it's for
@@ -68,8 +69,8 @@ Catalog summaries (one line each, for the builder's tool description):
   5,000.
 - A roleplay bot's scheduled session post failed 1,791 times in 30 days ("this bot isn't added to channel
   #session"). Session posts go through `core.post`, which stops and says why.
-- Bots asking for a safe place for an outside API key: open issue #473, 4 people (Twitch, Gemini, an image API, a
-  bot list). The live game data plug-in needs the same.
+- Bots asking for a safe place for an outside API key: issue #473, 4 people (Twitch, Gemini, an image API, a bot
+  list). camel's bot secrets (`ctx.secrets`) closed it, and the plug-in's key is one (`ERLC_SERVER_KEY`).
 
 **The jobs it does for a server**
 
@@ -133,7 +134,7 @@ Discord's order (never a second list to keep in step), and everything else adds 
   much lower limits counted per IP and per server key at once. Serving several servers without authentication gets
   403 with code 2005, and shared hosts with many apps on one IP are not supported. **Every camel bot's `ctx.fetch`
   leaves through the same NAT addresses**, so reliable access needs camelBots registered as the game's public
-  application (section 11). An app that serves more than one server must use one.
+  application. An app that serves more than one server must use one. camel is registered (below).
 - A public application is made in the game's API dashboard. It must keep a description, a feature list, a privacy
   policy and terms up to date or risk suspension; its global key is shown once. GET requests with the global key share
   one rate limit across every server the app serves. In-game commands through a public app need the server owner to
@@ -142,8 +143,15 @@ Discord's order (never a second list to keep in step), and everything else adds 
   extreme cases from the whole API. Repeated 403s for one key usually mean its owner made a new one. Breaking the
   rules can mean API access revoked for good. When a bot leaves a Discord server, requests with that server's key must
   stop.
-- Event webhooks (emergency calls, `;` commands) need an HTTPS endpoint that checks Ed25519 signatures. Camel bots
-  have no inbound HTTP.
+- Event webhooks (emergency calls, `;` commands) need an HTTPS endpoint that checks Ed25519 signatures, which
+  `ctx.crypto` can't (HMAC only).
+
+**camel does this for bots now** (main, e5cf5469, docs/operations/roblox.md): `ctx.roblox.erlc()` reads with the
+private server's key from the bot's secret `ERLC_SERVER_KEY` and camel's own application key (ERLC_API_KEY) on
+camel's side, one shared read every 5 s per server, PRC's limits kept per bucket, and a key PRC keeps refusing rested
+10 minutes. The logs (joins, leaves, kills, commands, mod calls, emergency calls) reach bots as `erlc` events, read
+every 10 s for every bot that hears them. In-game commands need the manifest's `erlcCommands`, one per 5 s per server,
+with kicks and bans counted toward camel's runaway limit.
 
 FiveM servers answer on plain `http://…:30120`, which `ctx.fetch` can't reach (https only). A public server list
 answers by join code over https without a key, unofficially. That is a later plug-in (section 14).
@@ -171,8 +179,8 @@ answers by join code over https without a key, unofficially. That is a later plu
 7. **Fewest permissions.** The RP modules ask for Manage Roles only, plus the members intent while Discord allows it
    (the combo adds applications' Manage Channels and Manage Threads). Nicknames (which ask for Kick, Ban, Timeout and
    Manage Nicknames) and DMs (Manage Messages) are code switches, off by default.
-8. **A game key never goes in code or chat.** It is typed into a form only the server's managers can open, checked,
-   stored once and never shown again, with a plain warning about who can read it (section 5.12).
+8. **A game key never goes in code, chat or the database.** It is the bot secret `ERLC_SERVER_KEY`, which the bot's
+   owner saves on the bot's page and camel uses on its own side, so the bot's code never sees it (section 5.12).
 
 ## 4. Out of the box
 
@@ -192,11 +200,12 @@ bot's command, `/mochi` on the camel app):
 | `session pings` | anyone, private | Turn session pings on or off for yourself. |
 | `discipline issue member` | issuers, private | Give a note, warning, strike or suspension. (Description starts "Staff:".) |
 | `discipline record [member]` | anyone (own), staff (others), private | A discipline record, with revoke for the staff. |
-| `erlc connect` | Manage Server (`requires`), private | Plug-in only: connect the private server. |
+| `erlc connect` | Manage Server (`requires`), private | Plug-in only: connect the private server, and pick where its logs go. |
 | `erlc server` | anyone, private | Plug-in only: players, queue, staff in game, join code. |
+| `erlc command` | Manage Server (`requires`), private | Plug-in only, with `COMMANDS` (off): run one in-game command. |
 
 About 1,000 of Discord's 8,000 command characters for all five (roster 230, shifts 380, sessions 110, discipline 180,
-erlc 130), plus applications'.
+erlc 130, or 190 with `COMMANDS`), plus applications'.
 
 Out of the box: no departments exist; anyone may clock in (or, once departments exist, members of one); hosts and
 discipline issuers are the server's staff; the duty check comes after 2 hours; there is no quota; weeks start Monday
@@ -267,7 +276,8 @@ Buttons have no `requires`; each handler checks. Forms open before the bot runs,
 | Vote, I'm here, 🔔 Ping me for sessions | anyone | none | — |
 | Issue discipline | issuers | `discipline/rules.ts` `canDiscipline` (5.11) | 5.11 |
 | Revoke, End suspension now | the issuer, or staff | as issuing, for staff | `Only {issuer} or the staff can do that.` |
-| Connect or remove the game key | Manage Server and (staff or owner) | private reply to a Manage Server command, then `core.isStaff` on submit | `Only the staff can change the server key.` |
+| Connect, Disconnect, the log channel selects | whoever ran `erlc connect` | private reply to a Manage Server command | — |
+| A mod call's I'm on it | staff | `core.isStaff` | `Only the staff can do that.` |
 
 "Staff" is `core.isStaff` (the General page's staff roles, or the server's owner), called with the roles the handler
 already fetched (core v2). Deleting records is the owner's alone: it erases discipline too, and a staff member
@@ -323,7 +333,8 @@ mustn't be able to wipe a friend's record.
 - **Pick your rank roles**: the ranks become those roles, ordered by `listRoles` position. Refused (nothing changes):
   `@everyone can't be a rank.` · `{role} is a bot's or an integration's role, so nobody can give it.` · `{role} is a
   rank in {dept} already. Each rank needs its own role.` · `{role} is this department's role. Pick a different one for
-  the ranks.` Members whose rank role was dropped are left without a rank: `{k} members had {role}. They stay in the
+  the ranks.` · with the roblox module, a role in `roblox.boundRoles`: `{role} follows Roblox group ranks. A role
+  follows either the roster or Roblox, not both.` Members whose rank role was dropped are left without a rank: `{k} members had {role}. They stay in the
   department with no rank until you give them one.` Then the bot **finds who holds them**: with the members intent it
   pages `listMembers` within the event's time (an `import:{dept}` timer for the rest), and each member holding a rank
   role joins at their highest one. No roles change and nothing is posted. Callsigns come from names: a server name
@@ -360,9 +371,10 @@ colour (else brand):
 
 - Text: `## {emoji} {name}`
 - Text: `-# {m} members · updated <t:R>`
-- One text per rank, highest first: `**{rank}** · {k}` then one line per member, `` `{callsign}` <@user>{ · ⏸️
-  suspended} `` (no callsign: `<@user>`), sorted by callsign number, then by time at the rank. A rank with nobody:
-  `**{rank}** · open`.
+- One text per rank, highest first: `**{rank}** · {k}` then one line per member, `` `{callsign}` <@user>{ · {Roblox
+  name}}{ · ⏸️ suspended} `` (no callsign: `<@user>`), sorted by callsign number, then by time at the rank. A rank with
+  nobody: `**{rank}** · open`. The Roblox name is there only with the roblox module in the bot, for linked members: one
+  `roblox.namesOf(guild, users)` read a redraw, so staff can match players in game.
 - Members with no rank (their rank role went): `**No rank** · {k}` at the end.
 - Small text: `-# Ranks follow the server's roles. Department command changes them with /… roster member.`
 
@@ -376,7 +388,10 @@ deleted is dropped; Post the roster here posts it again.
 The service record, and for those allowed, the controls. Layout, accent brand:
 
 - Section with the member's avatar: `## {name}`, then one line per department: `{emoji} {dept} · **{rank}** ·
-  `{callsign}` · since <t:R>`; or `{name} isn't on the roster.`
+  `{callsign}` · since <t:R>`; or `{name} isn't on the roster.` With the roblox module in the bot and the member
+  linked (`roblox.account(guild, user)`), a line `🎮 Roblox **{displayName}** (@{name})`, and the section's picture is
+  their Roblox headshot (`ctx.roblox.avatar(id, { type: "headshot", size: 150 })`, cached by camel) instead of their
+  Discord avatar. Roblox busy, or no picture: the Discord avatar.
 - Small text: `On the roster since <t:D>.`
 - Lines other modules add (section 8, `roster:profile`), each one line: shifts `🕒 This week {6 h 10 m} · all time {120
   h}`; sessions `🎖️ {14} sessions attended · hosted {3}`; discipline, only to the member and those who may see
@@ -778,46 +793,79 @@ Until then the notice says to talk to the staff, and a server with the tickets m
 
 ### 5.12 Live server plug-in (`erlc`, opt-in)
 
+The plug-in reads one ER:LC private server through camel's `ctx.roblox.erlc()` (main, e5cf5469). camel keeps the key,
+shares one read every 5 seconds per private server between every bot that asks, and keeps the game's rate limits. New
+log entries reach the bot as `erlc` events. So the plug-in polls nothing, stores no key and never sees one.
+
+**The key** is the bot secret `ERLC_SERVER_KEY`. When camel-builder adds the plug-in, it asks the bot's owner for it
+with `request_bot_secret`. They copy it from the private server's settings (ER:LC API) and save it on the bot's page.
+It never goes in a chat, the code, a form or the database. The manifest's `erlc` names one secret, so one bot follows
+one private server.
+
 **`erlc connect`** (Manage Server, private), layout:
 
 - Text: `## Live server data`
 - Text: `Connect your private server so session posts show players and the join code, and anyone can check the server
   with /… erlc server.`
-- Text: `**Before you connect** The key lets whoever has it control your private server, from anywhere. The bot keeps
-  it in its own database, which the bot's owner can read. Only connect a bot whose owner you trust with your server.
-  If you stop trusting them, make a new key in the game, and the old one stops working.`
-- Small text: `Find the key in your private server's settings, under its API section. Never paste it in a chat.`
+- No key yet (`ctx.secrets.ERLC_SERVER_KEY` undefined): `The bot's owner adds your private server's key first. They
+  copy it from the private server's settings, under ER:LC API, and save it on the bot's page as ERLC_SERVER_KEY. Never
+  paste the key in a chat.`
 - Connected instead: `Connected to **{server}** since <t:R>. {23}/{40} players now.`; a problem instead: its sentence
   (below).
-- Row: `Enter the key` (primary, opens `erlc-key`), `Remove the key` (danger, when connected; asks `Remove the key?
-  Live data stops at once.`).
+- Row: channel select `Post in-game commands in…` (`erlc:log`, text, min 0, max 1).
+- Row: channel select `Post mod calls in…` (`erlc:calls`, text, min 0, max 1).
+- Row: `Connect` (primary, `erlc:connect`; `Check again` before there's a key), `Disconnect` (danger, when connected;
+  asks `Disconnect? Session posts stop showing players.`).
 
-Form `erlc-key` (title `Private server key`): a text `The bot's owner can read what this bot stores.`; `key` short
-required, min 20, max 100, label `Server key`.
+**Connect** reads `server()` once. On success it ties the private server's id and name to this Discord server
+(`erlc_servers`): `Connected to **City RP**. 23/40 players now.` Already tied to another
+Discord server: `This bot already shows **City RP** in another Discord server. One bot follows one private server.`
+camel's errors, in plain words, with nothing stored:
 
-**The submit handler never throws** (a thrown event's form fields can reach the owner's builder tools, section 11).
-It: checks staff; trims the key (whitespace inside: `That doesn't look like a key. Copy it again.`); calls `GET
-/v2/server` once; and only on 200 stores it: `Connected to **{server}**. {23}/{40} players now. Your key is saved and
-won't be shown again.` Otherwise nothing is stored: 401 or 403 `That key didn't work. Check it in your private
-server's settings and try again.` · 403 with code 2005 (the shared-address answer, below) · 429 `The game is busy
-right now. Try again in {n} seconds.` · anything else `I couldn't reach the game. Try again later.`
+- The secret doesn't hold a key: `That key doesn't look right. The bot's owner copies it again from the private
+  server's settings and saves it on the bot's page.`
+- The game kept refusing it (camel rests the key 10 minutes): `The game didn't accept the key. Someone may have made a
+  new one in the game. The bot's owner saves the new key on the bot's page.`
+- The game's limit: `The game is busy right now. Try again in {n} seconds.`
+- No answer: `I couldn't reach the game. Try again in a minute.`
 
 **`erlc server`** (anyone, private; 10 s cooldown): `## {server}`, `👥 {23}/{40} players{ · {3} waiting}`, `🛡️ {2}
-staff in the game`, `Join code **{code}**`, `-# Updated <t:R>.` Not connected: `This server isn't connected. The staff
-connect it with /… erlc connect.`
+staff in the game`, `Join code **{code}**`, `-# Updated <t:R>.` One `server()`, `queue()` and `staff()` read, which
+camel serves from its shared read. Not connected: `This server isn't connected. The staff connect it with /… erlc
+connect.`
 
-**Sessions**: while a session is live, `erlc` answers `erlc:status`, and sessions redraws the live post's players line
-every 2 minutes (`refresh:{n}` timer), keeps the highest count for the ended card, and fills the join code from the
-API when none was given.
+**Sessions**: while a session is live, `erlc` answers `erlc:status` (`{ players, max, queue, code }`), and sessions
+redraws the live post's players line every 2 minutes (`refresh:{n}` timer), keeps the highest count for the ended
+card, and fills the join code from the game when none was given.
 
-**Rules for the key**: never logged, never in a message, a timer's data, an error text, `ctx.ai`, `ctx.decide` or an
-agent; read only to make the request. One request per server per minute at most (answers cached 60 s, counts only, no
-player names stored). `Retry-After` is obeyed (`blocked_until`). Two 401 or 403 answers in a row: the key is deleted
-(repeated refusals get the address blocked, and every camel bot shares it) and /settings shows `The key stopped
-working. Someone may have made a new one in the game. Connect again with /… erlc connect.` A 2005 answer: polling
-stops for 24 hours and /settings shows `The game turned this bot away, because many bots share its connection.
-camelBots has to sign up with the game first. Until then, live data is off.` The bot no longer in the server
-(`getServer` throws): the key is deleted at once, as the game's rules ask.
+**The logs** (the `erlc` handler). The manifest asks for `erlc: { events: ["command", "modcall"] }`, plus `join` and
+`leave` with `LOG_JOINS`. Each event brings up to 50 new entries of one private server (`event.server.id`), oldest
+first, and no Discord server. The plug-in finds the Discord server tied to it (one query) and drops the event when
+there is none. A private server's first read delivers nothing, so connecting never floods a channel.
+
+- **In-game commands**, in **In-game commands channel**: one message an event (`core.post` purpose `log`), one line an
+  entry, in an embed so nothing pings: `⌨️ builderman ran :h Shift starting · <t:R>`. With `LOG_JOINS`, `➡️ builderman
+  joined` and `⬅️ builderman left` too. Past 4,000 characters: `…and {n} more.`
+- **Mod calls**, in **Mod calls channel**: a card each (`core.post` purpose `calls`), pinging nobody: `### 🚨 Mod call`
+  and `**builderman** called for a moderator <t:R>.`, or `Answered in game by **mod_x**.` when the entry has one. A
+  button `I'm on it` (staff, `erlc:on`) edits the card: `👀 {name} is on it.` 10 cards an event at most, then one
+  `…and {n} more mod calls.`
+- Players are Roblox accounts. With the roblox module in the bot, a linked player shows their member too:
+  `builderman (@Cy) ran :h …` (`roblox.discordOf(guild, id)`). Without it, Roblox names only.
+- No channel picked: those entries are dropped. Nothing about players is stored.
+
+**In-game commands from Discord** (`COMMANDS` in `config.ts`, false; decision 12 ships read-only). With it on, the
+manifest asks for `erlcCommands` (shown to the bot's owner on the publish card), and `erlc command` (Manage Server,
+`requires`; options `command`, like `:h Shift starting`, and `reason`) runs one command through `command()`. The
+answer is the game's own message, or `The game allows one command every 5 seconds. Try again in a moment.` Kicks and
+bans count toward camel's `erlc` limit (20 in 10 minutes, then 30 minutes off), and camel keeps a record of every
+command. The README says how to turn it on, in three steps. camel-builder sets `COMMANDS = true`. The bot's owner
+publishes and accepts the publish card's line. The private server's owner authorizes camel's ER:LC application on the
+game's site, which the game asks for before an application's commands run.
+
+**Rules**: the module never sees the key and never polls. It reads only at connect, at `erlc server`, and every 2
+minutes per live session. Disconnect, or the bot leaving that Discord server (`getServer` throws), deletes the tie,
+and with no tie the `erlc` events are dropped.
 
 ## 6. Settings
 
@@ -871,16 +919,24 @@ and who can change ranks.
 | `suspendTakesRanks` | toggle | on | "Suspension takes ranks". `Takes their department's roles while suspended, and gives them back when it ends.` |
 | `strikeFlag` | number 0–10 | 3 | "Strikes to flag". `Says so when someone reaches this many active strikes. 0 is off.` |
 
-**Live server**: no settings. Its page's `panelText` says `Connected to **{server}**.` or `Not connected. Use /… erlc
-connect.` The key is never a setting.
+**Live server**
+
+| Key | Kind | Default | Why |
+|---|---|---|---|
+| `logChannel` | channel (text) | empty: not posted | "In-game commands channel". `In-game commands are posted here, so the staff see who ran what.` Also picked on the connect card. |
+| `callsChannel` | channel (text) | empty: not posted | "Mod calls channel". `Players' calls for a moderator are posted here, pinging nobody.` |
+
+Its page's `panelText` says `Connected to **{server}**.` or `Not connected. Use /… erlc connect.` The key is never a
+setting: it is the bot secret `ERLC_SERVER_KEY`.
 
 **In code** (camel-builder), each module's `config.ts`: roster `PRESETS` (names, emoji, colours, ranks, callsigns),
-`DEFAULT_DEPARTMENTS` (none), `MAX_DEPARTMENTS` 10, `PANEL_DELAY` 15 s, `NICKNAMES` false, `NICK_FORMAT` `{callsign} |
-{name}`, `CALLSIGN_FROM_NAME` (the pattern read on import), `KEEP_CHANGES_DAYS` 730. Shifts `CHECK_WAIT` 15 m,
-`MIN_SHIFT` 1 m, `CLOCK_COOLDOWN` 30 s, `BOARD_DELAY` 10 s, `KEEP_SHIFTS_DAYS` 400, `quotaFor(member)` (one quota for
-all by default). Sessions `NEED_PLAYERS_COOLDOWN` 15 m, `PINGS_PER_MESSAGE` 80, `PING_MESSAGES` 5, `SCHEDULE`
-(repeating votes, empty), `KEEP_DAYS` 365. Discipline `TYPES`, `DM_NOTICES` false, `KEEP_DAYS` 730. Erlc `API`,
-`CACHE_MS` 60 s, `REFRESH_MS` 2 m. Words people see are in each module's `copy.ts`.
+`DEFAULT_DEPARTMENTS` (none), `MAX_DEPARTMENTS` 10, `PANEL_DELAY` 15 s, `NICKNAMES` false (and kept off when roblox's
+`NICKNAMES` is on), `NICK_FORMAT` `{callsign} | {name}`, `CALLSIGN_FROM_NAME` (the pattern read on import),
+`KEEP_CHANGES_DAYS` 730. Shifts `CHECK_WAIT` 15 m, `MIN_SHIFT` 1 m, `CLOCK_COOLDOWN` 30 s, `BOARD_DELAY` 10 s,
+`KEEP_SHIFTS_DAYS` 400, `quotaFor(member)` (one quota for all by default). Sessions `NEED_PLAYERS_COOLDOWN` 15 m,
+`PINGS_PER_MESSAGE` 80, `PING_MESSAGES` 5, `SCHEDULE` (repeating votes, empty), `KEEP_DAYS` 365. Discipline `TYPES`,
+`DM_NOTICES` false, `KEEP_DAYS` 730. Erlc `REFRESH_MS` 2 m, `COMMANDS` false, `LOG_JOINS` false, `MAX_CALL_CARDS` 10.
+Words people see are in each module's `copy.ts`.
 
 ## 7. Data
 
@@ -903,8 +959,7 @@ Every table has `guild_id` first in its key; Discord ids are TEXT; values go in 
 | `sessions_pings` | guild_id, user_id | at | until turned off |
 | `discipline_cases` | guild_id, n | user_id, user_name, kind, dept (null: the whole server), reason, proof, note, by_id, by_name, at, ends_at, suspended_until, status (active, ended, revoked), ended_by, ended_at, revoke_reason, notice_channel, notice_message | `KEEP_DAYS` (2 years) after it ends or is revoked |
 | `<module>_counters` | guild_id, name | n | while the server has the bot |
-| `erlc_servers` | guild_id | key, server_name, connected_by, connected_at, status, failures, blocked_until, last_ok_at | until removed, the key fails twice, or the bot leaves the server |
-| `erlc_cache` | guild_id | at, players, max_players, queue, staff_in_game, join_code | overwritten each minute; no player names |
+| `erlc_servers` | guild_id | server_id (the private server's, unique), server_name, connected_by, connected_at, last_ok_at, problem | until disconnected, or the bot leaves the server; no key, no player names |
 
 Indexes: `roster_members (guild_id, user_id)`, `shifts_done (guild_id, user_id, started_at)` and `(guild_id,
 started_at)`, `sessions_sessions (guild_id, state)`, `discipline_cases (guild_id, user_id)`.
@@ -936,7 +991,7 @@ undone and logged, and never undoes the emitter's change. Every event's data als
 
 | Event | Emitted by | Listened to by | Data → answer |
 |---|---|---|---|
-| `roster:changed` | roster | shifts | `{ user, dept, kind }`. Removed from the department they're on duty for: clocked out. |
+| `roster:changed` | roster | shifts; roblox, outside the combo | `{ user, dept, kind }`. Removed from the department they're on duty for: clocked out. roblox checks the nickname when its Nickname uses `{callsign}`. |
 | `roster:left` | roster | shifts | `{ user, at }`. Their shift ends at the leave. |
 | `roster:profile` | roster (the member card) | shifts, sessions, discipline | `{ user, viewer }` → one line for the service record, or null (discipline answers only the member and those who may see their record). |
 | `roster:suspend` | discipline | roster | `{ user, dept \| null, until, case }` → `{ taken, text }`: roster takes and keeps that department's roles (all, when null). |
@@ -946,7 +1001,7 @@ undone and logged, and never undoes the emitter's change. Every event's data als
 | `shifts:ended` | shifts | none here; pay is the bot's `custom` module, emitting `economy:reward` | `{ user, name, dept, ms, endedBy }`. |
 | `sessions:started` | sessions, when a session goes live | none in v1 | `{ n, host }`. |
 | `sessions:ended` | sessions | shifts | `{ n }`. With **Clock out when a session ends**, everyone on duty is clocked out. |
-| `erlc:status` | sessions, at its `refresh:{n}` timer while a session is live | erlc | `{}` → `{ players, queue, code }`, or null. |
+| `erlc:status` | sessions, at its `refresh:{n}` timer while a session is live | erlc | `{}` → `{ players, max, queue, code }`, or null (not connected, or the game didn't answer). |
 | `applications:decided` | applications (its own spec) | roster | `{ number, user, name, position, outcome, by, gaveRoles, tookRoles }`. Accepted, and `gaveRoles` holds a department's role or rank roles: they join that department at the rank given, or at the lowest rank (the roster gives it) when only the department role was, with the next free callsign and a `👋 Joined` post. |
 | `roster:forget` | roster's Delete records, or the module whose own delete button was pressed in a bot without roster | every RP module | `{ user, by }`. Delete that member's rows. |
 
@@ -981,16 +1036,24 @@ leave part at once.
 **`core.post` purposes**: roster `roster` (panels), `changes`; shifts `board`, `log`, `check`, `report`; sessions
 `session`; discipline `notice`. A refusal shows on the module's /settings page and is told to whoever pressed.
 
-**Forms**: 9 of the bot's 25 (roster 4, shifts 1, sessions 1, discipline 2, erlc 1). With applications (5) that is
-14, and with events (about 6) 20.
+**Forms**: 8 of the bot's 25 (roster 4, shifts 1, sessions 1, discipline 2; erlc has none). With applications (5)
+that is 13, and with events (about 6) 19.
 
 **`ctx.decide`, `ctx.ai`, agents**: none in the RP modules. Nothing here is a judgement a model should make: ranks,
 hours, votes and discipline are counted, and staff decide. When the AI budget runs out, they don't change. In the
 combo, applications' AI notes (its `ctx.decide` and a short `ctx.ai` summary, about $0.0005 an application by its
 spec's estimate) are the only AI spend.
 
-**`ctx.fetch`**: the plug-in only, at most one request a minute per connected server, and only while a session is
-live, a staff member connects, or someone runs `erlc server`.
+**`ctx.roblox.erlc`**: the plug-in only. It reads at connect, at `erlc server`, and every 2 minutes per live
+session, and camel serves those from one shared read every 5 s per private server. The logs come as `erlc` events,
+at most one every 10 s, each one query to find its Discord server and at most one post per channel (10 mod-call cards
+at most). Nothing here uses `ctx.fetch`.
+
+**The registry** (`core.module(id)`, reads only). Roster's `api`: `rankRoles(guild)` (every department's rank roles,
+which the roblox module refuses as binds) and `callsignOf(guild, user)` (their callsign in their first department, or
+null, for roblox's `{callsign}`). With the roblox module in the bot, roster reads `roblox.boundRoles` (refused as
+ranks), `roblox.namesOf` (the panel) and `roblox.account` (the member card), and erlc reads `roblox.discordOf` (its
+players as members). Nothing here reads roblox's tables.
 
 **Cost per day** (Discord calls; no AI):
 
@@ -1001,8 +1064,9 @@ live, a staff member connects, or someone runs `erlc server`.
 | 50,000 members, roster 1,000 | 800 shifts, 300 checks, 8 sessions, 30 changes, daily check (50 pages, or 1,000 queued fetches without the intent) | about 5,500, the bulk queued |
 
 A clock-in is 2 core queries, 3 of its own, one `fetchMember` (whose roles go to `core.isStaff`), the reply and at
-most a role and a log line. A still-here check is one post and a delete or an edit. The plug-in adds 30 to 400
-requests a day per server, all outside Discord. Applications' messages are on top (its spec).
+most a role and a log line. A still-here check is one post and a delete or an edit. The plug-in adds 30 reads an
+hour per live session (served from camel's shared read, outside Discord) and, with log channels picked, about one post
+a minute while the game is busy. Applications' messages are on top (its spec).
 
 ## 9. Changes people will ask for
 
@@ -1011,12 +1075,14 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
 `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, `store.ts`, `clock.ts`, `board.ts`, `check.ts`, `hours.ts`,
 `report.ts`, `quota.ts`, `admin.ts`, `bus.ts`. Sessions: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, `store.ts`,
 `host.ts`, `cards.ts`, `live.ts`, `pings.ts`, `bus.ts`. Discipline: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`,
-`store.ts`, `issue.ts`, `notice.ts`, `record.ts`, `effects.ts`, `rules.ts`, `bus.ts`. Erlc: `index.ts`, `copy.ts`,
-`api.ts`, `store.ts`, `status.ts`.
+`store.ts`, `issue.ts`, `notice.ts`, `record.ts`, `effects.ts`, `rules.ts`, `bus.ts`. Erlc: `index.ts`, `config.ts`,
+`copy.ts`, `store.ts`, `connect.ts`, `status.ts`, `logs.ts`.
 
 1. **"Our departments and ranks are …"** In Discord with `roster departments`. For every server, camel-builder adds
    a preset or a `DEFAULT_DEPARTMENTS` entry in `presets.ts` (rank names; staff still pick or make the roles).
-2. **"Put the callsign in their nickname."** `NICKNAMES = true` and `NICK_FORMAT` in roster's `config.ts`, and
+2. **"Put the callsign in their nickname."** With the roblox module in the bot, its Nickname setting
+   (`{callsign} | {roblox}`) does it, and roster's `NICKNAMES` stays off (one nickname writer). Otherwise
+   `NICKNAMES = true` and `NICK_FORMAT` in roster's `config.ts`, and
    `moderation: true` in its manifest (servers are asked for Kick, Ban, Timeout and Manage Nicknames; the README says
    so, and that with the moderation module in the bot nothing more is asked). `callsigns.ts` sets it on every change
    through the queue; Discord can't rename the owner or anyone above the bot's role. When moderation's nickname
@@ -1038,7 +1104,11 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
 10. **"A promotion needs 10 hours of duty / a training."** A check in roster's `authority.ts` reading `roster:profile`
     answers, or a new `roster:may-promote` bus event shifts and sessions answer.
 11. **"Leave of absence."** Later (14). Now: an "On leave" role in **No quota for**.
-12. **"Change the words."** Each module's `copy.ts`. RP flavour (`📻 Radio check` for the still-here ping, `10-8`
+12. **"Kick or message players in game from Discord."** `COMMANDS = true` in erlc's `config.ts` (the README's steps,
+    5.12). Say that it asks the bot's owner on the publish card, and the private server's owner to authorize camel's
+    application. Kills and 911 calls to a channel: add `kill` or `emergency` to erlc's manifest `events` and a line in
+    `logs.ts`.
+13. **"Change the words."** Each module's `copy.ts`. RP flavour (`📻 Radio check` for the still-here ping, `10-8`
     and `10-7` for clock in and out) goes there; the defaults stay plain because shifts is also used alone by cafes
     and staff teams.
 
@@ -1071,8 +1141,8 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
   check's time, never later. Unless someone answers a check, no shift counts more than **Check after**.
 - **Clocking games.** A 30 s cooldown; shifts under a minute don't count; one active shift per member across
   departments; breaks don't count; staff adjustments are logged and shown to the member; the weekly report counts
-  shifts the bot ended. Someone who answers every check while away from the game isn't caught; that needs the game
-  link (later, with verification and the plug-in).
+  shifts the bot ended. Someone who answers every check while away from the game isn't caught; that needs the
+  roblox module's links and the plug-in's players (later).
 - **Check pings in a busy duty channel.** Answered checks are deleted at once; unanswered ones shrink to one line.
   With ten people on duty, a two-hour session gives at most a handful of pings.
 - **Session spam.** Only hosts start sessions; one live session and one open vote per server at a time (`A session
@@ -1096,18 +1166,21 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
   stays Monday across daylight saving; until v2, UTC, and the hours card says `Weeks start Monday 00:00 UTC.`
 - **Big rosters.** Panels continue in up to 5 messages per department (about 500 members); the member card pages the
   history; the leaderboard pages by 10.
-- **Game key leaks or changes.** Two refusals in a row delete it; a 2005 answer stops polling a day; the key isn't
-  shown anywhere, so the connect card is the only way to change it. The README says to make a new key in the game if
-  it may have leaked.
+- **Game key leaks or changes.** The bot never sees the key, so nothing it posts or logs can leak it. A new key made
+  in the game stops the old one at once; camel rests a key the game keeps refusing for 10 minutes, and the connect card
+  and /settings say to save the new one on the bot's page. The README says to make a new key in the game if it may
+  have leaked.
+- **One private server, two Discord servers.** The first Discord server to connect gets it; another gets `This bot
+  already shows **City RP** in another Discord server…`. An `erlc` event for a private server tied to no Discord
+  server is dropped.
+- **Log floods.** A busy server's commands are one message an event (at most one every 10 s), and mod calls 10 cards
+  an event; joins and leaves are off (`LOG_JOINS`).
 
 ## 11. Platform gaps
 
 | Gap | Workaround |
 |---|---|
-| **No secret storage** for an outside API key (issue #473, 4 people). | The plug-in stores the key in the bot's own database from a Manage Server form, checked first, never shown, logged or passed on, with a warning that the bot's owner can read it. Ask camel: a per-server secret saved on a camel page (as the token card's `/connect/<id>`), never reaching the bot's code, events, logs or database, and a reference in `ctx.fetch` headers (`{ "server-key": { secret: "erlc" } }`) filled in by the outbound layer, only for the host it was saved for and, for this key, only on GET (so even a changed bot can't run in-game commands with it). |
-| **Form fields aren't treated as secret.** A form's fields are kept in sampled event payloads for up to 3 days (team only), and a failed event's fields reach the owner's builder tools. | The key's submit handler never throws. Ask camel: `secret: true` on a form field, which is never sampled, logged or shown in failures. |
-| **One shared outbound address.** The game's API refuses unauthenticated use for many servers from one address (403, code 2005), shares its low unauthenticated limit per IP, and doesn't support shared hosts. | The plug-in says so plainly and backs off for a day. Ask camel: register camelBots as the game's public application, and have the outbound layer add its global `Authorization` key for `api.erlc.gg` (the code never sees it), with a per-bot request cap so one bot can't spend everyone's shared limit. |
-| **No inbound HTTPS** for the game's event webhooks (emergency calls, `;` commands). | Polling while a session is live. Later, an inbound endpoint with Ed25519 checks. |
+| **One ER:LC private server a bot, and only the bot's owner adds its key.** The manifest's `erlc` names one secret, and bot secrets are per bot, not per Discord server. | The plug-in ties the private server to the first Discord server that connects and refuses another with a sentence. Ask camel: per-server ER:LC keys, saved by that server's Manage Server staff on a camel page, as roblox.md asks for ranking keys. |
 | **`ctx.fetch` is https only.** Game servers like FiveM answer on plain http. | Later: the public https server list by join code, best effort. |
 | **Role pings.** Bots ping users only. | The 🔔 session pings list, those who voted, and the member a post is about. |
 | **Which role is the bot's own**, and a role's permissions: `listRoles` says neither. | Try, catch Discord's refusal, explain it. Ahead of time, a hint: the bot's own role is one of the bot and integration roles (`managed`), so when all of those sit below a rank, the bot's role does too. It can be wrong only when a server gave the bot a higher plain role as well, so the page says "looks lower". A tip about admin powers on rank roles. Ask camel: the bot's highest role position in `getServer`. |
@@ -1119,13 +1192,14 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
 - **Member moderation** (warns, timeouts, bans for members): the moderation template. Discipline is staff records.
 - **Applications**: the applications template, in this combo by default; accepted applicants join departments by
   the roles their position gives (section 8). No second application flow here.
-- **Game account linking and group rank sync**: verification's `verification_links` holds Roblox ids; using them for
-  "on duty but not in the game" and in-game callsigns is later.
+- **Roblox accounts, group ranks and nicknames**: the roblox module's (roblox.md). With it in the bot, the roster
+  shows members' Roblox names and pictures and the plug-in names players as members (seams below). Setting group ranks
+  from roster promotions and suspensions, and "on duty but not in the game", are later in both specs.
 - **Dispatch, calls for service, unit status boards, arrest and citation reports** (8 and 9 bots): case-by-case
   roleplay tools, better as their own module or an AI dispatcher (ai-character); not every RP server wants them.
 - **Characters, money, jobs and vehicles**: economy and story templates.
-- **Running in-game commands from Discord**: the game's API allows it, but one leaked key or misclick reaches the game
-  server; later, behind the platform's secret store.
+- **In-game commands on by default**: one misclick reaches the game server, so they're `COMMANDS` in code, off
+  (decision 12), and the README says how to turn them on (5.12).
 - **Automatic punishments** from strike counts or missed quotas: by design, staff decide (a code hook exists).
 - **Planned sessions with sign-ups**: the events module's events (below).
 - **Web dashboards and exports**: camel bots have no web pages; records live in Discord.
@@ -1149,8 +1223,16 @@ Files, one job each. Roster: `index.ts`, `settings.ts`, `config.ts`, `copy.ts`, 
   others (highest role below yours). Nicknames for callsigns use moderation's `moderation` flag, so a bot with both
   asks for nothing more; moderation's nickname policing (later) skips names in roster's `NICK_FORMAT`. A member's
   card may show moderation's warning count later.
-- **verification**: Roblox links for the plug-in's in-game checks (later, read through a registry function of
-  verification's, never its table); "verified to clock in" is a **Who can clock in** role.
+- **roblox** (roblox.md): departments live in Discord, ranks in Roblox, and the two never fight over a role. The
+  roster's rank picker refuses `roblox.boundRoles` (`{role} follows Roblox group ranks. A role follows either the
+  roster or Roblox, not both.`), and roblox refuses roster's `rankRoles` as binds. With roblox in the bot, the roster
+  panel adds each linked member's Roblox username (`roblox.namesOf`, one query a redraw), and the member card their
+  Roblox name and headshot (`roblox.account`, then `ctx.roblox.avatar`). The plug-in names players as members with
+  `roblox.discordOf`. roblox's Nickname may use the roster's callsign (`callsignOf`, `{callsign}`) and checks the name
+  on `roster:changed`; with roblox's `NICKNAMES` on, roster's stays off, so one module writes nicknames. Later in both
+  specs: group ranks from roster promotions, demotions and suspensions (a Suspended rank, `heldRoles`, a `rank` field on
+  `roster:changed`), and shifts' "on duty but not in game" with `roblox.account` and the plug-in's players.
+- **verification**: "verified to clock in" is a **Who can clock in** role.
 - **tickets**: appeals later can open a ticket; until then the notice says to talk to the staff.
 - **economy**: pay for duty or rank (change 5, an `economy:reward` from `custom`); fines are economy's staff takes.
 - **welcome**: its card can point to the roster or sessions channel.
@@ -1287,18 +1369,28 @@ said. The rig's `listRoles` puts the bot's managed role above all of these unles
 
 **Plug-in and platform**
 
-44. **Connect.** Given a fetch stub answering 200 with Name "City RP", when Ada submits the key, then `erlc_servers`
-    has it, the answer says `Connected to **City RP**…`, and no log line, message, timer or problem text contains the
-    key. Given 403, nothing is stored and the answer says the key didn't work. Given a thrown fetch, the handler
-    answers and doesn't throw.
-45. **Shared-address refusal.** Given an answer of 403 with code 2005, then polling stops for 24 hours and /settings
-    shows `The game turned this bot away…`.
-46. **Two refusals delete the key; leaving deletes it.** Given two 401 answers in a row, the key is gone and /settings
-    says so; given `getServer` throws, the key is gone and no further request is made.
-47. **No AI, no message cost.** The four RP modules composed alone have no message handler and run nothing on a
+44. **Connect.** Given `ERLC_SERVER_KEY` and a stubbed `ctx.roblox.erlc` answering server "City RP", 23 of 40, when
+    Ada presses Connect, then `erlc_servers` ties City RP's id to the server and the card says `Connected to **City
+    RP**…`. Given no `ERLC_SERVER_KEY`, the card says the bot's owner adds it first and no read is made. Given the stub
+    throws camel's refused-key error, nothing is stored and the card says `The game didn't accept the key…`.
+45. **Logs.** Given City RP connected and an In-game commands channel, when `rig.erlc([{ type: "command", at, player:
+    { name: "builderman", id: 20 }, command: ":h hi" }], { id: <City RP's id>, name: "City RP" })` arrives, then one
+    message in that channel says `⌨️ builderman ran :h hi`; with the roblox module and Bo linked to 20, it says
+    `builderman (@Bo) ran :h hi`. Given an `erlc` event for a private server tied to no Discord server, nothing posts.
+46. **Mod calls.** Given a Mod calls channel and 12 `modcall` entries in one event, then 10 cards and one `…and 2 more
+    mod calls.` line, pinging nobody; Ed's I'm on it edits a card to `👀 Ed is on it.`; Di's press gets `Only the
+    staff can do that.`
+47. **Read-only by default.** Given the default config, the assembled manifest has `erlc: { events: ["command",
+    "modcall"] }`, no `erlcCommands` and no `erlc command`; with `COMMANDS`, `erlcCommands: true` and the command.
+48. **Roblox names on the roster.** Given the roblox module and Cy linked as `cy_rbx`, then the Police panel's line for
+    Cy ends `· cy_rbx`, and Cy's card shows `🎮 Roblox **cy_rbx**` with the Roblox headshot; with Cy unlinked, or
+    without roblox, neither.
+49. **Bound roles aren't ranks.** Given roblox binds @Sergeant to a group rank, when Ada picks @Sergeant as a Police
+    rank, then `@Sergeant follows Roblox group ranks…` and nothing changes.
+50. **No AI, no message cost.** The four RP modules composed alone have no message handler and run nothing on a
     message; with applications in the combo, a message outside its threads runs no Discord call and no AI. `ctx.ai`
     and `ctx.decide` are never called by an RP module in any scenario.
-48. **Alone.** Each module bundled alone (core + one) passes the catalog checks; shifts alone lets anyone clock in;
+51. **Alone.** Each module bundled alone (core + one) passes the catalog checks; shifts alone lets anyone clock in;
     discipline alone suspends with only the Suspended role and the clock-in block.
 
 **Builder-eval tasks** (camel-builder changes the copied code; the tests above still pass):
@@ -1343,8 +1435,11 @@ ships with what's done.
   channel, suspension with roles taken and given back through the roster, revoke, end suspension now, records.
 - The bus seams of section 8, and every refusal explained and shown in /settings.
 
-**v1, opt-in, only if the founder says so (the question below)**: the `erlc` plug-in as specified: connect, server
-status, players on live posts. Read-only.
+**v1, opt-in** (decision 12: read-only): the `erlc` plug-in as specified: connect, server status, players on live
+posts, the in-game commands and mod calls channels. In-game commands from Discord behind `COMMANDS`, off.
+
+**v1, with the roblox module in the bot**: Roblox names on the roster panel and the member card's Roblox line and
+headshot; bound roles refused as ranks; roster's `rankRoles` and `callsignOf`; erlc's players named as members.
 
 **Later**
 
@@ -1359,52 +1454,22 @@ status, players on live posts. Read-only.
 - Rank-based callsign blocks in the builder; nicknames on by a setting once the moderation flag is cheaper to ask.
 - Per-rank quotas in the builder; pay per hour with economy; a points ladder for discipline (code hook now).
 - Session stats per host; `Change how long` on a case.
-- Plug-in: skip the still-here check for people the game shows in the server (with verification links), join and
-  kill logs to a channel, staff calls, in-game messages for Need players, all behind the platform's secret store; a
-  FiveM status plug-in by join code.
+- Plug-in: skip the still-here check for people the game shows in the server (with the roblox module's links), kill
+  and emergency-call logs, in-game messages for Need players (with `COMMANDS`), per-server keys once camel has
+  them; a FiveM status plug-in by join code.
+- With the roblox module: group ranks from roster promotions, demotions and suspensions (roblox.md's later list too).
 
 **If v1 must be smaller still, cut in this order**: discipline (whole module); the weekly report; callsigns read from
 names (keep numbering); the leaderboard's departments select; Clock out when a session ends. Never cut the
 chain-of-command checks, the still-here check, role-order handling or the refusal messages: they are why this
 template beats what people build themselves.
 
-**Open question for the founder: the game plug-in**
-
-Ship the `erlc` plug-in now, with each server's key kept in the bot's database where the bot's owner can read it, or
-wait for platform secret storage (#473)? And should camelBots register as the game's public application?
-
-The security facts:
-
-- **What the key is.** It reads everything about the private server (players, join, kill and command logs) and, used
-  directly, runs in-game commands as server management (kick, ban, announce). It needs the game's paid API pack. A new
-  key made in the game kills the old one at once. The game's rules make whoever holds it responsible for keeping it
-  safe, and ask apps to stop using a server's key the moment they leave that server.
-- **Who could read it in the bot's database.** The bot's owner (through builder tools), camel-builder when the owner
-  asks it to look, and the camelBots team. Until form fields can be marked secret, also sampled event payloads (3 days,
-  team only) and a failed submit's fields in the owner's tools; the submit never throws to avoid the second. Whoever
-  reads it can use it from their own computer, outside camelBots, until it is changed in the game.
-- **Who that matters for.** 67 of the 101 RP bots run on their own app and 66 are in one server: the bot's owner is
-  usually the community's own staff, often the game server's owner. The real risk is a public RP bot in other
-  people's servers, whose owner could read every connected server's key. The connect card says so in plain words.
-- **What happens without the plug-in.** 26 of the 101 already want live game data. Today the usual way is to paste the
-  key into the builder chat, and camel-builder writes it into the bot's code: readable the same way, kept in the
-  bot's history, and (in a web builder chat) under the training terms. The form is safer than the status quo.
-- **Reliability needs registration, whatever we do about storage.** Every camel bot calls out from the same
-  addresses. Unregistered, the game sees one host serving many servers: 403 with code 2005, one low per-IP limit for
-  all of us, and shared hosts "aren't supported". So shipping without registration works for the first server or two,
-  then fails for everyone at once.
-- **What registering costs.** camelBots keeps a description, a feature list, a privacy policy and terms current with
-  the game, or risks suspension. One global key lives in the outbound layer (never in bot code). All camel bots share
-  one rate limit, so the outbound layer needs a per-bot cap, because one bot that ignores limits risks the key for
-  everyone (penalties go up to permanent revocation). In-game commands through a public app need each server owner to
-  authorize it by link, which keeps the plug-in read-only by design. It's also a camelRun-level feature (an outbound
-  header for one host), which fits "generic features go into camelRun".
-
-**My recommendation:** register now (it has lead time and little engineering), ship the plug-in read-only with the
-key in the database and the plain warning, and move the key into #473's store when it lands (only `api.ts` and
-`store.ts` change). If the founder doesn't want camelBots' name under the game's developer terms, leave the plug-in out
-of v1 and wait for both. Don't ship it unregistered: it fails unpredictably and pushes people back to pasting keys
-into chats.
+**The game plug-in, settled** (decision 12, 2026-10-29): register with the game, and ship read-only with the key in
+camel's secret store. camel did both on main (e5cf5469): its own ER:LC application key, `ctx.roblox.erlc` with the
+server's key in `ERLC_SERVER_KEY`, and the logs as `erlc` events. What the README says about the key: it reads
+everything about the private server and, with in-game commands on, runs them as server management; the game's paid
+API pack is needed; a new key made in the game stops the old one at once; and only the bot's owner can save it, so a
+server should only connect a bot whose owner it trusts.
 
 Settled by the lead (no longer open): the combo includes applications; discipline pings go in a staff channel, not by
 DM; when the roster and Discord's roles disagree, the roles win; core v2's `emit` returns the listeners' answers.
@@ -1468,7 +1533,14 @@ Second author's pass, 2026-10-28.
 - **Demotion and removal as discipline kinds.** The original logged them as cases too. I think one place for rank
   changes (the roster card, with a reason, in the service history) beats two records of the same act.
 
-**Asks for camel (platform), from this spec:** the bot's own highest role position in `getServer`; `secret: true` on
-form fields; per-server secrets with host- and method-bound header injection (#473); the game's global key in the
-outbound layer with a per-bot cap. And for core v2: moderation's `mayActOn` as a shared helper, since two modules
-now use the same rule.
+**ER:LC on camel, and the roblox seams** (2026-10-29). The plug-in moved from hand-made `ctx.fetch` calls and a key
+in the database to main's `ctx.roblox.erlc` (e5cf5469): the key is the bot secret `ERLC_SERVER_KEY`, so the key form,
+its submit rules and the key column went; reads are camel's shared ones, so `erlc_cache`, the minute cache and the
+backoff went; the logs arrive as `erlc` events, so in-game commands and mod calls now post in channels without
+polling. It ships read-only (decision 12), with `COMMANDS` off. Four platform gaps closed (secret storage, secret form
+fields, the shared address, inbound events); one opened (one private server a bot). The founder question went. With
+the roblox module, the roster shows Roblox names and headshots, refuses bound roles as ranks and gives roblox
+`rankRoles` and `callsignOf`; group ranks from roster promotions stay later, as roblox.md's review left them.
+
+**Asks for camel (platform), from this spec:** the bot's own highest role position in `getServer`; per-server ER:LC
+keys. And for core v2: moderation's `mayActOn` as a shared helper, since two modules now use the same rule.
