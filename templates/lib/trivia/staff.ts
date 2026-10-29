@@ -165,23 +165,30 @@ async function importFile(ctx: Ctx, guild: string, file: { url: string; size: nu
 }
 
 /** Add an import file's questions: what's new is stored, duplicates and bad lines are skipped with a reason. */
-export async function importText(ctx: Ctx, guild: string, text: string, by: string, at: number): Promise<string> {
-  const known = new Set((await ctx.sql.query<{ question: string }>("select question from trivia_questions where guild_id = ? and source = 'own'", guild)).map(row => normalize(row.question)));
-  let room = OWN_MAX - known.size;
+async function importText(ctx: Ctx, guild: string, text: string, by: string, at: number): Promise<string> {
+  const known = (await ctx.sql.query<{ question: string }>("select question from trivia_questions where guild_id = ? and source = 'own'", guild)).map(row => row.question);
+  const plan = planImport(text, known);
+  await addQuestions(ctx, guild, plan.adding.map(item => ({ ...item, source: "own" as const, d: "m" as const, by })), at);
+  return plan.reply;
+}
+
+/** What an import adds (new questions, while there is room) and its reply: the count, then up to 5 reasons for skips. */
+export function planImport(text: string, known: readonly string[]): { adding: NewQuestion[]; reply: string } {
+  const seen = new Set(known.map(normalize));
+  let room = OWN_MAX - seen.size;
   const skipped: string[] = [];
   const adding: NewQuestion[] = [];
   for (const parsed of parseImport(text)) {
     if ("skip" in parsed) { skipped.push(parsed.skip); continue; }
-    if (known.has(normalize(parsed.item.question))) { skipped.push(COPY.importDuplicate(parsed.line)); continue; }
+    if (seen.has(normalize(parsed.item.question))) { skipped.push(COPY.importDuplicate(parsed.line)); continue; }
     if (room <= 0) { skipped.push(COPY.importFull(parsed.line)); continue; }
-    known.add(normalize(parsed.item.question));
+    seen.add(normalize(parsed.item.question));
     adding.push(parsed.item);
     room--;
   }
-  await addQuestions(ctx, guild, adding.map(item => ({ ...item, source: "own" as const, d: "m" as const, by })), at);
   const reasons = skipped.slice(0, 5);
   if (skipped.length > 5) reasons.push(COPY.importMore(skipped.length - 5));
-  return [COPY.imported(adding.length, skipped.length), ...reasons].join("\n");
+  return { adding, reply: [COPY.imported(adding.length, skipped.length), ...reasons].join("\n") };
 }
 
 /** Report a question from a round's end card: 2 people (or the server's owner) bench it in this server. */

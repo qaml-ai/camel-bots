@@ -64,7 +64,7 @@ export default defineModule({
       if (!Number.isInteger(number) || number < 0 || number > RESTORE_MAX) return ctx.reply(privately(COPY.restoreRange));
       const row = await getChannel(ctx, guild, channel);
       // Anyone may count next: nobody is "the last counter" after a fix.
-      await saveChannel(ctx, guild, channel, { ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at });
+      await saveChannel(ctx, guild, channel, { ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at, beaten: number >= row.best ? 1 : 0 });
       return ctx.reply(privately(COPY.restored(channelMention(channel), number, nextNumber(number))));
     }
   },

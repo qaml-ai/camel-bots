@@ -86,7 +86,7 @@ async function explained(event: MessageEvent, ctx: Ctx, core: CountingCore, sett
   } else if (found.kind === "edited") {
     await ctx.reply(COPY.edited(lastName, row.current, nextNumber(row.current)));
   } else {
-    await saveChannel(ctx, guild, event.channel, { ...looked, ...mine, current: said, best: Math.max(row.best, said) });
+    await saveChannel(ctx, guild, event.channel, { ...looked, ...mine, current: said, best: Math.max(row.best, said), beaten: said >= row.best ? 1 : looked.beaten });
     await addToMember(ctx, guild, event.user.id, event.user.name, 1);
     await ctx.reply(COPY.behind(said, nextNumber(said)));
   }
