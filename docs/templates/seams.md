@@ -306,7 +306,8 @@ here, even a small one.
 ## 6. Commands
 
 Every module's commands sit in its own group. Command events carry `event.group`, and core v2's compose routes by
-group and name (`COMMAND_NAMES = "grouped"`, the policy now). Previews name a grouped command with its group
+group and name. The policy is `COMMAND_NAMES = "single-flat"` (decisions.md #6): a bot of one template module has its
+commands without the group, and two or more are grouped. Previews name a grouped command with its group
 ("verify setup"). Two cases are planned:
 
 - **Grouped (v1).** A name is unique within its group. `/mod setup`, `/verify setup` and `/welcome setup` live in one

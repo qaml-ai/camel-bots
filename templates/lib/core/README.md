@@ -34,7 +34,8 @@ page), `settingsChanged(guild, changed)`, `recheck(guild, purpose)` and `sweep(s
   module's page (on the first page for a module with none), and the logs have the details.
 - Commands are named by group and name: two modules may each have a `setup` in their own group (`event.group` says
   which). compose refuses one group and name used twice, naming both modules. `COMMAND_NAMES` in compose.ts is the
-  naming policy: `"grouped"` (now), or `"single-flat"` (a bot of one module gets its commands without the group).
+  naming policy: `"single-flat"` (now: a bot of one template module, `custom` aside, gets its commands without the
+  group; adding a second template module groups them, so tell the owner the new names), or `"grouped"` (always).
   Either way a module sees its own group on `event.group`.
 - **This bot's own code** (what no template does) is a module too: `defineModule({ id: "custom", ... })` in bot.ts
   or its own file, listed last in `compose([...])`.

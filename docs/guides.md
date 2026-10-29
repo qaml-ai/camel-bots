@@ -382,7 +382,8 @@ Other voice bots, the same way:
 - A `message` goes through the modules in compose's order until one returns `STOP` (it deleted the message: later
   modules must not see it). A command goes to the module that declares it, by group and name (`event.group`): a
   preview names a grouped command alone (`command: "rank"`, not "level rank") unless two groups have one of that name
-  ("verify setup"). Buttons go by customId prefix (`<id>:`).
+  ("verify setup"). A bot of one template module registers its commands without the group (`/rank`); adding a
+  second module groups them (`/level rank`), so tell the person the new names. Buttons go by customId prefix (`<id>:`).
 - What the person asked for that a module does otherwise (a message's words, a number, a role that earns more) is
   changed in that module: its `settings.ts` defaults, then its code. Keep its files and names; staff change settings
   per server in `/settings`, so a default is what every server starts with.

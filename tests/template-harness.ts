@@ -213,13 +213,17 @@ export class TemplateRig {
 
   /**
    * A slash command, by group and name ("verify setup"), or by name when only one command has it (the ungrouped one when
-   * one is), as a preview takes it. As Discord does, one with `requires` is refused someone without those permissions:
-   * Ada (the owner) has them all, Bo and Cy only the `permissions` given.
+   * one is), as a preview takes it. A bot of one template module registers its commands without their group
+   * (`COMMAND_NAMES`), and "verify setup" finds its `/setup` too, so a module's tests read the same in any bot. As
+   * Discord does, one with `requires` is refused someone without those permissions: Ada (the owner) has them all, Bo
+   * and Cy only the `permissions` given.
    */
   command(name: string, options: Record<string, string | number | boolean> = {}, at: At & { permissions?: CommandPermission[] } = {}): Promise<Run> {
     const commands = this.version.manifest.commands ?? [];
     const [first = "", second] = name.trim().split(/\s+/);
-    const command = second !== undefined ? findCommand(commands, second, first) : findCommand(commands, first, undefined, true);
+    const flat = second !== undefined && !commands.some(entry => entry.group === first);
+    const command = second !== undefined ? findCommand(commands, second, first) ?? (flat ? findCommand(commands, second) : undefined)
+      : findCommand(commands, first, undefined, true);
     const groups = commands.filter(entry => entry.name === first && entry.group !== undefined).map(entry => `/${commandPath(entry)}`);
     if (!command && second === undefined && groups.length > 1) throw new Error(`/${first} is in more than one group (${groups.join(", ")}): name it with its group`);
     const user = at.user ?? { id: IDS.ada, name: "Ada" };

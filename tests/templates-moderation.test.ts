@@ -101,7 +101,8 @@ test("the catalog entry checks clean, alone and with leveling: no problems, no w
 test("commands: each needs its Discord permission (Alex, with none, is refused them all); the owner's do what they say, privately, and are logged", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith(["moderation"]);
   try {
-    const mod = (rig.version.manifest.commands ?? []).filter(command => command.group === "mod");
+    // A bot of moderation alone has its commands without the group (COMMAND_NAMES); core's are /settings and /help.
+    const mod = (rig.version.manifest.commands ?? []).filter(command => command.name !== "settings" && command.name !== "help");
     const needs = Object.fromEntries(mod.map(command => [command.name, missingPermissions(command, { permissions: "0" } as never)]));
     assert.deepEqual(needs, {
       warn: ["Timeout Members"], warnings: ["Timeout Members"], unwarn: ["Timeout Members"], timeout: ["Timeout Members"],
