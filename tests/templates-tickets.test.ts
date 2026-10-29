@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, FetchedMessage, GuildMember } from "../src/types.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -127,9 +127,16 @@ test("tickets checks clean alone: no problems, no warnings; its sizes and comman
   const checked = await checkBot(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);
-  const core = await checkBot((await assembleTemplate([])).files, { pool });
   assert.ok(checked.commands!.characters <= 600, JSON.stringify(checked.commands));
-  console.log(JSON.stringify({ template: "tickets", own: checked.bundleBytes - core.bundleBytes, bundle: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
+  // Its own code, as tests/templates.test.ts measures it: with every core helper kept on both sides.
+  const allOfCore = async (ids: string[]) => {
+    const { files: assembledFiles } = await assembleTemplate(ids);
+    const keep = `${assembledFiles["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n`;
+    return (await bundleSize({ ...assembledFiles, "bot.ts": keep }, pool)).bytes;
+  };
+  const own = (await allOfCore(["tickets"])) - (await allOfCore([]));
+  assert.ok(own <= BUNDLE_BUDGET.module("tickets"), `${own} bytes`);
+  console.log(JSON.stringify({ template: "tickets", own, target: BUNDLE_BUDGET.target("tickets"), ceiling: BUNDLE_BUDGET.module("tickets"), typecheckMs: checked.typecheckMs, commands: checked.commands }));
 });
 
 test("1-5, 9: one command posts the panel, the private card offers the extras; again, it updates in place; refusals and warnings; the FAQ form", { skip, timeout: 60_000 }, async () => {
@@ -959,6 +966,7 @@ test("68-70: the retention sweep; a message outside a ticket costs one query and
     const plain = await rig.message("hello there");
     ok(plain);
     assert.deepEqual(plain.sql.filter(sql => /tickets_/.test(sql)).length, 1);
+    console.log(JSON.stringify({ template: "tickets", queriesPerPlainMessage: plain.sql.length, ofThemTickets: 1 }));
     assert.deepEqual(plain.calls, []);
     // 68: 91 days closed: its words wiped, the row kept; 401 days: gone.
     rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, answers, notes, close_reason, rating_note, summary, extra) values (?, 1, 'support', ?, 'closed', ?, '[{\"label\":\"a\",\"value\":\"b\"}]', '[{\"text\":\"n\"}]', 'why', 'nice', 'sum', '{\"lines\":[\"x\"],\"heading\":\"H\"}')",
@@ -984,4 +992,95 @@ test("68-70: the retention sweep; a message outside a ticket costs one query and
     ok(await all.message("hello everyone", { user: cy }));
     assert.ok(all.query<{ xp: number }>("select xp from leveling_members where user_id = ?", IDS.cy)[0]!.xp > 0);
   } finally { all.close(); }
+});
+
+const MODERATOR = "100000000000000011", MEMBER_ROLE = "100000000000000012";
+
+test("Ping a role, a message's cost in a ticket, the transcript on the staff card, a rating's comment, a thread deleted by hand", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    assert.equal(rig.version.manifest.mentionRoles, true);
+    // Ping a role: a role the server lets anyone mention is pinged with the staff; one it doesn't is left out, and said.
+    const { thread, staffCard, opened } = await staffed(rig, { pingRole: MODERATOR, maxOpen: 5 });
+    assert.match(sendText(opened, STAFF), new RegExp(`🔔 <@${IDS.ada}> <@&${MODERATOR}>`));
+    set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], pingRole: MEMBER_ROLE, maxOpen: 5 });
+    rig.exec("delete from core_cooldowns");
+    const unmentionable = await openSupport(rig, (rig.query<{ message_id: string }>("select message_id from tickets_panels")[0]!).message_id);
+    assert.doesNotMatch(sendText(unmentionable, STAFF), /<@&/);
+    const page = await rig.click("core:s:go", { values: ["tickets"] });
+    assert.match(answer(page), new RegExp(`<@&${MEMBER_ROLE}> can't be pinged yet, because the server doesn't let anyone mention it`));
+
+    // A message in a ticket: its query and one write, no Discord call; a staff answer flips the side and moves the timer.
+    const member = await rig.message("more details", { channel: thread, user: bo });
+    assert.deepEqual([member.sql.filter(sql => /tickets_/.test(sql)).length, member.calls.length], [2, 0]);
+    const staff = await rig.message("on it", { channel: thread, user: cy });
+    assert.deepEqual([staff.sql.filter(sql => /tickets_/.test(sql)).length, staff.calls.length], [2, 0]);
+    assert.ok(staff.sql.some(sql => /core_timers/.test(sql)));
+    assert.deepEqual([ticket(rig).last_side, ticket(rig).first_reply_by], ["staff", IDS.cy]);
+
+    // No Transcripts channel: the file goes onto the closed staff card.
+    ok(await rig.command("ticket close", {}, { channel: thread, user: cy }));
+    const posted = (await drain(rig)).flatMap(edits).find(edit => edit.messageId === staffCard)!;
+    assert.deepEqual((posted.message as { files: Array<{ name: string }> }).files.map(file => file.name), ["support-1.txt"]);
+    // A rating and its comment, on the closed staff card.
+    const closedCard = String(ticket(rig).closed_message_id);
+    ok(await rig.click("tickets:rate:1:5", { messageId: closedCard, channel: thread, user: bo }));
+    const comment = await rig.click("tickets:rnote:1", { messageId: closedCard, channel: thread, modal: "tickets-rating", fields: { comment: "Quick help" }, user: bo });
+    ok(comment);
+    assert.equal(ticket(rig).rating_note, "Quick help");
+    assert.equal(answer(comment), "Thanks. The staff will see your comment.");
+    assert.match(textOf(edits(comment).find(edit => edit.messageId === staffCard)!.message), /Rated ★★★★★ by <@300000000000000002>\.[\s\S]*> Quick help/);
+
+    // A thread deleted by hand: the next post there finds it gone, and the ticket is closed.
+    const gone = madeIn(unmentionable);
+    rig.refuse.set(gone, "Unknown Channel (10003)");
+    const answered = Date.now() - 86_400_000;
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 2", answered);
+    await fire(rig, 2, answered + 86_400_000);
+    assert.deepEqual([ticket(rig, 2).status, ticket(rig, 2).close_reason], ["closed", "The ticket's thread was deleted."]);
+  } finally { rig.close(); }
+});
+
+test("the FAQ channel is read for the AI (an unreadable one is said); a full category gets an overflow", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { faqChannel: FAQ, maxOpen: 5 });
+    rig.addHistory(FAQ, "Q: Opening hours? A: 9 to 5, every day.");
+    let state = "";
+    decides(rig, 1, 0.1);
+    const decide = rig.decide;
+    rig.decide = async request => { state = JSON.stringify("state" in request ? request.state : ""); return decide(request); };
+    ok(await openSupport(rig, panelId));
+    await drain(rig);
+    assert.match(state, /9 to 5, every day/);
+    rig.exec("update tickets_faq set read_at = 0");
+    rig.refusals.set(`fetchMessages:${FAQ}`, "Missing Access (50001)");
+    rig.exec("delete from core_cooldowns");
+    ok(await openSupport(rig, panelId));
+    await drain(rig);
+    assert.match(problems(rig, "faq")[0]!.detail, /I can't read <#200000000000000042>\. Add me to that channel, or add your FAQ with \/panel\./);
+  } finally { rig.close(); }
+
+  // Discord's 50 channels in the category: an overflow category, "Tickets 2", and the ticket goes there.
+  const createChannel = RecordingDiscordHost.prototype.createChannel;
+  RecordingDiscordHost.prototype.createChannel = async function (this: RecordingDiscordHost, options) {
+    if (options.category === CATEGORY) throw new Error("Maximum number of channels in category reached (50) (30013)");
+    return createChannel.call(this, options);
+  };
+  const full = await TemplateRig.start(["tickets"], pool);
+  try {
+    CHANNELS.set(CATEGORY, { type: "category", name: "Tickets" });
+    const { panelId } = await panel(full);
+    set(full, { where: "channel", category: CATEGORY });
+    const opened = await openSupport(full, panelId);
+    ok(opened);
+    const made = called(opened, "createChannel").map(call => call.args[0] as { name: string; type?: string; category?: string });
+    assert.deepEqual(made.map(options => [options.name, options.type ?? "text"]), [["support-1", "text"], ["Tickets 2", "category"], ["support-1", "text"]]);
+    assert.match(problems(full, "overflow")[0]!.detail, /is full, so new ticket channels go in <#\d+>/);
+    assert.equal(made[2]!.category, full.query<{ overflow: string }>("select overflow from tickets_state")[0]!.overflow.replace(/[[\]"]/g, ""));
+  } finally {
+    full.close();
+    RecordingDiscordHost.prototype.createChannel = createChannel;
+  }
 });
