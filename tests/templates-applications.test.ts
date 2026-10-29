@@ -921,3 +921,73 @@ test("38. with tickets, moderation and leveling: both panels' commands, an answe
     assert.equal(inTicket.sql.filter(statement => statement.includes("applications_")).length, 1, "applications' one lookup, nothing more");
   } finally { rig.close(); }
 });
+
+// The seams and the platform's newer parts ----------------------------------------------------------------------------
+
+test("Ping a role: the card's first post pings it; /settings says when the role can't be pinged", { skip, timeout: 60_000 }, async () => {
+  const MODERATOR = "100000000000000011", MEMBER = "100000000000000012"; // the preview's roles: mentionable, and not
+  const made = await server();
+  const { rig, review } = made;
+  try {
+    assert.equal(rig.version.manifest.mentionRoles, true);
+    setModule(rig, "applications", { reviewChannel: review, pingRole: MODERATOR });
+    const { thread } = await apply(rig, made.panel);
+    await answerAll(rig, thread);
+    const send = await sendIt(rig, thread);
+    assert.match(textOf((sentTo(send, review)[0] as { message: unknown }).message), new RegExp(`🔔 Pinged <@${IDS.ada}> and <@&${MODERATOR}>\\.`));
+    const quiet = await rig.command("settings", {}, { user: ada });
+    const page = await rig.click("core:s:go:applications:0", { messageId: rig.lastMessageId(quiet), user: ada });
+    assert.doesNotMatch(said(page), /can't be pinged/);
+    setModule(rig, "applications", { reviewChannel: review, pingRole: MEMBER });
+    const warned = await rig.click("core:s:go:applications:0", { messageId: rig.lastMessageId(quiet), user: ada });
+    assert.match(said(warned), new RegExp(`<@&${MEMBER}> can't be pinged: it isn't mentionable`));
+  } finally { rig.close(); }
+});
+
+test("verification's Verified role is asked for with verification:grant; a no shows on the card", { skip, timeout: 60_000 }, async () => {
+  const probe = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "verification", title: "Verification",
+  api: () => ({ verifiedRole: async () => "${IDS.roleC}" }),
+  on: { "verification:grant": (data, ctx, core) => { core.log("grant asked", data.user, data.by); return false; } },
+});`;
+  const { files } = await assembleTemplate(["applications"]);
+  const { rig, review, card } = await sentApplication({ files: { ...files, "lib/verification/index.ts": probe, "bot.ts": botTs(["applications", "verification"]) } });
+  try {
+    rig.exec("update applications_positions set give_roles = ?", JSON.stringify([IDS.roleB, IDS.roleC]));
+    const accepted = await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: {} });
+    ok(accepted);
+    assert.ok(accepted.logs.some(line => line.includes(`grant asked ${IDS.bo} ${IDS.cy}`)), accepted.logs.join(" | "));
+    assert.ok(rig.roles.get(IDS.bo)?.has(IDS.roleB));
+    assert.ok(!rig.roles.get(IDS.bo)?.has(IDS.roleC), "verification gives its own role");
+    assert.match(said(accepted), /Verification couldn't let them in\. Check \/verify lookup\./);
+  } finally { rig.close(); }
+});
+
+test("roblox: a role bound to ranks is refused as a position's role until ranking from applications is on; roblox hears the decision", { skip, timeout: 60_000 }, async () => {
+  const probe = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "roblox", title: "Roblox",
+  settings: { ranks: { kind: "toggle", label: "Rank from accepted applications", default: false } },
+  api: (ctx, core) => ({ boundRoles: async () => ["${IDS.roleC}"], ranksFromDiscord: async (guild: string) => (await core.settings(guild)).ranks }),
+  on: { "applications:decided": (data, ctx, core) => { core.log("rank for", data.number, data.outcome, data.gaveRoles.join(",")); } },
+});`;
+  const { files } = await assembleTemplate(["applications"]);
+  const made = await server({ files: { ...files, "lib/roblox/index.ts": probe, "bot.ts": botTs(["applications", "roblox"]) } });
+  const { rig, review } = made;
+  try {
+    const list = await rig.command("apply positions", {}, { user: ada });
+    const builder = rig.lastMessageId(list);
+    const refused = await rig.click("applications:give:staff", { messageId: builder, values: [IDS.roleC], user: ada });
+    assert.match(said(refused), new RegExp(`<@&${IDS.roleC}> follows Roblox ranks\\. Turn on Rank from accepted applications on the Roblox page, or pick another role\\.`));
+    assert.deepEqual(JSON.parse(rig.query<{ give_roles: string }>("select give_roles from applications_positions where id = 'staff'")[0]!.give_roles), [IDS.roleB]);
+    setModule(rig, "roblox", { ranks: true });
+    ok(await rig.click("applications:give:staff", { messageId: builder, values: [IDS.roleC], user: ada }));
+    assert.deepEqual(JSON.parse(rig.query<{ give_roles: string }>("select give_roles from applications_positions where id = 'staff'")[0]!.give_roles), [IDS.roleC]);
+    const { thread } = await apply(rig, made.panel);
+    await answerAll(rig, thread);
+    await sendIt(rig, thread);
+    const accepted = await onCard(rig, review, appRow(rig).review_message_id, "applications:accept:1", cy, { modal: "applications-message", fields: {} });
+    assert.ok(accepted.logs.some(line => line.includes(`rank for 1 accepted ${IDS.roleC}`)), accepted.logs.join(" | "));
+  } finally { rig.close(); }
+});
