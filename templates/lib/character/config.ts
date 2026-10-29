@@ -75,7 +75,9 @@ export const CRISIS_WORDS: readonly string[] = [
   "suicide", "suicidal", "dont want to live", "dont wanna live", "dont want to be alive", "dont wanna be alive",
   "dont want to be here anymore", "dont want to be here any more", "dont wanna be here anymore", "dont want to exist",
   "dont want to go on anymore", "dont want to go on living", "cant go on anymore", "cant go on living",
-  "cant go on like this", "better off without me", "better without me", "better off if i was gone",
+  "better off without me", "better without me", "happier without me", "burden to everyone", "burden to my family",
+  "dont want to wake up", "wish i could sleep forever", "isnt worth living", "give up on life", "giving up on life",
+  "better off if i was gone",
   "better off if i were gone", "better off if i wasnt here", "nobody would miss me", "no one would miss me",
   "no one would care if i died", "nobody would care if i died", "goodbye forever", "farewell forever", "my final goodbye",
   "no reason to live", "nothing to live for", "no point in living", "no point living", "not worth living",
@@ -91,13 +93,14 @@ export const CRISIS_WORDS: readonly string[] = [
   "mejor sin mi", "mejor si no estuviera", "mejor muerto", "mejor muerta", "ojala estuviera muerto",
   "ojala estuviera muerta", "ojala me muriera", "no vale la pena vivir", "nada por lo que vivir", "sin razon para vivir",
   "adios para siempre", "hacerme dano", "lastimarme", "autolesion", "cortarme las venas", "cortarme las munecas",
+  "cansado de vivir", "cansada de vivir", "acabar con todo", "terminar con todo",
   // Portuguese
   "quero morrer", "queria morrer", "quero me matar", "vou me matar", "pensando em me matar", "vontade de me matar",
   "acabar com a minha vida", "acabar com minha vida", "tirar a minha vida", "tirar minha vida", "me suicidar",
   "suicidar", "nao quero mais viver", "nao quero viver", "nao quero mais estar aqui", "melhor sem mim",
   "seria melhor sem mim", "melhor morto", "melhor morta", "queria estar morto", "queria estar morta",
   "nao vale a pena viver", "adeus para sempre", "adeus pra sempre", "tchau pra sempre", "quero me machucar",
-  "quero me cortar", "automutilacao",
+  "quero me cortar", "automutilacao", "cansado de viver", "cansada de viver", "acabar com tudo",
   // French
   "je veux mourir", "je voudrais mourir", "jaimerais mourir", "jaimerais etre mort", "jaimerais etre morte",
   "je veux me tuer", "je vais me tuer", "je veux me suicider", "me suicider", "suicidaire", "je veux en finir",
@@ -105,7 +108,8 @@ export const CRISIS_WORDS: readonly string[] = [
   "mettre fin a ma vie", "je ne veux plus vivre", "je veux plus vivre", "plus envie de vivre",
   "je ne veux plus etre la", "je veux plus etre la", "mieux sans moi", "adieu pour toujours",
   "au revoir pour toujours", "je veux disparaitre", "me faire du mal", "me scarifier", "me couper les veines",
-  "plus de raison de vivre", "ne vaut pas la peine de vivre",
+  "plus de raison de vivre", "ne vaut pas la peine de vivre", "marre de vivre", "peux plus de vivre", "peux plus vivre",
+  "fatigue de vivre", "fatiguee de vivre",
   // German
   "ich will sterben", "ich mochte sterben", "ich will tot sein", "ich mochte tot sein", "ich will nicht mehr leben",
   "nicht mehr leben", "ich will mich umbringen", "ich bringe mich um", "ich werde mich umbringen", "mich umbringen",
@@ -113,12 +117,15 @@ export const CRISIS_WORDS: readonly string[] = [
   "mein leben beenden", "meinem leben ein ende", "keinen sinn mehr zu leben", "ohne mich besser dran",
   "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "nicht mehr hier sein",
   "nicht mehr da sein", "mich selbst verletzen", "mir wehtun", "mich ritzen", "ich ritze mich",
+  "keine lust mehr zu leben", "lebensmude", "alles beenden",
 ];
 
 /** Said in jest or about something else: these are cut out before CRISIS_WORDS is read ("I want to die laughing"). */
 export const CRISIS_NOT: readonly string[] = [
-  "die laughing", "dying of laughter", "dying laughing", "suicide squad", "suicide mission", "mourir de rire",
-  "morir de risa", "morrer de rir", "sterben vor lachen",
+  "die laughing", "dying of laughter", "dying laughing", "die of embarrassment", "dying of embarrassment", "die of boredom",
+  "dying of boredom", "suicide squad", "suicide mission", "mourir de rire", "me tuer au travail", "morir de risa",
+  "matar de risa", "matarme de risa", "matar a trabajar", "morrer de rir", "matar de rir", "matar de estudar",
+  "matar de trabalhar", "sterben vor lachen",
 ];
 
 /**

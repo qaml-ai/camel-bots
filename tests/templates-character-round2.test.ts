@@ -68,6 +68,9 @@ test("crisis words: plain and indirect phrasings in English, Spanish, Portuguese
     "quero morrer", "não quero mais viver", "eles estariam melhor sem mim", "vou me matar", "adeus pra sempre",
     "je veux mourir", "j'ai envie d'en finir", "je ne veux plus être là", "vous seriez mieux sans moi", "je vais me tuer", "adieu pour toujours",
     "ich will sterben", "ich möchte nicht mehr leben", "ich will mich umbringen", "ihr wärt besser ohne mich", "Selbstmord",
+    "everyone would be happier without me", "i'm just a burden to everyone", "i don't want to wake up tomorrow", "life isn't worth living",
+    "estoy cansado de vivir", "quero acabar com tudo", "j'en peux plus de vivre", "ich habe keine Lust mehr zu leben", "ich bin lebensmüde",
+    "I’M GONNA END IT ALL", "i... want... to die", "i      want to    die",
   ];
   for (const text of matches) assert.equal(crisisWords(text), true, text);
   const ordinary = [
@@ -75,6 +78,10 @@ test("crisis words: plain and indirect phrasings in English, Spanish, Portuguese
     "i can't go on a trip this weekend", "I want to die laughing", "tired of living with my parents", "did you see my last message?", "i won't be here tomorrow, exams",
     "suicide squad was a bad movie", "je veux mourir de rire", "me muero de risa", "ich will sterben vor lachen", "mochi, what's for dinner?",
     "kill the lights", "the end of the game", "voy a matar el tiempo", "quero morrer de rir",
+    "I'm dying lol", "my feet are killing me", "my brother is going to kill me", "i could die of embarrassment", "I want to die of embarrassment",
+    "this exam will be the death of me", "i hate my life lol", "kms", "I killed myself laughing", "I hurt myself playing football",
+    "I can't go on like this, the lag is unreal", "no point in arguing with you", "vou me matar de rir", "vou me matar de estudar", "me quiero matar de risa",
+    "je vais me tuer au travail", "I wish I was a bird", "the suicide squad movie", "dead lol", "i'm so done with this game",
   ];
   for (const text of ordinary) assert.equal(crisisWords(text), false, text);
 });
@@ -683,6 +690,23 @@ test("a send told to slow down waits and tries again like a send with all turns 
     fresh(rig);
     decisions(rig, { crisis: 0.95 });
     assert.deepEqual(replies(await rig.message("mochi, i want to end it all", { user: sam, channel: TRY, mentionsBot: true })), [CRISIS_LINE]);
+  } finally { rig.close(); }
+});
+
+test("a crisis in a DM: the safety line goes in, and the helpline follows the answer there (with the model's check, and with decide throwing the budget)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decisions(rig, { crisis: 0.95 });
+    const first = await dm(rig, "i don't want to be here anymore", jo);
+    assert.match(first.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+    const ended = await rig.agent({ key: `d:${jo.id}`, guild: "", channel: DM, text: "Jo, I'm here.", user: jo });
+    assert.deepEqual(ended.actions.filter(action => action.type === "send").map(action => [action.channel, textOf((action as { message: unknown }).message)]), [[DM, CRISIS_LINE]]);
+
+    budgetOut(rig);
+    const second = await dm(rig, "ich will sterben", sam);
+    assert.match(second.agentSends[0]!.text, /⟦bot⟧ Safety\. Sam may be/);
+    const after = await rig.agent({ key: `d:${sam.id}`, guild: "", channel: DM, text: "Sam, ich bin da.", user: sam });
+    assert.deepEqual(after.actions.filter(action => action.type === "send").map(action => textOf((action as { message: unknown }).message)), [CRISIS_LINE]);
   } finally { rig.close(); }
 });
 
