@@ -193,6 +193,39 @@ declare module "camel-bots" {
     member: { bot: boolean; joinedAt?: number };
   }
 
+  /** A member's status and activities as Discord shows them (ctx.discord.getPresence; `presence: true`). */
+  export interface MemberPresence {
+    /** "offline" also for someone invisible, or not in the server. */
+    status: "online" | "idle" | "dnd" | "offline";
+    /** Their custom status's text, or null. A vanity check: `/discord\.gg\/myserver/i.test(p.customStatus ?? "")`. */
+    customStatus: string | null;
+    /** Up to 5; texts at most 128 characters. `name` is the game or app ("Custom Status" for the custom one). */
+    activities: Array<{
+      type: "playing" | "streaming" | "listening" | "watching" | "custom" | "competing" | "other";
+      name: string; state?: string; details?: string; url?: string;
+      /** A custom status's emoji: Unicode, or `<:name:id>`. */
+      emoji?: string;
+    }>;
+  }
+
+  /**
+   * A member's custom status changed, or they came online or went offline (needs `presence: true`). Switches between
+   * online, idle and dnd alone, and activity changes alone (a new song), don't arrive: read them with getPresence. A
+   * member's changes within 10 s are one event; a bot gets at most 60 a minute (more are dropped), so don't rely on
+   * seeing every one: re-check with getPresence when it matters (a command, a schedule). No channel; `user.name` is "".
+   */
+  export interface PresenceEvent {
+    kind: "presence";
+    bot: string;
+    at: number;
+    guild: Snowflake;
+    channel: null;
+    user: { id: Snowflake; name: string };
+    /** As it is now, and as it was. */
+    presence: MemberPresence;
+    before: MemberPresence;
+  }
+
   /**
    * Someone edited a message in the bot's channels (needs `edits: true`): its new text. What it said before isn't kept
    * anywhere: to log the change, keep messages yourself from the message handler (and tell the server you do). Edits by
@@ -818,6 +851,12 @@ declare module "camel-bots" {
        */
       listMembers(guild?: Snowflake, options?: { limit?: number; after?: Snowflake }): Promise<GuildMember[]>;
       /**
+       * A member's status, custom status and activities (needs `presence: true`): Discord's Presence intent. Works on
+       * the bot's own app with Bot > Presence Intent switched on in its Developer Portal (not yet on the shared camel
+       * app: it throws there, saying so). Counts as a Discord action.
+       */
+      getPresence(user: Snowflake, guild?: Snowflake): Promise<MemberPresence>;
+      /**
        * Its invites and how often each was used (needs `invites: true`; its servers are asked for Manage Server, which
        * Discord requires). Invite tracking: on a member join, list them and compare with the uses you stored; the one
        * that went up is how they came in (two joins at once can't be told apart; a vanity URL's inviter is null).
@@ -1166,6 +1205,8 @@ declare module "camel-bots" {
     speech?: Handler<SpeechEvent>;
     /** Someone authorized it to add them to servers (with `joinServers: true`). */
     authorized?: Handler<AuthorizedEvent>;
+    /** Members' custom statuses changing, and their coming online or going offline (with `presence: true`). */
+    presence?: Handler<PresenceEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -1354,6 +1395,13 @@ declare module "camel-bots" {
      * Members Intent).
      */
     members?: boolean;
+    /**
+     * It reads members' statuses and custom statuses (ctx.discord.getPresence) and hears them change (the `presence`
+     * handler, optional). Discord's Presence intent: a bot under its own app needs it switched on in the app's
+     * Developer Portal (Bot > Presence Intent); the shared camel app doesn't have it yet. The owner sees it when
+     * publishing (people's statuses are personal: use them for what the server expects, like vanity roles).
+     */
+    presence?: boolean;
     /**
      * It sees members join, leave and move between voice channels (who is in which): the `voice` handler (both or
      * neither). It doesn't join a call or hear anything said there: that is `listen` (and `speak` to talk).

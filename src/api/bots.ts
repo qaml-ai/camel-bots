@@ -47,7 +47,7 @@ import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -71,7 +71,7 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
@@ -1506,6 +1506,20 @@ export class Bots {
       event = bundled => {
         if (!bundled.manifest.joinServers) throw badRequest("The bot adds nobody to servers: its manifest needs `joinServers: true` (and an authorized handler)");
         return { kind: "authorized", bot, guild: null, channel: null, user: base.user, at: Date.now(), scopes: ["identify", "guilds.join"], ...(data ? { data } : {}) };
+      };
+    } else if (input.kind === "presence") {
+      // Someone (the person, or `as`) set their custom status to `content`, came online (no content), or went offline
+      // (action leave), as their next presence change would say it.
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join (came online, or changed status) or leave (went offline)");
+      const status = input.content?.trim().slice(0, 128) || null;
+      request = { kind: "presence", action, ...(status ? { content: status } : {}), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.presence) throw badRequest("The bot reads no presences: its manifest needs `presence: true` (and a presence handler)");
+        const custom = (text: string | null) => ({ status: "online" as const, customStatus: text, activities: text ? [{ type: "custom" as const, name: "Custom Status", state: text }] : [] });
+        const offline = { status: "offline" as const, customStatus: null, activities: [] };
+        const [before, after] = action === "leave" ? [custom(status), offline] : status ? [custom(null), custom(status)] : [offline, custom(null)];
+        return { kind: "presence", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
       };
     } else if (input.kind === "boost") {
       const messageId = id();

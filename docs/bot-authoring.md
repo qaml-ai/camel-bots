@@ -72,8 +72,8 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.
-- `members: true` with a `member` handler (join, leave; no channel). An own app needs `enable_server_members` (they
-  approve it); the camel app has it while Discord allows.
+- `members: true`: `member` handler; own apps: `enable_server_members`. `presence: true`
+  (statuses, vanity roles): `getPresence`, `presence` handler. Own apps only.
 - `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels

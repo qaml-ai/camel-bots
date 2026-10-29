@@ -49,9 +49,11 @@
  * apps this node holds an `app:<id>` lease on, and hands off one it gives to another node (gateway-leases.ts).
  */
 
-import type { BotEvent, Snowflake } from "../types.ts";
+import type { BotEvent, MemberPresence, Snowflake } from "../types.ts";
 import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
 import { AppFlags, TOKEN_RESET_DETAIL, appIntents, appPresence, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
+import { HostError } from "./manage.ts";
+import { PresenceBudget, PresenceFeed, Presences, routeAppPresence, type PresenceChange } from "./presences.ts";
 import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
@@ -106,6 +108,10 @@ export interface AppGatewaysOptions {
   minSessionsRemaining?: number;
   /** Passed to each app's connection (tests use short ones). */
   identifyIntervalMs?: number;
+  /** Each connection's presences kept, and how long a member's changes are gathered into one event (presences.ts). */
+  presences?: { max?: number; timeoutMs?: number; delayMs?: number };
+  /** Bots' `presence` events a minute: the node's, shared with the shared app's gateway. */
+  presenceBudget?: PresenceBudget;
   reconnectBaseMs?: number;
   /**
    * Voice calls (src/app/voice.ts): every dispatch of each app's connection, and each new session (READY: a fresh
@@ -127,6 +133,10 @@ interface Connection {
   app: Snowflake;
   generation: number;
   intents: number;
+  /** Whether its bot's manifest asks for presences (`presence`), so it asks for them when the app has the intent. */
+  readsPresence: boolean;
+  /** Its members' presences, while it has the Presence intent (presences.ts). */
+  presences: Presences | null;
   /** The presence it last sent (presenceKey), so any change to it is sent. */
   presence: string;
   /** The app's name on Discord, which its bot answers to too (kept up to date by `reconcile`). */
@@ -176,6 +186,7 @@ const DAY_MS = 86_400_000;
 const CONNECTS_AT_ONCE = 8;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
 const MEMBERS = AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
+const PRESENCE = AppFlags.GATEWAY_PRESENCE | AppFlags.GATEWAY_PRESENCE_LIMITED;
 
 export class AppGateways {
   readonly #options: AppGatewaysOptions;
@@ -189,6 +200,9 @@ export class AppGateways {
    * they change (its owner switched something in the portal), or every check would connect it with that intent again.
    */
   readonly #refusedFlags = new Map<Snowflake, number>();
+  /** Members' presence changes, gathered into `presence` events (presences.ts). */
+  readonly #presenceFeed: PresenceFeed;
+  readonly #presenceBudget: PresenceBudget;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
@@ -198,6 +212,13 @@ export class AppGateways {
 
   constructor(options: AppGatewaysOptions) {
     this.#options = options;
+    this.#presenceBudget = options.presenceBudget ?? new PresenceBudget();
+    this.#presenceFeed = new PresenceFeed({
+      // Tracked, so a handoff waits for it.
+      deliver: async (change, key) => this.#track(this.#presenceChanged(key.slice(0, key.indexOf(":")), change, key)),
+      ...(options.presences?.delayMs !== undefined ? { delayMs: options.presences.delayMs } : {}),
+      onError: (error) => this.#error(error),
+    });
   }
 
   /** The apps connected (or connecting) now. */
@@ -220,6 +241,7 @@ export class AppGateways {
     if (this.#timer) clearTimeout(this.#timer);
     for (const connection of this.#connections.values()) connection.gateway?.stop();
     this.#connections.clear();
+    this.#presenceFeed.stop();
   }
 
   /**
@@ -232,6 +254,8 @@ export class AppGateways {
     await this.#running;
     const connections = [...this.#connections.values()];
     this.#connections.clear();
+    // The next node gathers the changes Discord sends it.
+    this.#presenceFeed.stop();
     await Promise.all(connections.map(connection => connection.gateway?.handoff().catch(error => this.#error(error))));
     await Promise.allSettled([...this.#handling]);
   }
@@ -242,6 +266,22 @@ export class AppGateways {
     const shard = connection?.gateway?.shards[0];
     if (!connection?.rest || !connection.botUserId || !shard) return null;
     return { botUserId: connection.botUserId, rest: connection.rest, command: (op, d) => shard.command(op, d) };
+  }
+
+  /**
+   * A member's presence on an app's connection here (presences.ts); null when this node doesn't hold it live. Throws
+   * HostError when the app hasn't the Presence intent switched on, or Discord doesn't say.
+   */
+  presence(app: Snowflake, guild: Snowflake, user: Snowflake): Promise<MemberPresence> | null {
+    const connection = this.#connections.get(app);
+    const shard = connection?.gateway?.shards[0];
+    if (!connection || !shard?.live) return null;
+    if (!connection.presences) {
+      return Promise.reject(new HostError(connection.readsPresence
+        ? `Discord gives presences only to an app with its Presence Intent, which this bot's app doesn't have: switch on Bot > Presence Intent in Discord's Developer Portal (https://discord.com/developers/applications/${app}/bot), and camel reconnects with it within 5 minutes`
+        : "This bot's released version doesn't ask for presences: add `presence: true` to its manifest and publish"));
+    }
+    return connection.presences.read(guild, user, (op, d) => shard.command(op, d));
   }
 
   /** Make the connections match Postgres. One at a time. */
@@ -260,7 +300,7 @@ export class AppGateways {
     const released: string[] = [];
     for (const [id, connection] of this.#connections) {
       const app = wanted.get(id);
-      if (!app || app.generation !== connection.generation || appIntents(app.flags) !== connection.intents) {
+      if (!app || app.generation !== connection.generation || appIntents(app.flags, app.readsPresence) !== connection.intents) {
         connection.gateway?.stop();
         this.#connections.delete(id);
       } else if (plan && !plan.hold.has(appUnit(id))) {
@@ -285,7 +325,10 @@ export class AppGateways {
     for (const app of wanted.values()) {
       if (this.#stopped) return;
       const connection = this.#connections.get(app.applicationId);
-      if (connection) connection.name = app.name;
+      if (connection) {
+        connection.name = app.name;
+        connection.readsPresence = app.readsPresence;
+      }
       if (!connection) connecting.push(app);
       else if (!connection.gateway && connection.retryAt !== null && Date.now() >= connection.retryAt) {
         this.#connections.delete(app.applicationId);
@@ -321,7 +364,11 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), presence: presenceKey(app), name: app.name, owner: app.owner, gateway: null, rest: null, botUserId: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const intents = appIntents(app.flags, app.readsPresence);
+    const connection: Connection = {
+      app: app.applicationId, generation: app.generation, intents, readsPresence: app.readsPresence,
+      presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences(this.#options.presences ?? {}) : null, presence: presenceKey(app), name: app.name, owner: app.owner, gateway: null, rest: null, botUserId: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null,
+    };
     const record = (state: AppGateway["state"], detail: string | null = null) => {
       connection.recorded = connection.recorded
         .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
@@ -361,6 +408,13 @@ export class AppGateways {
       // Who is in which voice channel, as this app's gateway has seen it (server-events.ts).
       const voice = new VoiceStates();
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
+        // The busiest dispatch by far, read for presences only.
+        if (type === "PRESENCE_UPDATE") {
+          const change = connection.presences?.observe(type, data);
+          if (change) this.#presenceFeed.push(app.applicationId, change, connection.presences!);
+          return;
+        }
+        connection.presences?.observe(type, data);
         this.#options.threads?.observe(type, data);
         const moved = voice.observe(type, data);
         this.#options.voice?.dispatch(app.applicationId, type, data);
@@ -408,12 +462,7 @@ export class AppGateways {
           if (type === "MESSAGE_CREATE" && addressedOnly(bot) && events.some((event) => event.kind === "message" && !event.message.mentionsBot)) events.length = 0;
           events.push(...boosts);
           if (!events.length) return;
-          const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
-          if (this.#options.inbox) return void (await this.#options.inbox(key, events));
-          if (this.#options.claim && !(await this.#options.claim(key))) return;
-          for (const event of events) {
-            await Promise.resolve(this.#options.dispatch(event)).catch((error) => this.#error(error));
-          }
+          await this.#deliver(`app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`, events);
         })().catch((error) => this.#error(error));
         this.#handling.add(done);
         void done.finally(() => this.#handling.delete(done));
@@ -435,10 +484,11 @@ export class AppGateways {
       gateway.on("stalled", () => { log("app_gateway_stalled", fields); record("reconnecting", "Discord didn't finish connecting in time"); });
       gateway.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "app_gateway_fatal", app: app.applicationId, code }));
-        // 4014 doesn't say which intent: Server Members when it asked for it (the newer switch), else Message Content.
-        const members = (connection.intents & Intents.GUILD_MEMBERS) !== 0;
+        // 4014 doesn't say which intent: Presence when it asked for it (the newest switch), else Server Members, else
+        // Message Content.
+        const refused = (connection.intents & Intents.GUILD_PRESENCES) !== 0 ? "Presence" : (connection.intents & Intents.GUILD_MEMBERS) !== 0 ? "Server Members" : "Message Content";
         record("offline", code === 4004 ? "Discord refused the bot token (4004)"
-          : code === 4014 ? `Discord refused the ${members ? "Server Members" : "Message Content"} intent (4014)` : `Discord refused the connection (${code})`);
+          : code === 4014 ? `Discord refused the ${refused} intent (4014)` : `Discord refused the connection (${code})`);
         failed();
         if (code === 4004) {
           // Deleted on Discord looks the same: asked at once, so its owner is offered to remove the app (keeping its bot)
@@ -449,7 +499,7 @@ export class AppGateways {
         } else if (code === 4014) {
           // Discord won't give it that intent (the portal's switch is off): record the app as without it, which the next
           // reconcile connects without. Checking the app again in the web app reads its flags afresh.
-          const without = members ? MEMBERS : CONTENT;
+          const without = refused === "Presence" ? PRESENCE : refused === "Server Members" ? MEMBERS : CONTENT;
           void client.rest.get<{ flags?: number }>("/applications/@me")
             .then((fresh) => {
               this.#refusedFlags.set(app.applicationId, fresh.flags ?? 0);
@@ -468,6 +518,28 @@ export class AppGateways {
       }
       record("reconnecting", "Couldn't start the connection to Discord; trying again");
       failed();
+    }
+  }
+
+  /** Events under their inbox key: to the inbox, else claimed and dispatched. */
+  async #deliver(key: string, events: BotEvent[]): Promise<void> {
+    if (this.#options.inbox) return void (await this.#options.inbox(key, events));
+    if (this.#options.claim && !(await this.#options.claim(key))) return;
+    for (const event of events) {
+      await Promise.resolve(this.#options.dispatch(event)).catch((error) => this.#error(error));
+    }
+  }
+
+  /** A member's presence change that held (PresenceFeed), on `app`'s connection: its bot's event, when it hears them. */
+  async #presenceChanged(app: Snowflake, change: PresenceChange, key: string): Promise<void> {
+    try {
+      const bot = await this.#options.directory.appBot(app);
+      const self = this.#connections.get(app)?.botUserId;
+      if (!bot || !self) return;
+      const events = await routeAppPresence(this.#options.directory, bot, self, change, this.#presenceBudget);
+      if (events.length) await this.#deliver(`app:${key}`, events);
+    } catch (error) {
+      this.#error(error);
     }
   }
 
@@ -531,9 +603,10 @@ export class AppGateways {
     // Its privileged intents switched in the portal since camel read its flags (Server Members turned on after it was
     // connected, say): recorded, so the next reconcile connects it with the intents it has now. Else a bot with
     // `members` never heard anyone join, and asking for an intent switched off would close the connection (4014).
-    if (typeof found.flags === "number" && appIntents(found.flags) !== connection.intents && this.#refusedFlags.get(connection.app) !== found.flags) {
-      await apps.setFlags(connection.app, found.flags);
-      log("app_flags_changed", { ...fields, flags: found.flags, intents: appIntents(found.flags), before: connection.intents });
+    const intents = typeof found.flags === "number" ? appIntents(found.flags, connection.readsPresence) : null;
+    if (intents !== null && intents !== connection.intents && this.#refusedFlags.get(connection.app) !== found.flags) {
+      await apps.setFlags(connection.app, found.flags!);
+      log("app_flags_changed", { ...fields, flags: found.flags, intents, before: connection.intents });
     }
     const ours = apps.interactionsUrl(connection.app);
     const url = found.interactions_endpoint_url || null;

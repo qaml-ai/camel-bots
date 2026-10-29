@@ -112,6 +112,10 @@ const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.tr
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
 const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
+// SHARED_PRESENCE: `on` once Discord granted the camel app its Presence intent (docs/operations/data-handling.md):
+// shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
+// hasn't granted closes the gateway (4014), so it stays off until then.
+if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
 // BIO_TEST: the About me line test (src/discord/bio-test.ts), on unless `off` (or false, 0; any case, spaces trimmed;
 // another value stops the node). Off, each node's start sends the test's servers the usual line back, for good
 // (docs/operations/README.md, "The About me line test").
@@ -183,6 +187,7 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
   heal,
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));

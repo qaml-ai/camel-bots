@@ -1,7 +1,8 @@
-# Data handling: message content
+# Data handling: message content and presences
 
 What camel-bots keeps of what people write in Discord, where, for how long, who can read it, and how it is deleted.
 This is the basis of our answer to Discord's Message Content intent review; keep it true when any of it changes.
+Members' presences (the Presence intent) have their own section below.
 
 ## Where message content comes in
 
@@ -68,6 +69,50 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   there is no other host to route around. TypeSafe is zero data retention: it keeps none of the states, questions or
   answers (confirmed by Miguel, 2026-10-28), and camelRun caches, logs and keeps none of them either.
 - **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
+
+## Members' presences (the Presence intent)
+
+What camel-bots does with members' statuses, custom statuses and activities (Discord's Presence intent). This is the
+basis of our answer to Discord's Presence intent review; keep it true when any of it changes. Code:
+`src/discord/presences.ts`, `src/discord/app-gateways.ts`, `src/app/presence.ts`.
+
+**Why bots need it.** Server owners build bots that react to what members show: a role for members whose custom status
+carries the server's invite or vanity link ("rep" or vanity roles), a welcome when someone comes online, an "online
+staff" list. Discord only gives presences over the gateway, so a bot can't ask for them any other way.
+
+**Where it comes in.**
+
+- A bot asks for presences in its manifest (`presence: true`). Its owner sees "see members' statuses and custom
+  statuses, and when they change" on the publish card, and approves it by publishing. Without it, no presence reaches
+  the bot.
+- A bot on its own Discord app: its gateway asks Discord for `GUILD_PRESENCES` only while its released manifest asks
+  for presences and its owner switched Presence Intent on in that app's Developer Portal (`appIntents`). Any other own
+  app never receives presences.
+- The shared camel app asks for it only when `SHARED_PRESENCE=on` (off until Discord grants the intent), and then keeps
+  presences only in servers where a bot with `presence` is added. Updates for every other server are dropped as they
+  arrive, without being read past their server id.
+
+**What is kept, and for how long.**
+
+| Where | What | Kept |
+|---|---|---|
+| The gateway node's memory (`Presences`) | Per member online now: status, custom status text, up to 5 activities (type, name, state, details, stream link, emoji), each text cut at 128 characters. No usernames, avatars, devices or timestamps | While the member stays online in a server the connection serves; dropped when they go offline, the server is removed, a new session starts, the connection moves to another node or the node stops. At most 20,000 members a connection. Never written to Postgres, S3 or logs; no history |
+| `event_inbox`, `bot_events`, `bot_event_payloads` | A `presence` event (the member's id, their presence before and after; no name) is an event like any other: as in the table above | As above. A successful presence event's payload sample, which holds a custom status, is kept 24 hours like a message's (`MESSAGE_KINDS`); `bot_events` has its member id for 30 days and a word for the change (online, offline, status) |
+| The bot's own database | Only what the owner's code saves (a role given, say) | As above: the owner's data, deleted with the bot |
+
+A read (`ctx.discord.getPresence`) returns one member's current presence to the bot's code. When the bot runs on
+another node than the gateway's, the read goes to it over `/internal/presence` (inside the VPC, with the internal
+secret) and the answer is not stored. Where a server isn't known whole (just after a deploy), the gateway node asks
+Discord for that one member (Request Guild Members, op 8, with `presences`).
+
+**Limits.** Events come only for a custom status change or coming online or going offline (not idle/do-not-disturb
+switches or activity changes), a member's changes within 10 seconds are one, and a bot gets at most 60 a minute
+(`PRESENCE_EVENTS_PER_MINUTE`); reads count toward its Discord action limits (200 an event, 200 per 10 s).
+
+**Who can read it.** The bot's code, as above. Its owner sees only what their code does with it (its logs, its
+database), and their Activity shows "Someone changed their status" without the text. The team sees counts only.
+Presences are never sent to a model by camel-bots (a bot's own code could include them in a `ctx.ai` prompt, which is
+the owner's choice, as with messages), and are never used for training, advertising or analytics.
 
 ## Deletion
 

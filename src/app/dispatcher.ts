@@ -112,6 +112,8 @@ export interface DispatcherOptions {
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
     /** `pingLimiter`: its @everyone and @here pings, per channel. */
     pingLimiter?: SendLimiter;
+    /** Members' presences (getPresence; src/app/presence.ts), and whether the shared app reads them (SHARED_PRESENCE). */
+    presence?: DiscordHostOptions["presence"]; sharedPresence?: boolean;
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
     /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
     personas?: Personas;
@@ -420,7 +422,7 @@ export class Dispatcher {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
       joinServers: manifest.joinServers === true, manageRoles: manifest.manageRoles === true, mentionEveryone: manifest.mentionEveryone === true,
-      mentionRoles: manifest.mentionRoles === true, moveMembers: manifest.moveMembers === true,
+      mentionRoles: manifest.mentionRoles === true, moveMembers: manifest.moveMembers === true, presence: manifest.presence === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);
@@ -924,7 +926,9 @@ export class Dispatcher {
         // A command by its group and name (`giveaway create`): two groups may each have one of the same name.
         event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
-          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
+          // A presence event's: "offline", "online", or "status" (its custom status changed).
+          : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online") : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
         JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;

@@ -30,6 +30,9 @@ import { opsEvent } from "../ops/events.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
 export const AppFlags = {
+  /** The Presence intent, granted by Discord's review; `_LIMITED`, switched on in the portal before that review applies. */
+  GATEWAY_PRESENCE: 1 << 12,
+  GATEWAY_PRESENCE_LIMITED: 1 << 13,
   /**
    * The Server Members intent once Discord's privileged-intent review grants it; `_LIMITED`, switched on by the app
    * itself (the portal's switch) before that review applies. The review is by the users an app reaches, not its servers
@@ -186,6 +189,8 @@ export interface AppRecord {
   activityUrl: string | null;
   /** The bot it serves, or null while it serves none. */
   bot: string | null;
+  /** Whether that bot's released manifest asks for members' presences (`presence`): its gateway asks for them then. */
+  readsPresence: boolean;
   /** Its gateway connection as the node holding it last said (app-gateways.ts); null before it first connected with this token. */
   gateway: AppGateway | null;
   /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
@@ -256,12 +261,21 @@ export class AppUnavailable extends Error {
   }
 }
 
-/** Gateway intents for an app with these flags: the edge's, without message content or members unless the app has them. */
-export function appIntents(flags: number): number {
+/**
+ * Gateway intents for an app with these flags: the edge's, without message content or members unless the app has them.
+ * Presences only when `presence` (a bot of the app asks for them: the manifest's `presence`) and the app has the intent:
+ * every status change of every member is sent, so no app is sent them for nothing.
+ */
+export function appIntents(flags: number, presence = false): number {
   const content = (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
   return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MODERATION
-    | (content ? Intents.MESSAGE_CONTENT : 0) | memberIntent(flags);
+    | (content ? Intents.MESSAGE_CONTENT : 0) | memberIntent(flags) | (presence ? presenceIntent(flags) : 0);
 }
+
+/** Whether an app's flags say Discord lets it have the Presence intent. */
+export const hasPresenceIntent = (flags: number) => (flags & (AppFlags.GATEWAY_PRESENCE | AppFlags.GATEWAY_PRESENCE_LIMITED)) !== 0;
+/** GUILD_PRESENCES when an app's flags say Discord lets it have it (asking without it closes the gateway with 4014). */
+export const presenceIntent = (flags: number) => hasPresenceIntent(flags) ? Intents.GUILD_PRESENCES : 0;
 
 /** GUILD_MEMBERS when an app's flags say Discord lets it have it (asking without it closes the gateway with 4014). */
 export const memberIntent = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0 ? Intents.GUILD_MEMBERS : 0;
@@ -271,11 +285,15 @@ export const memberIntent = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_
  * unapproved app loses them, and asking anyway would close the whole gateway (4014) rather than lose only the content.
  * Unread flags (null) ask for the edge's, as when the app is known to have Message Content.
  */
-export const sharedIntents = (flags: number | null) => flags === null ? EDGE_INTENTS : appIntents(flags);
+export const sharedIntents = (flags: number | null, presence = false) => flags === null ? EDGE_INTENTS : appIntents(flags, presence);
 
-/** After a 4014, which doesn't say which intent Discord refused: drop Server Members when asked for, else Message Content. */
+/**
+ * After a 4014, which doesn't say which intent Discord refused: drop Presence when asked for (the newest), else Server
+ * Members, else Message Content.
+ */
 export const withoutRefusedIntent = (intents: number) =>
-  (intents & Intents.GUILD_MEMBERS) !== 0 ? intents & ~Intents.GUILD_MEMBERS : intents & ~Intents.MESSAGE_CONTENT;
+  (intents & Intents.GUILD_PRESENCES) !== 0 ? intents & ~Intents.GUILD_PRESENCES
+    : (intents & Intents.GUILD_MEMBERS) !== 0 ? intents & ~Intents.GUILD_MEMBERS : intents & ~Intents.MESSAGE_CONTENT;
 
 /** A pasted bot token, trimmed and without a `Bot ` prefix; null when it can't be one. */
 export function normalizeToken(token: string): string | null {
@@ -496,6 +514,7 @@ export function checkPresence(status: unknown, type: unknown, url: string | null
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.presence_status, a.activity_type, a.activity_url, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
+  (select (b.manifest->>'presence')::boolean from discord_bots b where b.app = a.application_id) as reads_presence,
   a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
 
 function record(row: Record<string, any>): AppRecord {
@@ -504,7 +523,7 @@ function record(row: Record<string, any>): AppRecord {
     // The owner's own text, as saved; one an earlier release read back from Discord has the line taken off (any line).
     description: ownAboutMe(row.description), publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity,
-    presenceStatus: row.presence_status ?? "online", activityType: row.activity_type ?? "custom", activityUrl: row.activity_url ?? null, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
+    presenceStatus: row.presence_status ?? "online", activityType: row.activity_type ?? "custom", activityUrl: row.activity_url ?? null, bot: row.bot ?? null, readsPresence: row.reads_presence === true, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
     commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
     entryPoint: row.entry_point_command ?? null,

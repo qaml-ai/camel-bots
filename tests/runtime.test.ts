@@ -42,6 +42,10 @@ const events = {
     entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
   },
   speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en", addressed: false },
+  presence: {
+    bot: "b1", at: 0, kind: "presence", guild: "g1", channel: null, user: { id: "u2", name: "" },
+    presence: { status: "online", customStatus: "gg", activities: [{ type: "custom", name: "Custom Status", state: "gg" }] }, before: { status: "offline", customStatus: null, activities: [] },
+  },
   authorized: { bot: "b1", at: 0, kind: "authorized", guild: null, channel: null, user: { id: "u2", name: "bo" }, scopes: ["identify", "guilds.join"], data: "g1" },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
@@ -96,6 +100,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       leaveServer: async guild => (record("leaveServer", guild), { left: true }),
       getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
       listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
+      getPresence: async (user, guild) => (record("getPresence", user, guild), { status: "online", customStatus: "discord.gg/camel", activities: [{ type: "custom", name: "Custom Status", state: "discord.gg/camel" }] }),
       listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
       fetchAuditLog: async (guild, options) => (record("fetchAuditLog", guild, options), []),
       ...overrides.discord,
@@ -545,6 +550,26 @@ test("voice, boosts and audit entries run their handlers; servers, members, invi
   await assert.rejects(bundleBot({ "bot.ts": "export default { voice() {} };" }, "bot.ts", { pool }), /the voice handler needs `voice: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { boosts: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.boosts: true needs a boost handler/);
   await assert.rejects(bundleBot({ "bot.ts": "export default { audit() {} };" }, "bot.ts", { pool }), /the audit handler needs `audit: true` in the manifest/);
+});
+
+test("a presence event runs the presence handler; ctx.discord.getPresence reads through the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { presence: true };
+    export default {
+      async presence(event, ctx) {
+        try { await ctx.reply("hi"); } catch (error) { ctx.log("caught", error.message); }
+        const now = await ctx.discord.getPresence(event.user.id);
+        await ctx.discord.send("c1", event.before.status + "->" + event.presence.status + " " + event.presence.customStatus + " " + now.activities[0].state);
+      },
+    };`);
+  assert.equal(bot.manifest.presence, true);
+  const { host, calls, logs } = fakeHost({ discord: { reply: async (event) => { throw new Error(`a ${event.kind} event has nothing to reply to`); } } });
+  assert.equal((await run(bot, events.presence, host)).ok, true);
+  assert.deepEqual(calls, [["getPresence", "u2", null], ["send", "c1", "offline->online gg discord.gg/camel"]]);
+  assert.deepEqual(logs, ["info: caught a presence event has nothing to reply to"]);
+  // The handler needs the flag; the flag alone reads (getPresence).
+  await assert.rejects(bundleBot({ "bot.ts": "export default { presence() {} };" }, "bot.ts", { pool }), /the presence handler needs `presence: true` in the manifest/);
+  assert.equal((await bundleBot({ "bot.ts": "export const manifest = { presence: true }; export default { message() {} };" }, "bot.ts", { pool })).manifest.presence, true);
 });
 
 test("a speech event (a transcript) reaches the speech handler; ctx.voice joins, stops and leaves through the host, or says it isn't available", { skip, timeout: 30_000 }, async () => {

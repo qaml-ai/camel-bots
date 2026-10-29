@@ -51,6 +51,7 @@ const CAPABILITY = {
   manageRoles: "edit and delete any role in its servers below its own, not only those it made (its servers are asked for Manage Roles)",
   reactions: "see reactions in its channels and on its messages",
   members: "see members join and leave its servers, and list them (Discord's Server Members intent)",
+  presence: "see members' statuses and custom statuses, and when they change (Discord's Presence intent)",
   edits: "see messages edited and deleted in its channels",
   voice: "see who joins, leaves and moves between voice channels (without joining them itself)",
   boosts: "see its servers boosted",

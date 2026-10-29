@@ -206,6 +206,7 @@
       listChannels: guild => call("discord_list_channels", { guild }),
       getServer: guild => call("discord_get_server", { guild }),
       listMembers: (guild, options) => call("discord_list_members", { guild, options }),
+      getPresence: (user, guild) => call("discord_get_presence", { user, guild }),
       listInvites: guild => call("discord_list_invites", { guild }),
       fetchAuditLog: (guild, options) => call("discord_fetch_audit_log", { guild, options }),
       authorizeLink: options => call("discord_authorize_link", { options }),

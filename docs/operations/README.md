@@ -21,7 +21,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
-| [data-handling.md](data-handling.md) | What we keep of Discord message content, where, how long, who reads it, and deletion (the Message Content intent answer) |
+| [data-handling.md](data-handling.md) | What we keep of Discord message content and members' presences, where, how long, who reads it, and deletion (the Message Content and Presence intent answers) |
 | [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry`; attempts in shadow mode (`HEAL_MODE`), `heal --attempts` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |

@@ -18,13 +18,13 @@ import { ERROR_KIND_SQL, TEAM_SQL } from "./queries.ts";
 /** How long captured payloads are kept: a failed event's, for a fix to reproduce it. */
 export const PAYLOAD_RETENTION_DAYS = 3;
 /**
- * A successful message's (or edit's) payload, a sample holding what someone said that nothing failed on, is kept a day
+ * A successful message's (or edit's, or presence event's) payload, a sample holding what someone said that nothing failed on, is kept a day
  * (docs/operations/data-handling.md). It stays in the sample, not stripped of its text: a message handler's replay
  * without its content would check nothing, and a fix is attempted within hours of its failures (HEAL_RULES).
  */
 export const MESSAGE_SAMPLE_RETENTION_HOURS = 24;
-/** The kinds whose payload is what someone wrote (message content). */
-export const MESSAGE_KINDS = ["message", "messageEdited"] as const;
+/** The kinds whose payload is what someone wrote: message content, and a custom status (a presence event's). */
+export const MESSAGE_KINDS = ["message", "messageEdited", "presence"] as const;
 /** Successful events kept per bot, kind and name a UTC day: the regression check's sample. */
 export const SUCCESS_SAMPLE_PER_DAY = 2;
 

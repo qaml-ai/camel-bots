@@ -180,6 +180,45 @@ export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
   member: { bot: boolean; joinedAt?: number };
 }
 
+/** A member's status and activities as Discord shows them (ctx.discord.getPresence; the manifest's `presence`). */
+export interface MemberPresence {
+  /** "offline" also for someone invisible, or not in the server. */
+  status: "online" | "idle" | "dnd" | "offline";
+  /** Their custom status's text, null when none (its emoji is the custom activity's). */
+  customStatus: string | null;
+  /** What Discord shows they are doing, up to 5: playing, listening, the custom status (type "custom")… */
+  activities: PresenceActivity[];
+}
+
+/**
+ * A member's custom status changed, or they came online or went offline, in one of the bot's servers (the manifest's
+ * `presence`; Discord's Presence intent). Switches between online, idle and do not disturb alone, and activities alone (a
+ * new song), aren't changes: ctx.discord.getPresence reads them. A member's changes within 10 s are one event, and a bot
+ * gets at most PRESENCE_EVENTS_PER_MINUTE (more are dropped). `user.name` is "" (Discord doesn't say it here).
+ */
+export interface PresenceEvent extends Omit<EventBase, "channel" | "guild"> {
+  kind: "presence";
+  guild: Snowflake;
+  channel: null;
+  /** As it is now. */
+  presence: MemberPresence;
+  /** As it was. */
+  before: MemberPresence;
+}
+
+/** One activity: `name` is the game or app ("Custom Status" for a custom one); texts at most 128 characters. */
+export interface PresenceActivity {
+  type: "playing" | "streaming" | "listening" | "watching" | "custom" | "competing" | "other";
+  name: string;
+  /** A custom status's text; a song's artist, a game's party state. */
+  state?: string;
+  details?: string;
+  /** A stream's link. */
+  url?: string;
+  /** A custom status's emoji: Unicode as it is, a custom one as `<:name:id>`. */
+  emoji?: string;
+}
+
 /**
  * Someone edited a message in one of the bot's channels (the manifest's `edits`): its new text as Discord gives it. Its
  * text before isn't kept anywhere (a bot that wants it keeps its messages itself); edits by bots never arrive.
@@ -333,7 +372,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -343,13 +382,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized",
+  authorized: "authorized", presence: "presence",
 };
 
 /**
@@ -540,6 +579,11 @@ export interface BotHost {
     getServer(guild: Snowflake | null): Promise<ServerInfo>;
     /** Its members (the manifest's `members`: Discord's Server Members intent), by id, a page at a time. */
     listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]>;
+    /**
+     * A member's status, custom status and activities (the manifest's `presence`: Discord's Presence intent), in one of
+     * its servers (null: the event's, or the bot's only one).
+     */
+    getPresence(user: Snowflake, guild: Snowflake | null): Promise<MemberPresence>;
     /** Its invites and their uses (the manifest's `invites`: Manage Server). */
     listInvites(guild: Snowflake | null): Promise<Invite[]>;
     /** Its audit log, newest first (the manifest's `audit`: View Audit Log). */
@@ -989,6 +1033,12 @@ export interface BotManifest {
    * (Discord reviews apps by the users they reach); an own app switches it on in its portal.
    */
   members?: boolean;
+  /**
+   * It reads members' statuses and custom statuses (ctx.discord.getPresence) and hears them change (the `presence`
+   * handler): Discord's Presence intent, which an own app switches on in its portal; on the shared app only once
+   * Discord grants it (SHARED_PRESENCE). The owner sees that when publishing and adding it.
+   */
+  presence?: boolean;
   /** It hears members join, leave and move between voice channels in its servers (the `voice` handler). */
   voice?: boolean;
   /** The realtime voice, before the saved Voice setting; a join option overrides it. */

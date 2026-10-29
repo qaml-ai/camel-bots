@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, CommandPermission, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
+  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, CommandPermission, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
   PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { MessageFlags, Permissions, THREAD_TYPES, isObfuscated, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
@@ -97,6 +97,13 @@ export interface DiscordHostOptions {
   limiter: SendLimiter;
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
   event: BotEvent;
+  /**
+   * A member's presence (getPresence), from the gateway node holding the app's connection (src/app/presence.ts). Absent:
+   * presences aren't read on this node.
+   */
+  presence?: (app: Snowflake, guild: Snowflake, user: Snowflake) => Promise<MemberPresence>;
+  /** Whether the shared app reads presences (SHARED_PRESENCE: only once Discord granted it the Presence intent). */
+  sharedPresence?: boolean;
   maxActionsPerEvent?: number;
   /** Thread parents (the gateway's), so threads under a bound channel are open to the bot too. */
   threads?: ThreadMap;
@@ -282,6 +289,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #dmLine: string | null;
   readonly #dms: DmCounter | null;
   readonly #dmChat: { chat: DmChat; name: string } | null;
+  readonly #presence: DiscordHostOptions["presence"] | null;
+  readonly #sharedPresence: boolean;
   /** Whether the bot chats in DMs (dm-chat.ts), read once, when its first DM message needs it. */
   #chats: Promise<boolean> | null = null;
   #actions = 0;
@@ -327,6 +336,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#dmLine = options.dmLine ?? null;
     this.#dms = options.dms ?? null;
     this.#dmChat = options.dmChat ?? null;
+    this.#presence = options.presence ?? null;
+    this.#sharedPresence = options.sharedPresence === true;
     // Through someone's own install: every call but answering is refused before it reaches Discord.
     if (this.#userContext) return answeringOnly(this);
   }
@@ -584,6 +595,7 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (e.kind === "presence") throw new HostError("a presence event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "authorized") throw new HostError("an authorized event has nothing to reply to; DM them (ctx.discord.dm) or use ctx.discord.send(channel, message) in one of the bot's channels");
     // Speech: in the voice channel's own text chat, where it was said (as ctx.discord.send there).
     if (e.kind === "speech") return this.send(e.channel, message);
@@ -1733,6 +1745,19 @@ export class DiscordBotHost implements DiscordHost {
       }
       throw error;
     }
+  }
+
+  async getPresence(user: Snowflake, guild: Snowflake | null): Promise<MemberPresence> {
+    requireCapability(this.#capabilities, "presence", "getPresence");
+    const member = snowflake(user, "user");
+    const where = await this.#readable(guild, "getPresence");
+    if (!this.#ownApp && !this.#sharedPresence) {
+      throw new HostError("ctx.discord.getPresence works on a bot's own Discord app for now: Discord hasn't given camel's shared app its Presence intent yet. " +
+        "Connect the bot's own app (with Bot > Presence Intent switched on in Discord's Developer Portal) to read statuses");
+    }
+    if (!this.#presence) throw new HostError("ctx.discord.getPresence isn't available here");
+    this.#take();
+    return this.#presence(this.#app, where, member);
   }
 
   async listInvites(guild: Snowflake | null): Promise<Invite[]> {

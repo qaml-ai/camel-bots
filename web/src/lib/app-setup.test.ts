@@ -13,10 +13,10 @@ describe("setupChecks", () => {
     expect(checks.find((check) => check.id === "server-members")?.action).toBe("server-members");
     expect(checksDone(checks)).toEqual({ done: 3, of: 5 });
   });
-  it("is all done once both intents are on; Presence is never asked for", () => {
+  it("is all done once both intents are on; Presence is only for bots that read statuses", () => {
     const checks = setupChecks(app({ messageContent: true, serverMembers: true }));
     expect(checks.every((check) => check.state === "ok" || check.id === "presence")).toBe(true);
-    expect(checks.find((check) => check.id === "presence")?.detail).toMatch(/Not needed/);
+    expect(checks.find((check) => check.id === "presence")?.detail).toMatch(/Only for a bot that reads members. statuses/);
     expect(checksDone(checks)).toEqual({ done: 5, of: 5 });
   });
   it("an older server that doesn't say Server Members reads as off", () => {

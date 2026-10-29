@@ -209,11 +209,12 @@ test("healCandidates: missing-schema and other SQL failures on one bot stay sepa
   assert.deepEqual(sql.map(candidate => [candidate.kind, candidate.eligible, candidate.count]), [["state:sql_schema", true, 2], ["state:sql", false, 2]]);
 });
 
-test("prunePayloads drops payloads past 3 days, and a successful message's past a day", async () => {
+test("prunePayloads drops payloads past 3 days, and a successful message's (or custom status's) past a day", async () => {
   await db.query(`insert into bot_event_payloads (event_id, bot, kind, ok, payload, at) values
     (-1, 'b-x', 'message', false, '{}', now() - interval '4 days'), (-2, 'b-x', 'message', false, '{}', now() - interval '2 days'),
     (-3, 'b-x', 'message', true, '{}', now() - interval '25 hours'), (-4, 'b-x', 'messageEdited', true, '{}', now() - interval '25 hours'),
-    (-5, 'b-x', 'message', true, '{}', now() - interval '1 hour'), (-6, 'b-x', 'command', true, '{}', now() - interval '2 days')`);
+    (-5, 'b-x', 'message', true, '{}', now() - interval '1 hour'), (-6, 'b-x', 'command', true, '{}', now() - interval '2 days'),
+    (-7, 'b-x', 'presence', true, '{}', now() - interval '25 hours')`);
   await prunePayloads(db);
   assert.deepEqual((await db.query("select event_id from bot_event_payloads where bot = 'b-x' order by event_id desc")).rows.map(row => Number(row.event_id)), [-2, -5, -6]);
 });

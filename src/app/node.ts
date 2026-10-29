@@ -7,7 +7,7 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, AuthorizedEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, pingLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
-  createInteractionHandler, gatewayHandler, globalAllowance, leaveGuild, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
+  HostError, Intents, PresenceBudget, PresenceFeed, Presences, routePresence, createInteractionHandler, gatewayHandler, globalAllowance, leaveGuild, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
@@ -35,6 +35,8 @@ import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
+import { PresenceReader } from "./presence.ts";
+import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { BotJourney } from "../journey/journey.ts";
@@ -214,6 +216,12 @@ export interface NodeConfig {
    * /camel create" on their bots' looks. Off unless true, so tests never split; main.ts sets it unless BIO_TEST=off.
    */
   bioTest?: boolean;
+  /**
+   * The shared app's gateway asks for the Presence intent (when its flags say Discord granted it), so its bots with
+   * `presence` read members' presences and hear them change (src/discord/presences.ts). Off unless true
+   * (SHARED_PRESENCE=on): asking without Discord's grant would close the gateway (4014).
+   */
+  sharedPresence?: boolean;
   /**
    * The alert-triage agent's tool server at /ops/triage/mcp (src/ops/triage.ts; docs/operations/triage-agent.md), with
    * `web`: off without it, and then the route is a 404. `github`: the camel-triage GitHub App's credentials and the one
@@ -430,6 +438,24 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
   }) : undefined;
+  // Members' presences (src/discord/presences.ts): kept by the gateway node holding the connection (the shared app's
+  // shard's, with SHARED_PRESENCE, or an own app's: AppGateways, made below), and read from any node.
+  const presenceBudget = new PresenceBudget();
+  const sharedPresences = new WeakMap<Gateway, Presences>();
+  const presenceReader = new PresenceReader({
+    db, node: config.node, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId,
+    local: (app, guild, user) => {
+      if (app !== config.discord.applicationId) return appGateways?.presence(app, guild, user) ?? null;
+      for (const shared of sharedGateways.values()) {
+        const shard = shared.shardFor(guild);
+        if (!shard?.live) continue;
+        const presences = sharedPresences.get(shared);
+        if (!presences) return Promise.reject(new HostError("Discord hasn't given camel's shared app its Presence intent yet: connect the bot's own app to read statuses"));
+        return presences.read(guild, user, (op, d) => shard.command(op, d));
+      }
+      return null;
+    },
+  });
   // What happens in people's DMs with the shared app, by day: where they went, and what bots sent there.
   const dms = new DmCounts(db);
   // Who they talk to there, the bots' buttons and the switch box (src/discord/dm-chat.ts). A bot's Chat in DMs click goes
@@ -445,7 +471,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
+      presence: (app, guild, user) => presenceReader.read(app, guild, user), ...(config.sharedPresence ? { sharedPresence: true } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
@@ -537,6 +564,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
     if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
+    if (path === "/internal/presence") return json(await presenceReader.handle(body));
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
@@ -825,6 +853,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const leaseTickMs = config.gatewayLeases?.tickMs ?? 2_000;
   // The shared app's connections here, by unit: "all" (static shards: one Gateway for them all), or each leased shard's.
   const sharedGateways = new Map<string, Gateway>();
+  // Members' presence changes on the shared app's shards, gathered into `presence` events (SHARED_PRESENCE).
+  let sharedFeed: PresenceFeed | undefined;
+  let presenceWatch: NodeJS.Timeout | undefined;
   const gateway = {
     get shards() { return [...sharedGateways.values()].flatMap(shared => shared.shards); },
     shardFor: (guild: string) => {
@@ -840,6 +871,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   started.push(() => {
     accepting = false;
     clearTimeout(sharedTimer);
+    clearInterval(presenceWatch);
+    sharedFeed?.stop();
     for (const shared of sharedGateways.values()) shared.stop();
   });
   if (config.discord.gateway !== false) {
@@ -864,11 +897,30 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;
-    voice?.attachShared({
-      gateway: () => gateway, rest,
-      botUserId: () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; }),
-    });
-    let intents = sharedIntents(await readFlags());
+    const sharedBotUser = () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; });
+    voice?.attachShared({ gateway: () => gateway, rest, botUserId: sharedBotUser });
+    // SHARED_PRESENCE: presences only in the servers where a shared-app bot asks for them (its released manifest's
+    // `presence`), read again every minute; the rest of what Discord sends is dropped as it comes.
+    const sharedPresence = config.sharedPresence === true;
+    let presenceGuilds = new Set<string>();
+    if (sharedPresence) {
+      const watched = async () => {
+        const { rows } = await db.query<{ guild: string }>(`select distinct g.guild from discord_bindings g join discord_bots b using (bot)
+          where b.app is null and (b.manifest->>'presence')::boolean`);
+        presenceGuilds = new Set(rows.map(row => row.guild));
+        for (const shared of sharedGateways.values()) sharedPresences.get(shared)?.prune();
+      };
+      await watched().catch(error => console.error(JSON.stringify({ type: "presence_guilds_failed", error: (error as Error).message })));
+      presenceWatch = setInterval(() => void watched().catch(error => console.error(JSON.stringify({ type: "presence_guilds_failed", error: (error as Error).message }))), 60_000);
+      sharedFeed = new PresenceFeed({
+        deliver: async (change, key) => {
+          const events = await routePresence(directory, await sharedBotUser(), change, presenceBudget);
+          if (events.length) await inbox.submit(key, events);
+        },
+        onError: error => console.error(JSON.stringify({ type: "presence_event_failed", error: (error as Error).message })),
+      });
+    }
+    let intents = sharedIntents(await readFlags(), sharedPresence);
     let dropping = false;
     // Each unit's shards, to connect it again (with fewer intents).
     const unitShards = new Map<string, { totalShards?: number; shardIds?: number[] }>();
@@ -876,7 +928,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...options });
       sharedGateways.set(unit, shared);
       unitShards.set(unit, options);
+      const presences = (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ watch: guild => presenceGuilds.has(guild) }) : null;
+      if (presences) sharedPresences.set(shared, presences);
       shared.on("dispatch", (type: string, data: unknown) => {
+        // The busiest dispatch by far, read for presences only.
+        if (type === "PRESENCE_UPDATE") {
+          const change = presences?.observe(type, data);
+          if (change) sharedFeed?.push("shared", change, presences!);
+          return;
+        }
+        presences?.observe(type, data);
         voice?.dispatch(config.discord.applicationId, type, data);
         const done = handle(type, data);
         handling.add(done);
@@ -895,7 +956,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         dropping = true;
         void (async () => {
           const flags = await readFlags();
-          const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags));
+          const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags, sharedPresence));
           if (next === intents) return;
           console.error(JSON.stringify({ type: "gateway_intents_dropped", from: intents, to: next }));
           intents = next;
@@ -954,7 +1015,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
             console.error(JSON.stringify({ type: "gateway_take_failed", unit, error: (error as Error).message }));
           });
         }
-        if (changed) await voice?.register();
+        if (changed) await registerGateways();
       };
       const loop = () => {
         sharedTick = tick().catch(error => console.error(JSON.stringify({ type: "gateway_lease_failed", error: (error as Error).message })))
@@ -968,6 +1029,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them; leased, each
   // gateway node holds its share.
   let appGateways: AppGateways | undefined;
+  const registerGateways = () => voice ? voice.register() : registerGateway(db, config.node, gateway.shards, Boolean(appGateways));
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (leased || (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0))))) {
     // Before any GUILD_CREATE: own-app bots in servers they aren't placed in yet get every channel there (or stay out
@@ -975,7 +1037,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     await placeUnplaced(db, directory)
       .then(placed => console.log(JSON.stringify({ type: "auto_bound_backfill", ...placed })))
       .catch(error => console.error(JSON.stringify({ type: "auto_bound_backfill_failed", error: (error as Error).message })));
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState, presenceBudget,
       unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages,
       // Leased, a reconcile is also how this node takes apps another drained or gave: every lease tick.
       ...(leases ? { leases, intervalMs: leaseTickMs } : {}), ...appGatewayOptions,
@@ -984,8 +1046,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     appGateways.start();
     started.push(() => appGateways!.stop());
   }
-  // Where other nodes send their bots' joins: the Discord connections this node holds.
-  await voice?.register();
+  // Where other nodes send their bots' joins and presence reads: the Discord connections this node holds.
+  await registerGateways();
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
@@ -1121,6 +1183,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       sharedGateways.clear();
+      // The next nodes gather the presence changes Discord sends them.
+      sharedFeed?.stop();
       // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
       await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       phase("gateways_released");

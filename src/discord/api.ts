@@ -18,6 +18,11 @@ export const Intents = {
   GUILD_MODERATION: 1 << 2,
   /** Members joining, leaving and moving between voice channels, for bots with `voice`. */
   GUILD_VOICE_STATES: 1 << 7,
+  /**
+   * Privileged: members' statuses and activities (PRESENCE_UPDATE, GUILD_CREATE's presences), for bots with `presence`.
+   * The busiest intent by far: an own app asks for it only while its bot's manifest does (appIntents).
+   */
+  GUILD_PRESENCES: 1 << 8,
   /** Reactions added and removed on guild messages, for bots with `reactions`. */
   GUILD_MESSAGE_REACTIONS: 1 << 10,
   DIRECT_MESSAGES: 1 << 12,

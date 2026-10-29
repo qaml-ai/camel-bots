@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type {
-  AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
@@ -79,7 +79,7 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
-type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "audit" | "invites" | "joinServers" | "moveMembers">;
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "presence" | "audit" | "invites" | "joinServers" | "moveMembers">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -745,6 +745,15 @@ export class RecordingDiscordHost implements DiscordHost {
     const after = query.after ? BigInt(query.after) : -1n;
     return this.people.filter(p => BigInt(p.id) > after).sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)).slice(0, query.limit)
       .map(p => ({ id: p.id, name: p.name, avatar: avatarUrl(p), bot: false, roles: this.rolesOf(p.id), joinedAt: Date.now() - 30 * 86_400_000 }));
+  }
+
+  /** The test server's people are online with no status (anyone else offline), as their presence event says otherwise. */
+  async getPresence(user: Snowflake, guild: Snowflake | null): Promise<MemberPresence> {
+    requireCapability(this.manifest, "presence", "getPresence");
+    const id = snowflake(user, "user");
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    if (this.event.kind === "presence" && this.event.user?.id === id) return this.event.presence;
+    return this.people.some(p => p.id === id) ? { status: "online", customStatus: null, activities: [] } : { status: "offline", customStatus: null, activities: [] };
   }
 
   /** One invite of the person's, used twice. */

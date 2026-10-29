@@ -84,7 +84,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized"; emoji?: string; action?: string; auditAction?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence"; emoji?: string; action?: string; auditAction?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -121,6 +121,10 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
   if (request.kind === "boost") return { trigger: "boosted the server", failedOn: "a boost" };
   if (request.kind === "speech") return { trigger: `said in voice: “${request.content ?? ""}”`, failedOn: "something said in voice" };
   if (request.kind === "audit") return { trigger: `made an audit log entry (${request.auditAction ?? "?"})`, failedOn: "an audit log entry" };
+  if (request.kind === "presence") {
+    const did = request.action === "leave" ? "went offline" : request.content ? `set their status to “${request.content}”` : "came online";
+    return { trigger: did, failedOn: "a presence change" };
+  }
   if (request.kind === "authorized") return { trigger: "authorized the bot to add them to servers", failedOn: "someone authorizing it" };
   if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
   if (request.kind === "schedule") {

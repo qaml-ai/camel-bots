@@ -45,7 +45,7 @@ export function setupChecks(app: Pick<DiscordApp, "name" | "messageContent" | "s
     app.serverMembers
       ? { id: "server-members", state: "ok", title: "Server Members Intent", detail: "On: it hears people join and leave." }
       : { id: "server-members", state: "todo", title: "Server Members Intent", detail: "Off: needed for welcomes, member counts and anything about people joining or leaving.", action: "server-members" },
-    { id: "presence", state: "info", title: "Presence Intent", detail: "Not needed: camel bots never asks Discord for it. Leave it off." },
+    { id: "presence", state: "info", title: "Presence Intent", detail: "Only for a bot that reads members' statuses (vanity or status roles): switch it on then. camel bots asks Discord for presences only for such a bot." },
   ];
   if (servers !== undefined) {
     checks.push(

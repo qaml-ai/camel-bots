@@ -40,10 +40,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import type { BotEvent, BotManifest, Snowflake, SpeechEvent } from "../types.ts";
 import {
-  DiscordApiError, GatewayOp, HostError, Permissions, botPermissions, grantUrl, isSnowflake, person, shardOf, sharedAppPermissions,
+  DiscordApiError, GatewayOp, HostError, Permissions, botPermissions, grantUrl, isSnowflake, person, sharedAppPermissions,
   type AppGateways, type BotDirectory, type DiscordRest, type Gateway, type RawMember, type RawUser,
 } from "../discord/index.ts";
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
+import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type VoiceSessionInput } from "./camelrun.ts";
 import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
@@ -236,9 +237,7 @@ export class VoiceCalls {
 
   /** Say in app_nodes which Discord connections this node holds, so other nodes send it their joins. */
   async register(): Promise<void> {
-    const shards = this.#shared?.gateway()?.shards ?? [];
-    const gateway = shards.length || this.#apps ? { shards: shards.map(shard => shard.id), total: shards[0]?.total ?? 0, apps: Boolean(this.#apps) } : null;
-    await this.#options.db.query("update app_nodes set gateway = $2 where node = $1", [this.#options.node, gateway && JSON.stringify(gateway)]);
+    await registerGateway(this.#options.db, this.#options.node, this.#shared?.gateway()?.shards ?? [], Boolean(this.#apps));
   }
 
   // The bot's side: ctx.voice, on the node running its event.
@@ -466,11 +465,7 @@ export class VoiceCalls {
   async #toGateway(app: Snowflake, guild: Snowflake, request: VoiceRequest): Promise<unknown> {
     const here = await this.handle(request, { local: true });
     if (!("notHere" in here)) return answer(here);
-    const { rows } = await this.#options.db.query<{ node: string; url: string; gateway: { shards: number[]; total: number; apps: boolean } }>(`
-      select a.node, a.url, a.gateway from app_nodes a join nodes n using (node)
-      where n.expires_at > now() and a.gateway is not null and a.node <> $1 order by a.updated_at desc`, [this.#options.node]);
-    const shared = app === this.#options.sharedAppId;
-    for (const node of rows.filter(row => shared ? row.gateway.total > 0 && row.gateway.shards.includes(shardOf(guild, row.gateway.total)) : row.gateway.apps)) {
+    for (const node of await gatewayNodes(this.#options.db, this.#options.node, this.#options.sharedAppId, app, guild)) {
       let response: Response;
       try {
         response = await (this.#options.fetch ?? fetch)(new URL("/internal/voice", node.url), {

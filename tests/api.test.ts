@@ -586,6 +586,23 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const nuke = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "channelDelete", as: "alex" })).body;
   assert.equal(nuke.actions[0].message.content, `channelDelete by ${PREVIEW_PEOPLE.alex.id} on ${PREVIEW_CHANNELS.general}`);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "nuke" })).status, 400);
+  // A vanity role bot: publishing shows it reads presences; a preview's presence change is typed, and getPresence reads it.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { presence: true } satisfies Manifest;
+    export default {
+      async presence(event, ctx) {
+        const now = await ctx.discord.getPresence(event.user.id);
+        await ctx.discord.send("${PREVIEW_CHANNEL}", event.before.status + " " + event.before.customStatus + " -> " + now.status + " " + now.customStatus);
+      },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["presence"]);
+  const vanity = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", content: "discord.gg/camel", as: "sam" })).body;
+  assert.equal(vanity.outcome.ok, true, vanity.outcome.error);
+  assert.deepEqual([vanity.request.kind, vanity.request.content, vanity.request.as], ["presence", "discord.gg/camel", "Sam"]);
+  assert.equal(vanity.actions[0].message.content, "online null -> online discord.gg/camel");
+  const gone = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "leave" })).body;
+  assert.equal(gone.actions[0].message.content, "online null -> offline null");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "move" })).status, 400);
   // A bot listening in voice: publishing shows it listens; a preview's speech is typed (no voice in a test channel).
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { listen: true } satisfies Manifest;
