@@ -56,21 +56,28 @@ export function isoWeek(date: string): string {
   return `w${thursday.getUTCFullYear()}-${String(week).padStart(2, "0")}`;
 }
 
-/** Points (and right answers, answers) for people: all-time, this week and this month, one statement each. */
+/**
+ * Points (and right answers, answers) for people: all-time, this week and this month, one statement each whatever the
+ * number of people (json_each turns the JSON array into rows). Points given are 0 or more.
+ */
 export async function addPoints(ctx: Ctx, guild: string, zone: string, at: number, rows: ReadonlyArray<{ user: string; name: string; points: number; right: number; answered: number }>): Promise<void> {
   if (!rows.length) return;
+  const people = JSON.stringify(rows.map(row => ({ ...row, points: Math.max(0, row.points) })));
   await ctx.sql.exec(
-    `insert into trivia_scores (guild_id, user_id, name, points, correct, answered) values ${rows.map(() => "(?, ?, ?, max(0, ?), ?, ?)").join(", ")}
-     on conflict (guild_id, user_id) do update set name = excluded.name, points = max(0, points + excluded.points), correct = correct + excluded.correct, answered = answered + excluded.answered`,
-    ...rows.flatMap(row => [guild, row.user, row.name, row.points, row.right, row.answered]),
+    `insert into trivia_scores (guild_id, user_id, name, points, correct, answered)
+     select ?, json_extract(value, '$.user'), json_extract(value, '$.name'), json_extract(value, '$.points'), json_extract(value, '$.right'), json_extract(value, '$.answered')
+     from json_each(?) where true
+     on conflict (guild_id, user_id) do update set name = excluded.name, points = points + excluded.points, correct = correct + excluded.correct, answered = answered + excluded.answered`,
+    guild, people,
   );
-  const scored = rows.filter(row => row.points !== 0);
+  if (!rows.some(row => row.points > 0)) return;
   const { week, month } = periodsAt(at, zone);
-  for (const period of scored.length ? [week, month] : []) {
+  for (const period of [week, month]) {
     await ctx.sql.exec(
-      `insert into trivia_periods (guild_id, period, user_id, points) values ${scored.map(() => "(?, ?, ?, max(0, ?))").join(", ")}
-       on conflict (guild_id, period, user_id) do update set points = max(0, points + excluded.points)`,
-      ...scored.flatMap(row => [guild, period, row.user, row.points]),
+      `insert into trivia_periods (guild_id, period, user_id, points)
+       select ?, ?, json_extract(value, '$.user'), json_extract(value, '$.points') from json_each(?) where json_extract(value, '$.points') > 0
+       on conflict (guild_id, period, user_id) do update set points = points + excluded.points`,
+      guild, period, people,
     );
   }
 }

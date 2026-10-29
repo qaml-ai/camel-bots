@@ -41,12 +41,11 @@ export function fromRow(row: Row): Question {
     kind: row.kind as Kind, cat: row.source === "ai" ? row.topic : row.category || "Our questions", d: row.difficulty as Difficulty, why: row.why,
   };
 }
-const ROW = "id, source, category, difficulty, kind, question, answer, also, wrong, why, topic";
 
 /** The question a key names, or null when it is gone. */
 export async function questionByKey(ctx: Ctx, guild: string, key: string): Promise<Question | null> {
   if (key.startsWith("b:")) return bank().find(question => question.key === key) ?? null;
-  const [row] = await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = ? and id = ?`, key.startsWith("a:") ? "" : guild, Number(key.slice(2)));
+  const [row] = await ctx.sql.query<Row>("select * from trivia_questions where guild_id = ? and id = ?", key.startsWith("a:") ? "" : guild, Number(key.slice(2)));
   return row ? fromRow(row) : null;
 }
 
@@ -57,8 +56,8 @@ export const topicKey = (topic: string) => normalize(topic).slice(0, 100);
 async function candidates(ctx: Ctx, guild: string, pool: Pool): Promise<Question[]> {
   let all: Question[];
   if (pool.from === "bank") all = bank().filter(question => pool.category === "mixed" || question.cat === CATEGORIES[pool.category as keyof typeof CATEGORIES]);
-  else if (pool.from === "own") all = (await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = ? and source = 'own'`, guild)).map(fromRow);
-  else all = (await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = '' and source = 'ai' and topic = ? and language = ?`, topicKey(pool.topic), pool.language)).map(fromRow);
+  else if (pool.from === "own") all = (await ctx.sql.query<Row>("select * from trivia_questions where guild_id = ? and source = 'own'", guild)).map(fromRow);
+  else all = (await ctx.sql.query<Row>("select * from trivia_questions where guild_id = '' and source = 'ai' and topic = ? and language = ?", topicKey(pool.topic), pool.language)).map(fromRow);
   const benched = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_benched where guild_id = ? and state <> 'kept'", guild)).map(row => row.qkey));
   const seen = new Map((await ctx.sql.query<{ qkey: string; at: number }>("select qkey, at from trivia_seen where guild_id = ?", guild)).map(row => [row.qkey, row.at]));
   return shuffle(all.filter(question => !benched.has(question.key))).sort((a, b) => (seen.get(a.key) ?? 0) - (seen.get(b.key) ?? 0));
@@ -73,11 +72,12 @@ export async function unseenCount(ctx: Ctx, guild: string, pool: Pool): Promise<
 /**
  * A round's questions: `count` of them, unseen first, a typed round without true/false or choice-only ones. The
  * difficulty setting: "mixed" is 40% easy, 40% medium, 20% hard, in that order; else all of one, others filling in.
- * Mixed takes at most 2 a category in 10. `repeats`: the pool ran out, so some were seen before.
+ * Mixed takes at most 2 a category in 10. `repeats`: the pool ran out, so some were seen before (`unseenOnly`: then
+ * fewer come, as the AI cache does, which writes fresh ones instead).
  */
-export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: number, difficulty: string, typed: boolean): Promise<{ questions: Question[]; repeats: boolean }> {
+export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: number, difficulty: string, typed: boolean, unseenOnly = false): Promise<{ questions: Question[]; repeats: boolean }> {
   const seen = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_seen where guild_id = ?", guild)).map(row => row.qkey));
-  const all = (await candidates(ctx, guild, pool)).filter(question => !typed || question.kind === "any" || question.kind === "typed");
+  const all = (await candidates(ctx, guild, pool)).filter(question => (!typed || question.kind === "any" || question.kind === "typed") && !(unseenOnly && seen.has(question.key)));
   const want: Difficulty[] = difficulty === "mixed"
     ? [...Array(Math.round(count * 0.4)).fill("e"), ...Array(Math.round(count * 0.4)).fill("m"), ...Array(count - 2 * Math.round(count * 0.4)).fill("h")]
     : Array(count).fill(difficulty[0] as Difficulty);
@@ -101,8 +101,9 @@ export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: 
 /** Note that a server was asked these (a question seen again moves to the back of its pool). */
 export async function markSeen(ctx: Ctx, guild: string, keys: readonly string[], at: number): Promise<void> {
   if (!keys.length) return;
-  await ctx.sql.exec(`insert into trivia_seen (guild_id, qkey, at) values ${keys.map(() => "(?, ?, ?)").join(", ")} on conflict (guild_id, qkey) do update set at = excluded.at`,
-    ...keys.flatMap(key => [guild, key, at]));
+  // json_each turns one JSON array into rows, so one statement covers them all.
+  await ctx.sql.exec("insert into trivia_seen (guild_id, qkey, at) select ?, value, ? from json_each(?) where true on conflict (guild_id, qkey) do update set at = excluded.at",
+    guild, at, JSON.stringify(keys));
 }
 
 /** The question as a round asks it: options shuffled once (True and False stay in that order), or none when typed. */

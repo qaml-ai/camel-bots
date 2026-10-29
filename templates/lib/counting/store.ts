@@ -11,34 +11,34 @@ export const MIGRATIONS = [
   "create index if not exists counting_members_counts on counting_members (guild_id, counts desc)",
 ];
 
-/** A counting channel's row. `beaten`: this run went past the best (its 🏆 was given). */
+/** A counting channel's row. `beaten`: this run went past the best (its 🏆 was given). `blanks`: blank messages in a row. */
 export interface Channel {
   current: number; last_user_id: string; last_name: string; last_message_id: string; last_at: number;
-  best: number; best_at: number; beaten: number; saves: number; runs: number; looked_at: number;
+  best: number; best_at: number; beaten: number; saves: number; runs: number; looked_at: number; blanks: number;
 }
-
-const COLUMNS = "current, last_user_id, last_name, last_message_id, last_at, best, best_at, beaten, saves, runs, looked_at";
 
 /** The channel's row, made (at 0) when it has none. */
 export async function getChannel(ctx: Ctx, guild: string, channel: string): Promise<Channel> {
-  const [row] = await ctx.sql.query<Channel>(`select ${COLUMNS} from counting_channels where guild_id = ? and channel_id = ?`, guild, channel);
+  const row = await findChannel(ctx, guild, channel);
   if (row) return row;
   await ctx.sql.exec("insert into counting_channels (guild_id, channel_id) values (?, ?) on conflict do nothing", guild, channel);
-  return { current: 0, last_user_id: "", last_name: "", last_message_id: "", last_at: 0, best: 0, best_at: 0, beaten: 0, saves: 0, runs: 0, looked_at: 0 };
+  return { current: 0, last_user_id: "", last_name: "", last_message_id: "", last_at: 0, best: 0, best_at: 0, beaten: 0, saves: 0, runs: 0, looked_at: 0, blanks: 0 };
 }
 
 /** The channel's row, or null before anyone counted there (stats, /settings). */
 export async function findChannel(ctx: Ctx, guild: string, channel: string): Promise<Channel | null> {
-  const [row] = await ctx.sql.query<Channel>(`select ${COLUMNS} from counting_channels where guild_id = ? and channel_id = ?`, guild, channel);
+  const [row] = await ctx.sql.query<Channel>("select * from counting_channels where guild_id = ? and channel_id = ?", guild, channel);
   return row ?? null;
 }
 
-/** Change some of a channel's columns. */
-export async function updateChannel(ctx: Ctx, guild: string, channel: string, changes: Partial<Channel> & { blanks?: number }): Promise<void> {
-  const keys = Object.keys(changes);
-  if (!keys.length) return;
-  await ctx.sql.exec(`update counting_channels set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and channel_id = ?`,
-    ...keys.map(key => changes[key as keyof typeof changes] as number | string), guild, channel);
+/** Write a channel's row whole (its row as read, with what changed). */
+export async function saveChannel(ctx: Ctx, guild: string, channel: string, row: Channel): Promise<void> {
+  await ctx.sql.exec(
+    `update counting_channels set current = ?, last_user_id = ?, last_name = ?, last_message_id = ?, last_at = ?, best = ?, best_at = ?, beaten = ?,
+       saves = ?, runs = ?, looked_at = ?, blanks = ? where guild_id = ? and channel_id = ?`,
+    row.current, row.last_user_id, row.last_name, row.last_message_id, row.last_at, row.best, row.best_at, row.beaten,
+    row.saves, row.runs, row.looked_at, row.blanks, guild, channel,
+  );
 }
 
 /** A message with no text (an own app without the Message Content intent sends them all blank): how many in a row. */

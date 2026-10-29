@@ -7,7 +7,7 @@ import { COPY } from "./copy.ts";
 import { introText, onCountingMessage } from "./count.ts";
 import { nextNumber } from "./rules.ts";
 import { SETTINGS, type CountingCore } from "./settings.ts";
-import { MIGRATIONS, findChannel, getChannel, topCounters, updateChannel } from "./store.ts";
+import { MIGRATIONS, findChannel, getChannel, saveChannel, topCounters } from "./store.ts";
 
 const COMMANDS: Command[] = [
   { name: "stats", group: "count", description: "The count, its best run and top counters" },
@@ -62,9 +62,9 @@ export default defineModule({
       const channel = (await core.settings(guild)).channel;
       if (!channel) return ctx.reply(privately(COPY.restoreNoChannel));
       if (!Number.isInteger(number) || number < 0 || number > RESTORE_MAX) return ctx.reply(privately(COPY.restoreRange));
-      await getChannel(ctx, guild, channel);
+      const row = await getChannel(ctx, guild, channel);
       // Anyone may count next: nobody is "the last counter" after a fix.
-      await updateChannel(ctx, guild, channel, { current: number, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at });
+      await saveChannel(ctx, guild, channel, { ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at });
       return ctx.reply(privately(COPY.restored(channelMention(channel), number, nextNumber(number))));
     }
   },

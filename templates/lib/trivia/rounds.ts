@@ -3,19 +3,19 @@
 // timer keyed by the channel, safe to run twice (it checks the round and question it was set for). Answers are timed
 // by Discord's clock (`event.at`, and the question card's id), so the order the bot handles them in never matters.
 import type { Ctx, LayoutMessage } from "camel-bots";
-import { channelMention, errorText, escapeMarkdown, joinList, localDate, privately, STOP, type Stop } from "../core/index.ts";
+import { card, channelMention, errorText, escapeMarkdown, joinList, localDate, privately, STOP, type Stop } from "../core/index.ts";
 import {
   AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
   GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
 } from "./config.ts";
 import { COPY } from "./copy.ts";
-import { endCard, lobbyCard, questionCard, revealLines, type Result } from "./cards.ts";
+import { endCard, lobbyCard, questionCard, revealLines, type Names, type Result } from "./cards.ts";
 import { judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
 import { codeMatches, looksLikeAnswer, normalize } from "./judge.ts";
 import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, type Asked, type Difficulty, type Pool, type Question } from "./questions.ts";
 import type { TriviaCore } from "./settings.ts";
 import { addPoints, addUsage, usageToday } from "./store.ts";
-import { categoryFor } from "./bank.ts";
+import { categoryFor, categoryName } from "./bank.ts";
 
 /** A round: one row per channel (the last one stays, `done`, for Play again). */
 export interface Round {
@@ -43,11 +43,22 @@ async function roundQuestion(ctx: Ctx, round: Round, n: number): Promise<RoundQu
   return row ?? null;
 }
 
+/** Change a round (in memory too): the whole row is written, so one statement fits every change. */
 async function setRound(ctx: Ctx, round: Round, changes: Partial<Round>): Promise<void> {
   Object.assign(round, changes);
-  const keys = Object.keys(changes);
-  await ctx.sql.exec(`update trivia_rounds set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and channel_id = ?`,
-    ...keys.map(key => changes[key as keyof Round] as string | number), round.guild_id, round.channel_id);
+  await saveRound(ctx, round);
+}
+
+/** A round's row, written whole (a new round replaces the channel's last one). */
+async function saveRound(ctx: Ctx, round: Round): Promise<void> {
+  const r = round;
+  await ctx.sql.exec(
+    `insert or replace into trivia_rounds (guild_id, channel_id, round_id, started_by, starter_name, mode, source, category, topic, difficulty, want, total, n,
+       state, typed, message_id, lobby_id, asked_at, closes_at, due_at, hinted_at, quiet, batches, ai_note, note, blanks)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    r.guild_id, r.channel_id, r.round_id, r.started_by, r.starter_name, r.mode, r.source, r.category, r.topic, r.difficulty, r.want, r.total, r.n,
+    r.state, r.typed, r.message_id, r.lobby_id, r.asked_at, r.closes_at, r.due_at, r.hinted_at, r.quiet, r.batches, r.ai_note, r.note, r.blanks,
+  );
 }
 
 /** Missed its next step by over a minute (the bot was away): ended by whatever touches it next. */
@@ -72,6 +83,9 @@ export function pointsFor(d: Difficulty, typed: boolean, elapsed: number, timeMs
 }
 
 const randomId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
+
+/** The commands cards name, as people type them in this bot. */
+export const namesOf = (core: TriviaCore): Names => ({ play: core.command("play"), stop: core.command("stop"), questions: core.command("questions") });
 
 /** A topic that names a category plays the bank: "movies" is Film & TV, "ours" the server's own questions. */
 function choose(options: PlayOptions): { pool: "bank" | "own" | "ai"; category: string; topic: string } {
@@ -122,9 +136,9 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   if (choice.pool !== "ai") {
     const pool: Pool = choice.pool === "own" ? { from: "own" } : { from: "bank", category: choice.category };
     const { questions, repeats } = await pickQuestions(ctx, guild, pool, want, settings.difficulty, mode === "typed");
-    if (!questions.length) return void (await say(COPY.noOwn));
+    if (!questions.length) return void (await say(COPY.noOwn(core.command("questions"))));
     round.total = questions.length;
-    if (repeats) round.note = COPY.repeats(choice.pool === "own" ? "Our questions" : categoryName(choice.category));
+    if (repeats) round.note = COPY.repeats(categoryName(choice.category));
     await clearChannel(ctx, guild, who.channel);
     await addToRound(ctx, round, questions, now);
   } else {
@@ -134,30 +148,26 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   await saveRound(ctx, round);
   if (choice.pool === "ai") await core.timers.set({ guild, kind: "gen", key: who.channel, when: 1_000, data: { round: round.round_id } });
   else await core.timers.set({ guild, kind: "ask", key: who.channel, when: new Date(round.due_at), data: { round: round.round_id } });
-  const lobby = await ctx.reply(lobbyCard(round));
+  const lobby = await ctx.reply(lobbyCard(round, namesOf(core)));
   if (lobby.id) await setRound(ctx, round, { lobby_id: lobby.id });
 }
 
-export const categoryName = (category: string) => (category === "mixed" ? "Mixed" : category === "own" ? "Our questions" : category);
-
+/** A channel's last round's questions, answers and guesses, gone before a new round there. */
 async function clearChannel(ctx: Ctx, guild: string, channel: string): Promise<void> {
-  for (const table of ["trivia_round_questions", "trivia_answers", "trivia_guesses"]) {
-    await ctx.sql.exec(`delete from ${table} where guild_id = ? and channel_id = ?`, guild, channel);
-  }
-}
-
-async function saveRound(ctx: Ctx, round: Round): Promise<void> {
-  const keys = Object.keys(round) as Array<keyof Round>;
-  await ctx.sql.exec(`insert or replace into trivia_rounds (${keys.join(", ")}) values (${keys.map(() => "?").join(", ")})`, ...keys.map(key => round[key]));
+  await ctx.sql.exec("delete from trivia_round_questions where guild_id = ? and channel_id = ?", guild, channel);
+  await ctx.sql.exec("delete from trivia_answers where guild_id = ? and channel_id = ?", guild, channel);
+  await ctx.sql.exec("delete from trivia_guesses where guild_id = ? and channel_id = ?", guild, channel);
 }
 
 /** Questions onto the end of a round, asked in that order; the server has now seen them. */
 async function addToRound(ctx: Ctx, round: Round, questions: readonly Question[], at: number): Promise<void> {
   if (!questions.length) return;
   const [last] = await ctx.sql.query<{ n: number | null }>("select max(n) as n from trivia_round_questions where guild_id = ? and channel_id = ?", round.guild_id, round.channel_id);
-  const from = (last?.n ?? 0) + 1;
-  await ctx.sql.exec(`insert into trivia_round_questions (guild_id, channel_id, n, qkey, snap) values ${questions.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
-    ...questions.flatMap((question, index) => [round.guild_id, round.channel_id, from + index, question.key, JSON.stringify(toAsk(question, round.mode === "typed"))]));
+  // One statement for them all: json_each's `key` is each one's place in the array (0 first).
+  const asked = questions.map(question => ({ key: question.key, snap: JSON.stringify(toAsk(question, round.mode === "typed")) }));
+  await ctx.sql.exec(
+    "insert into trivia_round_questions (guild_id, channel_id, n, qkey, snap) select ?, ?, ? + key, json_extract(value, '$.key'), json_extract(value, '$.snap') from json_each(?)",
+    round.guild_id, round.channel_id, (last?.n ?? 0) + 1, JSON.stringify(asked));
   await markSeen(ctx, round.guild_id, questions.map(question => question.key), at);
 }
 
@@ -180,7 +190,9 @@ export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, c
   const have = await questionCount(ctx, round);
   const cached = (await pickQuestions(ctx, guild, pool, round.want - have, round.difficulty, typed, true)).questions;
   await addToRound(ctx, round, cached, now);
-  if (cached.length) await ctx.sql.exec(`update trivia_questions set used_at = ? where guild_id = '' and id in (${cached.map(() => "?").join(", ")})`, now, ...cached.map(question => Number(question.key.slice(2))));
+  if (cached.length) {
+    await ctx.sql.exec("update trivia_questions set used_at = ? where guild_id = '' and id in (select value from json_each(?))", now, JSON.stringify(cached.map(question => Number(question.key.slice(2)))));
+  }
   let failed = false;
   if (have + cached.length < round.want && round.batches < AI_BATCHES) {
     try {
@@ -196,18 +208,16 @@ export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, c
     await setRound(ctx, round, { batches: round.batches + 1 });
   }
   const total = await questionCount(ctx, round);
-  const more = total < round.want && round.batches < AI_BATCHES && !failed;
+  if (round.state === "writing" && total < AI_MIN) return fallBack(ctx, core, round, now);
+  // No more coming (the batches are used, or the AI failed): the round has what it has, and the lobby says so. With
+  // more to come, the next batch is written when the round runs short (askNext).
+  const short = total < round.want && (round.batches >= AI_BATCHES || failed);
+  if (short) await setRound(ctx, round, { total, note: [round.note, COPY.aiShort(total)].filter(Boolean).join("\n") });
   if (round.state === "writing") {
-    if (total < AI_MIN) return fallBack(ctx, core, round, now);
     await setRound(ctx, round, { state: "lobby", due_at: now + 1_000 });
     await core.timers.set({ guild, kind: "ask", key: channel, when: 1_000, data: { round: round.round_id } });
-    await editLobby(ctx, round);
-  } else if (!more && total < round.want) {
-    await setRound(ctx, round, { total, note: [round.note, COPY.aiShort(total)].filter(Boolean).join("\n") });
-    await editLobby(ctx, round);
   }
-  // Fewer than asked so far: the next batch is written when the round runs short (askNext).
-  if (!more && total < round.want && round.total !== total) await setRound(ctx, round, { total });
+  if (short || round.state === "lobby") await editLobby(ctx, core, round);
 }
 
 /** How a batch is split by difficulty, for the round's setting. */
@@ -223,12 +233,12 @@ async function fallBack(ctx: Ctx, core: TriviaCore, round: Round, now: number): 
   await addToRound(ctx, round, questions, now);
   await setRound(ctx, round, { source: "bank", total: questions.length, state: "lobby", due_at: now + 1_000, note: COPY.aiFailed(round.topic) });
   await core.timers.set({ guild: round.guild_id, kind: "ask", key: round.channel_id, when: 1_000, data: { round: round.round_id } });
-  await editLobby(ctx, round);
+  await editLobby(ctx, core, round);
 }
 
-async function editLobby(ctx: Ctx, round: Round): Promise<void> {
+async function editLobby(ctx: Ctx, core: TriviaCore, round: Round): Promise<void> {
   if (!round.lobby_id) return;
-  await ctx.discord.edit(round.lobby_id, lobbyCard(round), round.channel_id).catch(() => undefined);
+  await ctx.discord.edit(round.lobby_id, lobbyCard(round, namesOf(core)), round.channel_id).catch(() => undefined);
 }
 
 /** The `ask` timer: post the next question (or end the round when there is none). */
@@ -375,8 +385,8 @@ export async function settle(ctx: Ctx, core: TriviaCore, guild: string, channel:
 type Winner = { message_id: string; user_id: string; name: string; text: string; at: number; state: string };
 
 async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<void> {
-  const where = "guild_id = ? and channel_id = ? and n = ?";
-  const pending = await ctx.sql.query<{ message_id: string; text: string }>(`select message_id, text from trivia_guesses where ${where} and state = 'pending' order by at`, round.guild_id, round.channel_id, round.n);
+  const pending = await ctx.sql.query<{ message_id: string; text: string }>(
+    "select message_id, text from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' order by at", round.guild_id, round.channel_id, round.n);
   if (!pending.length) return;
   const settings = await core.settings(round.guild_id);
   const today = localDate(Date.now(), await core.timezone(round.guild_id));
@@ -392,7 +402,7 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
   // AI checks off (the budget, or the day's cap): code only for the rest of the round, and the reveal says so once.
   if (!verdicts && !round.ai_note) await setRound(ctx, round, { ai_note: 1 });
   for (const [index, guess] of pending.entries()) {
-    await ctx.sql.exec(`update trivia_guesses set state = ? where ${where} and message_id = ?`, verdicts?.[index] ? "ai" : "wrong", round.guild_id, round.channel_id, round.n, guess.message_id);
+    await ctx.sql.exec("update trivia_guesses set state = ? where guild_id = ? and message_id = ?", verdicts?.[index] ? "ai" : "wrong", round.guild_id, guess.message_id);
   }
 }
 
@@ -417,12 +427,12 @@ export async function close(ctx: Ctx, core: TriviaCore, guild: string, channel: 
  */
 async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, winner: Winner | null): Promise<void> {
   const { guild_id: guild, channel_id: channel, n } = round;
-  const where = "guild_id = ? and channel_id = ? and n = ?";
-  await ctx.sql.exec(`update trivia_round_questions set revealed = 1 where ${where}`, guild, channel, n);
+  await ctx.sql.exec("update trivia_round_questions set revealed = 1 where guild_id = ? and channel_id = ? and n = ?", guild, channel, n);
   question.revealed = 1;
   if (asked.typed) {
     // Everyone who guessed answered it; the winner got it right.
-    const guessers = await ctx.sql.query<{ user_id: string; name: string; at: number }>(`select user_id, max(name) as name, min(at) as at from trivia_guesses where ${where} group by user_id`, guild, channel, n);
+    const guessers = await ctx.sql.query<{ user_id: string; name: string; at: number }>(
+      "select user_id, max(name) as name, min(at) as at from trivia_guesses where guild_id = ? and channel_id = ? and n = ? group by user_id", guild, channel, n);
     for (const guesser of guessers) {
       const won = guesser.user_id === winner?.user_id;
       await ctx.sql.exec("insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord) values (?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
@@ -430,8 +440,9 @@ async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQ
     }
   }
   await award(ctx, core, round, question, asked);
-  const answers = await ctx.sql.query<{ name: string; correct: number; at: number }>(`select name, correct, at from trivia_answers where ${where} order by at, length(ord), ord`, guild, channel, n);
-  await ctx.sql.exec(`delete from trivia_guesses where ${where}`, guild, channel, n);
+  const answers = await ctx.sql.query<{ name: string; correct: number; at: number }>(
+    "select name, correct, at from trivia_answers where guild_id = ? and channel_id = ? and n = ? order by at, length(ord), ord", guild, channel, n);
+  await ctx.sql.exec("delete from trivia_guesses where guild_id = ? and channel_id = ? and n = ?", guild, channel, n);
   const quiet = answers.length ? 0 : round.quiet + 1;
   const note = round.ai_note === 1;
   await setRound(ctx, round, { quiet, ai_note: note ? 2 : round.ai_note });
@@ -449,21 +460,23 @@ async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQ
 
 /** Points for a question's answers not yet counted (all at the reveal, or one late in-time click), with streaks. */
 async function award(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, user?: string): Promise<void> {
-  const where = "guild_id = ? and channel_id = ? and n = ?";
-  const rows = await ctx.sql.query<{ user_id: string; name: string; pick: string; correct: number; at: number; ord: string }>(
-    `select user_id, name, pick, correct, at, ord from trivia_answers where ${where} and awarded = 0${user ? " and user_id = ?" : ""}`, round.guild_id, round.channel_id, question.n, ...(user ? [user] : []));
+  const rows = (await ctx.sql.query<{ user_id: string; name: string; correct: number; at: number }>(
+    "select user_id, name, correct, at from trivia_answers where guild_id = ? and channel_id = ? and n = ? and awarded = 0", round.guild_id, round.channel_id, question.n))
+    .filter(row => user === undefined || row.user_id === user);
   if (!rows.length) return;
-  const before = new Map((await ctx.sql.query<{ user_id: string; streak: number }>(`select user_id, streak from trivia_answers where ${where} and correct = 1`, round.guild_id, round.channel_id, question.n - 1)).map(row => [row.user_id, row.streak]));
+  const before = new Map((await ctx.sql.query<{ user_id: string; streak: number }>(
+    "select user_id, streak from trivia_answers where guild_id = ? and channel_id = ? and n = ? and correct = 1", round.guild_id, round.channel_id, question.n - 1)).map(row => [row.user_id, row.streak]));
   const scored = rows.map(row => {
     const streak = row.correct ? (before.get(row.user_id) ?? 0) + 1 : 0;
     const hinted = round.hinted_at > 0 && row.at >= round.hinted_at && round.n === question.n;
     const points = row.correct ? pointsFor(asked.d, asked.typed, row.at - question.asked_at, question.time_ms, hinted, streak) : 0;
     return { ...row, streak, points };
   });
+  // One statement for every answer: json_each turns the array into rows.
   await ctx.sql.exec(
-    `insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord, points, streak, awarded) values ${scored.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").join(", ")}
-     on conflict (guild_id, channel_id, n, user_id) do update set points = excluded.points, streak = excluded.streak, awarded = 1`,
-    ...scored.flatMap(row => [round.guild_id, round.channel_id, question.n, row.user_id, row.name, row.pick, row.correct, row.at, row.ord, row.points, row.streak]),
+    `update trivia_answers set awarded = 1, points = json_extract(j.value, '$.points'), streak = json_extract(j.value, '$.streak')
+     from json_each(?) j where trivia_answers.guild_id = ? and trivia_answers.channel_id = ? and trivia_answers.n = ? and trivia_answers.user_id = json_extract(j.value, '$.user')`,
+    JSON.stringify(scored.map(row => ({ user: row.user_id, points: row.points, streak: row.streak }))), round.guild_id, round.channel_id, question.n,
   );
   await addPoints(ctx, round.guild_id, await core.timezone(round.guild_id), Date.now(), scored.map(row => ({ user: row.user_id, name: row.name, points: row.points, right: row.correct, answered: 1 })));
 }
@@ -491,16 +504,17 @@ export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "d
   const winner = results.length >= 2 && results[0]!.points > 0 ? results[0]!.user_id : null;
   if (results.length) {
     await ctx.sql.exec(
-      `insert into trivia_scores (guild_id, user_id, name, rounds, wins, best_streak) values ${results.map(() => "(?, ?, ?, 1, ?, ?)").join(", ")}
+      `insert into trivia_scores (guild_id, user_id, name, rounds, wins, best_streak)
+       select ?, json_extract(value, '$.user'), json_extract(value, '$.name'), 1, json_extract(value, '$.won'), json_extract(value, '$.streak') from json_each(?) where true
        on conflict (guild_id, user_id) do update set rounds = rounds + 1, wins = wins + excluded.wins, best_streak = max(best_streak, excluded.best_streak)`,
-      ...results.flatMap(result => [round.guild_id, result.user_id, result.name, result.user_id === winner ? 1 : 0, result.streak]),
+      round.guild_id, JSON.stringify(results.map(result => ({ user: result.user_id, name: result.name, won: result.user_id === winner ? 1 : 0, streak: result.streak }))),
     );
   }
   for (const [index, result] of results.entries()) {
     if (result.points > 0) await core.emit("trivia:points", { guild: round.guild_id, user: result.user_id, name: result.name, points: result.points, reason: "round", players: results.length, rank: index + 1 });
   }
   const asked = await ctx.sql.query<{ n: number; qkey: string; snap: string }>("select n, qkey, snap from trivia_round_questions where guild_id = ? and channel_id = ? and n <= ? order by n", round.guild_id, round.channel_id, round.n);
-  return endCard(round, results, asked.map(row => ({ n: row.n, key: row.qkey, q: (JSON.parse(row.snap) as Asked).q })), how, by);
+  return endCard(round, results, asked.map(row => ({ n: row.n, key: row.qkey, q: (JSON.parse(row.snap) as Asked).q })), how, namesOf(core), by);
 }
 
 /** `trivia stop`: whoever started the round, staff or the owner end it now. */

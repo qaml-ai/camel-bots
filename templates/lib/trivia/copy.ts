@@ -2,12 +2,8 @@
 // users and times come as mentions and Discord timestamps.
 import { formatNumber as n } from "../core/index.ts";
 
-/**
- * How messages name trivia's commands. A bot of trivia alone has them without the group (`/play`, decisions.md #6):
- * set this to "" there. With other modules they are grouped (`/trivia play`).
- */
-export const GROUP = "trivia ";
-const cmd = (name: string) => `\`${GROUP}${name}\``;
+/** A command as people type it: `/trivia play`, or `/play` in a bot of trivia alone (callers pass core.command's). */
+const cmd = (command: string) => `\`/${command}\``;
 
 /** "2.4 seconds", "2 seconds". */
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} seconds`;
@@ -26,7 +22,7 @@ export const COPY = {
   aiOff: "AI rounds are off in this server. Pick a category instead.",
   aiUsedUp: (rounds: number) => `This server has used its ${n(rounds)} AI rounds for today. Pick a category instead, or try again tomorrow.`,
   topicRefused: "I can't make questions about that topic. Try another one.",
-  noOwn: `This server has no questions of its own yet. Staff add them with ${cmd("questions")}.`,
+  noOwn: (questions: string) => `This server has no questions of its own yet. Staff add them with ${cmd(questions)}.`,
 
   // The lobby
   lobbyTitle: { category: (name: string) => `${name} trivia`, topic: (topic: string) => `Trivia about ${topic}`, own: "Trivia with our questions" },
@@ -34,7 +30,7 @@ export const COPY = {
   lobbyTyped: (count: number, difficulty: string) => `${count} questions, ${DIFFICULTY_WORDS[difficulty]}. Type your answers in this channel. The first right answer wins each question.`,
   firstComes: (at: string) => `The first question comes ${at}.`,
   writing: "I'm writing the questions now. The first one comes in about 20 seconds.",
-  startedBy: (name: string) => `-# Started by ${name}. They can stop it with ${cmd("stop")}.`,
+  startedBy: (name: string, stop: string) => `-# Started by ${name}. They can stop it with ${cmd(stop)}.`,
   aiFailed: (topic: string) => `I couldn't write good questions about “${topic}” this time, so this round uses Mixed questions.`,
   aiShort: (count: number) => `I could only write ${count} good questions about that, so this round has ${count}.`,
   repeats: (category: string) => `You've seen every ${category} question I have, so some repeat now. A topic gets you fresh ones.`,
@@ -63,7 +59,7 @@ export const COPY = {
   typedJudged: (name: string, guess: string, answer: string) => `✅ **${name}** got it with “${guess}”. The answer is **${answer}**.`,
   why: (why: string) => `-# ${why}`,
   aiChecksOff: "-# Typed answers have to match closely for now. I can't check looser answers until tomorrow.",
-  quiet: `Nobody answered the last 3 questions, so I stopped the round. Start a new one with ${cmd("play")}.`,
+  quiet: (play: string) => `Nobody answered the last 3 questions, so I stopped the round. Start a new one with ${cmd(play)}.`,
 
   // The end card (5.6)
   wins: (name: string) => `🏆 ${name} wins!`,
@@ -77,7 +73,7 @@ export const COPY = {
   playAgain: "Play again",
   leaderboard: "Leaderboard",
   reportPlaceholder: "Report a wrong question",
-  reported: `Thanks. Staff will see it in ${cmd("questions")}.`,
+  reported: (questions: string) => `Thanks. Staff will see it in ${cmd(questions)}.`,
   reportedBenched: "Thanks. I've taken that question out of this server's rounds until staff look at it.",
 
   // The daily question (5.7)
@@ -103,16 +99,16 @@ export const COPY = {
   boardTitle: "Trivia leaderboard",
   boardSince: { w: "-# This week · since Monday", m: (month: string) => `-# This month · since ${month} 1`, a: "-# All time" },
   boardLine: (place: number, name: string, points: number) => `**${place}.** ${name} · ${n(points)} points`,
-  boardEmpty: { w: `Nobody has points this week yet. Start a round with ${cmd("play")}.`, m: `Nobody has points this month yet. Start a round with ${cmd("play")}.`, a: "Nobody has points yet." },
+  boardEmpty: (which: keyof typeof period, play: string) => (which === "a" ? "Nobody has points yet." : `Nobody has points ${period[which]} yet. Start a round with ${cmd(play)}.`),
   boardButtons: { w: "This week", m: "This month", a: "All time" },
   myStatsButton: "My stats",
-  boardCount: (count: number, which: keyof typeof period) => `-# ${n(count)} ${count === 1 ? "player" : "players"} ${period[which]}`,
+  boardCount: (count: number, which: keyof typeof period) => `${n(count)} ${count === 1 ? "player" : "players"} ${period[which]}`,
   statsTitle: "Your trivia",
   statsPoints: (week: number, weekRank: number, weekOf: number, all: number, allRank: number) =>
     `This week you have **${n(week)} points** (#${weekRank} of ${weekOf}). In all you have **${n(all)} points** (#${allRank}).`,
   statsRight: (right: number, answered: number, best: number) => `You've got ${n(right)} of ${n(answered)} questions right (${answered ? Math.round((right / answered) * 100) : 0}%). Your best streak in a round is ${best}.`,
   statsDaily: (streak: number, best: number) => `Your daily streak is ${streak} days. Your best is ${best}.`,
-  statsNone: `You have no trivia points yet. Play a round with ${cmd("play")}, or answer the daily question.`,
+  statsNone: (play: string) => `You have no trivia points yet. Play a round with ${cmd(play)}, or answer the daily question.`,
   weeklyTitle: "Last week's trivia champions",
   weeklyLine: (medal: string, mention: string, points: number) => `${medal} ${mention} · ${n(points)} points`,
   weeklyChampion: (mention: string, role: string) => `${mention} has ${role} this week.`,
@@ -166,7 +162,7 @@ export const COPY = {
   // /settings and problems
   panelDaily: (channel: string, hour: string, zone: string, at: string) => `**Daily question.** Posts in ${channel} every day at ${hour}:00 (${zone}). The next one comes ${at}.`,
   panelDailyOff: "**Daily question.** Off. Pick a channel below to start it.",
-  panelOwn: (count: number, benched: number) => `**This server's questions.** ${n(count)}, ${n(benched)} benched. Manage them with ${cmd("questions")}.`,
+  panelOwn: (count: number, benched: number, questions: string) => `**This server's questions.** ${n(count)}, ${n(benched)} benched. Manage them with ${cmd(questions)}.`,
   panelAi: (used: number, of: number) => `**AI today.** ${n(used)} of ${n(of)} AI rounds used.`,
   noContent: "I can't read messages in this server, so typed answers and counting don't work. If this bot has its own app, turn on Message Content Intent in the Discord Developer Portal.",
 };

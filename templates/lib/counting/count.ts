@@ -1,12 +1,12 @@
 // A message in the counting channel: count it, call a tie, or (after one look back, in case the bot missed something)
-// call a mistake. A counted number costs three queries (the channel's row, its update, the member's count) and one
+// call a mistake. A counted number costs three queries (the channel's row, writing it, the member's count) and one
 // reaction; talk costs nothing.
 import type { Ctx, MessageEvent } from "camel-bots";
 import { channelMention, errorText, escapeMarkdown } from "../core/index.ts";
 import { COPY } from "./copy.ts";
 import { LOOKBACK_EVERY_MS, LOOKBACK_FROM, LOOKBACK_MESSAGES, SAVE_EVERY, SAVES_MAX, judge, lookBack, nextNumber, parseCount, type CountState } from "./rules.ts";
 import type { CountingCore, CountingSettings } from "./settings.ts";
-import { addToMember, countBlank, getChannel, updateChannel, type Channel } from "./store.ts";
+import { addToMember, countBlank, getChannel, saveChannel, type Channel } from "./store.ts";
 
 /** Blank messages in a row before /settings says the bot can't read messages. */
 const BLANKS_TO_WARN = 3;
@@ -22,67 +22,71 @@ export async function onCountingMessage(event: MessageEvent, ctx: Ctx, core: Cou
   const row = await getChannel(ctx, guild, event.channel);
   const state: CountState = { current: row.current, lastUser: row.last_user_id, lastAt: row.last_at, lastMessage: row.last_message_id };
   const verdict = judge(state, said, event.user.id, event.at, settings.twice);
-  if (verdict === "count") return countIt(event, ctx, settings, row, said);
+  if (verdict === "count") return void (await countIt(event, ctx, settings, row, said));
   if (verdict === "tie") return void (await ctx.discord.react("⏱️"));
-  if (await explained(event, ctx, core, settings, row, state, said)) return;
-  await mistake(event, ctx, settings, row, said, verdict === "twice");
+  const looked = await explained(event, ctx, core, settings, row, state, said);
+  if (looked === true) return;
+  await mistake(event, ctx, settings, looked, said, verdict === "twice");
 }
 
-/** A right number: the count goes on, the best moves, every 100th earns a save. */
-async function countIt(event: MessageEvent, ctx: Ctx, settings: CountingSettings, row: Channel, said: number, quiet = false): Promise<void> {
+/** A right number: the count goes on, the best moves, every 100th earns a save. The channel's row after it. */
+async function countIt(event: MessageEvent, ctx: Ctx, settings: CountingSettings, row: Channel, said: number, quiet = false): Promise<Channel> {
   const guild = event.guild!;
   // The first number past the best run gets a 🏆, once a run.
   const trophy = row.best > 0 && said === row.best + 1 && !row.beaten;
   const earned = settings.saves && settings.onMistake === "reset" && said % SAVE_EVERY === 0 && row.saves < SAVES_MAX;
-  await updateChannel(ctx, guild, event.channel, {
-    current: said, last_user_id: event.user.id, last_name: event.user.name, last_message_id: event.message.id, last_at: event.at,
+  const after: Channel = {
+    ...row, current: said, last_user_id: event.user.id, last_name: event.user.name, last_message_id: event.message.id, last_at: event.at,
     best: Math.max(row.best, said), best_at: said > row.best ? event.at : row.best_at, beaten: trophy || row.beaten ? 1 : 0,
     saves: row.saves + (earned ? 1 : 0), blanks: 0,
-  });
+  };
+  await saveChannel(ctx, guild, event.channel, after);
   await addToMember(ctx, guild, event.user.id, event.user.name, 1);
-  if (quiet) return;
+  if (quiet) return after;
   if (trophy) await ctx.discord.react("🏆");
   else if (settings.react || earned) await ctx.discord.react("✅");
-  if (earned) await ctx.reply(COPY.saveEarned(said, row.saves + 1));
+  if (earned) await ctx.reply(COPY.saveEarned(said, after.saves));
+  return after;
 }
 
 /**
  * Before calling a mistake, read back once (runs of LOOKBACK_FROM or more, at most every LOOKBACK_EVERY_MS): numbers the
- * bot missed, a deleted or edited last count, or the bot far behind. True when that explains this number.
+ * bot missed, a deleted or edited last count, or the bot far behind. True when that explains this number; else the
+ * channel's row as it is now (for the mistake).
  */
-async function explained(event: MessageEvent, ctx: Ctx, core: CountingCore, settings: CountingSettings, row: Channel, state: CountState, said: number): Promise<boolean> {
-  if (row.current < LOOKBACK_FROM || event.at - row.looked_at < LOOKBACK_EVERY_MS) return false;
+async function explained(event: MessageEvent, ctx: Ctx, core: CountingCore, settings: CountingSettings, row: Channel, state: CountState, said: number): Promise<Channel | true> {
+  if (row.current < LOOKBACK_FROM || event.at - row.looked_at < LOOKBACK_EVERY_MS) return row;
   const guild = event.guild!;
-  await updateChannel(ctx, guild, event.channel, { looked_at: event.at });
+  const looked: Channel = { ...row, looked_at: event.at };
+  await saveChannel(ctx, guild, event.channel, looked);
   let messages;
   try {
     messages = await ctx.discord.fetchMessages(event.channel, { before: event.message.id, limit: LOOKBACK_MESSAGES });
   } catch (error) {
     core.log(`couldn't read back in ${event.channel}: ${errorText(error)}`);
     await core.problem(guild, "counting-history", COPY.cantReadBack(channelMention(event.channel)));
-    return false;
+    return looked;
   }
   const found = lookBack(messages, state, said, event.user.id, settings.twice);
-  if (!found) return false;
+  if (!found) return looked;
   const lastName = escapeMarkdown(row.last_name);
+  const mine = { last_user_id: event.user.id, last_name: event.user.name, last_message_id: event.message.id, last_at: event.at };
   if (found.kind === "missed") {
     // Every number the bot missed counts, silently, in turn; then this one, with its ✅.
-    let at = row;
+    let at = looked;
     for (const message of found.counted) {
       const missed = { ...event, user: { id: message.author.id, name: message.author.name }, at: message.at, message: { ...event.message, id: message.id, content: message.content } };
-      const number = parseCount(message.content)!;
-      await countIt(missed, ctx, settings, at, number, true);
-      at = { ...at, current: number, best: Math.max(at.best, number), beaten: at.beaten || (at.best > 0 && number === at.best + 1) ? 1 : 0 };
+      at = await countIt(missed, ctx, settings, at, parseCount(message.content)!, true);
     }
     await countIt(event, ctx, settings, at, said);
   } else if (found.kind === "deleted") {
-    await updateChannel(ctx, guild, event.channel, { last_user_id: event.user.id, last_name: event.user.name, last_message_id: event.message.id, last_at: event.at });
+    await saveChannel(ctx, guild, event.channel, { ...looked, ...mine });
     await addToMember(ctx, guild, event.user.id, event.user.name, 1);
     await ctx.reply(COPY.deleted(lastName, row.current, nextNumber(row.current)));
   } else if (found.kind === "edited") {
     await ctx.reply(COPY.edited(lastName, row.current, nextNumber(row.current)));
   } else {
-    await updateChannel(ctx, guild, event.channel, { current: said, last_user_id: event.user.id, last_name: event.user.name, last_message_id: event.message.id, last_at: event.at, best: Math.max(row.best, said) });
+    await saveChannel(ctx, guild, event.channel, { ...looked, ...mine, current: said, best: Math.max(row.best, said) });
     await addToMember(ctx, guild, event.user.id, event.user.name, 1);
     await ctx.reply(COPY.behind(said, nextNumber(said)));
   }
@@ -98,11 +102,11 @@ async function mistake(event: MessageEvent, ctx: Ctx, settings: CountingSettings
   if (settings.onMistake === "ignore") return;
   await addToMember(ctx, guild, event.user.id, event.user.name, 0, 1);
   if (settings.saves && row.saves > 0) {
-    await updateChannel(ctx, guild, event.channel, { saves: row.saves - 1 });
+    await saveChannel(ctx, guild, event.channel, { ...row, saves: row.saves - 1 });
     await ctx.reply(twice ? COPY.savedTwice(name, next, row.saves - 1) : COPY.saved(name, said, next, row.saves - 1));
     return;
   }
-  await updateChannel(ctx, guild, event.channel, { current: 0, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at, beaten: 0, runs: row.runs + 1 });
+  await saveChannel(ctx, guild, event.channel, { ...row, current: 0, last_user_id: "", last_name: "", last_message_id: "", last_at: event.at, beaten: 0, runs: row.runs + 1 });
   const reached = row.current >= 10 ? COPY.runReached(row.current, row.best) : "";
   await ctx.reply((twice ? COPY.resetTwice(name) : COPY.reset(name, said, next)) + reached);
 }
