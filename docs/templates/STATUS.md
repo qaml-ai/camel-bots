@@ -1,0 +1,117 @@
+# Templates: where the work stands
+
+Paused on 2026-10-29 for the usage limit. Nothing is pushed. `docs/templates/work/` holds what's needed to resume:
+- the four briefs (builder, code critic, spec critic, researcher);
+- the agent log;
+- the platform asks;
+- the critics' repro tests.
+
+Remove `docs/templates/work/` and this file before the PR.
+
+## How to resume efficiently (decided 2026-10-29)
+The first day used about 600-800k tokens per builder and 250-450k per critic, with 12 agents at once, and the lead's
+own conversation grew very long. Run it lean, without lowering the bar.
+
+- **A fresh lead session.** It reads this file and `work/findings.md`, and nothing else unless needed. It never pastes
+  finding lists into messages: it points agents at their section of `work/findings.md` and asks for reports under 300
+  words.
+- **At most 4 agents at once.**
+- **Models.**
+  - Opus: first-round critics (finding bugs takes depth), the final ship review of each module, and the PR's code
+    review.
+  - Sonnet: fix rounds from a findings list, size passes, spec and seams edits, merges and integration, and round-2
+    checks that verify each fix against the repro tests and re-read only the changed code. Pass `model: "sonnet"` to
+    the Agent tool.
+  - If a Sonnet check finds something new in safety-critical code (crisis handling, permissions), an Opus critic looks
+    again.
+- **Order, by reach:**
+  1. moderation (352 bots include it) and tickets (338): finish their loops to "ship";
+  2. the AI character (215; crisis safety);
+  3. welcome (233), games (221) and the help desk (174);
+  4. cheap wins: giveaways and voice, which only need their round-2 check.
+
+  Everything else stays parked on its branch.
+- **Ship in steps.** PR 1 is core, the platform changes, builder tooling and the templates that have passed. Later PRs
+  add the rest. Each is pushed once, after local tests.
+- **Fixers commit after each fixed item,** so a stop loses little. Critics write at most one scratch test per blocker.
+
+## How it works
+1. Each template has a spec in `docs/templates/<id>.md`. `seams.md` says how modules meet, and `decisions.md` holds the
+   founder's 16 decisions.
+2. A builder writes the module on its own branch, from `work/implementer-brief.md`.
+3. A fresh critic reviews it from `work/impl-critic-brief.md`. The critic writes repro tests in `work/critic/<id>/` and
+   lists blockers, should-fixes and nice-to-haves.
+4. The same builder fixes everything, with a test for each.
+5. A new critic checks again. The loop stops at 3 rounds, or once a critic says "ship".
+6. The builder's branch is merged into `claude/discord-bot-templates-14bf59`. Then one PR, a code review, and one push.
+
+Every worktree is `.claude/worktrees/agent-<id>/`, on branch `worktree-agent-<id>`. Unfinished work was saved there
+as a commit starting "WIP (<module>)", which may not build.
+
+## The templates branch (`claude/discord-bot-templates-14bf59`)
+- **Done here:**
+  - core v2, flat command names for one-template bots, `core.command`, `core.has`;
+  - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
+  - `isBusy` and `classifyRefusal` exported;
+  - a fast `formatNumber`;
+  - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
+- **Platform changes:**
+  - a bot's script may be 1 MB, with founder approval;
+  - an edit ignores `ephemeral`;
+  - main is merged in, with ER:LC, feeds, scheduled events, games status, Roblox, Twitch and secrets.
+- **Size rule:**
+  - every module's own code has a 135 KB ceiling, measured with every core helper kept;
+  - moderation's is 210 KB and roblox's 160 KB;
+  - trivia gets 90 KB of bank data on top;
+  - the tier (90/60/45 KB) is the target critics use;
+  - the commonest all-in-one must leave 64 KB of the 1 MB.
+- **Merged modules:** leveling (built and reference), plus announce, events and core's `when.ts` (merged before their critic fixes).
+
+## Modules
+
+| Module | Branch id | Size | Tests | Where it stands | Next step |
+|---|---|---|---|---|---|
+| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. Fixes **not started** (only merged the templates branch) | Fix r1 (`work/critic/moderation/`), then critic r2 |
+| tickets | a3fb922212ee316df | 118 KB | 18 | Critic r1: 4 blockers. Fixes **not started** | Fix r1, then critic r2 |
+| character | aa745ef6f24026dc7 | 81 KB | 19 | r1 fixed; critic r2: 3 blockers. **Fix r2 partly done (WIP)** | Finish fix r2 (crisis fallback words), then critic r3 |
+| helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
+| announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
+| giveaways | a2c125bb371661b22 | 68 KB | 23 | r1 fixed (5b7c4559). Critic r2 was stopped | Critic r2 |
+| voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
+| games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
+| economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
+| welcome | a76e09a9d16b4d312 | 102 KB | 18 | Built. Uses `logs.joinLog` | Critic r1; drop prototype migrations |
+| roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
+| applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
+| verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
+| streams | ac07f7457daef669e | ? | ? | **First build in progress (WIP)** (fd9a3054 + WIP) | Finish the build |
+| store, collecting, rp-community | none | | | Not started (wave 2). Specs are ready; rp-community's erlc is on `ctx.roblox.erlc` | Merge tickets, economy and applications into the templates branch first |
+
+## Rules every module now follows
+These are in the briefs.
+- `mentionRoles` sits behind a `ROLE_PINGS` constant, default false. It pings every module's role mentions bot-wide, so
+  a role is mentioned only where a ping is meant: name it in words, or put it in an embed.
+- Copy names commands with `"/" + core.command(name)`.
+- A caught Discord error that `isBusy` flags is retried, never treated as "no" or "unchecked".
+- No prototype-compatibility migrations. The prototypes never reached main.
+
+## At integration
+- Add seams rows for:
+  - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
+  - announce and events: the rows from their builder's report.
+- Merge the `events.ts` lines from moderation, welcome, roblox and applications.
+- `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
+- Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
+- Builder eval tasks for every template, then one eval session (and stop it after).
+- One PR, a code-review agent, one push. Then the founder merges, which deploys.
+
+## Open for the founder
+- **Two proposed sessions, as cards:**
+  - "Give ctx.decide its own daily allowance" (decision 14, not built). The character's crisis check fails without it.
+  - "Bot agents: cap context and pass who asked".
+- **Platform asks:** `work/platform-asks.md`. Persona role pings, per-message ping control, and a bot's command prefix
+  come first.
+- **Legal (decision 13):** counsel on companion-chatbot laws.
+
+The production data the research used (1,721 bots with owners' text) stayed in the session's scratchpad. It is not
+copied here.
