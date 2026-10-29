@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type {
   AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, CommandPermission, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
   PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  EmojiOptions, PinListOptions, PinnedMessage, ScheduledEvent, ScheduledEventEdit, ScheduledEventOptions, ServerEmoji, ServerSticker, StickerOptions,
 } from "../types.ts";
 import { MessageFlags, Permissions, THREAD_TYPES, isObfuscated, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
 import { channelPermissions } from "./reach.ts";
@@ -19,8 +20,10 @@ import {
   HIDE_BITS, HostError, LOCK_BITS, MANAGE_LIMITS, MEMBER_ALLOW, NEW_CHANNEL_TYPES, SELF_ALLOW, VOICE_TYPES, auditEntry, channelInfo, channelName, checkAuditLog, checkBan, checkMemberList, invite, keptName, serverInfo,
   type RawAuditEntry, type RawGuild, type RawInvite, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration,
   checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
-  notAddedMessage, requireCapability, snowflake, type Capability, channelListing, memberPermissions,
+  notAddedMessage, requireCapability, snowflake, type Capability, channelListing, memberPermissions, checkPinList,
 } from "./manage.ts";
+import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker, type RawEmoji, type RawSticker } from "./expressions.ts";
+import { EVENT_LIMITS, EntityType, STATUS_CODES, checkScheduledEvent, scheduledEvent, type CheckedEvent, type RawScheduledEvent } from "./scheduled-events.ts";
 import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import type { SafetyLimits } from "../shared/safety-limits.ts";
@@ -446,10 +449,10 @@ export class DiscordBotHost implements DiscordHost {
     return (await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id) ? raw.name : null;
   }
 
-  /** A channel or thread (or with `role`, a role) the bot made, while it is still in that server. */
-  async #made(id: Snowflake, role = false): Promise<CreatedChannel | null> {
+  /** A channel or thread (or of another `kind`: a role, an emoji…) the bot made, while it is still in that server. */
+  async #made(id: Snowflake, kind: CreatedChannel["kind"] = "channel"): Promise<CreatedChannel | null> {
     const made = await this.#directory.createdChannel(this.#bot, id);
-    if (!made || (made.kind === "role") !== role) return null;
+    if (!made || !(kind === "channel" ? made.kind === "channel" || made.kind === "thread" : made.kind === kind)) return null;
     return (await this.#directory.botGuilds(this.#bot)).includes(made.guild) ? made : null;
   }
 
@@ -963,6 +966,13 @@ export class DiscordBotHost implements DiscordHost {
       }
       if (error.code === 10007 || error.code === 10013) throw new HostError("that user isn't a member of this server");
       if (error.code === 10011) throw new HostError("that role isn't in this server");
+      if (error.code === 10014) throw new HostError("that emoji isn't in this server");
+      if (error.code === 10060) throw new HostError("that sticker isn't in this server");
+      if (error.code === 10070) throw new HostError("that scheduled event isn't in this server");
+      if (error.code === 30008) throw new HostError("this server has as many emojis as its boost level allows: delete some first (ctx.discord.deleteEmoji)");
+      if (error.code === 30039) throw new HostError("this server has as many stickers as its boost level allows: delete some first (ctx.discord.deleteSticker)");
+      if (error.code === 30003) throw new HostError("this channel has as many pinned messages as Discord allows (250): unpin some first");
+      if (error.code === 50045 || error.code === 50046) throw new HostError("Discord couldn't take that image (too big, or not one it reads)");
       if (error.code === 10008) throw new HostError("that message isn't in that channel");
       if (error.code === 50007) throw new HostError("Discord won't deliver a DM to that user: they turned off DMs from this server's members, blocked the app, or share no server with it");
       if (error.code === 50034) throw new HostError("Discord bulk-deletes only messages under 14 days old: delete older ones one at a time with ctx.discord.deleteMessage");
@@ -1633,7 +1643,7 @@ export class DiscordBotHost implements DiscordHost {
   async #editableRole(role: unknown, call: string): Promise<{ guild: Snowflake; id: Snowflake; made: boolean }> {
     requireCapability(this.#capabilities, ["roles", "manageRoles"], call);
     const id = snowflake(role, "role");
-    const made = await this.#made(id, true);
+    const made = await this.#made(id, "role");
     if (made) return { guild: made.guild, id, made: true };
     if (!this.#capabilities.manageRoles) {
       throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); any role in its servers needs \`manageRoles: true\` in the bot's manifest (give and take roles with addRole and removeRole)`);
@@ -1974,6 +1984,281 @@ export class DiscordBotHost implements DiscordHost {
         }
       }, undefined, DOES.addToServer), undefined, { limiter: this.#joinLimiter });
     return { added };
+  }
+
+  // Pins (the manifest's `pins`: Pin Messages, which Discord split from Manage Messages in 2025): any message in the
+  // bot's channels, at the moderation rate; Discord says in the channel that the app pinned it.
+
+  async #pinning(call: "pin" | "unpin", channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "pins", call);
+    const target = await this.#checkChannel(channel);
+    if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
+    const { reason } = checkModeration(options);
+    const guild = await this.#guildOf(target);
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    await this.#call("Pin Messages", guild, async () => {
+      const path = `/channels/${target}/messages/pins/${messageId}`, asked = { reason: await this.#reason(reason) };
+      return call === "pin" ? this.#rest.put(path, asked) : this.#rest.delete(path, asked);
+    });
+    this.#acted = true;
+    this.#log(`${call === "pin" ? "pinned" : "unpinned"} message ${messageId} in channel ${target}${reason ? ` (reason: ${reason})` : ""}`);
+  }
+
+  pin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions = {}): Promise<void> {
+    return this.#pinning("pin", channel, messageId, options);
+  }
+
+  unpin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions = {}): Promise<void> {
+    return this.#pinning("unpin", channel, messageId, options);
+  }
+
+  async listPins(channel: Snowflake, options: PinListOptions): Promise<PinnedMessage[]> {
+    requireCapability(this.#capabilities, ["pins", "history"], "listPins");
+    const target = await this.#checkChannel(channel);
+    const query = checkPinList(options);
+    this.#take();
+    const page = await this.#call("Read Message History", await this.#guildOf(target),
+      () => this.#rest.get<{ items?: Array<{ pinned_at: string; message: RawMessage & { timestamp?: string } }> }>(`/channels/${target}/messages/pins`, { query }));
+    return (page.items ?? []).map((item) => ({ ...fetchedMessage(item.message), pinnedAt: Date.parse(item.pinned_at) || 0 }));
+  }
+
+  // Emojis, stickers and scheduled events of the bot's servers. Lists need nothing; emojis and stickers are made and
+  // deleted with `manageExpressions`, events with `scheduledEvents` (those it made) or `manageEvents` (anyone's). What
+  // it made is in the ledger (CreatedChannels, kinds emoji, sticker and event), made once per key as channels are;
+  // deleting what it didn't make is counted by the moderation breaker (breaker.ts).
+
+  /** One of the bot's servers: `guild`, else the event's, else its only one. */
+  async #server(guild: unknown, call: string): Promise<Snowflake> {
+    const guilds = await this.#directory.botGuilds(this.#bot);
+    const id = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
+    if (!id) throw new HostError(`ctx.discord.${call}: pass the server (this event has none, and the bot is in several)`);
+    if (!guilds.includes(id)) throw new HostError(`ctx.discord.${call} works only in servers the bot is added to`);
+    return id;
+  }
+
+  /** What isn't the bot's: found in the event's server first, then its others (an id doesn't say its server). */
+  async #findIn<T>(call: string, what: string, get: (guild: Snowflake) => Promise<T>): Promise<{ guild: Snowflake; found: T }> {
+    const guilds = await this.#directory.botGuilds(this.#bot);
+    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
+    for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+      try {
+        return { guild, found: await this.#call("View Channel", guild, () => get(guild)) };
+      } catch (error) {
+        if (error instanceof HostError && /isn't in this server/.test(error.message)) continue;
+        throw error;
+      }
+    }
+    throw new HostError(`ctx.discord.${call} takes ${what} of a server the bot is added to`);
+  }
+
+  async #mine(guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Set<Snowflake>> {
+    return new Set(await this.#directory.createdIn(this.#bot, guild, kind));
+  }
+
+  async listEmojis(guild: Snowflake | null): Promise<ServerEmoji[]> {
+    const where = await this.#server(guild, "listEmojis");
+    this.#take();
+    const raw = await this.#call("View Channel", where, () => this.#rest.get<RawEmoji[]>(`/guilds/${where}/emojis`));
+    const mine = await this.#mine(where, "emoji");
+    return raw.map((emoji) => serverEmoji(emoji, mine.has(emoji.id)));
+  }
+
+  async createEmoji(options: EmojiOptions): Promise<ServerEmoji> {
+    requireCapability(this.#capabilities, "manageExpressions", "createEmoji");
+    const { guild: given, name, image, roles } = checkEmojiOptions(options);
+    const guild = await this.#server(given ?? null, "createEmoji");
+    for (const role of roles) if (role === guild) throw new HostError("roles: an emoji kept to @everyone is everyone's: leave roles out");
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    const reason = await this.#reason();
+    const made: { raw?: RawEmoji } = {};
+    const id = await this.#create(
+      { guild, parent: null, kind: "emoji", name },
+      async () => (await this.#rest.get<RawEmoji[]>(`/guilds/${guild}/emojis`)).filter((emoji) => emoji.name === name),
+      async () => {
+        await this.#roomToCreate();
+        made.raw = await this.#call("Create Expressions", guild, () => this.#rest.post<RawEmoji>(`/guilds/${guild}/emojis`, { body: { name, image, ...(roles.length ? { roles } : {}) }, reason }));
+        if (!isSnowflake(made.raw?.id)) throw new Error("Discord didn't return the emoji");
+        return made.raw.id;
+      },
+    );
+    this.#acted = true;
+    if (made.raw) this.#log(`made emoji :${name}: (${id}) in server ${guild}`);
+    return serverEmoji(made.raw ?? await this.#call("View Channel", guild, () => this.#rest.get<RawEmoji>(`/guilds/${guild}/emojis/${id}`)), true);
+  }
+
+  /** An emoji or sticker to delete: one the bot made, or any of its servers' (all need `manageExpressions`). */
+  async #expression(kind: "emoji" | "sticker", id: Snowflake, call: string): Promise<{ guild: Snowflake; made: boolean }> {
+    requireCapability(this.#capabilities, "manageExpressions", call);
+    const made = await this.#made(id, kind);
+    if (made) return { guild: made.guild, made: true };
+    const path = kind === "emoji" ? "emojis" : "stickers";
+    const { guild } = await this.#findIn(call, kind === "emoji" ? "an emoji" : "a sticker", (guild) => this.#rest.get(`/guilds/${guild}/${path}/${id}`));
+    return { guild, made: false };
+  }
+
+  async #deleteExpression(kind: "emoji" | "sticker", id: Snowflake, options: ModerationOptions): Promise<void> {
+    const call = kind === "emoji" ? "deleteEmoji" : "deleteSticker";
+    const { reason } = checkModeration(options);
+    const { guild, made } = await this.#expression(kind, id, call);
+    const gone = new RegExp(`${kind} isn't in this server`);
+    try {
+      // One it didn't make is in the ledger as `deleteServerEmoji` or `deleteServerSticker`, which the breaker counts.
+      await this.#act({ guild, action: made ? call : kind === "emoji" ? "deleteServerEmoji" : "deleteServerSticker", target: id, reason: reason ?? null }, `deleted ${kind} ${id} in server ${guild}`,
+        async () => this.#call("Manage Expressions", guild, async () => this.#rest.delete(`/guilds/${guild}/${kind === "emoji" ? "emojis" : "stickers"}/${id}`, { reason: await this.#reason(reason) })), gone);
+    } catch (error) {
+      // Gone already is as good (#act counts a retry of this event's own delete).
+      if (!(error instanceof HostError && gone.test(error.message))) throw error;
+    }
+    if (made) await this.#directory.forgetCreated(this.#bot, id);
+  }
+
+  deleteEmoji(emoji: Snowflake, options: ModerationOptions = {}): Promise<void> {
+    return this.#deleteExpression("emoji", emojiId(emoji), options);
+  }
+
+  async listStickers(guild: Snowflake | null): Promise<ServerSticker[]> {
+    const where = await this.#server(guild, "listStickers");
+    this.#take();
+    const raw = await this.#call("View Channel", where, () => this.#rest.get<RawSticker[]>(`/guilds/${where}/stickers`));
+    const mine = await this.#mine(where, "sticker");
+    return raw.map((sticker) => serverSticker(sticker, mine.has(sticker.id)));
+  }
+
+  async createSticker(options: StickerOptions): Promise<ServerSticker> {
+    requireCapability(this.#capabilities, "manageExpressions", "createSticker");
+    const { guild: given, name, tags, description, file } = checkStickerOptions(options);
+    const guild = await this.#server(given ?? null, "createSticker");
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    const reason = await this.#reason();
+    const made: { raw?: RawSticker } = {};
+    const id = await this.#create(
+      { guild, parent: null, kind: "sticker", name },
+      async () => (await this.#rest.get<RawSticker[]>(`/guilds/${guild}/stickers`)).filter((sticker) => sticker.name === name),
+      async () => {
+        await this.#roomToCreate();
+        made.raw = await this.#call("Create Expressions", guild, () => this.#rest.post<RawSticker>(`/guilds/${guild}/stickers`, { form: { name, tags, description, file }, reason }));
+        if (!isSnowflake(made.raw?.id)) throw new Error("Discord didn't return the sticker");
+        return made.raw.id;
+      },
+    );
+    this.#acted = true;
+    if (made.raw) this.#log(`made sticker ${id} “${name}” in server ${guild}`);
+    return serverSticker(made.raw ?? await this.#call("View Channel", guild, () => this.#rest.get<RawSticker>(`/guilds/${guild}/stickers/${id}`)), true);
+  }
+
+  deleteSticker(sticker: Snowflake, options: ModerationOptions = {}): Promise<void> {
+    return this.#deleteExpression("sticker", snowflake(sticker, "sticker"), options);
+  }
+
+  async listScheduledEvents(guild: Snowflake | null): Promise<ScheduledEvent[]> {
+    const where = await this.#server(guild, "listScheduledEvents");
+    this.#take();
+    const raw = await this.#call("View Channel", where, () => this.#rest.get<RawScheduledEvent[]>(`/guilds/${where}/scheduled-events`, { query: { with_user_count: true } }));
+    const mine = await this.#mine(where, "event");
+    return raw.map((event) => scheduledEvent(event, mine.has(event.id))).sort((a, b) => a.start - b.start);
+  }
+
+  /** Where an event happens, as Discord takes it: a voice or stage channel of `guild`, or a location. */
+  async #eventPlace(guild: Snowflake, checked: CheckedEvent): Promise<Record<string, unknown>> {
+    if (checked.location !== undefined) return { entity_type: EntityType.EXTERNAL, channel_id: null, entity_metadata: { location: checked.location } };
+    if (checked.channel === undefined) return {};
+    const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${checked.channel}`));
+    if (raw.guild_id !== guild) throw new HostError("an event's channel must be in the event's server");
+    if (raw.type !== 2 && raw.type !== 13) throw new HostError("an event's channel is a voice or stage channel; for anywhere else, give a location (a place or a link)");
+    return { entity_type: raw.type === 13 ? EntityType.STAGE : EntityType.VOICE, channel_id: raw.id };
+  }
+
+  #eventBody(checked: CheckedEvent): Record<string, unknown> {
+    return {
+      ...(checked.name !== undefined ? { name: checked.name } : {}), ...(checked.description !== undefined ? { description: checked.description } : {}),
+      ...(checked.start !== undefined ? { scheduled_start_time: new Date(checked.start).toISOString() } : {}),
+      ...(checked.end !== undefined ? { scheduled_end_time: checked.end === null ? null : new Date(checked.end).toISOString() } : {}),
+      ...(checked.status ? { status: STATUS_CODES[checked.status] } : {}),
+    };
+  }
+
+  async createScheduledEvent(options: ScheduledEventOptions): Promise<ScheduledEvent> {
+    requireCapability(this.#capabilities, ["scheduledEvents", "manageEvents"], "createScheduledEvent");
+    const checked = checkScheduledEvent(options, true);
+    const guild = await this.#server(checked.guild ?? null, "createScheduledEvent");
+    const place = await this.#eventPlace(guild, checked);
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    const reason = await this.#reason();
+    const made: { raw?: RawScheduledEvent } = {};
+    const id = await this.#create(
+      { guild, parent: null, kind: "event", name: checked.name! },
+      async () => (await this.#rest.get<RawScheduledEvent[]>(`/guilds/${guild}/scheduled-events`)).filter((event) => event.name === checked.name),
+      async () => {
+        await this.#roomToCreate();
+        made.raw = await this.#call("Create Events", guild, () => this.#rest.post<RawScheduledEvent>(`/guilds/${guild}/scheduled-events`, {
+          body: { ...this.#eventBody(checked), ...place, privacy_level: 2 }, reason,
+        }));
+        if (!isSnowflake(made.raw?.id)) throw new Error("Discord didn't return the event");
+        return made.raw.id;
+      },
+    );
+    this.#acted = true;
+    if (made.raw) this.#log(`made scheduled event ${id} “${checked.name}” in server ${guild}`);
+    return scheduledEvent(made.raw ?? await this.#call("View Channel", guild, () => this.#rest.get<RawScheduledEvent>(`/guilds/${guild}/scheduled-events/${id}`)), true);
+  }
+
+  /**
+   * What editScheduledEvent and deleteScheduledEvent take: an event the bot made, or (`manageEvents`) anyone's in its
+   * servers. `raw` when asked for (a delete of its own needn't).
+   */
+  async #editableEvent(event: unknown, call: string, read: boolean): Promise<{ guild: Snowflake; id: Snowflake; made: boolean; raw: RawScheduledEvent | null }> {
+    requireCapability(this.#capabilities, ["scheduledEvents", "manageEvents"], call);
+    const id = snowflake(event, "event");
+    const made = await this.#made(id, "event");
+    if (made) {
+      if (!read) return { guild: made.guild, id, made: true, raw: null };
+      try {
+        return { guild: made.guild, id, made: true, raw: await this.#call("View Channel", made.guild, () => this.#rest.get<RawScheduledEvent>(`/guilds/${made.guild}/scheduled-events/${id}`)) };
+      } catch (error) {
+        if (error instanceof HostError && /isn't in this server/.test(error.message)) await this.#directory.forgetCreated(this.#bot, id);
+        throw error;
+      }
+    }
+    if (!this.#capabilities.manageEvents) {
+      throw new HostError(`ctx.discord.${call} takes a scheduled event the bot made (createScheduledEvent); anyone's needs \`manageEvents: true\` in the bot's manifest`);
+    }
+    const { guild, found } = await this.#findIn(call, "a scheduled event", (guild) => this.#rest.get<RawScheduledEvent>(`/guilds/${guild}/scheduled-events/${id}`));
+    return { guild, id, made: false, raw: found };
+  }
+
+  async editScheduledEvent(event: Snowflake, edit: ScheduledEventEdit): Promise<ScheduledEvent> {
+    const checked = checkScheduledEvent(edit, false);
+    const { guild, id, made, raw } = await this.#editableEvent(event, "editScheduledEvent", true);
+    const place = await this.#eventPlace(guild, checked);
+    // Moved to a location: Discord asks for an end there.
+    if (checked.location !== undefined && checked.end === undefined && !raw!.scheduled_end_time) {
+      checked.end = (checked.start ?? Date.parse(raw!.scheduled_start_time)) + EVENT_LIMITS.defaultMs;
+    }
+    const out: { raw?: RawScheduledEvent } = {};
+    await this.#act({ guild, action: "editScheduledEvent", target: id, reason: null }, `edited scheduled event ${id} in server ${guild}${checked.status ? ` (${checked.status})` : ""}`,
+      async () => {
+        out.raw = await this.#call(made ? "Create Events" : "Manage Events", guild, async () => this.#rest.patch<RawScheduledEvent>(`/guilds/${guild}/scheduled-events/${id}`, {
+          body: { ...this.#eventBody(checked), ...place }, reason: await this.#reason(),
+        }));
+      });
+    return scheduledEvent(out.raw ?? raw!, made);
+  }
+
+  async deleteScheduledEvent(event: Snowflake): Promise<void> {
+    const { guild, id, made } = await this.#editableEvent(event, "deleteScheduledEvent", false);
+    const gone = /scheduled event isn't in this server/;
+    try {
+      // One it didn't make is in the ledger as `deleteServerEvent`, which the moderation breaker counts (breaker.ts).
+      await this.#act({ guild, action: made ? "deleteScheduledEvent" : "deleteServerEvent", target: id, reason: null }, `deleted scheduled event ${id} in server ${guild}`,
+        async () => this.#call(made ? "Create Events" : "Manage Events", guild, async () => this.#rest.delete(`/guilds/${guild}/scheduled-events/${id}`, { reason: await this.#reason() })), gone);
+    } catch (error) {
+      if (!(error instanceof HostError && gone.test(error.message))) throw error;
+    }
+    if (made) await this.#directory.forgetCreated(this.#bot, id);
   }
 
   /**

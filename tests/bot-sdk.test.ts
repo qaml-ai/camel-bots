@@ -56,6 +56,11 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<WithoutFiles<Exclude<NonNullable<Host.ThreadOptions["post"]>, string>>, WithoutFiles<Exclude<NonNullable<Sdk.ThreadOptions["post"]>, string>>>,
       Same<Host.ChannelOptions, Sdk.ChannelOptions>,
       Same<Host.FetchedMessage, Sdk.FetchedMessage>,
+      Same<Host.PinnedMessage, Sdk.PinnedMessage>,
+      Same<Host.MessageSticker, Sdk.MessageSticker>,
+      Same<Host.ServerEmoji, Sdk.ServerEmoji>,
+      Same<Host.ServerSticker, Sdk.ServerSticker>,
+      Same<Host.ScheduledEvent, Sdk.ScheduledEvent>,
       Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
       Same<Parameters<Host.BotHost["discord"]["addMember"]>, Parameters<Sdk.Ctx["discord"]["addMember"]>>,
       Same<Host.FetchOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchMessages"]>[1]>>,
@@ -77,7 +82,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);

@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import type {
   AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  EmojiOptions, PinListOptions, PinnedMessage, ScheduledEvent, ScheduledEventEdit, ScheduledEventOptions, ServerEmoji, ServerSticker, StickerOptions,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
@@ -10,9 +11,11 @@ import {
 } from "../discord/index.ts";
 import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
-  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake,
+  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake, checkPinList,
 } from "../discord/manage.ts";
 import { TWITCH_NO_REPLY } from "./twitch.ts";
+import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker } from "../discord/expressions.ts";
+import { STATUS_CODES, checkScheduledEvent, scheduledEvent } from "../discord/scheduled-events.ts";
 import { AUTHORIZE_DATA_MAX } from "../discord/authorizations.ts";
 import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
@@ -80,7 +83,8 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
-type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "presence" | "audit" | "invites" | "joinServers" | "moveMembers">;
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "presence" | "audit" | "invites" | "joinServers" | "moveMembers"
+  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -832,6 +836,148 @@ export class RecordingDiscordHost implements DiscordHost {
     const query = checkAuditLog(options);
     const own = this.event.kind === "audit" ? [this.event.entry] : [];
     return own.filter(entry => (query.type === undefined || entry.type === query.type) && (!query.user || entry.user === query.user)).slice(0, query.limit);
+  }
+
+  // Pins, emojis, stickers and scheduled events: checked as live (the image's bytes too), then described, never done.
+  // What the bot made or pinned in this event is what the lists give back.
+
+  /** Pinned in this event, by message: when. */
+  private readonly pins = new Map<Snowflake, number>();
+  private readonly emojis: ServerEmoji[] = [];
+  private readonly stickers: ServerSticker[] = [];
+  private readonly events: ScheduledEvent[] = [];
+
+  private async pinning(call: "pin" | "unpin", channel: Snowflake, messageId: Snowflake, options: ModerationOptions) {
+    requireCapability(this.manifest, "pins", call);
+    const target = this.channel(channel);
+    const id = snowflake(messageId, "messageId");
+    const checked = checkModeration(options);
+    const { warning } = await this.warning(target);
+    if (warning) this.warn(warning);
+    if (call === "pin") this.pins.set(id, Date.now());
+    else this.pins.delete(id);
+    this.note(`${call === "pin" ? "Pinned" : "Unpinned"} message ${id} in ${this.place(target)}${this.why(checked)}`, { channel: target });
+  }
+  async pin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions = {}) { await this.pinning("pin", channel, messageId, options); }
+  async unpin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions = {}) { await this.pinning("unpin", channel, messageId, options); }
+
+  /** The test channel's messages this event pinned, newest pinned first. */
+  async listPins(channel: Snowflake, options: PinListOptions): Promise<PinnedMessage[]> {
+    requireCapability(this.manifest, ["pins", "history"], "listPins");
+    const where = this.channel(channel);
+    const query = checkPinList(options);
+    if (!this.pins.size || !this.history) return [];
+    const before = query.before ? Date.parse(query.before) : Infinity;
+    const messages = await this.history(where, { limit: 100 });
+    return messages.flatMap(message => { const at = this.pins.get(message.id); return at !== undefined && at < before ? [{ ...message, pinnedAt: at }] : []; })
+      .sort((a, b) => b.pinnedAt - a.pinnedAt).slice(0, query.limit);
+  }
+
+  async listEmojis(guild: Snowflake | null): Promise<ServerEmoji[]> {
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    return [...this.emojis];
+  }
+
+  async createEmoji(options: EmojiOptions): Promise<ServerEmoji> {
+    requireCapability(this.manifest, "manageExpressions", "createEmoji");
+    const { name, image, roles } = checkEmojiOptions(options);
+    const made = serverEmoji({ id: fakeId(), name, animated: image.startsWith("data:image/gif"), roles }, true);
+    this.emojis.push(made);
+    this.note(`Made emoji :${name}:${roles.length ? ` for ${roles.map(role => this.role(role)).join(", ")}` : ""}`, { id: made.id });
+    return made;
+  }
+
+  async deleteEmoji(emoji: Snowflake, options: ModerationOptions = {}) {
+    requireCapability(this.manifest, "manageExpressions", "deleteEmoji");
+    const id = emojiId(emoji);
+    const checked = checkModeration(options);
+    const at = this.emojis.findIndex(made => made.id === id);
+    this.note(`Deleted emoji ${at >= 0 ? `:${this.emojis[at]!.name}:` : id}${this.why(checked)}`, { id });
+    if (at >= 0) this.emojis.splice(at, 1);
+  }
+
+  async listStickers(guild: Snowflake | null): Promise<ServerSticker[]> {
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    return [...this.stickers];
+  }
+
+  async createSticker(options: StickerOptions): Promise<ServerSticker> {
+    requireCapability(this.manifest, "manageExpressions", "createSticker");
+    const { name, tags, description, file } = checkStickerOptions(options);
+    const made = serverSticker({ id: fakeId(), name, tags, description, format_type: file.contentType === "image/gif" ? 4 : 1 }, true);
+    this.stickers.push(made);
+    this.note(`Made sticker “${name}” (${tags})`, { id: made.id });
+    return made;
+  }
+
+  async deleteSticker(sticker: Snowflake, options: ModerationOptions = {}) {
+    requireCapability(this.manifest, "manageExpressions", "deleteSticker");
+    const id = snowflake(sticker, "sticker");
+    const checked = checkModeration(options);
+    const at = this.stickers.findIndex(made => made.id === id);
+    this.note(`Deleted sticker ${at >= 0 ? `“${this.stickers[at]!.name}”` : id}${this.why(checked)}`, { id });
+    if (at >= 0) this.stickers.splice(at, 1);
+  }
+
+  async listScheduledEvents(guild: Snowflake | null): Promise<ScheduledEvent[]> {
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    return [...this.events].sort((a, b) => a.start - b.start);
+  }
+
+  private eventSaid(event: Pick<ScheduledEvent, "name" | "start" | "channel" | "location">) {
+    return `“${event.name}” on ${new Date(event.start).toISOString().slice(0, 16).replace("T", " ")} UTC ${event.channel ? `in ${this.place(event.channel)}` : `at ${event.location}`}`;
+  }
+
+  async createScheduledEvent(options: ScheduledEventOptions): Promise<ScheduledEvent> {
+    requireCapability(this.manifest, ["scheduledEvents", "manageEvents"], "createScheduledEvent");
+    const checked = checkScheduledEvent(options, true);
+    const guild = checked.guild ?? this.event.guild ?? "100000000000000000";
+    const id = fakeId();
+    const made = scheduledEvent({
+      id, guild_id: guild, channel_id: checked.channel ?? null, name: checked.name!, description: checked.description ?? null, status: 1, entity_type: checked.channel ? 2 : 3,
+      scheduled_start_time: new Date(checked.start!).toISOString(), scheduled_end_time: checked.end ? new Date(checked.end).toISOString() : null,
+      entity_metadata: checked.location ? { location: checked.location } : null, user_count: 0,
+    }, true);
+    this.events.push(made);
+    this.note(`Scheduled event ${this.eventSaid(made)}`, { id });
+    return made;
+  }
+
+  /** An event it made in this event, or (`manageEvents`) any, as live refuses others'. */
+  private editableEvent(event: unknown, call: string): ScheduledEvent | null {
+    requireCapability(this.manifest, ["scheduledEvents", "manageEvents"], call);
+    const id = snowflake(event, "event");
+    const made = this.events.find(known => known.id === id) ?? null;
+    if (!made && !this.manifest.manageEvents) {
+      throw new HostError(`ctx.discord.${call} takes a scheduled event the bot made (createScheduledEvent); anyone's needs \`manageEvents: true\` in the bot's manifest`);
+    }
+    return made;
+  }
+
+  async editScheduledEvent(event: Snowflake, edit: ScheduledEventEdit): Promise<ScheduledEvent> {
+    const checked = checkScheduledEvent(edit, false);
+    const made = this.editableEvent(event, "editScheduledEvent");
+    const id = snowflake(event, "event");
+    if (made) {
+      if (checked.name !== undefined) made.name = checked.name;
+      if (checked.description !== undefined) made.description = checked.description;
+      if (checked.start !== undefined) made.start = checked.start;
+      if (checked.end !== undefined) made.end = checked.end;
+      if (checked.channel !== undefined) { made.channel = checked.channel; made.location = null; }
+      if (checked.location !== undefined) { made.location = checked.location; made.channel = null; }
+      if (checked.status) made.status = checked.status;
+    }
+    const said = Object.keys(checked).filter(key => key !== "status");
+    this.note(`Edited scheduled event ${made ? `“${made.name}”` : id}${said.length ? `: ${said.join(", ")}` : ""}${checked.status ? ` (${checked.status})` : ""}`, { id });
+    return made ?? scheduledEvent({ id, guild_id: this.event.guild ?? "100000000000000000", name: checked.name ?? "Event", scheduled_start_time: new Date(checked.start ?? Date.now() + 3_600_000).toISOString(),
+      status: checked.status ? STATUS_CODES[checked.status] : 1, entity_type: 3, entity_metadata: { location: checked.location ?? "" } }, false);
+  }
+
+  async deleteScheduledEvent(event: Snowflake) {
+    const made = this.editableEvent(event, "deleteScheduledEvent");
+    const id = snowflake(event, "event");
+    this.note(`Deleted scheduled event ${made ? `“${made.name}”` : id}`, { id });
+    if (made) this.events.splice(this.events.indexOf(made), 1);
   }
 
   /** The test channel's messages (its runs'), as Discord would page them; none in a channel the preview made. */

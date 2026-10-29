@@ -10,7 +10,7 @@ import type {
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { Permissions, avatarUrl, displayName, isSnowflake, serverTag, snowflakeTime, type RawMessage, type RawUser } from "./api.ts";
-import { attachmentsOf, embedsOf } from "./messages.ts";
+import { attachmentsOf, embedsOf, stickersOf } from "./messages.ts";
 import { channelPermissions, type RawOverwrite } from "./reach.ts";
 import { SAFETY_DEFAULTS } from "../shared/safety-limits.ts";
 
@@ -106,7 +106,8 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
 export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "members" | "audit" | "invites" | "joinServers"
-  | "mentionEveryone" | "mentionRoles" | "moveMembers" | "presence";
+  | "mentionEveryone" | "mentionRoles" | "moveMembers" | "presence"
+  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,
@@ -367,6 +368,17 @@ export function checkFetch(value: unknown): Required<Pick<FetchOptions, "limit">
   return { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) };
 }
 
+/** listPins' page: `limit` 1-50 (Discord's most), pinned before `before` (as Discord takes it, an ISO time). */
+export function checkPinList(value: unknown): { limit: number; before?: string } {
+  const given = value === undefined || value === null ? {} : record(value, "options");
+  const limit = given.limit ?? 50;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new HostError("limit must be 1-50");
+  if (given.before === undefined || given.before === null) return { limit };
+  const before = typeof given.before === "number" ? given.before : typeof given.before === "string" ? Date.parse(given.before) : NaN;
+  if (!Number.isFinite(before) || before <= 0) throw new HostError("before must be a time: a pin's pinnedAt (epoch ms), or an ISO time");
+  return { limit, before: new Date(before).toISOString() };
+}
+
 export function checkTarget(value: unknown, name = "target"): PermissionTarget {
   const given = record(value, name);
   if ("user" in given && "role" in given) throw new HostError(`${name} is { user } or { role }, not both`);
@@ -587,13 +599,14 @@ export function guildMember(raw: {
 export function fetchedMessage(raw: RawMessage & { timestamp?: string; edited_timestamp?: string | null }): FetchedMessage {
   const attachments = attachmentsOf(raw);
   const embeds = embedsOf(raw);
+  const stickers = stickersOf(raw);
   const at = raw.timestamp ? Date.parse(raw.timestamp) : NaN;
   const edited = raw.edited_timestamp ? Date.parse(raw.edited_timestamp) : NaN;
   const replyTo = raw.message_reference?.message_id;
   return {
     id: raw.id, content: raw.content ?? "", author: { id: raw.author.id, name: displayName(raw.author, raw.member), avatar: avatarUrl(raw.author, raw.member, raw.guild_id), bot: raw.author.bot === true },
     at: Number.isFinite(at) ? at : 0, ...(Number.isFinite(edited) ? { editedAt: edited } : {}), ...(replyTo ? { replyTo } : {}),
-    ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}),
+    ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}), ...(stickers.length ? { stickers } : {}),
   };
 }
 

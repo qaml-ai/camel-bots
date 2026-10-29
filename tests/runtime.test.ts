@@ -114,6 +114,21 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       getPresence: async (user, guild) => (record("getPresence", user, guild), { status: "online", customStatus: "discord.gg/camel", activities: [{ type: "custom", name: "Custom Status", state: "discord.gg/camel" }] }),
       listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
       fetchAuditLog: async (guild, options) => (record("fetchAuditLog", guild, options), []),
+      pin: async (channel, id, options) => record("pin", channel, id, options),
+      unpin: async (channel, id, options) => record("unpin", channel, id, options),
+      listPins: async (channel, options) => (record("listPins", channel, options), []),
+      listEmojis: async guild => (record("listEmojis", guild), []),
+      createEmoji: async options => (record("createEmoji", { ...options, image: { bytes: options.image.data.byteLength, contentType: options.image.contentType } }),
+        { id: "e1", name: options.name, animated: false, url: "https://cdn.discordapp.com/emojis/e1.png", mention: `<:${options.name}:e1>`, roles: [], available: true, mine: true }),
+      deleteEmoji: async (emoji, options) => record("deleteEmoji", emoji, options),
+      listStickers: async guild => (record("listStickers", guild), []),
+      createSticker: async options => (record("createSticker", { ...options, image: { bytes: options.image.data.byteLength } }),
+        { id: "st1", name: options.name, description: "", tags: options.tags, format: "png", url: "https://media.discordapp.net/stickers/st1.png", available: true, mine: true }),
+      deleteSticker: async (sticker, options) => record("deleteSticker", sticker, options),
+      listScheduledEvents: async guild => (record("listScheduledEvents", guild), []),
+      createScheduledEvent: async options => (record("createScheduledEvent", options), { id: "ev1", guild: "g1", name: options.name, description: null, start: 1, end: null, channel: null, location: "here", status: "scheduled", creator: null, interested: 0, url: "https://discord.com/events/g1/ev1", mine: true }),
+      editScheduledEvent: async (event, edit) => (record("editScheduledEvent", event, edit), { id: event, guild: "g1", name: "x", description: null, start: 1, end: null, channel: null, location: "here", status: "active", creator: null, interested: 0, url: "https://discord.com/events/g1/ev1", mine: true }),
+      deleteScheduledEvent: async event => record("deleteScheduledEvent", event),
       ...overrides.discord,
     },
     sql: {
@@ -738,6 +753,50 @@ test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs,
   assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
   assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
   assert.equal(replies[5], "volume 0.8");
+});
+
+test("pins, emojis, stickers and scheduled events reach the host, an image's bytes fetched from Discord's CDN", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { pins: true, manageExpressions: true, scheduledEvents: true };
+    export default {
+      async message(event, ctx) {
+        await ctx.discord.pin(event.message.id);
+        await ctx.discord.unpin(event.message.id, "c2", { reason: "old" });
+        await ctx.discord.listPins(undefined, { before: new Date(5000) });
+        await ctx.discord.listEmojis();
+        const emoji = await ctx.discord.createEmoji({ name: "party", image: "<a:party:123456789012345678>" });
+        await ctx.discord.createEmoji({ name: "dot", image: { data: new Uint8Array([137, 80, 78, 71]), name: "dot.png" } });
+        await ctx.discord.deleteEmoji(emoji.mention);
+        await ctx.discord.createSticker({ name: "wave", tags: "wave", image: { id: "234567890123456789", name: "wave", format: "png", url: "https://media.discordapp.net/stickers/234567890123456789.png" } });
+        await ctx.discord.deleteSticker("st1");
+        await ctx.discord.listScheduledEvents("g1");
+        const made = await ctx.discord.createScheduledEvent({ name: "Game night", start: new Date(86400000), location: "Room 2" });
+        await ctx.discord.editScheduledEvent(made.id, { status: "active" });
+        await ctx.discord.deleteScheduledEvent(made.id);
+      },
+    };
+  `);
+  const fetched: string[] = [];
+  const { host, calls } = fakeHost();
+  host.fetch = async url => (fetched.push(url), { status: 200, headers: { "content-type": "image/png" }, body: "", bytes: new Uint8Array([137, 80, 78, 71, 1]) });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(fetched, ["https://cdn.discordapp.com/emojis/123456789012345678.gif", "https://media.discordapp.net/stickers/234567890123456789.png"]);
+  assert.deepEqual(calls, [
+    ["pin", "c1", "m1", {}],
+    ["unpin", "c2", "m1", { reason: "old" }],
+    ["listPins", "c1", { before: 5000 }],
+    ["listEmojis", null],
+    ["createEmoji", { name: "party", image: { bytes: 5, contentType: "image/png" } }],
+    ["createEmoji", { name: "dot", image: { bytes: 4, contentType: undefined } }],
+    ["deleteEmoji", "<:party:e1>", {}],
+    ["createSticker", { name: "wave", tags: "wave", image: { bytes: 5 } }],
+    ["deleteSticker", "st1", {}],
+    ["listScheduledEvents", "g1"],
+    ["createScheduledEvent", { name: "Game night", start: "1970-01-02T00:00:00.000Z", location: "Room 2" }],
+    ["editScheduledEvent", "ev1", { status: "active" }],
+    ["deleteScheduledEvent", "ev1"],
+  ]);
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {

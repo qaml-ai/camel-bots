@@ -384,7 +384,7 @@ test("manageRoles: editRole and deleteRole take any role in its servers, never @
 test("the moderation breaker counts roles deleted that the bot didn't make; its own aren't counted", async () => {
   await directory.upsertBot({ id: "wipe2", name: "wipe" });
   await directory.bind("wipe2", GUILD, [BOUND]);
-  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 2, messages: 500, joins: 50, voice: 60, ranks: 60, erlc: 20 } };
+  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 2, expressions: 2, events: 2, messages: 500, joins: 50, voice: 60, ranks: 60, erlc: 20 } };
   const h = () => new DiscordBotHost({
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: messageEvent({ bot: "wipe2", delivery: snowflake() }), maxActionsPerEvent: 100,
     capabilities: { roles: true, manageRoles: true }, createLimiter: createLimiter(), moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), breaker,

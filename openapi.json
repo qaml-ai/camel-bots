@@ -4574,6 +4574,18 @@
                 "maximum": 25,
                 "description": "The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25"
               },
+              "expressions": {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 50,
+                "description": "The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50"
+              },
+              "events": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25"
+              },
               "messages": {
                 "type": "integer",
                 "minimum": 500,
@@ -4609,6 +4621,8 @@
               "members",
               "channels",
               "roles",
+              "expressions",
+              "events",
               "messages",
               "joins",
               "voice",
@@ -4658,6 +4672,18 @@
                 "maximum": 25,
                 "description": "The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25"
               },
+              "expressions": {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 50,
+                "description": "The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50"
+              },
+              "events": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25"
+              },
               "messages": {
                 "type": "integer",
                 "minimum": 500,
@@ -4693,6 +4719,8 @@
               "members",
               "channels",
               "roles",
+              "expressions",
+              "events",
               "messages",
               "joins",
               "voice",
@@ -7054,7 +7082,11 @@
                     "mentionRoles",
                     "moveMembers",
                     "robloxRanks",
-                    "erlcCommands"
+                    "erlcCommands",
+                    "manageExpressions",
+                    "pins",
+                    "scheduledEvents",
+                    "manageEvents"
                   ]
                 },
                 "added": {
@@ -7067,7 +7099,7 @@
                 "added"
               ]
             },
-            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets)"
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets), manageExpressions (makes and deletes its servers' emojis and stickers; Create Expressions and Manage Expressions), pins (pins and unpins messages in its channels; Pin Messages), scheduledEvents (makes scheduled events in its servers, and changes and deletes its own; Create Events), manageEvents (changes and deletes anyone's scheduled events in its servers; Manage Events)"
           },
           "commands": {
             "type": "object",

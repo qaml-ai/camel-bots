@@ -463,6 +463,8 @@ export class Dispatcher {
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
       joinServers: manifest.joinServers === true, manageRoles: manifest.manageRoles === true, mentionEveryone: manifest.mentionEveryone === true,
       mentionRoles: manifest.mentionRoles === true, moveMembers: manifest.moveMembers === true, presence: manifest.presence === true,
+      manageExpressions: manifest.manageExpressions === true, pins: manifest.pins === true,
+      scheduledEvents: manifest.scheduledEvents === true, manageEvents: manifest.manageEvents === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);

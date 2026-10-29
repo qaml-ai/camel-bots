@@ -46,6 +46,8 @@ declare module "camel-bots" {
       attachments?: Attachment[];
       /** Its embeds (a bot's, or a link's preview), as `send` takes them: copy one, or read its fields. */
       embeds?: ReceivedEmbed[];
+      /** Its stickers: copy one into a server with `ctx.discord.createSticker({ image: sticker, … })`. */
+      stickers?: MessageSticker[];
       /**
        * Set when a bot or a webhook wrote it (only with `hearBots`): `camelBot`, the id of the camel bot that did (camel
        * bots post as webhooks, so `webhook` alone doesn't mean another app); `depth`, how far down a chain of bots
@@ -983,6 +985,14 @@ declare module "camel-bots" {
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
      */
     dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+    /**
+     * Pin a message in the bot's channels (the event's by default), anyone's: needs `pins: true` (its servers are asked
+     * for Pin Messages). Discord keeps 250 pins per channel and says in the channel that the app pinned it.
+     */
+    pin(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+    unpin(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+    /** A channel's pins, newest pinned first: 50 (`limit`) pinned before `before` (a pin's pinnedAt). `pins` or `history`. */
+    listPins(channel?: Snowflake, options?: { limit?: number; before?: number | string | Date }): Promise<PinnedMessage[]>;
   }
 
   /** ctx.discord's threads, channels and their permissions, and channel history. */
@@ -1170,6 +1180,33 @@ declare module "camel-bots" {
      * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
      */
     moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
+    // Emojis and stickers: the lists need nothing; making and deleting need `manageExpressions: true` (its servers are
+    // asked for Create Expressions and Manage Expressions). `guild`: the event's server by default. Server slots are
+    // Discord's (50 emojis and 5 stickers without boosts). Past 10 emojis and stickers deleted (not its own) in 10
+    // minutes a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
+    listEmojis(guild?: Snowflake): Promise<ServerEmoji[]>;
+    /**
+     * A custom emoji in a server: `name` 2-32 letters, digits or _; `roles` keeps it to those roles. To copy ("steal")
+     * the custom emojis in a message: `for (const [mention, name] of content.matchAll(/<a?:(\w+):\d+>/g))
+     * await ctx.discord.createEmoji({ name, image: mention })`.
+     */
+    createEmoji(options: { name: string; image: ExpressionImage; roles?: Snowflake[]; guild?: Snowflake }): Promise<ServerEmoji>;
+    /** By id or as written (`<:name:id>`). */
+    deleteEmoji(emoji: Snowflake | string, options?: ModerationOptions): Promise<void>;
+    listStickers(guild?: Snowflake): Promise<ServerSticker[]>;
+    /** `tags`: the emoji or words it comes up for ("😂"); `name` 2-30 characters, `description` up to 100. */
+    createSticker(options: { name: string; tags: string; description?: string; image: ExpressionImage; guild?: Snowflake }): Promise<ServerSticker>;
+    deleteSticker(sticker: Snowflake, options?: ModerationOptions): Promise<void>;
+    // Scheduled events (a server's Events tab): listing needs nothing; making them, and changing and deleting those
+    // it made, `scheduledEvents: true` (Create Events); anyone's, `manageEvents: true` (Manage Events; past 5 deleted
+    // in 10 minutes its deletes, bans and kicks are stopped for 30 minutes). People see who made it as the app.
+    /** Its server's events, soonest first. */
+    listScheduledEvents(guild?: Snowflake): Promise<ScheduledEvent[]>;
+    /** The same create in a retried event returns the first one's. */
+    createScheduledEvent(options: ScheduledEventOptions): Promise<ScheduledEvent>;
+    /** Change it; `status` "active" starts it, "completed" ends it (once active), "canceled" cancels it (before). */
+    editScheduledEvent(event: Snowflake, edit: Partial<Omit<ScheduledEventOptions, "guild">> & { status?: "active" | "completed" | "canceled" }): Promise<ScheduledEvent>;
+    deleteScheduledEvent(event: Snowflake): Promise<void>;
   }
 
   /**
@@ -1480,6 +1517,41 @@ declare module "camel-bots" {
     replyTo?: Snowflake;
     attachments?: Attachment[];
     embeds?: ReceivedEmbed[];
+    stickers?: MessageSticker[];
+  }
+
+  /** A pinned message (listPins): `pinnedAt`, epoch ms. */
+  export interface PinnedMessage extends FetchedMessage { pinnedAt: number }
+
+  export type StickerFormat = "png" | "apng" | "lottie" | "gif";
+  /** A sticker on a message: `url`, its image (null for a Lottie one, which only Discord's own servers have). */
+  export interface MessageSticker { id: Snowflake; name: string; format: StickerFormat; url: string | null }
+  /** A server's custom emoji: `mention` writes it in a message (`<:name:id>`) or reacts with it; `mine`: the bot made it. */
+  export interface ServerEmoji { id: Snowflake; name: string; animated: boolean; url: string; mention: string; roles: Snowflake[]; available: boolean; mine: boolean }
+  /** A server's sticker: `url`, its image (null for a Lottie one); `mine`: the bot made it. */
+  export interface ServerSticker { id: Snowflake; name: string; description: string; tags: string; format: StickerFormat; url: string | null; available: boolean; mine: boolean }
+  /**
+   * An emoji's or sticker's image: a message's attachment or sticker, a server emoji (or its `url`), a custom emoji as
+   * messages write it (`"<:name:id>"`, copied from another server: steal), a file from ctx.fetch or ctx.images.generate,
+   * or bytes (`{ data }`). Emojis: PNG, JPEG, GIF or WebP, 256 KiB at most. Stickers: PNG, APNG or GIF, 512 KiB.
+   */
+  export type ExpressionImage = Attachment | MessageSticker | ServerEmoji | FetchedFile | Image | { data: Uint8Array | string; name?: string } | string;
+  /**
+   * A server's scheduled event (its Events tab): in a voice or stage `channel`, or at a `location` (a place or a link).
+   * Times are epoch ms; `interested`: people who said they're interested; `url` opens it; `mine`: the bot made it.
+   */
+  export interface ScheduledEvent {
+    id: Snowflake; guild: Snowflake; name: string; description: string | null; start: number; end: number | null;
+    channel: Snowflake | null; location: string | null; status: "scheduled" | "active" | "completed" | "canceled";
+    creator: Snowflake | null; interested: number; url: string; mine: boolean;
+  }
+  /**
+   * A scheduled event to make: `start` (a Date, an ISO time or epoch ms, in the future) and `end`; a voice or stage
+   * `channel` of the server, or a `location` (an hour long when no `end`). `guild`: the event's server by default.
+   */
+  export interface ScheduledEventOptions {
+    name: string; start: Date | number | string; end?: Date | number | string | null; description?: string | null;
+    channel?: Snowflake; location?: string; guild?: Snowflake;
   }
 
   export interface AgentSendOptions {
@@ -1720,6 +1792,17 @@ declare module "camel-bots" {
      * `mentionEveryone` too. Without it they show as text.
      */
     mentionRoles?: boolean;
+    /**
+     * It makes and deletes its servers' emojis and stickers, anyone's (ctx.discord.createEmoji and the rest): its servers
+     * are asked for Create Expressions and Manage Expressions, and its owner sees that when publishing it.
+     */
+    manageExpressions?: boolean;
+    /** It pins and unpins messages in its channels (ctx.discord.pin, unpin): its servers are asked for Pin Messages. */
+    pins?: boolean;
+    /** It makes scheduled events, and changes and deletes the ones it made: its servers are asked for Create Events. */
+    scheduledEvents?: boolean;
+    /** It changes and deletes anyone's scheduled events in its servers: its servers are asked for Manage Events. */
+    manageEvents?: boolean;
     /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
     reactions?: boolean;
     /**

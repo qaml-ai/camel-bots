@@ -53,11 +53,11 @@ one asked for in a thread is made in its channel) or a private channel (`createC
 `permissions`); `editThread(id, { archived, locked })` closes a thread.
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
-- 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
-  further cap of 100 per 20 s per bot. Creates wait while the event has time; for more, go on from
-  `ctx.schedule.at`. A retried create returns the same: store its id.
+- 200 Discord actions per event and per 10 s per bot; creates (threads, channels, roles) 100 per 20 s, waiting
+  while the event has time; for more, use `ctx.schedule.at`. A retried create gives the same.
 - 200 live channels the bot made per server (50 per category). Role creates count toward the moderation rate.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
+- `pins`; `manageExpressions` (emojis, stickers; copy); `scheduledEvents`.
 
 ## Moderation, roles, reactions and members
 

@@ -188,7 +188,7 @@ beforeEach(async () => {
   await directory.upsertBot({ id: "rank1", name: "ranker" });
   await directory.bind("rank1", GUILD, [BOUND]);
 });
-const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 2, erlc: 20 } };
+const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, expressions: 10, events: 5, messages: 500, joins: 50, voice: 60, ranks: 2, erlc: 20 } };
 const discordHost = (user = ANA, logs: string[] = []) => {
   const event: MessageEvent = { kind: "message", bot: "rank1", guild: GUILD, channel: BOUND, user: { id: user, name: "x" }, at: Date.now(), delivery: snowflake(), message: { id: snowflake(), content: "!promote", mentionsBot: true } };
   return new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, breaker,

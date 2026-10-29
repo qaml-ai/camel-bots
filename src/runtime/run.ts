@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
+import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
 import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
@@ -151,7 +152,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", 
+  "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
+  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
   "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command"] as const;
@@ -456,6 +459,30 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       }
     })),
   });
+  /**
+   * An emoji's or sticker's image, as bytes: an event's file (by handle), or an image on Discord's CDN (an attachment,
+   * a server emoji's or a message's sticker's `url`, or a custom emoji as messages write it, `<:name:id>`), fetched as
+   * the bot's own ctx.fetch is. The host reads its type from the bytes.
+   */
+  const expressionImage = async (value: unknown): Promise<ExpressionImage> => {
+    let url: string;
+    if (typeof value === "string") {
+      const custom = CUSTOM_EMOJI.exec(value.trim());
+      if (!custom) throw new TypeError("image as text is a custom emoji as messages write it (<:name:id>); a Unicode emoji has no image to copy");
+      url = emojiUrl(custom[3]!, custom[1] === "a");
+    } else {
+      const given = record(value, "image");
+      if (given.handle !== undefined) {
+        const stored = files.get(given.handle, "image");
+        return { data: stored.data, ...(stored.contentType ? { contentType: stored.contentType } : {}) };
+      }
+      if (given.format === "lottie") throw new TypeError("a Lottie sticker can't be copied: only Discord's own servers have them");
+      url = attachmentUrl(given, "image", own);
+    }
+    const response = await host.fetch(url, {});
+    if (response.status !== 200 || !response.bytes) throw new TypeError(`image: Discord's CDN answered ${response.status} for ${url}`);
+    return { data: response.bytes, ...(response.headers["content-type"] ? { contentType: response.headers["content-type"] } : {}) };
+  };
   const aiImages = (value: unknown) => {
     if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
     return value.map((entry, index) => aiImage(entry, `images[${index}]`));
@@ -545,6 +572,31 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     discord_move_member: args => host.discord.moveMember(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null, record(args.options ?? {}, "options")),
     discord_leave_server: args => host.discord.leaveServer(string(args.guild, "guild")),
     discord_add_to_server: args => host.discord.addToServer(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
+    discord_pin: args => host.discord.pin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
+    discord_unpin: args => host.discord.unpin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
+    discord_list_pins: async args => {
+      const page = await host.discord.listPins(channel(args.channel), record(args.options ?? {}, "options"));
+      // Their attachments are the event's own from here on, as fetchMessages' are.
+      for (const message of page) for (const file of message.attachments ?? []) if (typeof file.url === "string") own.add(file.url);
+      return page;
+    },
+    // An emoji's or sticker's image crosses as bytes (expressionImage); the host checks the rest.
+    discord_list_emojis: args => host.discord.listEmojis(optional(args.guild, "guild", string) ?? null),
+    discord_create_emoji: async args => {
+      const options = record(args.options, "options");
+      return host.discord.createEmoji({ ...options, image: await expressionImage(options.image) } as never);
+    },
+    discord_delete_emoji: args => host.discord.deleteEmoji(string(args.emoji, "emoji"), record(args.options ?? {}, "options")),
+    discord_list_stickers: args => host.discord.listStickers(optional(args.guild, "guild", string) ?? null),
+    discord_create_sticker: async args => {
+      const options = record(args.options, "options");
+      return host.discord.createSticker({ ...options, image: await expressionImage(options.image) } as never);
+    },
+    discord_delete_sticker: args => host.discord.deleteSticker(string(args.sticker, "sticker"), record(args.options ?? {}, "options")),
+    discord_list_events: args => host.discord.listScheduledEvents(optional(args.guild, "guild", string) ?? null),
+    discord_create_event: args => host.discord.createScheduledEvent(record(args.options, "options") as never),
+    discord_edit_event: args => host.discord.editScheduledEvent(string(args.event, "event"), record(args.edit, "edit") as never),
+    discord_delete_event: args => host.discord.deleteScheduledEvent(string(args.event, "event")),
     sql_exec: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(() => host.sql.exec(sql, params));

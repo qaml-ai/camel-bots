@@ -67,6 +67,10 @@ const CAPABILITY = {
   moveMembers: "move members between voice channels and disconnect them (its servers are asked for Move Members and Connect)",
   robloxRanks: "change people's ranks in Roblox groups, with the group's Open Cloud key from its secrets",
   erlcCommands: "run commands in its ER:LC private server (kicks and bans too), with the server's key from its secrets",
+  manageExpressions: "make and delete its servers' emojis and stickers, anyone's (its servers are asked for Create Expressions and Manage Expressions)",
+  pins: "pin and unpin messages in its channels (its servers are asked for Pin Messages)",
+  scheduledEvents: "make scheduled events in its servers, and change and delete the ones it made (its servers are asked for Create Events)",
+  manageEvents: "change and delete anyone's scheduled events in its servers (its servers are asked for Manage Events)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

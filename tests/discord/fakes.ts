@@ -12,6 +12,8 @@ export interface RecordedRequest {
   body: any;
   /** A multipart request's files (its body is its payload_json). */
   files?: Array<{ field: string; name: string; type: string; data: Buffer }>;
+  /** A multipart request's text fields (a sticker's name and tags). */
+  fields?: Record<string, string>;
   at: number;
 }
 
@@ -46,19 +48,22 @@ export class FakeRest {
       const text = raw.toString("utf8");
       let body: any = text;
       let files: RecordedRequest["files"];
+      let fields: RecordedRequest["fields"];
       if (String(req.headers["content-type"]).startsWith("multipart/form-data")) {
         const form = await new Request("http://fake", { method: "POST", headers: { "content-type": req.headers["content-type"]! }, body: raw }).formData();
         body = JSON.parse(String(form.get("payload_json")));
         files = [];
+        fields = {};
         for (const [field, value] of form) {
           if (typeof value !== "string") files.push({ field, name: value.name, type: value.type, data: Buffer.from(await value.arrayBuffer()) });
+          else if (field !== "payload_json") fields[field] = value;
         }
       } else {
         try {
           body = text ? JSON.parse(text) : null;
         } catch {}
       }
-      const recorded: RecordedRequest = { method: req.method!, path: req.url!.replace(/^\/api\/v10/, ""), headers: req.headers, body, ...(files ? { files } : {}), at: Date.now() };
+      const recorded: RecordedRequest = { method: req.method!, path: req.url!.replace(/^\/api\/v10/, ""), headers: req.headers, body, ...(files ? { files } : {}), ...(fields && Object.keys(fields).length ? { fields } : {}), at: Date.now() };
       this.requests.push(recorded);
       const out = (await this.handler(recorded)) ?? { body: { id: this.nextId() } };
       if (out.hang) return;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
+import { SAFETY_DEFAULTS } from "@shared/safety-limits";
 import type { APP_ERROR_REASONS, APP_ERROR_STAGES, AppPage } from "@shared/app-start";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
@@ -496,7 +497,7 @@ export const botSchema = z.object({
   safetyLimits: z
     .object({
       moderationPerMinute: z.number(), queue: z.boolean(),
-      breaker: z.object({ members: z.number(), channels: z.number(), roles: z.number(), messages: z.number(), joins: z.number(), voice: z.number(), ranks: z.number(), erlc: z.number() }),
+      breaker: z.object({ members: z.number(), channels: z.number(), roles: z.number(), expressions: z.number().default(SAFETY_DEFAULTS.breaker.expressions), events: z.number().default(SAFETY_DEFAULTS.breaker.events), messages: z.number(), joins: z.number(), voice: z.number(), ranks: z.number(), erlc: z.number() }),
       setBy: z.string(), setAt: z.string(),
     })
     .optional(),
@@ -938,7 +939,7 @@ export const botChangesSchema = z.object({
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
   /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */
