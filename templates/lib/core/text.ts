@@ -28,7 +28,11 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 
 /** 12345 → "12,345". */
 export function formatNumber(value: number): string {
-  return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  // By hand, not toLocaleString: number formatting costs about 8 ms the first time in each event's fresh sandbox.
+  if (!Number.isFinite(value) || Math.abs(value) >= 1e15) return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const sign = value < 0 ? "-" : "";
+  const [whole = "0", fraction] = (Math.round(Math.abs(value) * 100) / 100).toString().split(".");
+  return `${sign}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fraction ? `.${fraction}` : ""}`;
 }
 
 /** "a, b and c". */
