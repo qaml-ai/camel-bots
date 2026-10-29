@@ -184,6 +184,11 @@ export class AppGateways {
   readonly #handling = new Set<Promise<void>>();
   /** Each app's IDENTIFYs in the last day, oldest first: kept across its connections (identifiesPerDay). */
   readonly #identifies = new Map<Snowflake, number[]>();
+  /**
+   * An app's flags as Discord gave them when it refused an intent they name (4014): the check leaves them alone until
+   * they change (its owner switched something in the portal), or every check would connect it with that intent again.
+   */
+  readonly #refusedFlags = new Map<Snowflake, number>();
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
@@ -446,7 +451,10 @@ export class AppGateways {
           // reconcile connects without. Checking the app again in the web app reads its flags afresh.
           const without = members ? MEMBERS : CONTENT;
           void client.rest.get<{ flags?: number }>("/applications/@me")
-            .then((fresh) => this.#options.apps.setFlags(app.applicationId, (fresh.flags ?? 0) & ~without))
+            .then((fresh) => {
+              this.#refusedFlags.set(app.applicationId, fresh.flags ?? 0);
+              return this.#options.apps.setFlags(app.applicationId, (fresh.flags ?? 0) & ~without);
+            })
             .catch((error) => this.#error(error));
         }
       });
@@ -519,7 +527,14 @@ export class AppGateways {
     if (!rest) return;
     const { apps, directory } = this.#options;
     const fields = { app: connection.app, generation: connection.generation };
-    const found = await rest.get<{ interactions_endpoint_url?: string | null; bot_require_code_grant?: boolean }>("/applications/@me");
+    const found = await rest.get<{ interactions_endpoint_url?: string | null; bot_require_code_grant?: boolean; flags?: number }>("/applications/@me");
+    // Its privileged intents switched in the portal since camel read its flags (Server Members turned on after it was
+    // connected, say): recorded, so the next reconcile connects it with the intents it has now. Else a bot with
+    // `members` never heard anyone join, and asking for an intent switched off would close the connection (4014).
+    if (typeof found.flags === "number" && appIntents(found.flags) !== connection.intents && this.#refusedFlags.get(connection.app) !== found.flags) {
+      await apps.setFlags(connection.app, found.flags);
+      log("app_flags_changed", { ...fields, flags: found.flags, intents: appIntents(found.flags), before: connection.intents });
+    }
     const ours = apps.interactionsUrl(connection.app);
     const url = found.interactions_endpoint_url || null;
     let problem: CommandsProblem | null = null;
