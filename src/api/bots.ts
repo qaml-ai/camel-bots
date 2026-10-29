@@ -413,6 +413,28 @@ export function previewPicks(type: string, values: string[], owner: { id: string
 }
 
 /**
+ * A form's values given in the wrong place where what was meant is plain (#276, camel-builder's usual slip): a select's
+ * value in fields is that one choice, a single choice in selected for a text input or radio is its text, and "true" or
+ * "false" in fields for a checkbox is checked. Anything else stays where it was given, for previewForm to refuse.
+ */
+function moved<Field extends { id: string }>(
+  given: Pick<PreviewInput, "fields" | "selected" | "checked">, byId: Map<string, Field>, bucket: (field: Field) => string,
+): Pick<PreviewInput, "fields" | "selected" | "checked"> {
+  const fields = { ...given.fields }, selected = { ...given.selected }, checked = { ...given.checked };
+  for (const [id, value] of Object.entries(given.fields ?? {})) {
+    const field = byId.get(id);
+    const to = field && bucket(field);
+    if (to === "selected") { delete fields[id]; selected[id] ??= [value]; }
+    if (to === "checked" && /^(true|false)$/.test(value)) { delete fields[id]; checked[id] ??= value === "true"; }
+  }
+  for (const [id, values] of Object.entries(given.selected ?? {})) {
+    const field = byId.get(id);
+    if (field && bucket(field) === "fields" && values.length === 1) { delete selected[id]; fields[id] ??= values[0]!; }
+  }
+  return { fields, selected, checked };
+}
+
+/**
  * A form submitted in a preview, checked as Discord's modal would have it (required fields, lengths, choices, how
  * many): its values as the live edge reads them. A form's files are the uploads given, filling its file fields in
  * order (one each; a form with one file field takes them all).
@@ -428,6 +450,7 @@ export function previewForm(
     : field.type === "checkbox" ? "checked" : field.type === "file" ? "attachments" : "selected";
   const byId = new Map(inputs.map(field => [field.id, field]));
   const where = (field: (typeof inputs)[number]) => `${field.label} (${bucket(field)}${bucket(field) === "attachments" ? "" : `.${field.id}`})`;
+  given = moved(given, byId, bucket);
   for (const [place, ids] of [["fields", Object.keys(given.fields ?? {})], ["selected", Object.keys(given.selected ?? {})], ["checked", Object.keys(given.checked ?? {})]] as const) {
     for (const id of ids) {
       const field = byId.get(id);
@@ -1498,6 +1521,10 @@ export class Bots {
         // The component, from the message the preview showed it on: a member, role or channel select's values name the
         // test server's; a click on a Chat in DMs button (dm: true) is marked dmOpened, as live once the DM is open.
         const component = input.messageId ? await this.component(bot, input.messageId, customId) : undefined;
+        // #477: a button or select with a form opens it, as live: the bot's code runs only on its submit, never on the click.
+        if (component?.modal) {
+          throw badRequest(`${customId} opens form ${JSON.stringify(component.modal)}: a click runs no code, as live. Submit the form: kind interaction, modal "${component.modal}", customId "${customId}", messageId "${messageId}", with its values (fields, selected, checked)${component.type === "button" ? "" : " and values (what was chosen)"}`);
+        }
         const picker = values?.length ? component?.type : undefined;
         const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
         const dmOpened = component?.type === "button" && component.dm === true;
@@ -1725,16 +1752,18 @@ export class Bots {
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
-/** The component with this custom id on a message the preview showed (its latest version), as written: its type, and a button's `dm`. */
-  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean } | undefined> {
+/** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
+  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
       "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
       [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
-    type Written = { type?: string; customId?: string; dm?: boolean; components?: unknown[]; accessory?: unknown };
-    const walk = (components: unknown[]): { type: string; dm?: boolean } | undefined => {
+    type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; components?: unknown[]; accessory?: unknown };
+    const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string } | undefined => {
       for (const component of components as Written[]) {
-        if (component?.customId === customId && component.type) return { type: component.type, ...(component.dm ? { dm: true } : {}) };
+        if (component?.customId === customId && component.type) {
+          return { type: component.type, ...(component.dm ? { dm: true } : {}), ...(typeof component.modal === "string" ? { modal: component.modal } : {}) };
+        }
         const inner = walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]);
         if (inner) return inner;
       }

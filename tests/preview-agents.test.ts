@@ -527,8 +527,13 @@ test("who and where: others in the server, the other channel, replies to the bot
   const form = await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: { why: "because" } });
   assert.deepEqual(form.actions[0].message, { content: `form {"why":"because"}`, ephemeral: true });
   assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: {} }), /The form needs Why \(fields\.why\)/);
-  // #213: a select given in fields, and a button's customId without its modal, say where each goes.
-  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!", mode: "on" } }), /mode was given in fields, but Mode is a select: give it as Mode \(selected\.mode\)/);
+  // #276: a select's one choice given in fields, or a text input's in selected, is taken where it goes; a choice that
+  // isn't the select's is still refused, naming where it goes.
+  const placed = await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { mode: "on" }, selected: { prefix: ["!"] } });
+  assert.equal(placed.outcome.ok, true, placed.outcome.error);
+  assert.deepEqual(placed.actions[0].message, { content: `form {"prefix":"!"}` });
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "settings", fields: { prefix: "!" }, selected: { prefix: ["!", "?"] } }), /prefix was given in selected, but Prefix is a text input: give it as Prefix \(fields\.prefix\)/);
+  // #213: a button's customId without its modal says where it goes.
   assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "give", fields: {} }), /\/give has no form: run it with kind command\. Commands with a form \(customId their name\): apply, settings/);
   // #276: a kind its fields contradict runs as they mean (and says so); a form asked for with nothing, that it was empty.
   const meant = await tool("preview", { bot: "people", kind: "interaction", command: "apply", customId: "", fields: { why: "since" } });
@@ -663,6 +668,12 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because", team: "admins" } }), /Team: choose one of mods, events/);
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because", team: "mods", age: "3" } }), /The form has no field age/);
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "nope", customId: "x", fields: {} }), /The manifest has no modal "nope"/);
+
+  // #477: a click on the button opens its form, as live: no code runs, and the builder is told to submit it.
+  const before = (await db.query("select count(*)::int as n from preview_runs where bot = $1", [bot.id])).rows[0].n;
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", customId: "apply:1", messageId }),
+    new RegExp(`apply:1 opens form "apply": a click runs no code, as live\\. Submit the form: kind interaction, modal "apply", customId "apply:1", messageId "${messageId}"`));
+  assert.equal((await db.query("select count(*)::int as n from preview_runs where bot = $1", [bot.id])).rows[0].n, before, "nothing ran");
 
   // A command that opens the form by name; its submit is private, as the command is.
   assert.match(await tool("preview", { bot: "former", kind: "command", command: "join" }), /\/join opens a form/);
