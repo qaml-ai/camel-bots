@@ -1,15 +1,15 @@
 # Stream alerts
 
-Template id `streams` (`templates/lib/streams/`), tier 3 (35 KB), catalog order 76, command group `stream`. It posts
+Template id `streams` (`templates/lib/streams/`), tier 3 (45 KB), catalog order 76, command group `stream`. It posts
 when a Twitch channel goes live and when a YouTube channel posts a new video. A live alert turns into an "ended" card
 with the replay when the stream ends. It pings a role that members give themselves with 🔔 Notify me. Staff add the
 server's channels in one form, up to 10 at a time. With one switch, members link their own Twitch channel, proved
 with a code in their Twitch bio.
 
-Twitch uses camel's own Twitch app (`ctx.twitch`, the `twitch` event), which is on in production: no keys, no
-polling, alerts within seconds. YouTube uses its public feeds, read by core timers: no key, usually within 15
-minutes. A Live now role, weekly clips, Kick and YouTube live alerts are later (section 14). TikTok is left out
-(section 12).
+Twitch uses camel's own Twitch app (`ctx.twitch`, the `twitch` event), which is on in production: no keys, no polling,
+alerts within seconds. YouTube uses its public feeds through camel's shared feed watching (`ctx.feeds`, the `feed`
+event): no key, no polling in the bot, usually within 15 minutes. A Live now role, weekly clips, Kick and YouTube live
+alerts are later (section 14). TikTok is left out (section 12).
 
 ## 1. Who it's for
 
@@ -61,10 +61,10 @@ Announcement channels: bots here can't publish, so staff press Publish (section 
 
 ## 3. Principles
 
-1. **Alerts at the speed of the platform, and honest about it.** Twitch is pushed to the bot within seconds. YouTube's
-   feeds tell readers to cache them for 15 minutes (`cache-control: public, max-age=900`, checked 2026-10-29), so the
-   module reads each feed every 15 minutes and the copy says "usually within 15 minutes". Nothing scrapes a page, and
-   nothing needs a key.
+1. **Alerts at the speed of the platform, and honest about it.** Twitch is pushed to the bot within seconds. camel
+   reads each YouTube feed every 5 to 15 minutes, and YouTube's feeds ask readers to cache them for 15 minutes
+   (`cache-control: public, max-age=900`, checked 2026-10-29), so the copy says "usually within 15 minutes". Nothing
+   scrapes a page, and nothing needs a key.
 2. **One alert per stream, and it tells the truth at the end.** The alert is refreshed once, 5 minutes in, for the
    first preview picture and any late title. When the stream ends it becomes "was live", with how long it ran and the
    replay. A stream that drops and comes back within 10 minutes reuses its alert without a ping. A channel that goes
@@ -77,8 +77,7 @@ Announcement channels: bots here can't publish, so staff press Publish (section 
    title or channel name breaks the rules, 18+ streams stay out unless staff allow them, and a channel staff remove
    stays removed.
 5. **It never holds the bot up.** No message handler. A go-live followed in many servers is split over core timers.
-   YouTube is one fetch per channel for the whole bot, 20 a minute at most, and a slow YouTube pauses the checks for
-   5 minutes instead of stalling every event behind it.
+   The bot fetches no YouTube feed: camel does, and a new video arrives as one `feed` event.
 6. **It fails loudly.** A channel it can't post in, a role it can't ping or give, a YouTube channel that hasn't
    answered for a day, a Twitch channel that was renamed: each shows on /settings and on the setup card, with what to
    do.
@@ -135,7 +134,7 @@ post there and ping nobody.
 |---|---|---|---|
 | Typical use | The owner's Twitch and YouTube, @Stream pings | 5-10 server channels, 10-20 members' channels | 25 server channels (the cap), 25 members' (the cap) |
 | A day | 1-2 alerts, 3-4 edits | 15-30 alerts, about 60 edits | 40-60 alerts, about 150 edits |
-| Cost | No AI. 96 YouTube fetches a channel a day | Under a cent a month of `ctx.decide` | A few cents a month |
+| Cost | No AI. No feed fetches by the bot | Under a cent a month of `ctx.decide` | A few cents a month |
 
 ## 5. Members' side and staff's side
 
@@ -202,8 +201,9 @@ row       "🔔 Notify me" (only when it pings a role)
 ```
 
 - A Short (with Shorts on): "{ping} **{name}** posted a new Short!" and its `https://www.youtube.com/shorts/{id}` link.
-- More than 3 new at once: the 3 newest are posted, oldest first, then
-  `…and {n} more new videos from **{name}**: <https://www.youtube.com/channel/{id}/videos>` (no ping).
+- More than 3 from one channel within 10 minutes (camel sends each new video as its own event, up to 10 a check):
+  the first 3 are posted, then one line `…and {n} more new videos from **{name}**:
+  <https://www.youtube.com/channel/{id}/videos>` (no ping), edited as more come.
 - The link always goes on its own line under the message, even when staff take `{url}` out, since the player is the
   point.
 
@@ -296,10 +296,10 @@ The answer is one private message with a line per link (and the card refreshed):
   Add the rest in another form."
 - Limits: "This server follows 25 channels, the most it can. Remove one first." The bot's 100 Twitch channels (camel's,
   across all its servers): "This bot follows 100 Twitch channels, the most camel allows. Remove one first." The
-  owner's 300: "Your bots follow 300 Twitch channels together, the most camel allows." The bot's 100 YouTube channels
-  (`LIMITS.youtubeBot`): "This bot checks 100 YouTube channels, the most it can."
-- Twitch or YouTube busy, down or paused (8.4): "Twitch didn't answer just now. Try again in a minute." (or "YouTube
-  didn't …")
+  owner's 300: "Your bots follow 300 Twitch channels together, the most camel allows." camel's 20 feeds a bot (a
+  YouTube channel is one, two with Shorts on; 8.4): "This bot follows 20 YouTube feeds, the most camel allows. Remove
+  a YouTube channel first." The owner's 100: "Your bots follow 100 feeds together, the most camel allows."
+- Twitch or YouTube busy or down: "Twitch didn't answer just now. Try again in a minute." (or "YouTube didn't …")
 - `ctx.twitch` says Twitch isn't available: "Twitch alerts aren't available right now. YouTube channels work."
 
 **Remove a channel…**: "Stopped following **Sam**." A live alert of it is left as it is. A member's channel removed by
@@ -429,11 +429,9 @@ after the toggle while Members link their own is off.
 | `FEATURED` | `[]` | Channels the bot follows in every server it knows: `{ platform: "twitch" \| "youtube", id, message? }`. Twitch ones go in the manifest's `twitch.channels`. |
 | `NOTIFY_ME` | `true` | 🔔 Notify me and Make a ping role, which need `roles` (Manage Roles; `listRoles` for the mentionable checks too). False: no `roles`, no Notify me, no checks, and staff hand out the role their own way. |
 | `PING_EVERYONE` | `false` | Adds `mentionEveryone` (Mention Everyone). `{ping}` is @everyone when no ping role is set (3 a channel an hour), and the bot can ping roles members can't, so Make a ping role makes one only the bot pings and the mentionable check is skipped. |
-| `LIMITS` | `{ server: 25, members: 25, perForm: 10, youtubeBot: 100 }` | Server channels and members' channels a server; links a form; YouTube channels a bot. |
-| `YT_EVERY` | 15 min | How often each YouTube channel is read. YouTube caches the feeds 15 minutes, so sooner gains little. |
-| `YT_PER_MINUTE` | 20 | YouTube fetches a minute at most, a third of the bot's 60. |
+| `LIMITS` | `{ server: 25, members: 25, perForm: 10 }` | Server channels and members' channels a server; links a form. YouTube channels a bot are camel's 20 feeds (8.4). |
 | `YT_FRESH` | 48 h | Older videos are never posted (old ones made public). |
-| `YT_MAX_POSTS` | 3 | Posts a check; the rest in one line. |
+| `YT_MAX_POSTS` | 3 | Posts from one channel in 10 minutes; the rest in one line. |
 | `REUSE_MS` | 10 min | A restart this soon reuses the alert. |
 | `REFRESH_AFTER` | 5 min | When a live alert is refreshed, once. |
 | `TWITCH_TYPES` | `["live"]` | Add `"rerun"`, `"premiere"` to post those. |
@@ -460,13 +458,14 @@ One table, made by `migrations` (append-only).
 | live, stream_id, started_at, ended_at, title, game, checked_at | The current or last stream (Twitch) |
 | alert_id, alert_channel | The current or last live alert |
 | last_ping_at | For Ping again only after (live and video) |
+| burst_at, burst_n, burst_message | YouTube: this channel's posts here in the last 10 minutes, and its "…and n more" line |
 | skipped | Why a members' last stream was held back (`unsafe`, `topic`, `mature`, `role`), or null |
 
 **`ctx.kv`** (no expiry of its own, so values carry their time and the daily sweep deletes stale ones):
 
-- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ seen, shortsSeen, feed, fails, failingSince,
-  uploads404, checkedAt }` (`seen`: the 40 newest ids; `feed`: `uploads` or `all`).
-- `streams:yt:rate` `{ minute, count }` and `streams:yt:pause` `{ until }`: the fetch cap and the slow-YouTube pause.
+- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, failingSince }` (`feed`:
+  `uploads` or `all`; `shorts`: its Shorts feed is watched; `fails`: daily reads in a row that threw). camel keeps what
+  it has sent, so the module keeps no seen list.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
 
 **What is kept**: public channel data (names, the latest stream's title and game, which each new stream overwrites)
@@ -479,7 +478,7 @@ and member, nothing else) for 90 days, then deleted by the sweep, unless staff a
 ### 8.1 No message handler
 
 The module reads no messages, so it costs nothing per message. Its events are two commands, clicks, two forms,
-`twitch` events, core timers and the hourly sweep.
+`twitch` and `feed` events, core timers and the hourly sweep.
 
 ### 8.2 The `twitch` event and the fan-out
 
@@ -527,52 +526,64 @@ as the refresh. So a lost offline event leaves "LIVE" up for an hour at most.
 Twitch reads stay small: 1-2 per go-live, 1 per refresh, 1 per end, and Check's proofs (capped in 5.6). That is far
 under the bot's 60 a minute.
 
-### 8.4 YouTube: reading the public feed, and why not push
+### 8.4 YouTube: camel's feeds
 
-**Which feeds.** YouTube's public Atom feeds (`https://www.youtube.com/feeds/videos.xml?…`) need no key, and are about
-30 KB each, parsed with a regex:
+camel watches feeds for bots (`ctx.feeds`, main fde19642, docs/guides.md "Feeds"). It polls each URL once for every
+bot that watches it, every 5 to 15 minutes, and sends each new item as a `feed` event. The module fetches no feed and
+keeps no poll timer. Core fans `feed` events out to every module with a `feed` handler (7ccc00d8), so this one keeps
+to its own URLs.
+
+**Which feeds.** YouTube's public Atom feeds (`https://www.youtube.com/feeds/videos.xml?…`) need no key, and
+`ctx.feeds` takes any public https feed URL, so the module watches:
 
 - **Uploads only**, `playlist_id=UULF<id without UC>`: long videos, no Shorts, no lives or their replays (checked
   2026-10-29 against NASA's channel: 15 uploads, where its channel feed had 12 lives, 2 uploads and a Short).
-- **Shorts**, `playlist_id=UUSH<id>`, only when a server following the channel has Shorts on.
-- **The channel feed**, `channel_id=UC<id>`, to check a channel and get its name when it's added, and as the fallback.
+- **Shorts**, `playlist_id=UUSH<id>`, only while a server following the channel has Shorts on.
+- **The channel feed**, `channel_id=UC<id>`, only as the fallback (below).
 
-**One read per channel for the whole bot.** A `yt` timer per YouTube channel, not per server (`guild ""`, key the
-`UC…` id), every `YT_EVERY` (15 minutes), the first a minute after the first server adds it, each next one moved by a
-random 0-60 s so reads spread out. The last server to remove it cancels it; the sweep arms `FEATURED`'s and re-arms
-any that went missing. Each run is one fetch (two when Shorts are wanted), then a fan-out to the servers that follow
-it, as 8.2's (a `FEATURED` channel with no rows makes them for the bot's only server).
+The handler reads the channel and the kind from `event.feed.url` (those three shapes). A URL of another shape, or one
+no row follows, is another module's, and is left alone.
 
-**Within the bot's 60 fetches a minute.** `LIMITS.youtubeBot` (100 channels) at 15 minutes is about 7 fetches a
-minute (13 with Shorts on everywhere), against `ctx.fetch`'s 60 a minute for the whole bot. `YT_PER_MINUTE` (20, a kv
-counter) is the hard cap: past it, a `yt` timer moves a minute later, so a burst of re-armed timers can't take other
-modules' fetches. A fetch refused for the rate moves a minute, uncounted.
+**One watch per channel for the whole bot.** The first server to add a channel calls `ctx.feeds.watch(url)`; the last
+to remove it calls `unwatch`. The Shorts feed is watched while any server following the channel has Shorts on (kept
+right on adds, removals and `settingsChanged`). `FEATURED`'s YouTube channels go in the manifest's `feeds` instead
+(their uploads URLs), as its Twitch ones go in `twitch.channels`, and are never unwatched by code.
 
-**When YouTube is slow or down.** `ctx.fetch` waits up to 10 s and has no shorter timeout, and a bot's events run one
-at a time, so 100 slow reads in a row would hold every command and click behind them. A read that throws (a timeout,
-a network error), answers 429 or 5xx, or takes over 4 s sets `streams:yt:pause` for 5 minutes. `yt` timers due during
-it move to its end (spread over a minute) without fetching or counting a failure. A slow YouTube costs the bot one
-slow fetch per 5 minutes, not one per channel.
+**The cap.** camel allows 20 feeds a bot and 100 an owner, shared with any other module's feeds. A channel is one
+feed, or two while a server wants its Shorts. So a bot follows 20 YouTube channels at most (10 if every one has Shorts
+on). `watch` throws past either cap; `ctx.feeds.list()` having 20 says which (5.5's two refusals).
 
-**What's new.** The first read of a channel's feed (a new channel, or a switch of feed) saves what's there and posts
-nothing. Later, an id not in `seen` is new for a server when it was published within `YT_FRESH` (2 days) and after
-that server added the channel. Oldest first, 3 at most per server, then the "…and n more" line. `seen` keeps the 40
-newest. A video deleted and uploaded again is a new id, and is posted.
+**Adding a channel.** One `ctx.feeds.read(uploads URL)` (cached 5 minutes; 30 reads an owner a minute, so a form of 10
+links fits): it shows the channel exists, and the newest item's `author` is its name (no videos yet: the id, until the
+first). A 404 reads the channel feed instead. That works: `feed = "all"`. That fails too: "I can't find that YouTube
+channel…". Then `watch`.
 
-**Failures.** A 404 or other failure counts `fails`. YouTube is known to 404 every feed for hours now and then, so
-only after a day of nothing but failures does each server following it get the problem on /settings and the setup
-card: "YouTube hasn't answered about **Sam Plays** for a day. I'll keep trying." The next success clears both.
+**What's new.** camel's first poll of a new watch sends nothing, so adding a channel never posts its old videos. After
+that, each new video is one `feed` event (`event.item`: `id` like `yt:video:abc`, `title`, `link`, `published`,
+`author`, `image`), oldest first, at most 10 a poll. camel remembers what it sent for 30 days. The event has no
+server, so the handler finds the rows following that channel (one indexed query) and fans out as 8.2 does (10 servers
+in the event, the rest `fan` timers). For each server:
 
-**The fallback.** After 3 reads in a row where the uploads feed answers 404, the module reads the channel feed once.
-If that works, `feed = "all"` (its first read silent), skipping `/shorts/` links unless Shorts are on. That covers a
-channel with only Shorts, or YouTube dropping those undocumented playlist ids. The channel feed can't tell a
-scheduled live stream from an upload, which the README says. Once a day it tries the uploads feed again, and
-switches back (silently) when it works.
+- `published` within `YT_FRESH` (2 days) and after that server added the channel, so old videos made public stay out;
+- a Short (a `/shorts/` link) only with Shorts on;
+- at most `YT_MAX_POSTS` (3) from a channel in 10 minutes, then the "…and n more" line (5.2), edited as more come.
 
-**Why not push.** YouTube offers push for these feeds (WebSub), signed with HMAC-SHA1, which `ctx.crypto.hmac` checks.
-But the hub first verifies a subscription with a GET whose `hub.challenge` the callback must echo, and camel's
-inbound webhooks take POST only and answer 202 before the handler runs (section 11). With that change, push would
-replace the timer, keeping the same `seen` check and renewing the lease every 4 days from a core timer.
+A video deleted and uploaded again is a new id, and is posted.
+
+**Failures.** camel retries a failing feed, backing off up to 6 hours, and doesn't tell the bot. So the daily sweep
+reads each feed it follows once with `ctx.feeds.read` (cached, and it throws without fetching while a failing feed
+waits for its retry), in a `try`; one refused for the owner's 30 a minute waits a day. After two daily reads in a row
+that throw, each server following the channel gets the problem on /settings and the setup card: "YouTube hasn't
+answered about **Sam Plays** for a day. I'll keep trying." The next read that works clears both.
+
+**The fallback.** When the uploads feed fails two daily reads in a row, the sweep reads the channel feed once. If that
+works, it watches the channel feed instead (`feed = "all"`; camel's first poll is silent) and skips `/shorts/` links
+unless Shorts are on. That covers a channel with only Shorts, or YouTube dropping those undocumented playlist ids.
+The channel feed can't tell a scheduled live stream from an upload, which the README says. Once a day the sweep reads
+the uploads feed again, and switches back (silently) when it works.
+
+**Push.** WebSub would bring videos within a minute, but its subscription check is a GET that camel's inbound
+webhooks can't answer (section 11). It would belong in `ctx.feeds`, not in this module.
 
 **With the owner's `YOUTUBE_KEY` secret** (optional, a free YouTube Data API key; camel-builder asks with
 `request_bot_secret` only when someone wants @names): Add channels accepts `@name` and `youtube.com/@name`, resolved
@@ -604,16 +615,18 @@ questions: {
   plain messages so Discord's player shows.
 - **Forms**: `streams-add` and `streams-link`, 2 of the bot's 25.
 - **Commands**: `setup` and `list`, about 120 characters of the bot's 8,000.
-- **Timers**: `fan` (per server: fan-out and busy retries), `refresh` (per server and login, once), `yt` (per YouTube
-  channel, for the whole bot). Each handler sets its next run first, then does its risky part in a `try`, since a
-  throw undoes everything the handler wrote (seams 5).
+- **Timers**: `fan` (per server: fan-out and busy retries), `refresh` (per server and login, once). Each handler sets
+  its next run first, then does its risky part in a `try`, since a throw undoes everything the handler wrote (seams
+  5).
 - **Queue**: only for Notify me's "slow down" (`moderation` lane).
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
-- **Sweep** (hourly): the live safety net (8.3); `yt` timers re-armed for channels not read for 3 intervals.
-  **Daily**: one `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows it lacks are followed
-  again (follows are idempotent), logins it follows with no rows are unfollowed (never `FEATURED`'s). It also deletes
-  `blocked` rows over 90 days old, kv proofs over a day old, and kv feed states no row follows.
+- **Sweep** (hourly): the live safety net (8.3). **Daily**: one `ctx.feeds.read` per followed YouTube feed (failures
+  and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching what no row
+  follows (never `FEATURED`'s); and one `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows
+  it lacks are followed again (follows are idempotent), logins it follows with no rows are unfollowed (never
+  `FEATURED`'s). It also deletes `blocked` rows over 90 days old, kv proofs over a day old, and kv feed states no row
+  follows.
 
 ### 8.7 Cost per day
 
@@ -622,13 +635,14 @@ questions: {
 | Alerts | 1-2 | 15-30 | 40-60 |
 | Edits (refreshes, ends) | 3-4 | ~60 | ~150 |
 | Twitch reads | ~5 | ~100 | ~250 |
-| YouTube fetches | 96 a channel | ~300 (3 channels) | ~1,000 (10 channels) |
+| YouTube reads by the bot | 1 a channel (the daily check) | ~3 (3 channels) | ~10 (10 channels) |
+| `feed` events | 0-2 | ~5 | ~15 |
 | `ctx.decide` | 0 | ~15 ($0.0002) | ~40 ($0.0004) |
 | `ctx.ai`, agents | none | none | none |
 
-The cheap path for every event: a `twitch` event is one indexed query, then per server one settings read, one post
-and one update. A YouTube read is one fetch and one kv write, then one query for its servers. Nothing runs per
-message. With the AI budget used up, members' alerts post without their titles; nothing else uses AI.
+The cheap path for every event: a `twitch` event is one indexed query, then per server one settings read, one post and
+one update. A `feed` event is one indexed query for its servers, then per server one settings read and one post.
+Nothing runs per message. With the AI budget used up, members' alerts post without their titles; nothing else uses AI.
 
 ## 9. Changes people will ask for
 
@@ -647,8 +661,8 @@ message. With the AI budget used up, members' alerts post without their titles; 
    and emits `economy:reward` for `member` (members' channels).
 10. **"Give our streamers a role while they're live."** Later's Live now role. Until then, `custom` gives and takes a
     role on `streams:live` and `streams:ended` for `member`.
-11. **"Check YouTube faster."** `YT_EVERY` (5 minutes at least), but YouTube's own 15-minute cache means few videos
-    come sooner. Say so.
+11. **"Check YouTube faster."** camel checks every 5 to 15 minutes, and YouTube's own 15-minute cache means sooner
+    gains little. Say so; there's nothing to change in the module.
 12. **"Kick alerts", "YouTube live alerts", "weekly top clips."** Section 14's later parts.
 
 ## 10. Edge cases and abuse
@@ -685,8 +699,8 @@ message. With the AI budget used up, members' alerts post without their titles; 
   streams stop posting (`skipped = "role"`) until they get it back.
 - **Raids.** Nothing here is triggered by joins or messages. Linking is capped: 20 codes a server an hour, one at a
   time per member, a 60-second Check cooldown.
-- **YouTube floods.** 30 uploads at once: 3 posts and one line. Old videos made public: nothing (2 days). Premieres
-  show as new videos when YouTube lists them.
+- **YouTube floods.** 30 uploads at once: camel sends the 10 newest, and the module posts 3 and one line. Old videos
+  made public: nothing (2 days). Premieres show as new videos when YouTube lists them.
 - **Twitch unavailable.** `ctx.twitch` throwing "Twitch isn't set up" (a preview on a server without it): Twitch adds
   answer "Twitch alerts aren't available right now. YouTube channels work."
 - **Rate limits.** `core.post`'s busy is a `fan` timer in 30 s. A Twitch read or fetch refused for the rate is
@@ -700,17 +714,18 @@ message. With the AI budget used up, members' alerts post without their titles; 
 | Gap | Workaround in this design | What would close it |
 |---|---|---|
 | Persona messages (servers with 2+ camel bots on the shared app) ping users only | Test alert says role pings may not reach anyone there; the alerts and Notify me still work | Let persona messages ping roles anyone may mention, with `mentionRoles` (no escalation: anyone may ping those) |
-| Inbound webhooks take POST only and answer 202 before the handler, so YouTube's WebSub GET challenge can't be answered | Read the public feed every 15 minutes | A hook option that answers a GET's `hub.challenge` (`webhooks: [{ name: "streams-youtube", verify: "websub" }]`) |
+| `ctx.feeds` polls every 5 to 15 minutes. YouTube's push (WebSub) would be within a minute, but its subscription check is a GET, and inbound webhooks take POST only and answer 202 before the handler | Videos usually within 15 minutes | WebSub in `ctx.feeds`: camel subscribes once per URL and answers the challenge |
+| `ctx.feeds` allows 20 feeds a bot and 100 an owner | YouTube channels capped at 20 a bot (a Shorts feed counts as one), said in the refusal | A higher cap for alert bots |
+| `ctx.feeds` tells a bot nothing when a feed fails (it backs off up to 6 hours) | The daily `ctx.feeds.read`, which throws for a failing feed; the problem after two days (8.4) | A failure count and last status in `ctx.feeds.list()` |
 | A bot can't list its servers, and the `twitch` event has none | `FEATURED` reaches the bot's only server (`getServer()`), and servers where staff opened `/stream setup` or pressed a button | A read of the bot's servers |
 | `ctx.twitch` keeps a channel's bio 10 minutes per node, for every bot | The link form reads nothing, so the first Check is fresh; the copy says up to 10 minutes | `ctx.twitch.channel(login, { fresh: true })`, a few a minute |
-| `ctx.fetch` waits up to 10 s, with no shorter timeout, while the bot's events run one at a time | The 5-minute pause after a slow or failed read | A `timeoutMs` on `ctx.fetch` |
 | A guild-less event's or timer's failure is counted under no server and shown on no /settings page | Each server's part in its own `try` and savepoint, shown with `core.problem` there; YouTube failures shown per server | core showing guild-less failures on the module's page in every server |
 | A YouTube @name's channel page is over `ctx.fetch`'s 1 MiB of text | The channel ID or a `/channel/` link; or the owner's `YOUTUBE_KEY` | None needed with the key |
 | The uploads-only and Shorts feeds are playlist ids YouTube never documented | The fallback to the channel feed; the README says scheduled lives may then post as videos | None |
-| YouTube 404s every feed for hours now and then, and refuses some datacenter addresses | Failures shown only after a day | None |
+| YouTube 404s every feed for hours now and then, and refuses some datacenter addresses | camel's backoff; failures shown only after two daily reads | None |
 | No publishing (crosspost) in announcement channels | Staff press Publish; the Alerts channel help says so | A `crosspost` call |
 | No Twitch team read | Staff paste up to 10 channels a form | `ctx.twitch.team` |
-| The test harness has `rig.twitch(action, login, stream?)` and `rig.webhook(name, body)`, but no `ctx.twitch` fake, a `fetch` that is always 404, no secrets, and a made-up stream id per call | The implementer adds `rig.twitchApi` (channels, streams, videos, follows, following), `rig.fetches` (URL → status, body, and a delay), `rig.secrets`, and `id` and `startedAt` on `rig.twitch`'s stream | The harness change |
+| The test harness has `rig.twitch(action, login, stream?)`, `rig.feed(url, item)` and `rig.webhook(name, body)`, but no `ctx.twitch` or `ctx.feeds` fake, a `fetch` that is always 404, no secrets, and a made-up stream id per call | The implementer adds `rig.twitchApi` (channels, streams, videos, follows, following), `rig.feedsApi` (watch, unwatch, list, and read answers or throws), `rig.fetches` (URL → status and body, for `YOUTUBE_KEY`), `rig.secrets`, `id` and `startedAt` on `rig.twitch`'s stream, and `published` on `rig.feed`'s item | The harness change |
 | Not yet seen live: a role mention in a layout's text pinging, and the preview picture at go-live | The ping is the layout's first text; scenarios 35 and 36 check both live once. If the go-live preview is Twitch's grey placeholder, the go-live post leaves the gallery out and the refresh adds it | None |
 
 ## 12. Out of scope
@@ -729,8 +744,9 @@ message. With the AI budget used up, members' alerts post without their titles; 
 ## 13. Acceptance scenarios
 
 Rig additions from section 11 are assumed: `rig.twitch("online" | "offline", login, { id, startedAt, title, game,
-type })`; `rig.twitchApi` answers reads and records follows; `rig.fetches.set(urlPart, { status, body, ms })` answers
-`ctx.fetch`. "Ada" owns the server; Bo and Cy are members. Feeds are fixtures of real YouTube XML.
+type })`; `rig.twitchApi` answers reads and records follows; `rig.feedsApi` answers `ctx.feeds` reads and records
+watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, { status, body })` answers `ctx.fetch`.
+"Ada" owns the server; Bo and Cy are members. Feed items are taken from real YouTube feeds.
 
 **Adding and setup**
 
@@ -744,8 +760,9 @@ type })`; `rig.twitchApi` answers reads and records follows; `rig.fetches.set(ur
    `ping_role` is @Sam fans, and "already on the list".
 4. Given 25 server channels, or `follow` throwing camel's 100-channel error, then "This server follows 25 channels" or
    "This bot follows 100 Twitch channels", and no row.
-5. Given a channel feed fixture for UC123 titled "Sam Plays", when added, then a `youtube`/`UC123` row named Sam
-   Plays, one `yt` timer (`guild ""`, key UC123) due within 2 minutes, and nothing posted.
+5. Given `rig.feedsApi` reading UC123's uploads feed with items by "Sam Plays", when added, then a `youtube`/`UC123`
+   row named Sam Plays, one `ctx.feeds.watch` of `https://www.youtube.com/feeds/videos.xml?playlist_id=UULF123`, no
+   fetch, and nothing posted. Given the bot already at 20 feeds, "This bot follows 20 YouTube feeds…" and no row.
 6. Given no `YOUTUBE_KEY`, when Ada adds `@samplays`, then "Copy channel ID" and no fetch.
 7. Given `ctx.twitch` throws "Twitch isn't set up on this camel-bots server", when Ada adds `twitch.tv/sam`, then
    "Twitch alerts aren't available right now." and no row. Given `TWITCH = false`, the assembled manifest has no
@@ -808,16 +825,17 @@ type })`; `rig.twitchApi` answers reads and records follows; `rig.fetches.set(ur
 
 **YouTube**
 
-30. Given UC123 followed in servers A and B and a feed with 15 entries, when its `yt` timer fires, then one fetch,
-    15 ids in `seen` and nothing posted; given a later feed with 1 entry published 5 minutes ago, then one fetch and
-    one message in each server with "posted a new video!" and the watch link on the next line.
-31. Given 6 new entries at once, then 3 posts (oldest first) and one "…and 3 more" line. Given one published 5 days
-    ago, nothing.
-32. Given Shorts off and the uploads feed answering 404 three times while the channel feed works, then `feed = all`,
-    that first read posts nothing, and a later `/shorts/` entry isn't posted.
-33. Given a fetch that takes 11 s, then `streams:yt:pause` is set, and a `yt` timer due a minute later makes no fetch
-    and moves past the pause. Given 25 `yt` timers due in one minute, 20 fetch and 5 move a minute later.
-34. Given 24 hours of 500s, then both servers' /settings show "YouTube hasn't answered"; the next 200 clears them.
+30. Given UC123 followed in servers A and B, when `rig.feed(<UC123's uploads URL>, { id: "yt:video:abc", link:
+    "https://www.youtube.com/watch?v=abc", published 5 minutes ago })` arrives, then one message in each server with
+    "posted a new video!" and the watch link on the next line, and no fetch.
+31. Given 6 such events for UC123 within a minute, then 3 posts and one "…and 3 more" line, edited to its last count.
+    Given one published 5 days ago, nothing. Given a `feed` event for a URL no row follows (another module's), nothing.
+32. Given Shorts off and an uploads feed that answers 404 when the channel is added while the channel feed works, then
+    the channel feed is watched (`feed = all`), and a later `/shorts/` item isn't posted.
+33. Given Shorts turned on in server A, then UC123's Shorts feed is watched once; turned off again, it is unwatched.
+    Given the last server removes UC123, then both are unwatched; a `FEATURED` channel's never are.
+34. Given the daily `ctx.feeds.read` of UC123's feed throwing on two days running, then both servers' /settings show
+    "YouTube hasn't answered"; the next read that works clears them.
 
 **Live checks** (by hand, once, in the test server)
 
@@ -846,12 +864,13 @@ type })`; `rig.twitchApi` answers reads and records follows; `rig.fetches.set(ur
 2. `/stream setup`: Add channels (10 a form, with a channel and ping role each), remove, where, who, Make a ping role,
    Test alert with its checks; `/stream list`.
 3. 🔔 Notify me, per ping role.
-4. YouTube new videos from the uploads feed: one read per channel per bot, the fetch cap and pause, first read silent,
-   2-day freshness, 3-post cap, fallback, failure reporting; Shorts toggle; @names with `YOUTUBE_KEY`.
+4. YouTube new videos from the uploads feed through `ctx.feeds` (one watch per channel per bot, camel's silent first
+   poll): 2-day freshness, the 3-post cap, the fallback, the daily failure check; Shorts toggle; @names with
+   `YOUTUBE_KEY`.
 5. Members' own Twitch channels, off by default: the panel, the bio code, their channel, the AI check, the topic,
    18+, removal that sticks.
 
-**If the module is over 35 KB, cut in this order**: the members' topic check; `YOUTUBE_KEY` @names; Shorts; members'
+**If the module is over 45 KB, cut in this order**: the members' topic check; `YOUTUBE_KEY` @names; Shorts; members'
 channels (and with them `ctx.decide`). What's left (Twitch alerts that end themselves, YouTube uploads, pings with
 Notify me, the setup card) is still better than most bots of its kind.
 
@@ -869,15 +888,17 @@ Notify me, the setup card) is still better than most bots of its kind.
 - **Kick**, with the owner's Kick app (`KICK_CLIENT_ID`, `KICK_CLIENT_SECRET`): a client-credentials token in
   `ctx.kv`, and a timer every 2 minutes reading up to 50 channels in one call to Kick's public API, for the same
   cards. Kick's webhooks are RSA-signed and `ctx.crypto` does HMAC only, so a webhook could only nudge a read.
-- YouTube WebSub push, once the platform answers its challenge (8.4).
+- YouTube push (WebSub), once `ctx.feeds` offers it (section 11).
 - A ping role for members' streams; a topic check for server channels; per-channel messages from a form; members'
   YouTube channels proved by their description (with the key).
 
 ## Changes to seams.md
 
+Applied to seams.md on 2026-10-29, as below.
+
 **Section 1, the catalog table**, a new row between `erlc` (75) and `helpdesk` (78):
 
-| 76 | `streams` | streams.md | 3 (35 KB) | | No message handler. Hears `twitch` events. |
+| 76 | `streams` | streams.md | 3 (45 KB) | | No message handler. Hears `twitch` and `feed` events. |
 
 and in the paragraph under it: "Tiers stated in the specs: … streams 3; …".
 
@@ -906,18 +927,19 @@ streams).
 **Section 7, settings two modules both touch, a new row:**
 
 | Ping roles | welcome, streams | Proposed: welcome's 🔔 Pings preset offers streams' ping roles, and makes its own ping roles mentionable now that bots ping roles (`mentionRoles`, decision 16); welcome.md still says bots can't. |
+| Feeds | streams, `custom` | camel allows 20 feeds a bot (100 an owner). Streams' YouTube channels use them, so a bot's own feeds share that cap. Each module's `feed` handler keeps to its own URLs. |
 
 **Section 8, default permissions, a new row:**
 
-| streams | `roles` (Notify me, Make a ping role), `mentionRoles`, `twitch` | `PING_EVERYONE`: `mentionEveryone`; `NOTIFY_ME = false`: no `roles` |
+| streams | `roles` (Notify me, Make a ping role), `mentionRoles`, `twitch`, `feeds` (YouTube, from `FEATURED`; the rest with `ctx.feeds.watch`) | `PING_EVERYONE`: `mentionEveryone`; `NOTIFY_ME = false`: no `roles` |
 
 **Section 9, who owns what, new rows:**
 
 | Stream alerts and the stream ping roles | streams | Others hear `streams:live`, `streams:video` and `streams:ended`. |
 | Stream schedules | events (a repeating post or a planned event) | Streams posts no schedule. |
 
-**Section 11, core**: nothing new for compose, which already joins `twitch`, ORs `mentionRoles` and
-`mentionEveryone`, and routes `twitch` and `webhook` events (commit af0ce75f). Asked:
+**Section 11, core**: nothing new for compose, which already joins `twitch` and `feeds` (by URL), ORs `mentionRoles`
+and `mentionEveryone`, and routes `twitch`, `feed` and `webhook` events (commits af0ce75f and 7ccc00d8). Asked:
 
 - `lib/core/events.ts` gets `streams:live`, `streams:video`, `streams:ended` and the streams `Apis`.
 - Optional: a failure in a guild-less event or timer (`isolated()` with no server counts it under `""`) shows on the
@@ -945,10 +967,11 @@ Second author's pass, 2026-10-29.
   writes. `FEATURED` "in every server" was impossible (a bot can't list its servers): it now reaches the bot's only
   server and servers that ran setup once. The bio proof read the channel at form submit, which made camel cache the
   bio for 10 minutes before the member added the code (`src/app/twitch.ts`): the submit now reads nothing.
-- **YouTube polling.** The feeds say to cache for 15 minutes (`max-age=900`, checked), so there is one read per
-  channel for the whole bot, not per server, every 15 minutes: about 7 fetches a minute for 100 channels, with a hard
-  cap of 20. A slow or failing read pauses YouTube for 5 minutes, so a 10-second `ctx.fetch` can't stall every event
-  of a bot whose events run one at a time. The copy says "usually within 15 minutes".
+- **YouTube polling** (since replaced by `ctx.feeds`, below). The feeds say to cache for 15 minutes (`max-age=900`,
+  checked), so there is one read per channel for the whole bot, not per server, every 15 minutes: about 7 fetches a
+  minute for 100 channels, with a hard cap of 20. A slow or failing read pauses YouTube for 5 minutes, so a 10-second
+  `ctx.fetch` can't stall every event of a bot whose events run one at a time. The copy says "usually within 15
+  minutes".
 - **Ten streamers.** Add channels takes 10 links and an optional ping role each, and Notify me gives that alert's own
   role, so one streamer's fans aren't pinged for all ten.
 - **Abuse.** The AI check covers the channel name and holds the whole alert back, and the member's card says why. A
@@ -956,9 +979,16 @@ Second author's pass, 2026-10-29.
   mentionable role can be pinged by anyone, with AutoMod or `PING_EVERYONE`'s bot-only role as the fix. A check at
   each pinging alert replaced the daily role check.
 - The compose gap is gone (af0ce75f). The `ctx.decide` cost was corrected to about $0.00001 a call.
-- **Size.** The spec is still about 70 KB, because the copy, the YouTube budget, two day-one walkthroughs and the
-  new abuse paths are spelled out. What shrank is the module: five features went to later, and there are two
-  commands, two forms and three timers. The implementer measures it against 35 KB and cuts in the order of section 14.
+- **Size.** The spec is still about 70 KB, because the copy, the YouTube budget, two day-one walkthroughs and the new
+  abuse paths are spelled out. What shrank is the module: five features went to later, and there are two commands, two
+  forms and three timers. The implementer measures it against its tier and cuts in the order of section 14.
+
+**On camel's feeds** (2026-10-29). YouTube moved from core timers and `ctx.fetch` to main's `ctx.feeds` (fde19642):
+camel polls each feed once for every bot and sends new videos as `feed` events, its first poll is silent, and it keeps
+what it sent. So the `yt` timers, the fetch cap and pause, the seen list, `YT_EVERY` and `YT_PER_MINUTE` went, with
+their fetch sums. The uploads-only (UULF) URL stays, since `ctx.feeds` takes any public https feed. New limits: 20
+feeds a bot (100 an owner), so 20 YouTube channels at most, and camel's failures are seen only through a daily read.
+The tier is 3 at 45 KB since 2026-10-29.
 
 **For the founder**
 
@@ -967,4 +997,4 @@ Second author's pass, 2026-10-29.
 2. **A mentionable role can be pinged by every member.** The default keeps it mentionable, with AutoMod as the
    defence. The alternative asks every server for Mention Everyone, so the role can be bot-only.
 3. **Which platform ask first?** Persona role pings (alerts in multi-bot servers ping nobody), a fresh Twitch read
-   for proofs, a `ctx.fetch` timeout, listing a bot's servers, or the WebSub challenge (YouTube within a minute).
+   for proofs, listing a bot's servers, more than 20 feeds a bot, or WebSub in `ctx.feeds` (YouTube within a minute).
