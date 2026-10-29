@@ -817,7 +817,10 @@ declare module "camel-bots" {
      */
     transcribe(attachment: Attachment, options?: { language?: string; prompt?: string }): Promise<Transcript>;
     images: {
-      /** Make an image, or edit `images`, billed to the AI budget (about $0.01 at medium, $0.05 at high); about 10 s. */
+      /**
+       * Make an image, or edit `images`, billed to the AI budget (about $0.01 at medium, $0.05 at high); about 10 s.
+       * Throws as ctx.ai does, 5 s before the event's time limit at the latest, so the handler can still answer.
+       */
       generate(request: ImageRequest): Promise<Image>;
     };
     /**

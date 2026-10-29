@@ -530,9 +530,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         if (value.length > IMAGE_INPUT.images) throw new TypeError(`images takes at most ${IMAGE_INPUT.images}`);
         return value.map((entry, index) => imageInput(entry, `images[${index}]`));
       });
+      // As ctx.ai's: it gives up in time for the handler to answer.
       const image = await host.images.generate({
         prompt, ...(size ? { size: size as ImageRequest["size"] } : {}), ...(quality ? { quality: quality as ImageRequest["quality"] } : {}), ...(images?.length ? { images } : {}),
-      });
+      }, { deadline: aiDeadline });
       const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
     },

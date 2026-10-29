@@ -22,7 +22,7 @@ export type AiPayer = string | { bot: string; preview?: { owner: string }; heal?
 export interface Ai {
   run(payer: AiPayer, request: AiRequest, options?: AiCallOptions): Promise<{ text: string; json?: unknown }>;
   transcribe(payer: AiPayer, audio: AudioInput, options?: TranscribeOptions): Promise<Transcript>;
-  image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage>;
+  image(payer: AiPayer, request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage>;
   decide(payer: AiPayer, request: DecisionRequest, options?: AiCallOptions): Promise<DecisionResult>;
 }
 
@@ -71,6 +71,8 @@ export const imageEstimate = (request: ImageRequest) =>
   IMAGE_USD[request.quality ?? "medium"] + (request.images?.length ?? 0) * USD_PER_IMAGE_INPUT + request.prompt.length * USD_PER_PROMPT_CHARACTER;
 /** One image request, waited for past the event's end so its cost is still recorded (camelRun gives the provider 3 minutes). */
 const IMAGE_TIMEOUT_MS = 200_000;
+/** The least time before its deadline an image is started in: one takes 10-40 s. */
+const IMAGE_MIN_MS = 3_000;
 
 /**
  * Images a model sees (`ctx.ai`'s, or an agent send's): 4 a call (as ctx.images takes), and camelRun's limits
@@ -205,6 +207,9 @@ const retryableStatus = (status: number | undefined) => status === 402 || status
 /** What a bot is told when ctx.ai gave up at its deadline (the event's time, less room for the handler to answer). */
 export const AI_TOO_SLOW = `The AI didn't answer in time: ctx.ai stops ${EVENT_LIMITS.aiRoomMs / 1000} s before the event's time limit, so the handler can still answer. ` +
   "Catch this and reply (\"try again\"), or start an agent turn (ctx.agent) for long work";
+/** What a bot is told when ctx.images.generate gave up at its deadline, as ctx.ai's. */
+export const IMAGE_TOO_SLOW = `The image wasn't made in time: ctx.images.generate stops ${EVENT_LIMITS.aiRoomMs / 1000} s before the event's time limit, so the handler can still answer. ` +
+  "Catch this and reply (\"try again\"), or make it in an agent turn (ctx.agent), which has longer";
 /** The least time a fallback run is tried in. */
 const FALLBACK_MIN_MS = 3_000;
 
@@ -342,9 +347,24 @@ export class CamelRunAi implements Ai {
 
   /**
    * `ctx.images.generate`: camelRun's `images.generate` (or `images.edit`, with images given), one image as base64, its
-   * cost on the bot's day.
+   * cost on the bot's day. At `deadline` the bot is told it was too slow (IMAGE_TOO_SLOW), so its handler can still
+   * answer, while the request goes on to its end (IMAGE_TIMEOUT_MS) and its cost is recorded.
    */
-  async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
+  async image(payer: AiPayer, request: ImageRequest, { deadline }: { deadline?: number } = {}): Promise<GeneratedImage> {
+    if (deadline !== undefined && deadline - Date.now() < IMAGE_MIN_MS) throw new HostError(IMAGE_TOO_SLOW);
+    const made = this.makeImage(payer, request);
+    if (deadline === undefined) return made;
+    made.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new HostError(IMAGE_TOO_SLOW)), deadline - Date.now()); });
+    try {
+      return await Promise.race([made, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async makeImage(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const options = {

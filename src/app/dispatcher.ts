@@ -528,7 +528,7 @@ export class Dispatcher {
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
-      images: { generate: request => working(ai.image(event.bot, request)) },
+      images: { generate: (request, options) => working(ai.image(event.bot, request, options)) },
       decide: (request, options) => working(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data)),
@@ -775,7 +775,7 @@ export class Dispatcher {
       fetch: (url, init) => outbound.fetch(bot, url, init),
       ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
-      images: { generate: request => ai.image(payer, request) },
+      images: { generate: (request, options) => ai.image(payer, request, options) },
       // Each answer's probabilities in the preview's logs, so the builder (and the person) can tune the bot's thresholds.
       decide: async (req, options) => {
         const decided = await ai.decide(payer, req, options);

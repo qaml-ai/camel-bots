@@ -549,8 +549,8 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }, options?: { deadline?: number }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
-  /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */
-  images: { generate(request: ImageRequest): Promise<GeneratedImage> };
+  /** An image camelRun makes (or edits), billed to the bot's daily AI budget. `deadline` (epoch ms): as `ai`'s. */
+  images: { generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage> };
   /**
    * Typed answers with probabilities from camelRun's decision model, billed to the bot's daily AI budget as `ai` is.
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.
