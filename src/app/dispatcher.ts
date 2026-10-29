@@ -8,7 +8,7 @@ import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, i
 import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
-import { joinOptions, type VoiceJoinOptions } from "./voice-options.ts";
+import { joinOptions, personAsked, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
@@ -129,7 +129,7 @@ export interface DispatcherOptions {
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
-    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
+    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
@@ -684,7 +684,7 @@ export class Dispatcher {
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
         await progress(`Joining <#${channel}>…`);
-        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [] });
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event) });
         acted();
         return result;
       },

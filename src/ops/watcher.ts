@@ -483,6 +483,12 @@ async function botFailures(db: Db): Promise<Finding[]> {
  * outage. The 2-hour gap keeps an outage from aging itself out into the baseline.
  * No baseline events means a quiet bot, which still counts. Each bot's own finding stays as it is.
  */
+/**
+ * Refusals that are each bot's own doing however many hit them at once, never an outage: a schedule joining again a
+ * voice channel whose last call nobody used (src/app/voice.ts idleHeld; they start together as the rule ships).
+ */
+const OWN_REFUSALS = /camel ended the bot's last call in that voice channel because/;
+
 async function botsFailingWide(db: Db): Promise<Finding[]> {
   const { windowMin, baselineFromMin, baselineToMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
   const { rows } = await db.query(`
@@ -509,6 +515,7 @@ async function botsFailingWide(db: Db): Promise<Finding[]> {
   for (const row of rows) {
     const counts = new Map<string, number>();
     for (const error of row.errors as Array<{ error: string | null; n: number }>) {
+      if (OWN_REFUSALS.test(error.error ?? "")) continue;
       const signature = failureSignature(error.error);
       if (signature) counts.set(signature, (counts.get(signature) ?? 0) + error.n);
     }

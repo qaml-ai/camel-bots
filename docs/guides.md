@@ -248,6 +248,9 @@ plays no music or sound files.
   channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel in the same server moves it.
   It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect (or Speak) there, or
   another camel bot is in voice (camel app: one per server): catch it and reply with the message.
+- camel leaves a call nobody uses: nobody else there for a minute, nobody spoke for 30 minutes (the bot's logs and the
+  voice chat say why). After that, a join from an event no person caused (a schedule) throws for that channel until a
+  person comes into it or asks (a command, a message): don't rejoin on a schedule to stay in voice; use `autoJoin`.
 - Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`
   (how it speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks), `pauseMs` (the
   pause that ends what someone said), `language`, `vocabulary` (names and words to hear right), `only` (whose speech

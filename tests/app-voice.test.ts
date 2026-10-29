@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRunError } from "../src/app/camelrun.ts";
 import { EARLY_FAILURE_MS, realtimeFailure, verifyWebhook, voiceRefused } from "../src/app/voice.ts";
+import { personAsked } from "../src/app/voice-options.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { realtimeVoiceRefusal } from "./camelrun.ts";
@@ -309,7 +310,7 @@ test("a bot joins voice with a realtime brain, gets transcripts, follows Discord
   await until(() => leaves() === before + 1, 10_000);
   assert.deepEqual(await w.calls(), []);
   const logs = async () => (await a.db.query("select level, message from bot_logs where bot = 'listener' and event_id = 0 order by id")).rows;
-  assert.deepEqual(await logs(), [{ level: "info", message: `camel: stopped listening in voice channel ${VOICE}: nobody else was in the channel` }]);
+  assert.deepEqual(await logs(), [{ level: "info", message: `camel: stopped listening in voice channel ${VOICE}: nobody else was in the channel; its code joins it again once a person comes in or asks` }]);
   // And the voice channel's chat says why it went, as camel's line.
   await until(() => rest.find("POST", `/channels/${VOICE}/messages`).some(post => /left the voice channel/.test(post.body.content)), 10_000);
   const note = rest.find("POST", `/channels/${VOICE}/messages`).filter(post => /left the voice channel/.test(post.body.content));
@@ -534,6 +535,90 @@ test("auto-join: a bot that talks joins the voice channel a person enters, stays
   enter(USER, LOUNGE);
   await until(() => w.voiceOps().length > before, 20_000);
   assert.equal(w.voiceOps().at(-1)!.channel_id, LOUNGE);
+});
+
+test("a call nobody used: a schedule can't join that channel again until a person comes in or asks; other channels and asked joins can", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  const { a, b, camelRun } = w;
+  // A keep-alive: a schedule that joins Voice (Lounge with "lounge"), as idle bots held camel's voice sessions with.
+  await w.release("keeper", SOURCE.replace("export default {", `export default {
+  async schedule(event, ctx) { await ctx.voice.join(event.name === "lounge" ? "${LOUNGE}" : "${VOICE}"); },`)
+    .replace("listen: true,", `listen: true, schedules: [{ name: "stay", every: "0 0 1 1 *" }, { name: "lounge", every: "0 0 1 1 *" }],`));
+  const sessions = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length;
+  /** The schedule `name` runs on node B (Discord answers its join, if it sends one): its event's outcome. */
+  const scheduled = async (name: string, voiceSession: string) => {
+    const sent = w.voiceOps().length, at = Date.now();
+    let done = false;
+    const ran = b.dispatcher.dispatch({ kind: "schedule", bot: "keeper", name, guild: null, channel: null, user: null, at, scheduledAt: at, firedAt: at }).finally(() => { done = true; });
+    await until(() => done || w.voiceOps().length > sent, 20_000);
+    if (w.voiceOps().length > sent) w.answer(w.voiceOps().at(-1)!.channel_id, voiceSession, `vtoken-${voiceSession}`);
+    await ran;
+    return (await a.db.query("select ok, error from bot_events where bot = 'keeper' and kind = 'schedule' order by id desc limit 1")).rows[0];
+  };
+  const end = async (session: string, reason: string) => {
+    const left = (await w.calls()).length;
+    const data = { session, provider: "discord", guildId: GUILD, channelId: VOICE, metadata: { botId: "keeper" }, reason, startedAt: 1, endedAt: 2, utterances: 0, speechSeconds: 0, costUsd: 0 };
+    assert.equal((await w.webhook(b, { id: `evt_${session}`, type: "voice.session.ended", created: 1, data })).status, 204);
+    await w.eventually(async () => (await w.calls()).length < left);
+  };
+  const holds = async () => (await a.db.query("select bot, guild, channel, reason from voice_idle_holds")).rows;
+
+  // No call before: the schedule joins.
+  assert.deepEqual(await scheduled("stay", "vsess-1"), { ok: true, error: null });
+  assert.equal((await w.calls())[0]?.state, "live");
+
+  // Nobody spoke for 30 minutes: camelRun ends it, the bot's logs say why and when it can come back.
+  await end("vs_1", "idle");
+  assert.deepEqual(await holds(), [{ bot: "keeper", guild: GUILD, channel: VOICE, reason: "idle" }]);
+  const logs = (await a.db.query("select message from bot_logs where bot = 'keeper' and event_id = 0 order by id")).rows.map(row => row.message);
+  assert.deepEqual(logs, [`camel: stopped listening in voice channel ${VOICE}: nobody spoke for a while; its code joins it again once a person comes in or asks`]);
+
+  // The schedule's next join is refused, saying why, before anything reaches Discord or camelRun.
+  const ops = w.voiceOps().length;
+  const refused = await scheduled("stay", "vsess-x");
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /camel ended the bot's last call in that voice channel because nobody spoke for a while, so its code doesn't join it again until a person comes into the channel or asks/);
+  assert.equal(w.voiceOps().length, ops);
+  assert.equal(sessions(), 1);
+
+  // Another channel isn't held.
+  assert.deepEqual(await scheduled("lounge", "vsess-2"), { ok: true, error: null });
+  assert.equal((await w.calls())[0]?.channel, LOUNGE);
+  assert.deepEqual(await holds(), [], "a join that went through clears the server's hold");
+  await end("vs_2", "empty");
+  assert.deepEqual(await holds(), [{ bot: "keeper", guild: GUILD, channel: LOUNGE, reason: "empty" }]);
+
+  // A person asks (/join): it joins, held or not, and the hold goes.
+  assert.equal(await w.join("keeper", LOUNGE, "vsess-3"), "listening");
+  assert.deepEqual(await holds(), []);
+  await end("vs_3", "empty");
+  assert.equal((await scheduled("lounge", "vsess-y")).ok, false);
+
+  // A person comes into another channel: still held. Into Lounge: the schedule joins again.
+  const enter = (channel: string | null) => w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: "s-ana", member: { user: USER } });
+  enter(VOICE);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal((await holds()).length, 1);
+  enter(LOUNGE);
+  await w.eventually(async () => (await holds()).length === 0);
+  assert.deepEqual(await scheduled("lounge", "vsess-4"), { ok: true, error: null });
+  assert.equal(sessions(), 4);
+});
+
+test("personAsked: a person's command, press, message, reaction, move or speech asks; a schedule, a bot's message or move, an agent's turn doesn't", () => {
+  const base = { bot: "b", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: 1 };
+  const asked = (event: object) => personAsked(event as never);
+  assert.equal(asked({ ...base, kind: "command", name: "join" }), true);
+  assert.equal(asked({ ...base, kind: "interaction" }), true);
+  assert.equal(asked({ ...base, kind: "reaction" }), true);
+  assert.equal(asked({ ...base, kind: "speech" }), true);
+  assert.equal(asked({ ...base, kind: "message", message: { id: "1", content: "join" } }), true);
+  assert.equal(asked({ ...base, kind: "message", message: { id: "1", content: "join", fromBot: { depth: 1 } } }), false);
+  assert.equal(asked({ ...base, kind: "voice", action: "join", member: { bot: false } }), true);
+  assert.equal(asked({ ...base, kind: "voice", action: "join", member: { bot: true } }), false);
+  assert.equal(asked({ ...base, kind: "schedule", name: "stay", user: null }), false);
+  assert.equal(asked({ ...base, kind: "agent" }), false);
+  assert.equal(asked({ ...base, kind: "member" }), false);
 });
 
 test("join me: /join without a channel joins the caller's voice channel, and says so when they aren't in one", { skip, timeout: 120_000 }, async () => {

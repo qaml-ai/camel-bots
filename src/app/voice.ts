@@ -24,7 +24,9 @@
  * - camelRun's webhooks (POST /webhooks/camelrun, any node, Standard Webhooks signatures): `voice.utterance` (what
  *   someone said, which the model has answered or not already) becomes a `speech` event for a bot with a speech
  *   handler, a transcript, through the inbox (once per event id); `voice.session.ended` (empty, idle, budget,
- *   kicked…) sends the leave OP 4 and says why in the bot's logs. A call whose realtime brain lost its provider
+ *   kicked…) sends the leave OP 4 and says why in the bot's logs; after one nobody used (empty, idle) the bot's code
+ *   can't join that channel from an event no person caused (a schedule's keep-alive) until a person comes into it or
+ *   asks (voice_idle_holds). A call whose realtime brain lost its provider
  *   (`realtime_failed`) joins again once: in its own voice, or in the default voice when its voice was what failed
  *   (`realtimeFailure`; a voice camelRun refuses at the start, `voiceRefused`, too). camelRun's end-user credits keep
  *   the bot's day: the session spends from the bot's bucket, and camelRun ends it (`budget`) once that is used. What a
@@ -149,6 +151,11 @@ export function joinsByItself(manifest: { listen?: boolean; speak?: boolean; aut
   return Array.isArray(auto) ? auto.includes(channel) : auto;
 }
 
+/** Why a join nobody asked for is refused: the bot's last call in that channel was one nobody used. */
+export const idleHeld = (reason: string) =>
+  `camel ended the bot's last call in that voice channel because ${ENDED[reason] ?? "nobody used it"}, so its code doesn't join it again ` +
+  "until a person comes into the channel or asks (a command, a message). Don't rejoin on a schedule: catch this, or use the manifest's autoJoin";
+
 /** People named for a realtime brain's notes of who speaks, at most (camelRun's limit), and a name's length. */
 const SPEAKERS = Object.freeze({ max: 50, nameChars: 40 });
 
@@ -240,9 +247,14 @@ export class VoiceCalls {
    * ctx.voice.join: be in `channel`, a voice channel in one of the bot's servers: talking with the people there through
    * a realtime brain with `speak`, else muted, transcribing.
    */
-  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [] }: { speak?: boolean; options?: CallOptions; wakeWords?: string[] } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
+  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [], unasked = false }: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
-    const { directory } = this.#options;
+    const { db, directory } = this.#options;
+    // Nobody used its last call there: no person asked for this one (a schedule's keep-alive), so it waits for one.
+    if (unasked) {
+      const { rows: [held] } = await db.query<{ reason: string }>("select reason from voice_idle_holds where bot = $1 and channel = $2", [bot, channel]);
+      if (held) throw new HostError(idleHeld(held.reason));
+    }
     const profile = await directory.bot(bot);
     if (!profile) throw new HostError("This bot has no Discord profile");
     const rest = await this.#options.restOf(bot);
@@ -268,11 +280,13 @@ export class VoiceCalls {
         "select v.manifest from bot_versions v join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1", [bot]);
       realtime.voiceCharacter = released?.manifest.voiceCharacter;
     }
-    return await this.#toGateway(app, raw.guild_id, {
+    const joined = await this.#toGateway(app, raw.guild_id, {
       op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, ...(speak ? { speak } : {}),
       // Its names and the words it expects help the transcription hear them.
       options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), ...(realtime ? { realtime } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
+    await db.query("delete from voice_idle_holds where bot = $1 and guild = $2", [bot, raw.guild_id]);
+    return joined;
   }
 
   /**
@@ -739,8 +753,12 @@ export class VoiceCalls {
       if (state.channel_id && (before?.channel !== state.channel_id || before.name !== this.#people.get(state.guild_id)?.get(state.user_id)?.name)) {
         await this.#renameSpeakers(app, state.guild_id, state.channel_id);
       }
-      // Someone came into a voice channel: a bot that joins by itself may.
-      if (state.channel_id && before?.channel !== state.channel_id) await this.#autoJoin(app, state.guild_id, state.channel_id);
+      // Someone came into a voice channel: bots whose last call there nobody used may join it again, and a bot that
+      // joins by itself may.
+      if (state.channel_id && before?.channel !== state.channel_id) {
+        await this.#options.db.query("delete from voice_idle_holds where guild = $1 and channel = $2", [state.guild_id, state.channel_id]);
+        await this.#autoJoin(app, state.guild_id, state.channel_id);
+      }
     })());
   }
 
@@ -1060,6 +1078,7 @@ export class VoiceCalls {
         .then(() => this.#options.db.query("delete from voice_turns where asked_at < now() - interval '30 days'"))
         .then(() => this.#options.db.query("delete from voice_sessions_ended where ended_at < now() - interval '30 days'"))
         .then(() => this.#options.db.query("delete from voice_session_spend where updated_at < now() - interval '30 days'"))
+        .then(() => this.#options.db.query("delete from voice_idle_holds where at < now() - interval '30 days'"))
         .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
       // The rest of its cost on the bot's day: a failure fails the webhook, and camelRun's retry adds it (once).
       await this.#spentRest(bot, data.session, Number(data.costUsd) || 0);
@@ -1072,7 +1091,17 @@ export class VoiceCalls {
     }) as { left: boolean; rejoining?: boolean };
     // The gateway's node joined it again (once a call) and said so, or another node has this ending.
     if (failure && (ended.rejoining || !ended.left)) return;
-    if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info", `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}`);
+    // Nobody used it: its code doesn't join that channel again until a person comes in or asks (a schedule's
+    // keep-alive held one of camel's few voice sessions around the clock).
+    const unused = reason === "empty" || reason === "idle";
+    if (unused) {
+      await this.#options.db.query(`
+        insert into voice_idle_holds (bot, guild, channel, reason) values ($1, $2, $3, $4)
+        on conflict (bot, guild) do update set channel = excluded.channel, reason = excluded.reason, at = now()`, [call.bot, call.guild, call.channel, reason]);
+      log("voice_idle_held", { bot: call.bot, guild: call.guild, channel: call.channel, reason });
+    }
+    if (reason !== "requested") await this.#botLog(call.bot, reason === "error" || reason === "credentials" ? "warn" : "info",
+      `camel: stopped listening in voice channel ${call.channel}: ${ENDED[reason] ?? reason}${unused ? "; its code joins it again once a person comes in or asks" : ""}`);
     if (ENDED_NOTE[reason]) await this.#endedNote(call, reason);
   }
 

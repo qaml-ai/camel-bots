@@ -9,7 +9,7 @@
  */
 
 import { HostError, isSnowflake } from "../discord/index.ts";
-import type { Snowflake } from "../types.ts";
+import type { BotEvent, Snowflake } from "../types.ts";
 
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { isVoiceName, VOICE_LIST, type VoiceCharacter } from "../shared/voices.ts";
@@ -112,4 +112,18 @@ export function namedBy(text: string, name: string, wakeWords: string[] = []): s
 /** The transcription's hint for a call: the bot's names and the words it expects (camelRun's `prompt`, 1,000 characters at most). */
 export function transcriptionPrompt(name: string, wakeWords: string[] = [], vocabulary: string[] = []): string {
   return [...new Set([name, ...wakeWords, ...vocabulary].map(word => word.trim()).filter(Boolean))].join(", ").slice(0, 1_000);
+}
+
+/**
+ * Whether a person brought `event` about (a command, a button, a message, a reaction, their move in voice, their
+ * speech): their bot's join isn't held by a call nobody used (`voice_idle_holds`; src/app/voice.ts). A schedule, an
+ * alarm or an agent's turn isn't.
+ */
+export function personAsked(event: BotEvent): boolean {
+  switch (event.kind) {
+    case "command": case "interaction": case "reaction": case "speech": return true;
+    case "message": return !event.message.fromBot;
+    case "voice": return !event.member.bot;
+    default: return false;
+  }
 }

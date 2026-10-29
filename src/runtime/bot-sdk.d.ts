@@ -885,7 +885,10 @@ declare module "camel-bots" {
      * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
      * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's AI
      * budget runs out, or when someone disconnects it: the bot's logs say why, and camel says why in the voice channel's
-     * chat (not after a disconnect). A new version that turns `speak` on or off joins again; one without `listen` leaves.
+     * chat (not after a disconnect). After a call nobody used (nobody else there, or nobody spoke), `join` from an event
+     * no person caused (a schedule) throws for that channel until a person comes into it or asks (a command, a message):
+     * don't keep the bot in voice on a schedule; use `autoJoin`. A new version that turns `speak` on or off joins again;
+     * one without `listen` leaves.
      * Hearing and talking are billed to the AI budget. A
      * bot's own `/join` and `/leave` commands call these.
      *
