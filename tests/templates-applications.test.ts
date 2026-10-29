@@ -235,6 +235,7 @@ test("5. answers advance; someone else typing in the thread stores nothing", { s
     const { thread } = await apply(rig, panel);
     const answered = await say(rig, thread, "I love this community and want to help");
     ok(answered);
+    console.log(JSON.stringify({ queriesPerAnswer: answered.sql.length, discordCalls: answered.calls.map(call => call.method) }));
     assert.deepEqual(answersOf(rig), { q1: "I love this community and want to help" });
     assert.ok(rig.query("select message_id from applications_answers")[0]!.message_id);
     assert.match(said(answered), /Question 2 of 8/);
@@ -896,6 +897,7 @@ test("37. the hot path: a message outside an application thread costs one query,
     assert.equal(run.calls.length, 0);
     assert.equal(asked, 0);
     assert.equal(run.sql.filter(statement => statement.includes("applications_")).length, 1, run.sql.join("\n"));
+    console.log(JSON.stringify({ queriesPerMessage: run.sql.length, applications: 1 }));
   } finally { rig.close(); }
 });
 

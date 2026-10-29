@@ -247,7 +247,9 @@ export async function builderClick(event: InteractionEvent, ctx: Ctx, core: Apps
     case "remove": return show(event, ctx, confirmPage(COPY.removeAsk(position.name), `applications:remove-yes:${id}`, COPY.remove, `applications:p:${id}`, COPY.keep));
     case "remove-yes":
       position.removed = true;
-      return save(await listPage(ctx, guild));
+      await savePosition(ctx, guild, position);
+      await refreshPanels(ctx, core, guild, positions);
+      return show(event, ctx, await listPage(ctx, guild));
     case "undo": return show(event, ctx, confirmPage(COPY.useBotsAsk(position.name), `applications:undo-yes:${id}`, COPY.useBots, `applications:p:${id}`, COPY.keepMine));
     case "undo-yes": {
       const code = codePosition(id);

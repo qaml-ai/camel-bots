@@ -3,7 +3,7 @@
 // asked; a reminder is set, `applications:sent` goes on the bus, and the AI notes are read onto the card. A card the
 // review channel refused waits for a channel that takes it (setup, /settings, records' Post them again).
 import type { Ctx, InteractionEvent } from "camel-bots";
-import { errorText } from "../core/index.ts";
+import { errorText, fitMessage } from "../core/index.ts";
 import { COPY } from "./copy.ts";
 import { freeFlags, readNotes } from "./ai.ts";
 import { pingTargets } from "./pings.ts";
@@ -23,7 +23,7 @@ export async function renderCard(ctx: Ctx, app: App) {
 export async function refreshCard(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
   if (!app.review_message_id) return;
   try {
-    await ctx.discord.edit(app.review_message_id, await renderCard(ctx, app), app.review_channel);
+    await ctx.discord.edit(app.review_message_id, fitMessage(await renderCard(ctx, app)) ?? COPY.gone, app.review_channel);
   } catch (error) {
     core.log(`application ${app.number}: card not updated: ${errorText(error)}`);
   }
