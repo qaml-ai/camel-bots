@@ -637,6 +637,8 @@ const modalFieldSchema = z.object({
 const modalSchema = z.object({ title: z.string(), fields: z.array(modalFieldSchema) });
 const commandSchema = z.object({
   name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
+  /** Its subcommand group: typed `/<group> <name>` (`/mochi mod ban` on Camel's app). */
+  group: z.string().optional().catch(undefined),
   modal: z.union([z.string(), modalSchema]).optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
   /** The permissions a member needs to use it (Alex and Sam have none). */
   requires: z.array(z.string()).optional().catch(undefined),

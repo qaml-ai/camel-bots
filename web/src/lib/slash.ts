@@ -45,28 +45,46 @@ export function withoutBotName(input: string, botName?: string): string {
   return input.toLowerCase().startsWith(prefix) ? `/${input.slice(prefix.length)}` : input;
 }
 
+/** A command as typed after the "/": its group first when it has one (`mod ban`), as Discord takes it. */
+export const commandPath = (command: CommandSpec) => (command.group ? `${command.group} ${command.name}` : command.name);
+
+/**
+ * The command named at the start of `text` (after its "/"), and what follows it: by its group and name (`mod ban …`),
+ * or by its name alone (`ban …`, kept as a shorthand). `name` is what was typed for it.
+ */
+function named(text: string, commands: CommandSpec[]): { command: CommandSpec | null; name: string; rest: string } {
+  const [, first = "", after = ""] = /^(\S*)\s*(.*)$/s.exec(text) ?? [];
+  const head = first.toLowerCase();
+  const [, second = "", rest = ""] = /^(\S*)\s*(.*)$/s.exec(after) ?? [];
+  const grouped = commands.filter((candidate) => candidate.group === head);
+  if (grouped.length) {
+    const command = grouped.find((candidate) => candidate.name === second.toLowerCase()) ?? null;
+    if (command || !commands.some((candidate) => !candidate.group && candidate.name === head)) return { command, name: `${head} ${second.toLowerCase()}`.trim(), rest };
+  }
+  return { command: commands.find((candidate) => candidate.name === head) ?? null, name: head, rest: after };
+}
+
 /** An option given as a file, from the files attached to the message rather than typed. */
 export const isFile = (option: Option) => option.type === "attachment";
 
 /** `attached`: how many files are attached, which fill its attachment options in order. */
 export function parseSlash(input: string, commands: CommandSpec[], attached = 0): Parsed | null {
-  const match = /^\/(\S*)\s*(.*)$/s.exec(input.trim());
-  if (!match) return null;
-  const name = match[1].toLowerCase();
-  const command = commands.find((candidate) => candidate.name === name) ?? null;
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return null;
+  const { command, name, rest: typed } = named(trimmed.slice(1), commands);
   const options: Parsed["options"] = {};
   const problems: string[] = [];
   if (!command) return { command, name, options, problems: name ? [`There's no /${name} yet`] : [] };
   const specs = command.options ?? [];
   // One of its options named with nothing after it (`question:`, as picking it leaves it) isn't given: it's no value
   // either. Any other word with a colon ("Lunch options: pizza") is just words.
-  const rest = match[2].replace(/(^|\s)(\w+):(?=\s|$)/g, (all, lead: string, word: string) => (specs.some((option) => option.name === word.toLowerCase()) ? lead : all));
+  const rest = typed.replace(/(^|\s)(\w+):(?=\s|$)/g, (all, lead: string, word: string) => (specs.some((option) => option.name === word.toLowerCase()) ? lead : all));
   let consumed = "";
   for (const found of rest.matchAll(OPTION)) {
     consumed += found[0];
     const spec = specs.find((option) => option.name === found[1].toLowerCase());
     if (!spec) {
-      problems.push(`/${command.name} has no ${found[1]} option`);
+      problems.push(`/${commandPath(command)} has no ${found[1]} option`);
       continue;
     }
     const value = coerce(spec, found[2] ?? found[3]);
@@ -85,7 +103,7 @@ export function parseSlash(input: string, commands: CommandSpec[], attached = 0)
   for (const option of specs) if (option.required && !isFile(option) && !(option.name in options)) problems.push(`${option.name} is required`);
   const files = specs.filter(isFile);
   for (const option of files.slice(attached)) if (option.required) problems.push(`${option.name} needs a file: attach one (📎)`);
-  if (attached > files.length && files.length) problems.push(`/${command.name} takes ${files.length} file${files.length === 1 ? "" : "s"}`);
+  if (attached > files.length && files.length) problems.push(`/${commandPath(command)} takes ${files.length} file${files.length === 1 ? "" : "s"}`);
   return { command, name, options, problems };
 }
 
@@ -94,16 +112,16 @@ export type Suggestion = { kind: "command"; command: CommandSpec } | { kind: "op
 /** What to offer under the input as it's typed. */
 export function suggest(input: string, commands: CommandSpec[]): Suggestion[] {
   if (!input.startsWith("/")) return [];
-  const space = input.indexOf(" ");
-  if (space === -1) {
+  const { command, rest } = named(input.slice(1), commands);
+  // Still typing its name (`/ro`, or a group's `/mod b`): the commands it may be, by name or by group and name.
+  if (!command || (!rest && !/\s$/.test(input))) {
     const prefix = input.slice(1).toLowerCase();
+    const fits = (candidate: CommandSpec) => commandPath(candidate).startsWith(prefix) || candidate.name.startsWith(prefix);
+    const exact = (candidate: CommandSpec) => commandPath(candidate) === prefix || candidate.name === prefix;
     // The command typed in full first (`/roll` before `/rollall`), so Enter takes it rather than a longer one.
-    const matches = commands.filter((command) => command.name.startsWith(prefix));
-    const exact = matches.filter((command) => command.name === prefix);
-    return [...exact, ...matches.filter((command) => command.name !== prefix)].map((command) => ({ kind: "command", command }));
+    const matches = commands.filter(fits);
+    return [...matches.filter(exact), ...matches.filter((candidate) => !exact(candidate))].map((candidate) => ({ kind: "command", command: candidate }));
   }
-  const command = commands.find((candidate) => candidate.name === input.slice(1, space).toLowerCase());
-  if (!command) return [];
   const used = new Set([...input.matchAll(OPTION)].map((found) => found[1].toLowerCase()));
   const tail = /(\w*)$/.exec(input)?.[1]?.toLowerCase() ?? "";
   const typingValue = /\w+:\S*$/.test(input);
@@ -121,7 +139,7 @@ export function applySuggestion(input: string, suggestion: Suggestion, botName?:
   const bare = withoutBotName(input, botName);
   // What came before the command: "/mochi " as it was typed, or just "/".
   const lead = input.slice(0, input.length - bare.length + 1);
-  if (suggestion.kind === "command") return `${lead}${suggestion.command.name} `;
+  if (suggestion.kind === "command") return `${lead}${commandPath(suggestion.command)} `;
   return input.replace(/(\w*)$/, `${suggestion.option.name}:`);
 }
 
@@ -133,6 +151,6 @@ export function enterPicks(input: string, suggestions: Suggestion[], current: nu
   if (!suggestions.length) return false;
   const highlighted = suggestions[current];
   const typed = withoutBotName(input, botName).trim().slice(1).toLowerCase();
-  const complete = highlighted?.kind === "command" && typed === highlighted.command.name && !highlighted.command.options?.some((option) => option.required && !isFile(option));
+  const complete = highlighted?.kind === "command" && (typed === commandPath(highlighted.command) || typed === highlighted.command.name) && !highlighted.command.options?.some((option) => option.required && !isFile(option));
   return !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
 }

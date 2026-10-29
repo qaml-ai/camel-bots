@@ -1,7 +1,7 @@
 import { SendHorizontal, Slash } from "lucide-react";
 import { type ReactNode, useId, useMemo, useState } from "react";
 import type { CommandSpec } from "@/api";
-import { applySuggestion, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
+import { applySuggestion, commandPath, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
 /**
@@ -67,10 +67,10 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
       {open ? (
         <ul id={list} role="listbox" aria-label={suggestions[0].kind === "command" ? "Commands" : "Options"} className="absolute inset-x-4 bottom-full mb-2 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-xl">
           <li role="presentation" className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-            {suggestions[0].kind === "command" ? `${botName}'s commands` : `${shown(suggestions[0].command.name)} options`}
+            {suggestions[0].kind === "command" ? `${botName}'s commands` : `${shown(commandPath(suggestions[0].command))} options`}
           </li>
           {suggestions.map((suggestion, index) => {
-            const key = suggestion.kind === "command" ? suggestion.command.name : suggestion.option.name;
+            const key = suggestion.kind === "command" ? commandPath(suggestion.command) : suggestion.option.name;
             return (
               <li
                 key={key}
