@@ -45,9 +45,15 @@ const TIERS: Record<string, keyof typeof TIER> = {
   moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1,
   verification: 2, economy: 2, trivia: 2, voice: 2, helpdesk: 2, announce: 2, events: 2,
 };
+/** Data a module ships beside its code (trivia's question bank), allowed on top of its tier. */
+const DATA: Record<string, number> = { trivia: 90 * KB };
+/** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
+const FLAGSHIP: Record<string, number> = { moderation: 160 * KB };
 export const BUNDLE_BUDGET = {
   limit: BUNDLE_LIMITS.scriptBytes, core: 96 * KB, ownCode: 64 * KB,
-  module: (id: string) => TIER[TIERS[id] ?? 3],
+  /** A module aims for its tier; with only must-haves left it may reach 1.5 times it (reported). The flagship has its own. */
+  module: (id: string) => (FLAGSHIP[id] ?? Math.round(TIER[TIERS[id] ?? 3] * 1.5)) + (DATA[id] ?? 0),
+  target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
 /** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
 export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;
@@ -342,6 +348,19 @@ export class TemplateRig {
       streamer: { id: `tw-${login}`, login, name: login, url: `https://www.twitch.tv/${login}` },
       ...(action === "online" ? { stream: { id: `st-${login}-${now}`, type: stream.type ?? "live", startedAt: now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
     } as BotEvent);
+  }
+
+  /** A new item in a feed the bot watches (its `feed` handler). */
+  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string }, name?: string): Promise<Run> {
+    return this.run({
+      kind: "feed", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, feed: { url, ...(name ? { name } : {}) },
+      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: new Date().toISOString(), author: null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
+    } as BotEvent);
+  }
+
+  /** New entries in the ER:LC private server's logs (its `erlc` handler). */
+  erlc(entries: unknown[], server = { id: "erlc-1", name: "Test County" }): Promise<Run> {
+    return this.run({ kind: "erlc", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, server, entries } as BotEvent);
   }
 
   /** A message in a channel's history, as fetchMessages reads it back (oldest first), with a Discord-like id. */

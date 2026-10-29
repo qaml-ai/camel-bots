@@ -23,11 +23,12 @@ export default defineModule({
 Handlers (all optional) get `(event, ctx, core)`: `message` (every module in order, until one returns `STOP`),
 `command` (its commands, by group and name), `interaction` (customIds starting `<id>:`, and its commands' forms),
 `timer`, `job`, `schedule` (its manifest schedules), `agent`, `reaction`, `member`, `messageEdited`, `messageDeleted`,
-`voice`, `boost`, `audit`, `speech`, `authorized`, `recording`, `presence`, `twitch` (each heard by every module that has
-one), `webhook` (its own hooks, named `<id>` or `<id>-…`), `tools`; and the hooks `panelText(guild)` (lines on its
+`voice`, `boost`, `audit`, `speech`, `authorized`, `recording`, `presence`, `twitch`, `feed`, `erlc` (each heard by
+every module that has one), `webhook` (its own hooks, named `<id>` or `<id>-…`), `tools`; and the hooks `panelText(guild)` (lines on its
 /settings page), `settingsChanged(guild, changed)`, `recheck(guild, purpose)` and `sweep(sweep)`, below. Manifest flags
 (`mentionRoles`, `manageRoles`, `presence`, `robloxRanks`…) are OR'd across modules; `twitch` channels and events are
-joined, so a twitch handler checks `event.action` and whether the channel is one it wants.
+joined, so a twitch handler checks `event.action` and whether the channel is one it wants; `feeds` are joined (a feed
+handler keeps to its own URLs); `erlc` names one key secret for the bot and joins the log kinds.
 
 - **Each module's part of an event runs alone, in its own transaction** (a message handler, a timer, a job, a bus
   listener, a hook): a throw undoes that module's writes, is logged with its id and counted, and the other modules go
@@ -190,6 +191,11 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `core.mayActOn(guild, actor, target, verb)` (null, or why not: not themselves, never the owner, else by the order of
   roles; needs `roles` or `moderation`), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
+- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
+  "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
+  choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
+  an embed (embeds never ping).
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.
