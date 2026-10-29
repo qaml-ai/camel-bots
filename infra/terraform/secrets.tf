@@ -31,6 +31,7 @@ locals {
     CAMELRUN_WEBHOOK_SECRET    = "Signing secret (whsec_…) of camelRun's webhook endpoint for voice.* events (src/app/voice.ts)."
     ROBLOX_CLIENT_ID           = "Client id of camel's Roblox OAuth app (create.roblox.com), for the Roblox link page (src/api/roblox-link.ts)."
     ROBLOX_CLIENT_SECRET       = "Client secret of camel's Roblox OAuth app, for the Roblox link page."
+    ERLC_API_KEY               = "camel's PRC (ER:LC) public application key: ctx.roblox.erlc sends it, and the ER:LC log feed needs it (src/app/erlc.ts)."
     TWITCH_CLIENT_ID           = "Client ID of camel's Twitch application (dev.twitch.tv): bots' ctx.twitch and go-live alerts (src/app/twitch.ts)."
     TWITCH_CLIENT_SECRET       = "Client secret of camel's Twitch application: its app access token."
     TWITCH_EVENTSUB_SECRET     = "Signs Twitch's EventSub webhooks to /webhooks/twitch (10-100 characters; openssl rand -hex 32)."
@@ -61,6 +62,8 @@ locals {
     var.inject_camelrun_webhook_secret ? { CAMELRUN_WEBHOOK_SECRET = aws_secretsmanager_secret.optional["CAMELRUN_WEBHOOK_SECRET"].arn } : {},
     # The Roblox link page's sign-in with Roblox (both together); without them it links by a profile code only.
     var.inject_roblox_oauth ? { for name in local.roblox_oauth_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
+    # ER:LC: PRC refuses one address reading many servers without it; the log feed runs only with it.
+    var.inject_erlc_api_key ? { ERLC_API_KEY = aws_secretsmanager_secret.optional["ERLC_API_KEY"].arn } : {},
     # Twitch for bots: the three together; without them a node runs with Twitch off.
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
   )
@@ -104,6 +107,12 @@ variable "inject_camelrun_webhook_secret" {
   description = "Give the tasks CAMELRUN_WEBHOOK_SECRET (camelRun's voice.* webhooks). Only once camel-bots/CAMELRUN_WEBHOOK_SECRET has a value (infra/apply.sh refuses). Listening also needs VOICE=on in app_env (docs/operations/README.md). Then roll the services."
   type        = bool
   default     = true
+}
+
+variable "inject_erlc_api_key" {
+  description = "Give the tasks ERLC_API_KEY (camel's PRC application key: ctx.roblox.erlc and the ER:LC log feed; docs/operations/roblox.md). Only once it has a value (infra/apply.sh refuses). Then roll the services."
+  type        = bool
+  default     = false
 }
 
 variable "inject_roblox_oauth" {

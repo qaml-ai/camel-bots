@@ -188,7 +188,7 @@ beforeEach(async () => {
   await directory.upsertBot({ id: "rank1", name: "ranker" });
   await directory.bind("rank1", GUILD, [BOUND]);
 });
-const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 2 } };
+const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, expressions: 10, events: 5, messages: 500, joins: 50, voice: 60, ranks: 2, erlc: 20 } };
 const discordHost = (user = ANA, logs: string[] = []) => {
   const event: MessageEvent = { kind: "message", bot: "rank1", guild: GUILD, channel: BOUND, user: { id: user, name: "x" }, at: Date.now(), delivery: snowflake(), message: { id: snowflake(), content: "!promote", mentionsBot: true } };
   return new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, breaker,
@@ -329,4 +329,31 @@ test("without camel's Roblox app the page links by a code in the profile's About
   for (const [name, value] of ana.jar) again.jar.set(name, value);
   const done = await again.post(`${LINK_PATH}/check`);
   assert.match(await done.text(), /Linked to Builder.*take the code out/s);
+});
+
+test("ctx.roblox.erlc's host: the key from the manifest's secret (or the one named), commands need erlcCommands, bans are ledgered as erlcBan", async () => {
+  const { Erlc } = await import("../src/app/erlc.ts");
+  const sent: string[] = [];
+  const erlc = new Erlc({ base: "https://prc.test", fetch: (async (_url: string, init: RequestInit = {}) => {
+    sent.push(`${new Headers(init.headers).get("server-key")} ${init.body ?? ""}`);
+    return new Response(JSON.stringify(init.method === "POST" ? { message: "Success" } : { Name: "Tampa", JoinLogs: [] }), { status: 200 });
+  }) as typeof globalThis.fetch });
+  const acted: unknown[][] = [];
+  const keys: Record<string, string> = { TAMPA: "privateA-Server1", ERLC_SERVER_KEY: "privateB-Server2" };
+  const host = (manifest: RobloxHostOptions["manifest"], preview?: RobloxHostOptions["preview"]) => robloxHost({
+    roblox: new Roblox({ base: BASE, fetch: fakeRoblox().fetch }), links: new MemoryLinks() as unknown as RobloxLinks, publicUrl: "https://bots.example", manifest, erlc,
+    sharesServer: async () => true, secret: async name => keys[name], act: async (...args) => { acted.push(args.slice(1, 4)); await args[6](); }, ...(preview ? { preview } : {}),
+  });
+  assert.equal((await host({ erlc: { secret: "TAMPA" } }).erlc(null)).id, "Server1");
+  assert.equal((await host({}).erlc(null)).id, "Server2");
+  assert.equal((await host({ erlc: { secret: "TAMPA" } }).erlc("ERLC_SERVER_KEY")).id, "Server2");
+  await assert.rejects(host({}).erlc("NOPE"), /needs the private server's key in the bot's secret NOPE/);
+  await assert.rejects(host({}).erlcCommand(null, ":h hi", {}), /needs `erlcCommands: true`/);
+  assert.deepEqual(await host({ erlcCommands: true }).erlcCommand(null, ":kick Ben", { reason: "rdm" }), { message: "Success" });
+  await host({ erlcCommands: true }).erlcCommand(null, ":h hi", {});
+  assert.deepEqual(acted, [["erlcBan", null, "Server2::kick Ben"], ["erlcCommand", null, "Server2::h hi"]]);
+  assert.deepEqual(sent.filter(line => line.includes("command")), ['privateB-Server2 {"command":":kick Ben"}', 'privateB-Server2 {"command":":h hi"}']);
+  const logs: string[] = [];
+  assert.match((await host({ erlcCommands: true }, { log: message => logs.push(message) }).erlcCommand(null, ":ban Ben", {})).message, /preview/);
+  assert.deepEqual(logs, ['would run ":ban Ben" in the ER:LC server; a preview never runs commands']);
 });

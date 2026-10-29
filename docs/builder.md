@@ -109,18 +109,7 @@ One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no n
 512 KB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
 read all its parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
 old probes (`Object.keys(ctx)`); never conclude an API is missing without rereading. Import them with `import type`;
-type the manifest and handlers with `satisfies`:
-
-```ts
-import type { Bot, Manifest, Tools } from "camel-bots";
-export const manifest = {
-  commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }],
-  schedules: [{ name: "daily", every: "0 9 * * *" }], // cron in UTC, or ms (60000 at least)
-} satisfies Manifest;
-export default {
-  async message(event, ctx) {}, async command(event, ctx) {}, async interaction(event, ctx) {}, async schedule(event, ctx) {},
-} satisfies Bot;
-```
+type the manifest and handlers with `satisfies` (an example: `read_guide` module).
 
 - Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.
 - Up to 100 commands: 25 at the top, the rest in groups (`group: "mod"`: `/<bot> mod ban`; 25 a group).
@@ -151,22 +140,8 @@ export default {
 
 A chat or character bot (support, a channel helper) is an agent from its first version, not `ctx.ai`: one per key,
 with history, the bot's tools, web search and streamed answers. After previewing it, quote a line of its answer
-(`agentAnswers`).
-
-```ts
-export const manifest = {
-  agents: { support: { instructions: "You are Acme's support agent.", builtins: ["web"], tools: ["lookup_order"] } },
-  messageEvents: "addressed",
-} satisfies Manifest;
-export const tools = {
-  lookup_order: { description: "Find an order", input: { type: "object", properties: { order: { type: "string" } } }, async run(args, ctx, call) {} },
-} satisfies Tools;
-export default {
-  async message(event, ctx) {
-    await ctx.agent(event.channel).send(event.message.content, { stream: true });
-  },
-} satisfies Bot;
-```
+(`agentAnswers`). `manifest.agents` (instructions, builtins, tools), `tools` (`satisfies Tools`),
+`ctx.agent(key).send(text, { stream: true })`; an example: `read_guide` agents.
 
 - `send` returns at once. `stream: true` writes the answer as the reply; `{ channel }` posts it there; without
   either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.

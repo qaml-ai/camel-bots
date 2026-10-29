@@ -68,3 +68,36 @@ links made stay.
 - Linking fails at Roblox's step: `roblox_link` `roblox_exchange_failed` with Roblox's status. A 400/401 is the client
   id or secret (rotated in Roblox's dashboard?) or the redirect URL not matching exactly.
 - `roblox_wrong_person`: a sign-in finished in another Discord account's browser; refused by design.
+
+## ER:LC (PRC's private server API)
+
+- **Reads and commands** (src/app/erlc.ts): `ctx.roblox.erlc(secret?)`, the private server's key in the bot's secret
+  ERLC_SERVER_KEY. A read is one `GET /v2/server` with every part, kept 5 s per server and shared. PRC's windows
+  (`X-RateLimit-Bucket`, `-Remaining`, `-Reset`) are kept per bucket; a 429 stops that bucket for its whole Retry-After
+  (PRC blocks clients that ask again sooner); a key refused three times in a row rests 10 minutes (PRC blocks clients
+  that keep failing; the owner regenerated it). `command()` needs the manifest's `erlcCommands` (publish card), is
+  ledgered, and bans, kicks and unbans count toward the breaker's `erlc` kind (moderation-breaker.md).
+- **Log feed** (src/app/erlc-feed.ts, erlc_feeds and erlc_servers): released bots with `erlc` and an `erlc` handler, not
+  paused and in a server. Every node syncs them each minute and reads due servers every 10 s (claims, `skip locked`),
+  one read per server for every bot hearing it, delivering new entries (50 an event) through the inbox. Failures
+  back off up to 10 minutes (`erlc_feed_failed` in the logs; `erlc_servers.last_error`). It runs only with
+  ERLC_API_KEY; without it a release with an `erlc` handler is refused, saying so.
+- **Why ERLC_API_KEY**: PRC answers requests made without an application key for many servers from one address with
+  403 code 2005, and says shared addresses aren't supported. Every bot on a node shares its NAT addresses, and about
+  13 of our busiest bots poll ER:LC today. A **public application** (free, PRC's API dashboard) gives the key; reads
+  then share one per-application limit. Its commands need each server's owner to authorize the app
+  (`https://api.erlc.gg/server-owners/server/<internal id>/authorize/<app id>`, the internal id being the key's part
+  after the dash) unless PRC designates it a **large application** (100+ servers regularly using it, a ticket in the
+  PRC Discord): apply for that only once camel bots serve 100 servers.
+
+### Turning on the ER:LC key
+
+1. At PRC's API dashboard (https://api.erlc.gg/developers/applications), signed in as camel's account, create an
+   application "camel bots": description, features (reads, log events, commands for owners' bots), privacy policy
+   `https://camelai.com/bot/privacy`, terms `https://camelai.com/bot/terms`. Copy its global API key (shown once).
+2. After the merge: `infra/apply.sh` creates `camel-bots/ERLC_API_KEY` (1 to add), then
+   `pbpaste | infra/secrets.sh set ERLC_API_KEY`.
+3. `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh inject_erlc_api_key=true`,
+   then roll (manual-secrets.md step 6).
+4. Check: the logs have no `erlc_unauthenticated_refused`; a bot with an `erlc` handler publishes; `erlc_servers` rows
+   get a `name` and no `last_error`.

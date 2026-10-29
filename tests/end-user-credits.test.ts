@@ -227,7 +227,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
 
   const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {

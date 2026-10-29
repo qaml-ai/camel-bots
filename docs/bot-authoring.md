@@ -2,10 +2,8 @@
 
 ## The API
 
-Every bot has its own SQLite database: `ctx.sql.exec(sql, ...params)` (→ `{ changes, lastInsertRowid }`),
-`ctx.sql.query(sql, ...params)` (→ rows), `ctx.sql.transaction(async sql => ...)` (a throw rolls it back), and
-`ctx.kv.get/set/delete/list(prefix)` (JSON values; `list` 1000 at most). Values go in `?` parameters, never in the
-text. Await each call before the next: they run one at a time.
+Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
+Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
 
 ## How events and your writes fit together
 
@@ -25,8 +23,9 @@ text. Await each call before the next: they run one at a time.
 
 ## Schedules and alarms
 
-- Schedules (the manifest's, `ctx.schedule.every`) and alarms (`ctx.schedule.at`) run the `schedule` handler; their
-  names share one namespace per bot. An alarm fires once, not once cancelled or replaced.
+- Schedules (the manifest's or `ctx.schedule.every`: cron in UTC, or ms, 60000 at least) and alarms
+  (`ctx.schedule.at`) run the `schedule` handler; their names share one namespace per bot. An alarm fires once, not once
+  cancelled or replaced.
 - A failed run isn't retried (write what it must not lose before it acts); none run while the bot is paused. One
   missed while the service was down fires once, late (`scheduledAt`, `firedAt`).
 
@@ -48,15 +47,12 @@ own fail only that statement: catch them to carry on.
 ## Threads, channels and history
 
 `channels: true` (Manage Channels, Manage Threads) and `history: true` (reading messages) in the manifest. The bot's
-channels: those it is in or made, and their threads. A ticket is a private thread in the bot's channel (`createThread`;
-one asked for in a thread is made in its channel) or a private channel (`createChannel` with `members`, `roles`,
-`permissions`); `editThread(id, { archived, locked })` closes a thread.
-
-- With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
-- 200 Discord actions per event and 200 per 10 s per bot; creates (threads, channels, roles) 100 per 20 s, waiting
-  while the event has time (for more, go on from `ctx.schedule.at`).
+channels: those it is in or made, and their threads. For tickets and membership changes, `read_guide` channels.
+- 200 Discord actions per event and per 10 s per bot; creates (threads, channels, roles) 100 per 20 s, waiting
+  while the event has time; for more, use `ctx.schedule.at`. A retried create gives the same.
 - 200 live channels the bot made per server (50 per category). Role creates count toward the moderation rate.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
+- `pins`; `manageExpressions` (emojis, stickers; copy); `scheduledEvents`.
 
 ## Moderation, roles, reactions and members
 

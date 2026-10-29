@@ -182,7 +182,16 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
   can't give rank 0 or 255, or roles above the key owner's. 30 a minute; past 60 in 10 minutes camel stops it for 30
   minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
-- Roleplay APIs that aren't Roblox's (ER:LC's, Melonly's) stay on `ctx.fetch` with the person's key in a secret.
+- ER:LC (PRC's private server API): `const server = ctx.roblox.erlc()`, the key in the bot's secret ERLC_SERVER_KEY
+  (`request_bot_secret`; they copy it from the private server's settings, ER:LC API). `server()`, `players()`,
+  `queue()`, `staff()`, `vehicles()`, `logs()`, `joinLogs()`, `killLogs()`, `commandLogs()`, `modCalls()`. Never
+  `ctx.fetch` to api.policeroleplay.community or api.erlc.gg.
+- New log entries (joins, kills, commands, mod calls, 911 calls): `erlc: { events: ["join", "leave"] }` and an `erlc`
+  handler (`event.entries`), not a schedule that polls and dedupes. Preview: kind `erlc` (`content` ":h hi" a command,
+  else `action` join or leave).
+- `server.command(":h Shift starting", { reason })` needs `erlcCommands: true`: 1 per 5 s per server; kicks and bans
+  count toward camel's runaway limit. Only on a staff command (`requires`) or a rule they asked for.
+- Other roleplay APIs (Melonly's) stay on `ctx.fetch` with the person's key in a secret.
 
 ## Twitch alerts
 
@@ -207,6 +216,11 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
 
 ## Tickets
+
+A ticket is a private thread in the bot's channel (`createThread`; one asked for in a thread is made in its
+channel) or a private channel (`createChannel` with `members`, `roles`, `permissions`);
+`editThread(id, { archived, locked })` closes a thread. With `roles: true` too, `addMember`, `removeMember` and
+`setPermissions` change a made channel's people later.
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
   reaches its `message` handler. That is how a ticket reads plain messages.
@@ -449,3 +463,96 @@ async function stripe(event, ctx) {
 ```
 Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook", webhook:"github", content:"{}",
 headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.
+
+## Game servers
+
+Use `ctx.games.status({ kind, host, port? })` for public game servers. No manifest flag, proxy, API key or
+`ctx.fetch` is needed. `kind` is `minecraft` (Java TCP server-list ping), `bedrock` (UDP RakNet), `source`
+(Source/CS2 A2S_INFO and best-effort A2S_PLAYER), or `fivem` (HTTP info.json and players.json).
+
+```ts
+const status = await ctx.games.status({ kind: "minecraft", host: "play.example.com" });
+await ctx.reply(status.online
+  ? `${status.motd ?? status.name ?? "Server"}: ${status.players.online}/${status.players.max}`
+  : "The server did not answer. Try again later.");
+```
+
+Give a hostname or IP, without a URL or port suffix. Default ports: Java 25565, Bedrock 19132, Source 27015,
+FiveM 30120; any other must be 1024 to 65535. For Java, omitting `port` enables Minecraft SRV lookup; an explicit port skips SRV. Source needs
+its query port, which can differ from its game port. Bedrock servers must support RakNet queries.
+
+The result has `online`, `players: { online, max, sample? }`, `latencyMs`, and when available `name`, `motd`,
+`version`, `map` and selected game-specific `raw` fields. Unknown counts are 0. Samples have at most 20 names;
+Java samples may include UUIDs. FiveM identifiers and endpoints are not returned. Raw data is at most 8 KiB,
+strings 1024 characters, arrays 20 items. Source player samples are optional; compressed Source replies are
+unsupported.
+
+An unreachable server, timeout or malformed reply returns `online: false`. Invalid input, private/local/reserved
+IP addresses (including DNS and SRV answers), and rate limits throw; catch them and explain the error. The
+whole query takes at most 3 seconds. Preview/test-channel calls are real read-only queries, just like `ctx.fetch`.
+
+Results, including offline, share a 45-second cache on each node. Poll on a schedule of at least a minute and
+reuse the result for commands. Per node: 60 calls/bot/minute, 300/owner/minute, 1000 total/minute, including cache
+hits; 300 uncached queries/minute and 32 in flight. Limits reset with the node. There is no AI charge. No server
+data is saved by this feature; save only what your bot needs.
+
+## Feeds
+
+Use native feeds for RSS 2.0, Atom, news, patch notes and YouTube uploads. Do not schedule XML fetching or write
+XML parsing and deduplication in the bot. Add `feeds: [{url: "https://example.com/feed.xml", name: "news"}]` to the
+manifest and `async feed(event, ctx) { await ctx.discord.send(savedChannel, event.item.title + " " + event.item.link); }`
+to its default export. Save the destination channel through a command; feed events have no channel, guild or user.
+YouTube: `https://www.youtube.com/feeds/videos.xml?channel_id=UC...` (the channel ID, not its @handle).
+
+`ctx.feeds.watch(url, name?)`, `.unwatch(url)` and `.list()` manage dynamic subscriptions; manifest subscriptions
+are changed in the manifest. Each URL is polled once for every bot watching it, every 5-15 minutes; failures back
+off to six hours. A new subscription's first poll sends no old items; after that each new item ID is a `feed` event,
+oldest first, at most the 10 newest a poll. Paused bots skip items. An item whose text changes is not sent again.
+
+`event.feed` is `{url, name?}`. `event.item` has `id`, `title`, `link`, `published` (ISO time or null), `author`
+(text or null), `summary` (plain text, 4000 characters maximum) and optional `image` URL. Treat all as untrusted
+site content. `ctx.feeds.read(url)` returns the latest 50 items, newest first, cached for five minutes. Use it for
+"show latest" commands. Preview: `{kind: "feed", feed: "https://example.com/feed.xml"}` runs the latest item as a
+fake event. Preview never adds or removes live subscriptions; watch/unwatch there throw.
+
+Limits: 20 subscriptions per bot, 100 per owner; reads 30 per owner a minute; a feed 1 MiB. Seen IDs are kept for
+30 days (1000 a feed): an item reappearing after that may be sent again. HTTPS only, public addresses only, up to 3
+redirects. A site that answers HTML or 403 is a failure (`read` throws): it blocks the platform; ask for an
+accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.
+
+## Module example
+
+```ts
+import type { Bot, Manifest, Tools } from "camel-bots";
+export const manifest = {
+  commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }],
+  schedules: [{ name: "daily", every: "0 9 * * *" }], // cron in UTC, or ms (60000 at least)
+} satisfies Manifest;
+export default {
+  async message(event, ctx) {}, async command(event, ctx) {}, async interaction(event, ctx) {}, async schedule(event, ctx) {},
+} satisfies Bot;
+```
+
+## Agent example
+
+```ts
+export const manifest = {
+  agents: { support: { instructions: "You are Acme's support agent.", builtins: ["web"], tools: ["lookup_order"] } },
+  messageEvents: "addressed",
+} satisfies Manifest;
+export const tools = {
+  lookup_order: { description: "Find an order", input: { type: "object", properties: { order: { type: "string" } } }, async run(args, ctx, call) {} },
+} satisfies Tools;
+export default {
+  async message(event, ctx) {
+    await ctx.agent(event.channel).send(event.message.content, { stream: true });
+  },
+} satisfies Bot;
+```
+
+## Storage calls
+
+- `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
+- `ctx.sql.query(sql, ...params)` → rows.
+- `ctx.sql.transaction(async sql => ...)`: a throw rolls it back.
+- `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.

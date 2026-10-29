@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -32,16 +32,25 @@ test("every catalog entry, and core alone, assembles to a bot that checks clean:
     console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
     sizes.set(name, checked.bundleBytes);
   }
-  // The bundle budget (template-harness.ts): core's, each module's own share, and every module at once under the limit.
+  // The bundle budget (template-harness.ts): core's, each module's own share by its tier, and the commonest all-in-one
+  // and every combo under the limit with room for the bot's own code.
   const core = sizes.get("core alone")!;
   assert.ok(core <= BUNDLE_BUDGET.core, `core alone bundles to ${core} bytes: its budget is ${BUNDLE_BUDGET.core}`);
-  for (const entry of readCatalog().filter(found => found.kind === "module")) {
+  const catalog = readCatalog();
+  for (const entry of catalog.filter(found => found.kind === "module")) {
     const own = sizes.get(entry.id)! - core;
-    assert.ok(own <= BUNDLE_BUDGET.module, `${entry.id} adds ${own} bytes to core's bundle: a module's budget is ${BUNDLE_BUDGET.module}`);
+    assert.ok(own <= BUNDLE_BUDGET.module(entry.id), `${entry.id} adds ${own} bytes to core's bundle: its tier's budget is ${BUNDLE_BUDGET.module(entry.id)}`);
   }
-  const everything = await bundleSize(readCatalog().filter(found => found.kind === "module").map(found => found.id), pool);
-  assert.ok(everything.bytes <= BUNDLE_BUDGET.limit, JSON.stringify(everything));
-  console.log(JSON.stringify({ template: "every module at once", bundleBytes: everything.bytes, ofLimit: everything.share }));
+  const built = new Set(catalog.map(entry => entry.id));
+  const sets: Array<[string, string[]]> = [
+    ["the commonest all-in-one", ALL_IN_ONE.filter(id => built.has(id))],
+    ...catalog.filter(entry => entry.kind === "combo").map((entry): [string, string[]] => [entry.id, entry.modules ?? []]),
+  ];
+  for (const [name, ids] of sets) {
+    const together = await bundleSize(ids, pool);
+    assert.ok(together.bytes <= BUNDLE_BUDGET.limit - BUNDLE_BUDGET.ownCode, `${name} (${ids.join(", ")}): ${JSON.stringify(together)}, leaving under ${BUNDLE_BUDGET.ownCode} bytes for the bot's own code`);
+    console.log(JSON.stringify({ template: name, modules: ids, bundleBytes: together.bytes, ofLimit: together.share }));
+  }
 });
 
 /** A bot of catalog modules and a test module of its own (lib/probe/index.ts), composed last. */

@@ -20,6 +20,7 @@ export function eventSubject(bot: ActivityBot, event: Pick<Activity, "kind" | "n
   if (event.kind === "twitch") return "a Twitch alert";
   if (event.kind === "presence") return event.name === "offline" ? "someone going offline" : event.name === "status" ? "a status change" : "someone coming online";
   if (event.kind === "recording") return "a voice recording ending";
+  if (event.kind === "erlc") return "ER:LC server logs";
   return "a message";
 }
 
@@ -61,6 +62,8 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   if (event.kind === "presence") return { who: null, action: event.name === "offline" ? "Someone went offline" : event.name === "status" ? "Someone changed their status" : "Someone came online", code: null, forWhom: null, where: null };
   if (event.kind === "authorized") return { who, action: who ? "authorized it to add them to servers" : "Someone authorized it", code: null, forWhom: null, where: null };
   if (event.kind === "recording") return { who: null, action: "A voice recording ended", code: null, forWhom: null, where };
+  // An ER:LC event's name is how many log entries it brought.
+  if (event.kind === "erlc") return { who: null, action: event.name && event.name !== "1" ? `${event.name} new ER:LC log entries` : "A new ER:LC log entry", code: null, forWhom: null, where: null };
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 

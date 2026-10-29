@@ -5,6 +5,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { clip, opsEvent } from "./events.ts";
+import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
@@ -81,6 +82,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           return json({ bot: await Q.bot(db, ids[0]) });
         }
         case "errors": return json(await Q.errors(db, Q.sinceSeconds(query.get("since"), "1h")));
+        case "fetch_hosts": {
+          const days = Number(query.get("days") ?? 7);
+          if (!Number.isInteger(days) || days < 1 || days > 30) return json({ error: "days must be an integer from 1 to 30" }, 400);
+          return json({ rows: await fetchHosts(db, config.team ?? [], days) });
+        }
         case "apps": return json({ apps: await Q.apps(db) });
         case "signups": return json(await Q.signups(db, Q.sinceSeconds(query.get("since"), "24h")));
         case "inbox": return json(await Q.inbox(db));
@@ -105,7 +111,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         }
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

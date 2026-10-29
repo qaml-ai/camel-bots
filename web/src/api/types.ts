@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
+import { SAFETY_DEFAULTS } from "@shared/safety-limits";
 import type { APP_ERROR_REASONS, APP_ERROR_STAGES, AppPage } from "@shared/app-start";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
@@ -496,7 +497,7 @@ export const botSchema = z.object({
   safetyLimits: z
     .object({
       moderationPerMinute: z.number(), queue: z.boolean(),
-      breaker: z.object({ members: z.number(), channels: z.number(), roles: z.number(), messages: z.number(), joins: z.number(), voice: z.number(), ranks: z.number() }),
+      breaker: z.object({ members: z.number(), channels: z.number(), roles: z.number(), expressions: z.number().default(SAFETY_DEFAULTS.breaker.expressions), events: z.number().default(SAFETY_DEFAULTS.breaker.events), messages: z.number(), joins: z.number(), voice: z.number(), ranks: z.number(), erlc: z.number() }),
       setBy: z.string(), setAt: z.string(),
     })
     .optional(),
@@ -666,6 +667,8 @@ export const manifestSchema = z.object({
     const parsed = commandSchema.safeParse(command);
     return parsed.success ? [parsed.data] : [];
   })),
+  /** Its feeds (RSS/Atom URLs), each optionally named. */
+  feeds: z.array(z.object({ url: z.string(), name: z.string().optional() })).optional(),
   /** Its schedules: a cron string or an interval in ms each. */
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
   /** Its forms by name, which its buttons (and commands) open. */
@@ -687,7 +690,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -806,7 +809,7 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
       action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional(),
@@ -834,6 +837,8 @@ export const previewRunSchema = z.object({
       attachments: z
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
         .optional(),
+      /** feed: the feed whose latest item ran. */
+      feed: z.string().optional(),
       /** schedule: which fired; `once`, an alarm; `auto`, one that went off by itself. */
       webhook: z.string().optional(),
       schedule: z.string().optional(),
@@ -871,6 +876,7 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
     fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
   }
   | { kind: "webhook"; webhook: string; content?: string; headers?: Record<string, string> }
+  | { kind: "feed"; feed: string }
   | { kind: "schedule"; schedule: string }
   /** Someone joining or leaving the server, reacting to a message, or editing or deleting theirs. */
   | { kind: "member"; action: "join" | "leave" }
@@ -938,7 +944,7 @@ export const botChangesSchema = z.object({
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
   /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */
