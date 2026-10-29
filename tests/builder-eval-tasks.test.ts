@@ -133,7 +133,7 @@ async function customLeveling(): Promise<Record<string, string>> {
   const roles = `  let roles: string[] | undefined;
   if (settings.ignoredRoles.length || settings.bonusRoles.length) {
     if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-    roles = (await ctx.discord.fetchMember(guild, event.user.id))?.roles ?? [];
+    roles = (await core.member(guild, event.user.id))?.roles ?? [];
     if (hasAnyRole(roles, settings.ignoredRoles)) return;
   }
   const multiplier = roles && hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`;
@@ -143,7 +143,7 @@ async function customLeveling(): Promise<Record<string, string>> {
     "lib/leveling/settings.ts": settings.replace(message, `default: "GG {name}, you reached level {level}!"`),
     "lib/leveling/earn.ts": earn.replace(roles, `  // The server's Booster role earns double XP (the owner asked), as the bonus XP roles from /settings earn more.
   if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-  const roles = (await ctx.discord.fetchMember(guild, event.user.id))?.roles ?? [];
+  const roles = (await core.member(guild, event.user.id))?.roles ?? [];
   if (hasAnyRole(roles, settings.ignoredRoles)) return;
   const boosters = (await ctx.discord.listRoles(guild)).filter(role => role.name.toLowerCase() === "booster").map(role => role.id);
   const multiplier = hasAnyRole(roles, boosters) ? 2 : hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`),
