@@ -29,14 +29,27 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 
 ## Build and test
 
-Node 22 (as CI; under Node 23 node:sqlite breaks a test), a C compiler and Rust.
+**Full suites run on the devbox, not on the laptop** (other agents share it). From a worktree with everything
+committed:
+
+```sh
+scripts/devbox-test                                # CI's test and web checks, about 7 minutes
+scripts/devbox-test --targeted tests/api.test.ts   # chosen files
+```
+
+It tests HEAD, unpushed commits included, in its own checkout and Postgres on `camel-devbox`, streams the output and
+exits with the run's status. Run it in the background: a full run comes close to a 10-minute tool timeout. Options and
+how it works: [docs/ci.md](docs/ci.md#devbox-tests). If Tailscale asks for a browser sign-in, stop and ask Miguel.
+
+Iterating locally, or running everything when the devbox is down, needs Node 22 (as CI; under Node 23 node:sqlite
+breaks a test), a C compiler and Rust.
 
 ```sh
 npm ci
 npm run build:native        # the SQLite guard; `npm test` runs it first anyway
 npm run build:v8-exec       # once (Rust); without it the v8-exec tests skip locally
 npm run typecheck
-npm test                    # every tests/*.test.ts, four files at a time
+npm test                    # every tests/*.test.ts, four files at a time; prefer the devbox
 ```
 
 - **Postgres for tests**: `TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`. Start one
@@ -59,8 +72,8 @@ npm test                    # every tests/*.test.ts, four files at a time
 - A flaky test is fixed, not rerun until green: [docs/ci.md](docs/ci.md#when-main-is-red).
 - **CI costs money; spend it once.** Every push runs the whole matrix on paid runners, and at times CI has cost more
   than the AI it tests. So:
-  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `npm test` before you push
-    a change that reaches widely.
+  - Run the files your change touches locally first (above), plus `npm run typecheck`. Run `scripts/devbox-test`
+    before you push a change that reaches widely.
   - Push when the change is ready: batch fixes into one push, never push to "see what CI says", and rebase once
     rather than on every main commit.
   - Iterate on a draft PR; mark it ready once it passes locally. A red CI run means look at its log and fix locally,
