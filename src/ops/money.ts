@@ -12,8 +12,8 @@ import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, CREDIT_PRODUCTS, type CreditProduc
  *
  * Sales, refunds, plans and buyers are our purchase records (migrations/134_paid_credits.sql, src/app/purchases.ts),
  * at Discord's list prices. What people spent from their balances, and what they hold, are camelRun's: the watcher
- * copies them (captureCreditDays, migrations/136_credit_days.sql), as it does camelRun's meter (src/ops/spend.ts), which
- * is the AI bill here. Application Test Mode purchases (entitlement type 4) are in no figure but `tests`; the team's
+ * copies them (captureCreditDays, migrations/202610291935_credit_days.sql), as it does camelRun's meter
+ * (src/ops/spend.ts), which is the AI bill here. Application Test Mode purchases (entitlement type 4) are in no figure but `tests`; the team's
  * accounts are left out of paid spend and balances, since their test purchases' credits are real credits in camelRun.
  *
  * What we keep of a sale is an estimate: Discord takes 6% and then 15% of the rest, and about a point goes to tax
@@ -207,12 +207,14 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     db.query(`select product, count(*)::int as n, coalesce(sum(credits), 0)::bigint as credits from credit_purchases
       where product <> 'plan' and not test and not deleted and granted_at is not null group by 1
       union all select 'plan', count(*)::int, coalesce(sum(credits), 0)::bigint from credit_plan_months where not test and granted_at is not null and not clawed_back`),
-    // Published bots without the line now: their owner's plan, or switched off and paid for (src/discord/made-with-off.ts).
+    // Published bots without the line now (src/discord/made-with-off.ts LINE_OFF_SQL): switched off, and one of the bots
+    // its owner's camelBot Plus covers (`plan_at`, MADE_WITH_PLAN_BOTS of them), or else paid for through a time to come.
     db.query(`select count(*) filter (where plan)::int as plan_bots, count(*) filter (where paid and not plan)::int as paid_bots,
-        count(distinct b.owner) filter (where plan)::int as plan_people
-      from (select b.bot, b.owner, exists (select 1 from made_with_owners mo where mo.owner = b.owner and mo.plan) as plan,
-          exists (select 1 from made_with_off mw where mw.bot = b.bot and mw.off and mw.paid_through > now()) as paid
-        from app_bots b where exists (select 1 from bot_releases r where r.bot = b.bot) and ${outside("b.owner")}) b`, [team]),
+        count(distinct owner) filter (where plan)::int as plan_people
+      from (select b.owner, mw.paid_through > now() as paid,
+          mw.plan_at is not null and exists (select 1 from made_with_owners mo where mo.owner = b.owner and mo.plan) as plan
+        from made_with_off mw join app_bots b using (bot)
+        where mw.off and exists (select 1 from bot_releases r where r.bot = b.bot) and ${outside("b.owner")}) b`, [team]),
     db.query(`with builder as (
         select subject as owner, min(at) as at from ops_events
         where kind = 'builder_budget' and subject is not null and at > now() - make_interval(days => $2) and ${outside("subject")} group by 1

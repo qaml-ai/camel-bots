@@ -80,14 +80,20 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
   await db.query(`insert into credit_spends (key, owner, credits, spent_at) values ('made-with:a', $1, 100, now()), ('made-with:t', $2, 100, now())`, [ANA, TEAM]);
   // Active builders: Ana, Cy and Fay (and the team, left out); Ana and Cy bought.
   for (const owner of [ANA, CY, FAY, TEAM]) await db.query("insert into builder_daily (owner, day, source, messages) values ($1, (now() at time zone 'utc')::date, 'web', 3)", [owner]);
-  // Without the line: Ana's bot, switched off and paid for; Bo's two published bots, by his plan (his draft isn't published).
+  // Without the line: Ana's bot, switched off and paid for; Bo's two published bots, switched off and covered by his plan
+  // (his draft isn't published; his third bot is on). The team's is left out.
   for (const [bot, owner, published] of [["b-ana", ANA, true], ["b-bo-1", BO, true], ["b-bo-2", BO, true], ["b-bo-draft", BO, false], ["b-team", TEAM, true]] as const) {
     await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
     if (!published) continue;
     await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [bot]);
     await db.query("insert into bot_releases (bot, version) values ($1, 1)", [bot]);
   }
-  await db.query("insert into made_with_off (bot, off, paid_through) values ('b-ana', true, now() + interval '20 days')");
+  await db.query("insert into app_bots (bot, owner) values ('b-bo-on', $1)", [BO]);
+  await db.query("insert into bot_versions (bot, version, script, manifest) values ('b-bo-on', 1, '', '{}')");
+  await db.query("insert into bot_releases (bot, version) values ('b-bo-on', 1)");
+  await db.query(`insert into made_with_off (bot, off, paid_through, plan_at) values ('b-ana', true, now() + interval '20 days', null),
+    ('b-bo-1', true, null, now()), ('b-bo-2', true, now() + interval '3 days', now()), ('b-bo-draft', true, null, now()), ('b-bo-on', false, null, null),
+    ('b-team', true, null, now())`);
   await db.query("insert into made_with_owners (owner, plan) values ($1, true), ($2, true)", [BO, TEAM]);
   // Ran out: Ana and Fay at camel-builder's day; Cy's bot used its free AI and he was sent the buy buttons; Gil holds
   // credits (skipped: not out of anything). Ana and Cy bought within 7 days after.

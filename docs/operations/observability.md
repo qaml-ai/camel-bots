@@ -275,7 +275,7 @@ rests on camelRun's count of each person's `builder` bucket, read as messages co
 What do paid credits sell and cost (docs/paid-credits.md)? Sales, refunds, plans and buyers are our purchase records
 (`credit_purchases`, `credit_plan_months`, `credit_subscriptions`, `credit_spends`; migrations/134_paid_credits.sql).
 What people spend from their balances, and what they hold, are camelRun's own, so the watcher copies them while paid
-credits are on (`CREDIT_SKUS` set; src/ops/money.ts `captureCreditDays`, migrations/136_credit_days.sql):
+credits are on (`CREDIT_SKUS` set; src/ops/money.ts `captureCreditDays`, migrations/202610291935_credit_days.sql):
 
 | table | what | from |
 |---|---|---|
