@@ -11,8 +11,11 @@ export interface EventBase {
   bot: string;
   guild: Snowflake | null;
   channel: Snowflake;
-  /** `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who (a reaction's removal). */
-  user: { id: Snowflake; name: string; avatar?: string };
+  /**
+   * `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who
+   * (a reaction's removal). `serverTag`: the server tag their profile shows, when Discord sends one.
+   */
+  user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
   /** Epoch ms. */
   at: number;
   /**
@@ -708,6 +711,9 @@ export interface GuildRole {
   managed: boolean;
 }
 
+/** A server tag someone shows on their profile (Discord's "primary guild"): its text, its server, and its badge's URL. */
+export interface ServerTag { text: string; guild: Snowflake; badge?: string }
+
 /** A server member, as fetchMember gives it. */
 export interface GuildMember {
   id: Snowflake;
@@ -721,6 +727,8 @@ export interface GuildMember {
   joinedAt: number;
   /** Epoch ms, while they are timed out. */
   timedOutUntil?: number;
+  /** The server tag their profile shows, when they show one. */
+  serverTag?: ServerTag;
 }
 
 /** A server, as getServer gives it: counts are Discord's estimates (`members`, `online`), as its invite screens show. */

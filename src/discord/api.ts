@@ -3,7 +3,7 @@
  * we touch are typed; everything else Discord sends is ignored.
  */
 
-import type { Snowflake } from "../types.ts";
+import type { ServerTag, Snowflake } from "../types.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_API_BASE = `https://discord.com/api/v${API_VERSION}`;
@@ -196,6 +196,8 @@ export interface RawUser {
   global_name?: string | null;
   avatar?: string | null;
   bot?: boolean;
+  /** Their server tag, as their profile shows it: shown only while `identity_enabled`. */
+  primary_guild?: { identity_guild_id?: Snowflake | null; identity_enabled?: boolean | null; tag?: string | null; badge?: string | null } | null;
 }
 
 export interface RawMember {
@@ -371,7 +373,18 @@ export function avatarUrl(user: Pick<RawUser, "id" | "avatar">, member?: Pick<Ra
   return `${CDN}/embed/avatars/${index}.png`;
 }
 
-/** Who did something, as events carry them: their id, name in the server, and avatar. */
-export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string } {
-  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild) };
+/**
+ * Someone's server tag (Discord's "primary guild"), as their profile shows it: its text, the server it stands for and
+ * its badge (a PNG on Discord's CDN), or undefined when they show none.
+ */
+export function serverTag(user: Pick<RawUser, "primary_guild">): ServerTag | undefined {
+  const tag = user.primary_guild;
+  if (!tag?.identity_enabled || !tag.tag || !tag.identity_guild_id) return undefined;
+  return { text: tag.tag, guild: tag.identity_guild_id, ...(tag.badge ? { badge: `${CDN}/guild-tag-badges/${tag.identity_guild_id}/${tag.badge}.png?size=64` } : {}) };
+}
+
+/** Who did something, as events carry them: their id, name in the server, avatar, and server tag when they show one. */
+export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string; serverTag?: ServerTag } {
+  const tag = serverTag(user);
+  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild), ...(tag ? { serverTag: tag } : {}) };
 }

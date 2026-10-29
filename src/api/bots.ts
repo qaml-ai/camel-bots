@@ -56,6 +56,8 @@ export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "
 /** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
 export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
+/** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
+export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
 
@@ -1313,7 +1315,7 @@ export class Bots {
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
-    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who) }, at: Date.now() };
+    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who), ...(person === PREVIEW_PEOPLE.sam ? { serverTag: { ...PREVIEW_SERVER_TAG } } : {}) }, at: Date.now() };
     // Alex and Sam are members without any permission; the person is the test server's owner. A command that needs
     // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
     const refuse = (spec: Parameters<typeof missingPermissions>[0], command: string) => {

@@ -15,8 +15,9 @@ declare module "camel-bots" {
     /**
      * Who did it: their id, display name and avatar (a PNG URL on Discord's CDN, their server avatar first; absent only on
      * a reaction's removal): an embed's `thumbnail: { url: event.user.avatar }`, a layout's thumbnail, or ctx.ai's images.
+     * `serverTag`: the server tag their profile shows (Discord's "primary guild"), when they show one.
      */
-    user: { id: Snowflake; name: string; avatar?: string };
+    user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
     /** When, in epoch ms. */
     at: number;
   }
@@ -186,8 +187,8 @@ declare module "camel-bots" {
     action: "join" | "leave";
     guild: Snowflake;
     channel: null;
-    /** `avatar`: as EventBase's (a welcome card's picture). */
-    user: { id: Snowflake; name: string; avatar?: string };
+    /** `avatar` and `serverTag`: as EventBase's (a welcome card's picture). */
+    user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
     /** `bot`: an app joining or leaving; `joinedAt` (epoch ms) on a join. */
     member: { bot: boolean; joinedAt?: number };
   }
@@ -231,7 +232,7 @@ declare module "camel-bots" {
     guild: Snowflake;
     channel: Snowflake | null;
     from?: Snowflake;
-    user: { id: Snowflake; name: string; avatar?: string };
+    user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
     member: { bot: boolean };
   }
 
@@ -984,7 +985,15 @@ declare module "camel-bots" {
     joinedAt: number;
     /** Epoch ms, while they are timed out. */
     timedOutUntil?: number;
+    /** The server tag their profile shows, when they show one. */
+    serverTag?: ServerTag;
   }
+
+  /**
+   * A server tag someone shows on their profile (Discord's "primary guild"): its text ("CAML"), the server it stands for
+   * (often not one of the bot's), and its badge's URL. Absent when they show none.
+   */
+  export interface ServerTag { text: string; guild: Snowflake; badge?: string }
 
   export interface ThreadOptions {
     /** 1-100 characters. */

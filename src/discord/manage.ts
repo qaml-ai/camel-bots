@@ -9,7 +9,7 @@ import type {
   AuditAction, AuditEntry, AuditLogOptions, BanOptions, ChannelInfo, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
-import { Permissions, avatarUrl, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
+import { Permissions, avatarUrl, displayName, isSnowflake, serverTag, snowflakeTime, type RawMessage, type RawUser } from "./api.ts";
 import { attachmentsOf, embedsOf } from "./messages.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
@@ -518,14 +518,15 @@ export const guildRole = (raw: { id: Snowflake; name: string; color?: number; po
 
 /** A member from Discord's REST API as `fetchMember` gives it. */
 export function guildMember(raw: {
-  user: { id: Snowflake; username: string; global_name?: string | null; avatar?: string | null; bot?: boolean }; nick?: string | null; avatar?: string | null; roles?: Snowflake[]; joined_at?: string;
+  user: RawUser; nick?: string | null; avatar?: string | null; roles?: Snowflake[]; joined_at?: string;
   communication_disabled_until?: string | null;
 }, guild: Snowflake): GuildMember {
   const joined = raw.joined_at ? Date.parse(raw.joined_at) : NaN;
   const until = raw.communication_disabled_until ? Date.parse(raw.communication_disabled_until) : NaN;
+  const tag = serverTag(raw.user);
   return {
     id: raw.user.id, name: raw.nick || raw.user.global_name || raw.user.username, avatar: avatarUrl(raw.user, raw, guild), bot: raw.user.bot === true, roles: raw.roles ?? [],
-    joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}),
+    joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}), ...(tag ? { serverTag: tag } : {}),
   };
 }
 

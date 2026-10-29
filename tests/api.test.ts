@@ -478,7 +478,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       async reaction(event, ctx) {
         if (event.action === "add" && event.emoji === "✅") await ctx.discord.addRole(event.guild!, event.user.id, "100000000000000012", { reason: "verified" });
       },
-      async member(event, ctx) { await ctx.discord.send("100000000000000001", \`\${event.action} \${event.user.name}\`); },
+      async member(event, ctx) { await ctx.discord.send("100000000000000001", \`\${event.action} \${event.user.name}\${event.user.serverTag ? \` [\${event.user.serverTag.text}]\` : ""}\`); },
     } satisfies Bot;`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["roles", "reactions", "members"]);
   const reacted = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "✅", messageId: "900000000000000123", as: "alex" })).body;
@@ -486,7 +486,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([reacted.request.kind, reacted.request.emoji, reacted.request.action, reacted.actions[0].note], ["reaction", "✅", "add", "Gave role Member to Alex (reason: verified) (a preview changes nothing in Discord)"]);
   const joined = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "member", action: "leave", as: "sam" })).body;
   assert.equal(joined.outcome.ok, true, joined.outcome.error);
-  assert.equal(joined.actions[0].message.content, "leave Sam");
+  // Sam shows a server tag (PREVIEW_SERVER_TAG), as a member may.
+  assert.equal(joined.actions[0].message.content, "leave Sam [TEST]");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "not an emoji" })).status, 400);
   // Roles it didn't make and pings past users: publishing shows those too.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";

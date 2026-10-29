@@ -10,6 +10,7 @@ import { AppFlags, appIntents, sharedIntents } from "../src/discord/apps.ts";
 import { dispatchKey, gatewayHandler } from "../src/discord/gateway.ts";
 import { emojiText, routeAppMember, routeAppReaction, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "../src/discord/guild-events.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
+import { guildMember } from "../src/discord/manage.ts";
 
 const APP_USER = "500000000000000009";
 const GUILD = "100000000000000001";
@@ -82,6 +83,19 @@ test("a member joining or leaving reaches the bots in that server that ask for m
   assert.deepEqual(left.map(e => [e.action, e.member]).at(0), ["leave", { bot: true }]);
   assert.deepEqual(await routeMember(directory, APP_USER, "join", member({ user: { id: APP_USER, username: "camel", bot: true } })), []);
   assert.deepEqual(await routeMember(directory, APP_USER, "join", member({ guild_id: OTHER_GUILD })), []);
+});
+
+test("a member's server tag (Discord's primary guild) is on event.user while their profile shows it, with its badge", async () => {
+  const tagged = { id: ANA, username: "ana", global_name: "Ana", primary_guild: { identity_guild_id: OTHER_GUILD, identity_enabled: true, tag: "CAML", badge: "abc123" } };
+  const [joined] = await routeMember(directory, APP_USER, "join", member({ user: tagged }));
+  assert.deepEqual(joined!.user.serverTag, { text: "CAML", guild: OTHER_GUILD, badge: `https://cdn.discordapp.com/guild-tag-badges/${OTHER_GUILD}/abc123.png?size=64` });
+  // And on a member fetchMember and listMembers give.
+  assert.equal(guildMember({ user: tagged, roles: [] }, GUILD).serverTag?.text, "CAML");
+  // Hidden (identity_enabled false or null), cleared, or absent: none.
+  for (const primary_guild of [{ ...tagged.primary_guild, identity_enabled: false }, { ...tagged.primary_guild, identity_enabled: null }, { identity_guild_id: null, identity_enabled: null, tag: null, badge: null }, null]) {
+    const [event] = await routeMember(directory, APP_USER, "join", member({ user: { ...tagged, primary_guild } }));
+    assert.equal("serverTag" in event!.user, false);
+  }
 });
 
 test("an own app's bot: its reactions where it is bound and on its own messages, and its servers' members, when its manifest asks", async () => {
