@@ -67,21 +67,29 @@ export const nearLine = (rules: readonly Rule[], answers: Record<string, unknown
 /** A message to judge, and the AI rules that apply where it was posted. */
 export type Judging = Parameters<typeof contextFor>[2] & { rules: readonly Rule[] };
 
+/** What judging a message came to. `clean`: the first pass stayed below every rule's ask line (the only time its text is skipped later). */
+export interface Judged { verdict: Verdict | null; cost: number; clean: boolean }
+
+/** The cache row's `ai` for a judged message. "done" is the skip: text judged clean here today isn't asked again. */
+export const stateOf = (judged: Judged | undefined): string => !judged ? "skipped" : judged.verdict ? "hit" : judged.clean ? "done" : "looked";
+
 /**
  * Judge messages (one inline, or a batch of up to 100): the first pass for all in one ctx.decide { items }, then the
- * second look for those near a line in another. Each one's verdict (null: clean) and what it cost; none for one whose
- * item failed. Throws as ctx.decide does (the budget used).
+ * second look for those near a line in another. Each one's verdict (null: let be), what it cost and whether it was
+ * clean at the first pass (a text the second look cleared in its context, or one whose second look failed, is not
+ * clean: said somewhere else it may be a hit); none for one whose first pass failed. Throws as ctx.decide does (the
+ * budget used).
  */
-export async function judge(ctx: Ctx, server: Server, items: readonly Judging[]): Promise<Map<string, { verdict: Verdict | null; cost: number }>> {
-  const judged = new Map<string, { verdict: Verdict | null; cost: number }>();
+export async function judge(ctx: Ctx, server: Server, items: readonly Judging[]): Promise<Map<string, Judged>> {
+  const judged = new Map<string, Judged>();
   const firsts = items.map(item => ({ state: item.text, questions: questionsFor(item.rules, false) }));
   const { results } = await ctx.decide({ items: firsts });
   const looks: Array<{ item: Judging; near: Rule[]; state: { [key: string]: Json }; questions: Questions; before: number }> = [];
   for (const [index, item] of items.entries()) {
     const answers = results[index]?.answers;
     if (!answers) continue;
-    judged.set(item.id, { verdict: null, cost: costOf(firsts[index]!.state, firsts[index]!.questions) });
     const near = nearLine(item.rules, answers);
+    judged.set(item.id, { verdict: null, cost: costOf(firsts[index]!.state, firsts[index]!.questions), clean: near.length === 0 });
     if (near.length) looks.push({ item, near, questions: questionsFor(near, true), ...(await contextFor(ctx, server.guild, item)) });
   }
   if (!looks.length) return judged;

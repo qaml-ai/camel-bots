@@ -9,7 +9,7 @@ import type { Ctx, MessageDeletedEvent, MessageEditedEvent, MessageEvent } from 
 import { STOP, type Stop } from "../core/index.ts";
 import { AI_MIN_LETTERS, BATCH, JUDGE_NOW_LAG_MS, MINORS_DELETE_AT_ONCE, YOUNG_MS } from "./config.ts";
 import { brandNew, hasLinkOrMention, letterCount, runCheck, textKey, youngerThan, type Facts } from "./checks.ts";
-import { aiAnswered, aiFailed, aiPaused, judge, type Judging } from "./ai.ts";
+import { aiAnswered, aiFailed, aiPaused, judge, stateOf, type Judged, type Judging } from "./ai.ts";
 import { readServer, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage, cachedMessages, markRemoved, noteNewAccount, type Cached } from "./store.ts";
 import { respond, type Caught, type Hit } from "./respond.ts";
@@ -113,7 +113,7 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
     else {
       const judged = (await askAi(ctx, core, server, settings, [judging(message, aiRules)]))?.get(message.id);
       cost = judged?.cost ?? 0;
-      ai = !judged ? "skipped" : judged.verdict ? "hit" : "done";
+      ai = stateOf(judged);
       if (judged?.verdict) hit = { rule: judged.verdict.rule, verdict: judged.verdict, message };
     }
   } else if (asks) ai = "skipped";
@@ -175,7 +175,7 @@ export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
 const judging = (message: Caught, rules: Rule[]): Judging => ({ id: message.id, channel: message.channel, user: message.user.id, at: message.at, text: message.text, replyTo: message.replyTo, rules });
 
 /** Ask the AI (judge): null when it failed, and then camel's budget pauses it until midnight UTC, with the pause card. */
-async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, items: Judging[]): Promise<Awaited<ReturnType<typeof judge>> | null> {
+async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, items: Judging[]): Promise<Map<string, Judged> | null> {
   try {
     const judged = await judge(ctx, server, items);
     if (await aiAnswered(ctx, server)) await core.problem(server.guild, "ai-trouble", null);
@@ -208,8 +208,7 @@ async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<C
   for (const row of rows) {
     const one = judged?.get(row.message_id);
     if (one?.verdict) hits.push({ rule: one.verdict.rule, verdict: one.verdict, message: messages.get(row.message_id)! });
-    const state = row.hit ? "hit" : !one ? "skipped" : one.verdict ? "hit" : "done";
-    await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", state, one?.cost ?? 0, guild, row.message_id);
+    await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", row.hit ? "hit" : stateOf(one), one?.cost ?? 0, guild, row.message_id);
   }
   // Who is let be, then what will be deleted, bundled per channel; then each response.
   const acting: Hit[] = [];

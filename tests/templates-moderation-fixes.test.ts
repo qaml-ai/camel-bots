@@ -3,6 +3,7 @@
 // third should-fix group, N the nice-to-haves). The rig is the acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { BotHost, DecisionItem } from "../src/types.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount,
@@ -57,7 +58,40 @@ test("B1: a free-gift line to an unlisted site is taken down and nothing more; s
   } finally { rig.close(); }
 });
 
-const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
+test("B3: a text is skipped for the day only when its first pass stayed below every ask line; one the second look cleared, or whose second look failed, is judged again where it is said next", { skip, timeout: 60_000 }, async () => {
+  const text = "you should just kill yourself lol";
+  const rig = await rigWith();
+  try {
+    const asked = decideWith(rig, { respect: 0.95 }, { respect: 0.3 });
+    const joking = await message(rig, text, { user: CY });
+    assert.deepEqual([asked.length, deletedIds(joking).length], [2, 0], "the first pass and the second look, which cleared it in that talk");
+    asked.length = 0;
+    decideWith(rig, { respect: 0.95 }, { respect: 0.97 }, asked);
+    const meant = await message(rig, text, { user: BO, channel: B });
+    assert.equal(asked.length, 2, "asked again: it was only cleared in the other conversation");
+    assert.equal(deletedIds(meant).length, 1, "and removed where it was meant");
+    assert.deepEqual(rig.query<{ ai: string }>("select ai from moderation_messages order by at").map(row => row.ai), ["looked", "hit"]);
+  } finally { rig.close(); }
+
+  const failing = await rigWith();
+  try {
+    const asked: DecisionItem[] = [];
+    failing.decide = (async request => {
+      const results = ("items" in request ? request.items : [request]).map(item => {
+        asked.push(item);
+        return typeof item.state === "string" ? { answers: { respect: { type: "noul" as const, noul: 0.95 } } } : { error: { message: "the model was busy" } };
+      });
+      return "items" in request ? { results } : results[0];
+    }) as BotHost["decide"];
+    await message(failing, text, { user: CY });
+    assert.equal(asked.length, 2);
+    await message(failing, text, { user: BO, channel: B });
+    assert.equal(asked.length, 4, "a failed second look is not a clean text");
+    assert.deepEqual(failing.query<{ ai: string }>("select ai from moderation_messages order by at").map(row => row.ai), ["looked", "looked"]);
+  } finally { failing.close(); }
+});
+
+const RAID_LINE ="free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 
 test("B2: five established members greeting someone with the same mention start no raid, and nothing is deleted or timed out", { skip, timeout: 60_000 }, async () => {
