@@ -152,6 +152,15 @@ export async function ticketIn(ctx: Ctx, guild: string, channel: string, open = 
   return parsed(rows[0]);
 }
 
+/**
+ * How long (ms) someone still waits to open another ticket, without starting the wait. Core's `cooldown` can only
+ * check and start in one go, so this reads its row; core should offer a read-only check.
+ */
+export async function cooldownLeft(ctx: Ctx, guild: string, user: string): Promise<number> {
+  const [row] = await ctx.sql.query<{ until: number }>("select until from core_cooldowns where guild = ? and module = 'tickets' and name = 'open' and user_id = ?", guild, user);
+  return Math.max(0, (row?.until ?? 0) - Date.now());
+}
+
 /** Someone's open tickets of a type. */
 export async function openOf(ctx: Ctx, guild: string, user: string, type: string): Promise<Ticket[]> {
   const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and opener_id = ? and type = ? and status = 'open' order by number", guild, user, type);

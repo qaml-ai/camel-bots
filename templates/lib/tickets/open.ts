@@ -3,10 +3,10 @@
 // first), then a private thread or channel, the welcome card, the staff card and its pings, the triage, the check
 // timer, and `tickets:opened`. A ticket that can't open says why, honestly, and staff are told how to fix it.
 import type { Attachment, BotFile, CommandEvent, Ctx, InteractionEvent, Row } from "camel-bots";
-import { card, channelMention, errorText, fitText, hasAnyRole, joinList, timestamp, userMention, type Answers } from "../core/index.ts";
+import { card, channelMention, classifyRefusal, errorText, fitText, hasAnyRole, isBusy, joinList, timestamp, userMention, type Answers } from "../core/index.ts";
 import { BURST, BURST_MS, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
-import { getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
+import { cooldownLeft, getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
 import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
 import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
 import { hasFaq } from "./ai.ts";
@@ -38,13 +38,13 @@ async function parentFor(ctx: Ctx, guild: string, type: string, asked: string | 
   return offering.find(panel => panel.channel_id === asked)?.channel_id ?? offering[0]?.channel_id ?? asked ?? panels[0]?.channel_id ?? null;
 }
 
-/** What the member is told and the Tickets page's fix, from what Discord said. */
+/** What the member is told and the Tickets page's fix, from what Discord said (a busy Discord is handled before this). */
 function refusal(error: unknown, kind: string, where: string): { member: string; fix: string } {
   const said = errorText(error), member = fill(TEXT.noPermission, { channel: where });
-  if (/maximum|too many|limit|30013|30005/i.test(said)) return { member: TEXT.tooMany, fix: TEXT.fixFull };
+  if (/maximum|too many|30013|30005/i.test(said)) return { member: TEXT.tooMany, fix: TEXT.fixFull };
   if (/forum|announcement|text channel/i.test(said)) return { member, fix: TEXT.fixNotText };
   if (kind === "channel") return { member, fix: TEXT.fixChannels };
-  const permission = /Missing Permissions:\s*([A-Za-z ]+)/i.exec(said)?.[1]?.trim() || "Create Private Threads and Send Messages in Threads";
+  const permission = classifyRefusal(said) === "no_access" ? "View Channel" : /Missing Permissions:\s*([A-Za-z ]+)/i.exec(said)?.[1]?.trim() || "Create Private Threads and Send Messages in Threads";
   return { member, fix: fill(TEXT.fixPermission, { permission, channel: where }) };
 }
 
@@ -88,7 +88,7 @@ async function keepFiles(ctx: Ctx, files: readonly Attachment[] = []): Promise<{
   return { kept, tooBig };
 }
 
-/** Why someone can't open this ticket now, or "" (the checks, cheapest first; the cooldown last, as it starts the wait). */
+/** Why someone can't open this ticket now, or "" (the checks, cheapest first; the cooldown last). */
 async function refuseOpen(ctx: Ctx, core: TicketsCore, req: OpenRequest, type: TicketType, s: TicketSettings, state: State): Promise<{ text: string; back?: boolean; timedOut?: boolean }> {
   const open = await openOf(ctx, req.guild, req.user.id, type.id);
   if (open.length >= s.maxOpen) return { text: fill(TEXT.hasOpen, { type: type.name, where: joinList(open.map(t => channelMention(t.channel_id)), "or") }), back: true };
@@ -106,7 +106,8 @@ async function refuseOpen(ctx: Ctx, core: TicketsCore, req: OpenRequest, type: T
     if (raid && member.joinedAt > raid.since) return { text: TEXT.raid };
     timedOut = (member.timedOutUntil ?? 0) > Date.now();
   }
-  const wait = await core.cooldown(req.guild, req.user.id, "open", COOLDOWN_MS);
+  // Only looked at: the wait starts when the ticket is open (openTicket), not when a try is refused or fails.
+  const wait = await cooldownLeft(ctx, req.guild, req.user.id);
   return wait ? { text: fill(TEXT.cooldown, { when: timestamp(Date.now() + wait) }), back: true } : { text: "", timedOut };
 }
 
@@ -135,6 +136,8 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   try {
     place = await makePlace(ctx, core, req, s, state, type, name, parent!, addNow);
   } catch (error) {
+    // Discord or camel said wait: not a refusal. Staff hear nothing, and the member may press the button again in a moment.
+    if (isBusy(error)) return refuse(TEXT.busy, true);
     // The one thing staff can't find out by themselves: the member is asked to pass it on, and the page has the fix.
     const said = refusal(error, s.where, channelMention(parent || req.channel || ""));
     core.log(`couldn't open ${name}: ${errorText(error)}`);
@@ -157,7 +160,8 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
     ai_state: mayAnswer ? "waiting" : question || aiOff ? "off" : "",
   });
   await saveState(ctx, guild, { next_number: number + 1, burst: [...recent, now] });
-  const t = (await getTicket(ctx, guild, number))!;
+  await core.cooldown(guild, req.user.id, "open", COOLDOWN_MS);
+  const t =(await getTicket(ctx, guild, number))!;
   const files = await keepFiles(ctx, req.files);
   if (files.kept.length || files.tooBig.length) await save(ctx, t, { extra: { ...t.extra, files: files.kept.length ? files.kept.map(file => file.name) : undefined, tooBig: files.tooBig.length ? files.tooBig : undefined } });
   await save(ctx, t, { message_id: (await sendWelcome(ctx, core, t, s, files.kept)) ?? "" });

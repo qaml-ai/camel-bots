@@ -61,6 +61,7 @@ const madeIn = (run: Run) => {
 type Row = Record<string, string | number>;
 const ticket = (rig: TemplateRig, n = 1) => rig.query<Row>("select * from tickets_tickets where guild_id = ? and number = ?", IDS.guildA, n)[0]!;
 const ids = (message: unknown) => components(message).map(component => component.customId);
+const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: string }>("select detail from core_problems where module = 'tickets' and purpose = ?", purpose);
 
 async function panel(rig: TemplateRig) {
   const run = await rig.command("ticket panel", {}, { channel: IDS.general });
@@ -315,6 +316,33 @@ test("4. the transcript DM is made from the job's one read and never has the sta
     assert.doesNotMatch(fileOf(dm.args[1]), /Staff notes|secret staff note/);
     // The staff's copy, in the Transcripts channel, still has the notes.
     assert.match(fileOf(sends(job, LOGS)[0]), /Staff notes\n.*secret staff note/);
+  } finally { rig.close(); }
+});
+
+test("a busy Discord is no refusal, and a try that fails doesn't start the cooldown", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    // Slowed down: the member is told to try again, with what they wrote; staff hear nothing, and nothing is recorded as a fix.
+    rig.refusals.set("createThread", "slow down: Discord asked the bot to wait (rate limit)");
+    const busy = await openSupport(rig, panelId);
+    ok(busy);
+    assert.match(answer(busy), /Discord is busy right now, so I couldn't open your ticket\. Please press the button again in a minute\.[\s\S]*Here's what you wrote, so you can copy it\.[\s\S]*I paid but didn't get my role/);
+    assert.equal(sends(busy, STAFF).length, 0);
+    assert.equal(problems(rig, "open").length, 0);
+    // A real refusal: said honestly to staff.
+    rig.refusals.set("createThread", "Missing Permissions (50013)");
+    const refused = await openSupport(rig, panelId);
+    assert.match(sendText(refused, STAFF), /couldn't open a Support ticket/);
+    assert.equal(problems(rig, "open").length, 1);
+    // Neither started the wait: the next try, once it works, opens at once.
+    rig.refusals.delete("createThread");
+    const opened = await openSupport(rig, panelId);
+    ok(opened);
+    assert.equal(ticket(rig).status, "open");
+    assert.equal(problems(rig, "open").length, 0, "the fix is gone from the page once a ticket opens");
+    // Now the wait is on.
+    assert.match(answer(await openSupport(rig, panelId)), /You just opened a ticket\. You can open another/);
   } finally { rig.close(); }
 });
 
