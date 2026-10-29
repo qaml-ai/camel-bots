@@ -1,0 +1,151 @@
+// The help desk: answers members' questions from the staff's notes, says where each answer came from, says "I don't
+// know" instead of guessing, and puts a person one press away. README.md says what to change where.
+import type { Command, Modal } from "camel-bots";
+import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
+import { ADDRESSED_ONLY, COPY, LIMITS } from "./config.ts";
+import { SETTINGS } from "./settings.ts";
+import { MIGRATIONS, closeSameWording, getQuestion, setStaffDown, utcDay } from "./store.ts";
+import { askCommand, onMessage } from "./ask.ts";
+import { AGENT, AGENT_NAME, agentTimer, aiPaused, fallback, onAgentEnd } from "./agent.ts";
+import { askStaffClick, questionsDeleted, rateClick } from "./answers.ts";
+import { armWeekly, cardClick, weeklySummary } from "./staff.ts";
+import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
+import { exportCommand, forgetUnsynced, importCommand, syncDeleted, syncEdited } from "./importer.ts";
+import { panelLines, unansweredCard } from "./views.ts";
+import { helpdeskApi } from "./api.ts";
+import { TOOLS } from "./tools.ts";
+
+const STAFF = { requires: ["manageMessages" as const], ephemeral: true };
+const COMMANDS: Command[] = [
+  { name: "ask", group: "faq", description: "Ask the help desk privately", ephemeral: true, options: [{ name: "question", description: "What you want to know", type: "string", required: true }] },
+  { name: "note", group: "faq", description: "Add a note the help desk answers from", requires: ["manageMessages"], modal: "helpdesk-note" },
+  { name: "notes", group: "faq", description: "See, replace or remove the notes", ...STAFF },
+  {
+    name: "import-notes", group: "faq", description: "Make notes from a channel or a file", ...STAFF, options: [
+      { name: "channel", description: "A channel like #rules", type: "channel", channelTypes: ["text", "announcement"] },
+      { name: "file", description: "A .txt or .md file", type: "attachment", fileTypes: [".txt", ".md"] },
+    ],
+  },
+  { name: "export-notes", group: "faq", description: "Download every note as a file", ...STAFF },
+  { name: "unanswered", group: "faq", description: "Questions the help desk couldn't answer", ...STAFF },
+];
+
+/** The forms: a note (`faq note`, Replace), a staff answer (Answer on a help request), Teach me the answer. */
+const FORMS: Record<string, Modal> = {
+  "helpdesk-note": { title: "Help desk note", fields: [
+    { id: "title", label: "Question or topic", style: "short", max: 100, required: true, placeholder: "How do I get verified?" },
+    { id: "body", label: "Answer", style: "paragraph", max: LIMITS.noteChars, required: true, description: "Everyone can get this answer, so leave out anything private." },
+    { id: "also", label: "Other ways people ask", style: "short", max: 300, required: false, placeholder: "verify, verification, member role" },
+  ] },
+  "helpdesk-reply": { title: "Answer the question", fields: [
+    { id: "answer", label: "Your answer", style: "paragraph", max: LIMITS.noteChars, required: true, description: "I'll post it in their channel and mention them." },
+    { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false },
+  ] },
+  "helpdesk-teach": { title: "Teach me the answer", fields: [
+    { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
+    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "Leave it empty to use their question." },
+    { type: "checkbox", id: "tell", label: "Tell the person who asked", default: true, description: "Only for questions from the last 7 days." },
+  ] },
+};
+
+const TIDY_MS = 10 * 60_000;
+
+export default defineModule({
+  id: "helpdesk",
+  title: "Help desk",
+  description: "Answers members' questions from the staff's notes.",
+  migrations: MIGRATIONS,
+  settings: SETTINGS,
+  // Its staff buttons check core.isStaff (no flag needed); its weekly summary follows the server's time zone.
+  staff: true,
+  timezone: true,
+  // history: imports. edits: synced notes and deleted questions. mentionRoles: Ping a role on staff cards. Help channels
+  // need every message ("all"), unless ADDRESSED_ONLY.
+  manifest: {
+    history: true, edits: true, mentionRoles: true, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
+    ...(ADDRESSED_ONLY ? { messageEvents: "addressed" as const } : {}),
+  },
+  hidden: () => (ADDRESSED_ONLY ? ["helpChannels"] as const : []),
+
+  message: (event, ctx, core) => onMessage(event, ctx, core),
+
+  async command(event, ctx, core) {
+    const guild = event.guild;
+    if (!guild) return;
+    if (event.name === "ask") return askCommand(event, ctx, core);
+    if (event.name === "notes") return notesCommand(guild, ctx, core);
+    if (event.name === "import-notes") return importCommand(event, ctx, core);
+    if (event.name === "export-notes") return exportCommand(event, ctx, core);
+    if (event.name === "unanswered") return void (await ctx.reply(await unansweredCard(ctx, guild, 0, await tipFor(ctx, core, guild))));
+  },
+
+  async interaction(event, ctx, core) {
+    const guild = event.guild;
+    if (!guild) return;
+    // `faq note`'s form submits with the command's name.
+    if (event.customId === "note") return noteFormSent(event, ctx, core);
+    const [action = "", id, page] = idParts(event.customId);
+    if (action === "helped" || action === "unhelped") return rateClick(event, ctx, core);
+    if (action === "staff") return askStaffClick(event, ctx, core);
+    if (action === "card") return cardClick(event, ctx, core);
+    if (action === "replace") return noteFormSent(event, ctx, core);
+    if (action === "unans") {
+      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, guild, pageOf(event.customId, "helpdesk:unans")));
+      return;
+    }
+    if (action === "teach" || action === "dismiss") {
+      const row = await getQuestion(ctx, guild, Number(id));
+      if (!row) return void (await ctx.reply(privately(COPY.gone)));
+      if (action === "teach") return void (await teach(event, ctx, core, row));
+      await closeSameWording(ctx, guild, row.norm, "dismissed");
+      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, guild, Number(page) || 0));
+      return;
+    }
+    return notesClick(event, ctx);
+  },
+
+  agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
+
+  timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : agentTimer(timer, ctx, core)),
+
+  messageEdited: (event, ctx, core) => syncEdited(event, ctx, core),
+
+  async messageDeleted(event, ctx, core) {
+    await syncDeleted(event, ctx, core);
+    await questionsDeleted(event, ctx);
+  },
+
+  async settingsChanged(guild, changed, ctx, core) {
+    if (changed.includes("syncChannels")) await forgetUnsynced(ctx, guild, (await core.settings(guild)).syncChannels);
+    if (changed.includes("staffChannel")) await setStaffDown(ctx, guild, "");
+    if (changed.includes("core.timezone")) await armWeekly(core, guild);
+  },
+
+  // /settings' Recheck on the help requests channel: offer it on answers again.
+  recheck: async (guild, _purpose, ctx) => setStaffDown(ctx, guild, ""),
+
+  async sweep(sweep, ctx, core) {
+    // An answer whose late timer was lost: tidied, a few at a time.
+    const stuck = await ctx.sql.query<{ guild: string; id: number }>(
+      "select guild_id as guild, id from helpdesk_questions where status = 'answering' and asked_at < ? order by asked_at limit 20", Date.now() - TIDY_MS);
+    for (const { guild, id } of stuck) {
+      const row = await getQuestion(ctx, guild, id);
+      if (row) await fallback(ctx, core, guild, row);
+    }
+    if (!sweep.daily) return;
+    // Questions hold members' messages: 30 days, answered or not. Daily counts: 180 days.
+    await ctx.sql.exec("delete from helpdesk_questions where asked_at < ?", Date.now() - LIMITS.keepMs);
+    await ctx.sql.exec("delete from helpdesk_days where day < ?", utcDay(Date.now() - LIMITS.daysKept * 86_400_000));
+    for (const prefix of ["helpdesk:checks:", "helpdesk:limit:"]) {
+      for (const { key, value } of await ctx.kv.list<{ day?: string } | string>(prefix)) {
+        if ((typeof value === "string" ? value : value?.day) !== utcDay()) await ctx.kv.delete(key);
+      }
+    }
+  },
+
+  panelText: async (guild, ctx, core) => panelLines(ctx, core, guild, await aiPaused(ctx)),
+
+  api: (ctx, core) => helpdeskApi(ctx, core),
+
+  tools: TOOLS,
+});
