@@ -14,6 +14,7 @@ import { STOP } from "./module.ts";
 import { forget, newScope, runOver, type Scope } from "./scope.ts";
 import { applyMigrations } from "./migrations.ts";
 import { coreFor } from "./core.ts";
+import { flatNames } from "./names.ts";
 import { SETTINGS_MODALS, settingsClick, settingsCommand } from "./panel.ts";
 import { commandPath, helpCard } from "./help.ts";
 import { TIMER_ALARM, runTimers, setTimer } from "./timers.ts";
@@ -30,13 +31,7 @@ export interface Composed {
   tools: Tools;
 }
 
-/**
- * How commands are named. "grouped": each module's in its own group (`/<bot> level rank`), always. "single-flat": a bot
- * of one template module (core and `custom` aside) has its commands without the group (`/<bot> rank`); with two or
- * more, grouped. Modules
- * see their own group on `event.group` either way. "single-flat" is the founder's call (docs/templates/decisions.md #6).
- */
-export const COMMAND_NAMES: "grouped" | "single-flat" = "single-flat";
+export { COMMAND_NAMES } from "./names.ts";
 
 const ID = /^[a-z][a-z0-9-]{0,15}$/;
 const SOMETHING_WRONG = "Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.";
@@ -66,14 +61,14 @@ const CORE_MIGRATIONS = [
 ];
 
 /** The handlers every event of their kind goes to, in each module that has one. */
-const FAN_OUT = ["reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "recording", "presence", "twitch"] as const;
+const FAN_OUT = ["reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "recording", "presence", "twitch", "feed", "erlc"] as const;
 type HandlerName = "message" | "command" | "interaction" | "schedule" | "webhook" | "timer" | "job" | "agent" | (typeof FAN_OUT)[number];
 /** Handlers camel-bots runs only with their manifest flag (and refuses one without the other). */
 const PAIRED: ReadonlyArray<[HandlerName, keyof Manifest]> = [["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"], ["messageEdited", "edits"], ["messageDeleted", "edits"]];
 const FLAGS = [
   "channels", "history", "moderation", "messages", "edits", "dmChat", "roles", "manageChannels", "manageRoles", "mentionEveryone", "mentionRoles",
   "reactions", "members", "presence", "voice", "boosts", "listen", "speak", "recordVoice", "playAudio", "audit", "invites", "joinServers", "moveMembers",
-  "robloxRanks",
+  "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents",
 ] as const;
 
 /** A command as the bot registers it, and the module and declaration it routes to. */
@@ -83,7 +78,7 @@ const routeKey = (group: string | undefined, name: string) => `${group ?? ""} ${
 export function compose(modules: readonly AnyModule[]): Composed {
   checkIds(modules);
   // The bot's own code (`custom`) doesn't count: adding a command of its own leaves a template's names as they were.
-  const flat = COMMAND_NAMES === "single-flat" && modules.filter(module => module.id !== "custom").length === 1;
+  const flat = flatNames(modules);
   const all: readonly AnyModule[] = [coreModule(modules, flat), ...modules];
   const routes = commandRoutes(all, flat);
   return { manifest: mergeManifests(all, routes), handlers: handlersFor(all, routes), tools: toolsFor(all) };
@@ -169,6 +164,19 @@ function mergeManifests(all: readonly AnyModule[], routes: Map<string, Route>): 
       claim("webhook", hook.name, module.id);
       (merged.webhooks ??= []).push(hook);
     }
+    // Feeds watched: every module's (one URL once); each module's feed handler picks the items of its own.
+    for (const feed of manifest.feeds ?? []) {
+      if (!(merged.feeds ?? []).some(other => other.url === feed.url)) (merged.feeds ??= []).push(feed);
+    }
+    // One ER:LC private server a bot: its key's secret named once, the log kinds every module wants.
+    if (manifest.erlc) {
+      if (merged.erlc?.secret && manifest.erlc.secret && merged.erlc.secret !== manifest.erlc.secret) {
+        throw new Error(`Two modules name different ER:LC key secrets (${merged.erlc.secret}, ${manifest.erlc.secret}) in ${module.id}: one bot hears one private server's logs`);
+      }
+      const secret = merged.erlc?.secret ?? manifest.erlc.secret;
+      const events = [...new Set([...(merged.erlc?.events ?? []), ...(manifest.erlc.events ?? [])])];
+      merged.erlc = { ...(secret ? { secret } : {}), ...(events.length ? { events } : {}) };
+    }
     // Twitch channels heard: every module's, each told by `event.action` whether it went live or offline.
     if (manifest.twitch) {
       const channels = [...new Set([...(merged.twitch?.channels ?? []), ...(manifest.twitch.channels ?? [])])];
@@ -191,6 +199,8 @@ function mergeManifests(all: readonly AnyModule[], routes: Map<string, Route>): 
   for (const [handler, flag] of PAIRED) if (all.some(module => typeof module[handler] === "function")) (merged as Record<string, unknown>)[flag] = true;
   // A twitch handler hears the channels its code follows (ctx.twitch.follow) with no list of its own.
   if (!merged.twitch && all.some(module => typeof module.twitch === "function")) merged.twitch = {};
+  // An erlc handler hears the server whose key is the bot's ERLC_SERVER_KEY when no module names another.
+  if (!merged.erlc && all.some(module => typeof module.erlc === "function")) merged.erlc = {};
   // Only messages addressed to the bot when every module that reads messages asks for only those; otherwise all come,
   // and compose skips the modules that asked (handlersFor).
   const reading = all.filter(module => typeof module.message === "function");

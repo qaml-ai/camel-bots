@@ -350,6 +350,19 @@ export class TemplateRig {
     } as BotEvent);
   }
 
+  /** A new item in a feed the bot watches (its `feed` handler). */
+  feed(url: string, item: { title: string; link: string; id?: string; summary?: string; image?: string }, name?: string): Promise<Run> {
+    return this.run({
+      kind: "feed", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, feed: { url, ...(name ? { name } : {}) },
+      item: { id: item.id ?? item.link, title: item.title, link: item.link, published: new Date().toISOString(), author: null, summary: item.summary ?? "", ...(item.image ? { image: item.image } : {}) },
+    } as BotEvent);
+  }
+
+  /** New entries in the ER:LC private server's logs (its `erlc` handler). */
+  erlc(entries: unknown[], server = { id: "erlc-1", name: "Test County" }): Promise<Run> {
+    return this.run({ kind: "erlc", bot: BOT, at: Date.now(), guild: null, channel: null, user: null, server, entries } as BotEvent);
+  }
+
   /** A message in a channel's history, as fetchMessages reads it back (oldest first), with a Discord-like id. */
   addHistory(channel: string, content: string, options: { user?: Person & { bot?: boolean }; at?: number } = {}): FetchedMessage {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
