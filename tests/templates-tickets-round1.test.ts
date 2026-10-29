@@ -293,6 +293,31 @@ test("3. \"I still need help\" pings staff once, and the close request loses its
   } finally { rig.close(); }
 });
 
+const fileOf = (message: unknown) => Buffer.from((message as { files: Array<{ data: Uint8Array }> }).files[0]!.data).toString("utf8");
+
+test("4. the transcript DM is made from the job's one read and never has the staff notes", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await bot({ "config.ts": ["export const TRANSCRIPT_DM = false;", "export const TRANSCRIPT_DM = true;"] }), pool);
+  try {
+    const panelId = await staffed(rig, { transcriptChannel: LOGS });
+    const opened = await openSupport(rig, panelId);
+    const thread = madeIn(opened);
+    rig.addHistory(thread, "Where is my role?", { user: bo });
+    rig.addHistory(thread, "Looking now.", { user: cy });
+    ok(await rig.click("tickets:note:1", { messageId: sentId(opened, STAFF), channel: STAFF, modal: "tickets-note", fields: { note: "secret staff note" }, user: cy }));
+    ok(await rig.command("ticket close", {}, { channel: thread, user: cy }));
+    const jobs = await drain(rig);
+    const job = jobs.find(run => called(run, "dm").length)!;
+    assert.ok(job, "the job sent the DM");
+    assert.equal(called(job, "fetchMessages").length, 1, "one read of the thread");
+    const dm = called(job, "dm")[0]!;
+    assert.equal(dm.args[0], IDS.bo);
+    assert.match(fileOf(dm.args[1]), /Looking now\./);
+    assert.doesNotMatch(fileOf(dm.args[1]), /Staff notes|secret staff note/);
+    // The staff's copy, in the Transcripts channel, still has the notes.
+    assert.match(fileOf(sends(job, LOGS)[0]), /Staff notes\n.*secret staff note/);
+  } finally { rig.close(); }
+});
+
 test("2. taking someone out of a ticket names them in words: a mention would add them to the thread again", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
