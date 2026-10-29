@@ -435,4 +435,94 @@ test("one person past their own limit doesn't use up the server's Replies a day:
   } finally { rig.close(); }
 });
 
+test("a picture is counted when its turn is sent: a failed send gives it back, and a requeued message counts once", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const counts = () => ({
+      person: rig.query<{ pictures: number }>("select pictures from character_people where guild_id = ? and user_id = ?", IDS.guildA, alex.id)[0]?.pictures,
+      server: rig.query<{ pictures: number }>("select pictures from character_servers where guild_id = ?", IDS.guildA)[0]?.pictures,
+    });
+    const asked = decisions(rig, { picture: 0.9 });
+    // A send that fails to start: nothing counted, and the next ask can still have its picture.
+    rig.refusals.set("agent.send", "The agent could not start; try again");
+    await rig.message("mochi draw me a cat", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(counts(), { person: 0, server: 0 });
+    rig.refusals.delete("agent.send");
+    const sent = await rig.message("mochi draw me a dog", { user: alex, channel: TRY, mentionsBot: true });
+    assert.match(sent.agentSends[0]!.text, /Pictures are on\./);
+    assert.deepEqual(counts(), { person: 1, server: 1 });
+    await rig.agent({ key: `c:${TRY}`, text: "here" });
+
+    // All of the bot's turns busy: the message waits, uncounted. When it goes, it counts once, without asking again.
+    rig.refusals.set("agent.send", TURNS);
+    const waits = await rig.message("mochi draw me a fish", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(waits.agentSends.length, 0);
+    assert.equal(rig.query("select * from character_pending").length, 1);
+    assert.deepEqual(counts(), { person: 1, server: 1 });
+    rig.refusals.delete("agent.send");
+    const asks = asked.length;
+    const drained = await rig.alarm();
+    assert.equal(drained?.agentSends.length, 1);
+    assert.deepEqual(counts(), { person: 2, server: 2 });
+    assert.equal(asked.length, asks, "the picture check isn't asked again");
+    await rig.agent({ key: `c:${TRY}`, text: "here" });
+
+    // Still busy when the drain tries (it waits again): still counted once when it finally goes.
+    rig.refusals.set("agent.send", TURNS);
+    await rig.message("mochi draw me a bird", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.alarm();
+    assert.deepEqual(counts(), { person: 2, server: 2 });
+    rig.refusals.delete("agent.send");
+    assert.equal((await rig.alarm())?.agentSends.length, 1);
+    assert.deepEqual(counts(), { person: 3, server: 3 });
+  } finally { rig.close(); }
+});
+
+const toolCall = (rig: TemplateRig, name: string, args: Record<string, unknown>, at: { turn: string | null; guild?: string | null; user?: { id: string; name: string }; key?: string }) =>
+  run(rig, { kind: "tool", name, args, guild: at.guild === undefined ? IDS.guildA : at.guild, channel: at.guild === null ? DM : TRY, user: at.user ?? alex, call: { id: newId(), agent: { name: "character", key: at.key ?? `c:${TRY}` }, turn: at.turn } });
+const notesOf = (rig: TemplateRig, guild: string, user = alex.id) => rig.query<{ id: number; text: string }>("select id, text from character_notes where guild_id = ? and user_id = ? order by id", guild, user);
+
+test("forget_note matches in the code, so capitals and accents in any language work, and deletes exactly those notes", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    const sent = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const turn = sent.agentSends[0]!.turn;
+    rig.exec(`insert into character_notes (guild_id, user_id, id, text, at) values
+      (?, ?, 1, 'Loves CAFÉ au lait', 1), (?, ?, 2, 'loves café noir', 2), (?, ?, 3, 'Has a dog named Bean', 3), (?, ?, 4, 'Spielt Fußball in Zürich', 4),
+      (?, ?, 1, 'café in the other server', 5)`,
+      IDS.guildA, alex.id, IDS.guildA, alex.id, IDS.guildA, alex.id, IDS.guildA, alex.id, IDS.guildB, alex.id);
+    // Capitals in the stored note, accents and case in the words.
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "café" }, { turn })).outcome.result, { forgotten: 2 });
+    assert.deepEqual(notesOf(rig, IDS.guildA).map(row => row.id), [3, 4]);
+    assert.deepEqual(notesOf(rig, IDS.guildB).map(row => row.id), [1], "another server's note stays");
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "  ZÜRICH " }, { turn })).outcome.result, { forgotten: 1 });
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "nothing like this" }, { turn })).outcome.result, { forgotten: 0 });
+    assert.deepEqual(notesOf(rig, IDS.guildA).map(row => row.id), [3]);
+    // In a DM, every place's notes are searched.
+    const inDm = await dm(rig, "hey mochi");
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "CAFÉ" }, { turn: inDm.agentSends[0]!.turn, guild: null, key: `d:${alex.id}` })).outcome.result, { forgotten: 1 });
+    assert.deepEqual(notesOf(rig, IDS.guildB), []);
+    assert.deepEqual(notesOf(rig, IDS.guildA).map(row => row.id), [3]);
+    // The memories card's select forgets one note, by its place and number.
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 5, 'Likes tea', 6)", IDS.guildA, alex.id);
+    const shown = await rig.command("memories", {}, { user: alex, channel: TRY });
+    const forgot = await rig.click("character:forget", { messageId: rig.lastMessageId(shown), values: [`${IDS.guildA}:5`], user: alex, channel: TRY });
+    assert.equal(forgot.outcome.ok, true, forgot.outcome.error);
+    assert.deepEqual(notesOf(rig, IDS.guildA).map(row => row.id), [3]);
+  } finally { rig.close(); }
+});
+
+test("the crisis question names indirect phrasings and the jokes to leave out", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    const asked = decisions(rig);
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const question = (asked[0] as { questions: Record<string, { instructions: string }> }).questions.crisis!.instructions;
+    for (const example of ["I don't want to be here anymore", "everyone would be better off without me", "goodbye forever", "giving their things away"]) assert.ok(question.includes(example), example);
+    for (const joke of ["this homework is killing me", "lol kms"]) assert.ok(question.includes(joke), joke);
+    assert.match(question, /any language/);
+  } finally { rig.close(); }
+});
+
 // END OF TESTS

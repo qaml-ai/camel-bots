@@ -67,14 +67,25 @@ where not exists (select 1 from character_notes where guild_id = ? and user_id =
 }
 
 /**
- * Forget their notes in one place (or, `guild` null, every place): one (`id`), those containing `contains`, or (both
- * left out) all. How many went.
+ * Forget their notes in one place (or, `guild` null, every place): the note numbered `id` there (give the place with
+ * it), those containing `contains`, or (both left out) all. How many went. The words are matched here, not in SQLite,
+ * whose lower() leaves capitals outside English alone ("CAFÉ"); the notes then go by their place and number.
  */
 export async function forgetNotes(ctx: Ctx, guild: string | null, user: string, contains?: string, id?: number): Promise<number> {
-  const { changes } = await ctx.sql.exec(
-    "delete from character_notes where user_id = ? and guild_id = coalesce(?, guild_id) and (? is null or id = ?) and instr(lower(text), ?) > 0",
-    user, guild, id ?? null, id ?? null, contains?.trim().toLowerCase() ?? "",
-  );
+  const needle = contains?.trim().toLowerCase() ?? "";
+  let changes: number;
+  if (!needle && id === undefined) {
+    ({ changes } = await ctx.sql.exec("delete from character_notes where user_id = ? and guild_id = coalesce(?, guild_id)", user, guild));
+  } else {
+    const found = await ctx.sql.query<{ guild_id: string; id: number; text: string }>(
+      "select guild_id, id, text from character_notes where user_id = ? and guild_id = coalesce(?, guild_id)", user, guild);
+    const gone = found.filter(note => (id === undefined || note.id === id) && note.text.toLowerCase().includes(needle));
+    if (!gone.length) return 0;
+    ({ changes } = await ctx.sql.exec(
+      "delete from character_notes where user_id = ? and exists (select 1 from json_each(?) where json_extract(value, '$[0]') = character_notes.guild_id and json_extract(value, '$[1]') = character_notes.id)",
+      user, JSON.stringify(gone.map(note => [note.guild_id, note.id])),
+    ));
+  }
   if (changes) await bumpNotes(ctx, guild, user);
   return changes;
 }
