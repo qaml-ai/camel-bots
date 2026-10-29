@@ -1,7 +1,6 @@
-// A possible crisis by words: the check used when ctx.decide can't answer. It is billed to the bot's AI budget like the
-// agent is, so on a day the budget is used up it fails too, and these phrases (config.ts, CRISIS_WORDS) decide who gets
-// the helpline. A message is read the same way as the phrases: lowercase, no accents or apostrophes, letters and
-// numbers only, a letter said three times or more cut to one ("diiie").
+// A possible crisis by words: the check for when ctx.decide can't answer (it shares the agent's AI budget, so a used-up
+// day fails it too). A message and the phrases (config.ts, CRISIS_WORDS) are read the same way: lowercase, no accents
+// or apostrophes, letters and numbers only, a letter said three times or more cut to one ("diiie").
 import { CRISIS_NOT, CRISIS_WORDS } from "./config.ts";
 
 const plain = (text: string) =>

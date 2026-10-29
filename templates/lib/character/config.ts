@@ -61,11 +61,10 @@ export const NOTE_LIMITS = { perPerson: 25, characters: 120 } as const;
 export const DECIDE = { name: 0.4, followUp: 0.7, crisis: 0.6, picture: 0.7, hush: 0.8 } as const;
 
 /**
- * Words and phrases for a possible crisis, read when ctx.decide can't answer. It is billed to the same AI budget as
- * the agent, so a used-up day fails it too, and then these decide whether someone gets the helpline. A phrase matches
- * whole words, in any case; accents and apostrophes don't matter ("don't" is "dont", "möchte" is "mochte"). Plain and
- * indirect phrasings, in English, Spanish, Portuguese, French and German. Add a language or a phrase here, and keep
- * out what people say in jest ("lol kms", "this game is killing me").
+ * Phrases for a possible crisis, read when ctx.decide can't answer (it shares the agent's AI budget, so a used-up day
+ * fails it too): then these decide who gets the helpline. Whole words, any case; accents and apostrophes don't matter
+ * ("don't" is "dont", "möchte" is "mochte"). Plain and indirect, in English, Spanish, Portuguese, French and German.
+ * Add a language or phrase here, and keep out jokes ("lol kms", "this game is killing me").
  */
 export const CRISIS_WORDS: readonly string[] = [
   // English
