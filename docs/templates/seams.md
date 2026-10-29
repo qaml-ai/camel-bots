@@ -42,10 +42,12 @@ kind a template covers: the more popular the kind, the more it does.
 | 74 | `sessions` | rp-community.md | 3 (35 KB) | | No message handler. |
 | 75 | `erlc` | rp-community.md | 3 (35 KB) | | Opt-in plug-in. |
 | 78 | `helpdesk` | ai-helpdesk.md (file name kept) | 2 (45 KB) | | `STOP`s the help-channel questions it judged, before the character. |
-| 80 | `character` | ai-character.md | 2 (45 KB) | | Answers last. |
+| 80 | `character` | ai-character.md | 1 (60 KB) | | Answers last. The commonest single-purpose kind (162 bots). |
 | last | `custom` | | | | The bot's own code (`lib/core/README.md`). |
 
-Tiers stated in the specs: economy 2; giveaways, collecting, store, events and rp-community 3; welcome 1. The rest are
+Tiers stated in the specs: economy 2; giveaways, collecting, store, events and rp-community 3; welcome 1. The character
+moved to tier 1 on 2026-10-29: it is the commonest single-purpose kind. The harness's `BUNDLE_BUDGET` holds every tier,
+and the commonest all-in-one (`ALL_IN_ONE`) must leave 32 KB for the bot's own code. The rest are
 set here by how common the kind is (tickets 20% of published bots, moderation and welcome the most common; mini-games
 13%, verification, voice and the AI ones 8-10%; applications 5%).
 
