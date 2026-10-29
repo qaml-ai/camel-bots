@@ -263,12 +263,12 @@ export const CheckResult = z.object({
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"]),
+  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]),
   emoji: z.string().max(100).optional().describe("reaction: the emoji (\"✅\", or <:name:id>)"),
-  action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline)"),
+  action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline"),
   auditAction: z.string().max(32).optional().describe("audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
-  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none)"),
+  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default)"),
   command: z.string().max(65).optional().describe("command: the command's name, or its group and name (\"giveaway create\"); a command's form: customId so"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
@@ -307,9 +307,9 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     emoji: z.string().optional().describe("reaction: its emoji"),
-    action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline)"),
+    action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline"),
     auditAction: z.string().optional().describe("audit: what the entry did"),
     content: z.string().optional(), command: z.string().optional(),
     options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),

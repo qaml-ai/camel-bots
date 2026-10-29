@@ -369,6 +369,26 @@ export interface AuditEvent extends Omit<EventBase, "channel" | "guild" | "user"
   entry: AuditEntry;
 }
 
+/**
+ * A Twitch channel the bot hears went live or offline (the manifest's `twitch`, and ctx.twitch.follow; src/app/twitch.ts),
+ * from camel's Twitch app's EventSub webhooks. Not in a server or a channel: the bot posts with ctx.discord.send.
+ */
+export interface TwitchEvent extends Omit<EventBase, "channel" | "guild" | "user"> {
+  kind: "twitch";
+  guild: null;
+  channel: null;
+  user: null;
+  action: TwitchAction;
+  /** The Twitch channel: its user id, login (lowercase), display name, page and picture (when Twitch said). */
+  streamer: { id: string; login: string; name: string; url: string; avatar?: string };
+  /**
+   * online: the stream, with its title and game as the channel had them a moment after it started (absent when
+   * Twitch didn't answer in time). `type` is Twitch's: "live" for a live broadcast.
+   */
+  stream?: { id: string; type: string; startedAt: number; thumbnail: string; title?: string; game?: string };
+}
+export type TwitchAction = "online" | "offline";
+
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 /** Where an agent's turn was sent from, and who sent it (null when a schedule or a tool sent it). */
@@ -412,7 +432,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -422,13 +442,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence", recording: "recording",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch",
 };
 
 /**
@@ -731,6 +751,11 @@ export interface BotHost {
     stop(name: string | null, key: string): Promise<void>;
     reset(name: string | null, key: string): Promise<void>;
   };
+  /**
+   * Twitch (src/app/twitch.ts): reads through camel's Twitch app, cached, and the channels the bot hears go live (the
+   * manifest's `twitch`). Absent where Twitch isn't set up (TWITCH_CLIENT_ID and the rest).
+   */
+  twitch?: TwitchHost;
   log(level: "info" | "warn" | "error", message: string): void;
   /**
    * The bot's secrets (ctx.secrets; src/app/bot-secrets.ts): their names, and the values of those a ctx.fetch carries
@@ -741,6 +766,42 @@ export interface BotHost {
     values(names: readonly string[]): Promise<Record<string, string>>;
   };
 }
+
+/** ctx.twitch: `login` is a channel's login (or its twitch.tv link). */
+export interface TwitchHost {
+  channel(login: string): Promise<TwitchChannel | null>;
+  stream(login: string): Promise<TwitchStream | null>;
+  clips(login: string, options: { days?: number; limit?: number }): Promise<TwitchClip[]>;
+  videos(login: string, options: { type?: "all" | "archive" | "highlight" | "upload"; limit?: number }): Promise<TwitchVideo[]>;
+  follow(login: string): Promise<{ followed: boolean }>;
+  unfollow(login: string): Promise<{ unfollowed: boolean }>;
+  following(): Promise<TwitchFollow[]>;
+}
+
+/** A Twitch channel: who it is, and what it streams (its title and game, live or not). */
+export interface TwitchChannel {
+  id: string; login: string; name: string; url: string; avatar: string; description: string;
+  /** "partner", "affiliate" or "". */
+  broadcasterType: string;
+  /** Epoch ms. */
+  createdAt: number;
+  title: string; game: string; tags: string[]; language: string;
+}
+
+/** A live stream: `thumbnail` a 1280x720 picture of it, refreshed every few minutes. */
+export interface TwitchStream {
+  id: string; login: string; name: string; url: string; title: string; game: string; viewers: number;
+  /** Epoch ms. */
+  startedAt: number;
+  thumbnail: string; tags: string[]; language: string; mature: boolean;
+}
+
+export interface TwitchClip { id: string; url: string; title: string; creator: string; views: number; createdAt: number; thumbnail: string; seconds: number }
+
+export interface TwitchVideo { id: string; url: string; title: string; type: string; createdAt: number; seconds: number; views: number; thumbnail: string }
+
+/** A channel the bot hears: from its manifest or its code's follow; `status` whether camel hears it yet. */
+export interface TwitchFollow { login: string; from: "manifest" | "follow"; status: "listening" | "pending" | "not_found" }
 
 /** A thread in one of the bot's channels: private (the default) or public; `message` starts a public one from a message. */
 export interface ThreadOptions {
@@ -1181,6 +1242,11 @@ export interface BotManifest {
    * for Create Invite. Own app only, with its client secret and camel's redirect.
    */
   joinServers?: boolean;
+  /**
+   * The Twitch channels it hears go live and offline (the `twitch` handler; src/app/twitch.ts): their logins (100 at
+   * most, with those its code follows), and which events (`online` alone by default). ctx.twitch.follow adds more.
+   */
+  twitch?: { channels?: string[]; events?: TwitchAction[] };
 }
 
 export interface BotAgentConfig {

@@ -5015,7 +5015,8 @@
                 "speech",
                 "authorized",
                 "presence",
-                "recording"
+                "recording",
+                "twitch"
               ]
             }
           },
@@ -5057,7 +5058,8 @@
               "audit",
               "speech",
               "authorized",
-              "presence"
+              "presence",
+              "twitch"
             ]
           },
           "emoji": {
@@ -5066,14 +5068,16 @@
             "maxLength": 100
           },
           "action": {
-            "description": "reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline)",
+            "description": "reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline",
             "type": "string",
             "enum": [
               "add",
               "remove",
               "join",
               "leave",
-              "move"
+              "move",
+              "online",
+              "offline"
             ]
           },
           "auditAction": {
@@ -5087,7 +5091,7 @@
             "maxLength": 64
           },
           "content": {
-            "description": "message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none)",
+            "description": "message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default)",
             "type": "string",
             "maxLength": 4000
           },
@@ -5391,7 +5395,8 @@
                   "audit",
                   "speech",
                   "authorized",
-                  "presence"
+                  "presence",
+                  "twitch"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
@@ -5400,14 +5405,16 @@
                 "type": "string"
               },
               "action": {
-                "description": "reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline)",
+                "description": "reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline",
                 "type": "string",
                 "enum": [
                   "add",
                   "remove",
                   "join",
                   "leave",
-                  "move"
+                  "move",
+                  "online",
+                  "offline"
                 ]
               },
               "auditAction": {

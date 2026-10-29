@@ -112,6 +112,11 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
   joinServers: z.boolean().optional(),
+  // Twitch channels by login (src/app/twitch.ts): TWITCH_LIMITS.channelsPerBot, with those its code follows.
+  twitch: z.strictObject({
+    channels: z.array(z.string().regex(/^[A-Za-z0-9_]{1,25}$/, "a Twitch login: letters, digits and _, as in twitch.tv/<login>")).max(100).optional(),
+    events: z.array(z.enum(["online", "offline"])).min(1).max(2).optional(),
+  }).optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -211,6 +216,10 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   // `presence` (getPresence reads without it).
   for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"], ["presence", "presence"], ["recording", "recordVoice"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
+  }
+  // Twitch channels going live reach the twitch handler: `twitch` with it, or neither.
+  if (handlers.includes("twitch") !== (manifest.data.twitch !== undefined)) {
+    paired.push(handlers.includes("twitch") ? "the twitch handler needs `twitch` in the manifest (`twitch: { channels: [\"shroud\"], events: [\"online\"] }`)" : "manifest.twitch needs a twitch handler");
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.
   const hearsEdits = handlers.includes("messageEdited") || handlers.includes("messageDeleted");

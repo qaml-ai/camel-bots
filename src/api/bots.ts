@@ -46,6 +46,7 @@ import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
+import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -73,11 +74,11 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
-  /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
-  action?: "add" | "remove" | "join" | "leave" | "move";
+  /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
+  action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
   /** audit: what the entry did (an AuditAction: channelDelete, ban…), by `as` (the person by default). */
   auditAction?: string;
   /**
@@ -927,6 +928,8 @@ export class Bots {
     // Its voice recordings, at camelRun (their audio) and here.
     await this.deps.voice?.forgetRecordings(bot);
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
+    // The Twitch channels it heard (camel's subscriptions nobody else wants go at the next reconcile).
+    await this.deps.db.query("delete from twitch_follows where bot = $1", [bot]);
     // What its events held (src/ops/heal.ts), kept 3 days for a fix: there's nothing to fix now.
     await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);
     // Its self-healing attempts (their diffs are its code).
@@ -1571,6 +1574,22 @@ export class Bots {
       event = bundled => {
         if (!bundled.manifest.joinServers) throw badRequest("The bot adds nobody to servers: its manifest needs `joinServers: true` (and an authorized handler)");
         return { kind: "authorized", bot, guild: null, channel: null, user: base.user, at: Date.now(), scopes: ["identify", "guilds.join"], ...(data ? { data } : {}) };
+      };
+    } else if (input.kind === "twitch") {
+      // A Twitch channel the bot hears went live (or offline): `content` its login, else the manifest's first channel.
+      // Made up, as Twitch would send it: a preview needs no Twitch.
+      if (input.action && input.action !== "online" && input.action !== "offline") throw badRequest("action: online (the default: the channel went live) or offline");
+      const action = input.action === "offline" ? "offline" : "online";
+      const given = input.content?.trim();
+      let login: string | undefined;
+      try { login = given ? twitchLogin(given) : undefined; } catch (error) { throw badRequest(`content: ${(error as Error).message}`); }
+      request = { kind: "twitch", action, ...(login ? { content: login } : {}) };
+      event = bundled => {
+        const twitch = manifestTwitch(bundled.manifest);
+        if (!twitch) throw badRequest("The bot hears no Twitch channels: its manifest needs `twitch` (and a twitch handler)");
+        const channel = login ?? twitch.channels[0] ?? "camelai";
+        if (!twitch.events.includes(action)) throw badRequest(`The bot hears its Twitch channels go ${twitch.events.join(" and ")}, not ${action}: its manifest's twitch.events`);
+        return previewTwitchEvent(bot, channel, action);
       };
     } else if (input.kind === "presence") {
       // Someone (the person, or `as`) set their custom status to `content`, came online (no content), or went offline

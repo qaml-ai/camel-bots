@@ -17,6 +17,7 @@ export function eventSubject(bot: ActivityBot, event: Pick<Activity, "kind" | "n
   if (event.kind === "speech") return "something said in voice";
   if (event.kind === "audit") return event.name ? `an audit log entry (${event.name})` : "an audit log entry";
   if (event.kind === "authorized") return "someone authorizing it";
+  if (event.kind === "twitch") return "a Twitch alert";
   if (event.kind === "presence") return event.name === "offline" ? "someone going offline" : event.name === "status" ? "a status change" : "someone coming online";
   if (event.kind === "recording") return "a voice recording ending";
   return "a message";
@@ -55,6 +56,8 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   if (event.kind === "speech") return { who, action: who ? "spoke in voice" : "Someone spoke in voice", code: null, forWhom: null, where };
   if (event.kind === "audit") return { who: null, action: "Audit log:", code: event.name ?? null, forWhom: null, where: null };
   // A presence event's name is "online", "offline" or "status" (its custom status changed); Discord doesn't say who by name.
+  // A twitch event's name is "online <login>" or "offline <login>".
+  if (event.kind === "twitch") return { who: null, action: `Twitch: ${event.name?.split(" ")[1] ?? "a channel"} went ${event.name?.startsWith("offline") ? "offline" : "live"}`, code: null, forWhom: null, where: null };
   if (event.kind === "presence") return { who: null, action: event.name === "offline" ? "Someone went offline" : event.name === "status" ? "Someone changed their status" : "Someone came online", code: null, forWhom: null, where: null };
   if (event.kind === "authorized") return { who, action: who ? "authorized it to add them to servers" : "Someone authorized it", code: null, forWhom: null, where: null };
   if (event.kind === "recording") return { who: null, action: "A voice recording ended", code: null, forWhom: null, where };

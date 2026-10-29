@@ -206,6 +206,28 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
 - Roleplay APIs that aren't Roblox's (ER:LC's, Melonly's) stay on `ctx.fetch` with the person's key in a secret.
 
+## Twitch alerts
+
+- Go-live alerts come from camel's own Twitch app: no Twitch keys (don't ask for a Client-ID or secret), no
+  `ctx.fetch` to Twitch, no polling. The manifest's `twitch: { channels: ["shroud"], events: ["online", "offline"] }`
+  (`online` alone by default) and a `twitch` handler: it runs seconds after a stream starts, once per bot.
+- Streamers picked in Discord: `twitch: {}` and commands calling `ctx.twitch.follow(login)` (a login or twitch.tv
+  link; throws for a channel Twitch doesn't have; `followed` false when it had it) and `unfollow`; `following()` lists
+  them, `status` "pending" for about a minute. 100 channels a bot (the manifest's too), 300 across a person's bots.
+- No server, channel or person, and `ctx.reply` throws: keep where each server wants alerts (and a role to ping) in
+  `ctx.sql` (a `/twitch setup` command), then `ctx.discord.send(channel, ...)` in each. `event.action`;
+  `event.streamer`: `login`, `name`, `url`, `avatar`; online, `event.stream`: `title`, `game`, `thumbnail`
+  (1280x720), `startedAt`, `type` ("live"; else a rerun or premiere). `title` and `game` are absent when Twitch was
+  slow: then `ctx.twitch.stream(login)`.
+- The post: a layout (or embed) with the title, game, `stream.thumbnail` as its picture and a link button to
+  `streamer.url`. Pinging a role needs `mentionRoles: true`, @everyone `mentionEveryone: true`. Offline: edit the live
+  post (keep its id) or say nothing. Twitch can repeat a go-live after a short drop: skip one within 10 minutes.
+- Reads (cached; 60 calls to Twitch a minute a bot): `ctx.twitch.channel(login)` (who, title, game, live or not),
+  `stream(login)` (null when offline; viewers), `clips(login, { days, limit })` (most viewed), `videos(login,
+  { type, limit })` (newest; "archive" is past broadcasts).
+- Preview: kind `twitch` (`content` the login, the manifest's first by default; `action` online or offline): a
+  made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
+
 ## Tickets
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)

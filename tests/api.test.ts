@@ -609,6 +609,28 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const gone = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "leave" })).body;
   assert.equal(gone.actions[0].message.content, "online null -> offline null");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "move" })).status, 400);
+  // A go-live alert bot: a preview's twitch event is made up (no Twitch needed), its manifest's first channel by default.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { twitch: { channels: ["shroud", "pokimane"] } } satisfies Manifest;
+    export default {
+      async twitch(event, ctx) {
+        await ctx.discord.send("${PREVIEW_CHANNEL}", event.action + " " + event.streamer.login + " " + event.stream?.title + " " + event.streamer.url);
+        await ctx.reply("no");
+      },
+    } satisfies Bot;`);
+  const wentLive = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch" })).body;
+  assert.deepEqual([wentLive.request.kind, wentLive.request.action], ["twitch", "online"]);
+  assert.equal(wentLive.actions[0].message.content, "online shroud Testing my camel bot https://www.twitch.tv/shroud");
+  // It has nothing to reply to: the bot's ctx.reply fails saying where to post.
+  assert.equal(wentLive.outcome.ok, false);
+  assert.match(wentLive.outcome.error, /a twitch event has nothing to reply to/);
+  const named = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", content: "https://twitch.tv/Pokimane" })).body;
+  assert.equal(named.request.content, "pokimane");
+  assert.equal(named.actions[0].message.content, "online pokimane Testing my camel bot https://www.twitch.tv/pokimane");
+  // Offline isn't among its events; a login that isn't one; a bot without `twitch`.
+  assert.match((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", action: "offline" })).body.error.message, /hears its Twitch channels go online, not offline/);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", content: "not a login" })).status, 400);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", action: "leave" })).status, 400);
   // A bot listening in voice: publishing shows it listens; a preview's speech is typed (no voice in a test channel).
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { listen: true } satisfies Manifest;

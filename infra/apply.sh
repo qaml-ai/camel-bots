@@ -5,7 +5,7 @@
 #   2. plans against them and lists every resource change;
 #   3. refuses a plan that deletes or replaces anything, unless ALLOW_DESTROY names every such address (space
 #      separated), refuses to start tasks (node_count or gateway_count above 0) while a secret has no value, and
-#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app) before it has one,
+#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app, inject_roblox_oauth, inject_twitch) before it has one,
 #      and refuses mail_feedback_enabled before mail_feedback_email has confirmed its SNS subscription;
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
 #      uploads the changed prod.tfvars.
@@ -76,6 +76,11 @@ fi
 if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; then
   for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY; do
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
+if [[ "$(jq -r '.variables.inject_twitch.value' "$plan.json")" == true ]]; then
+  for name in TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET TWITCH_EVENTSUB_SECRET; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_twitch=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
   done
 fi
 if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.variables.inject_github_app.value' "$plan.json")" != true ]]; then

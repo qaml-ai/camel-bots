@@ -296,6 +296,16 @@
       at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
     }),
+    // Twitch through camel's Twitch app: reads, and the channels whose going live and offline its twitch handler hears.
+    twitch: Object.freeze({
+      channel: login => call("twitch_channel", { login }),
+      stream: login => call("twitch_stream", { login }),
+      clips: (login, options) => call("twitch_clips", { login, options: options ?? {} }),
+      videos: (login, options) => call("twitch_videos", { login, options: options ?? {} }),
+      follow: login => call("twitch_follow", { login }),
+      unfollow: login => call("twitch_unfollow", { login }),
+      following: () => call("twitch_following", {}),
+    }),
     // Voice channels it talks in (`listen: true`), through a realtime voice model: what people say there comes as `speech` events, transcripts.
     voice: Object.freeze({
       // Without a channel: the voice channel the event's person is in ("join me").

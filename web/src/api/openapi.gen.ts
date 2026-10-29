@@ -1689,26 +1689,26 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
-             * @description reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline)
+             * @description reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline
              * @enum {string}
              */
-            action?: "add" | "remove" | "join" | "leave" | "move";
+            action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
             /** @description audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…) */
             auditAction?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none) */
+            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default) */
             content?: string;
             /** @description command: the command's name, or its group and name ("giveaway create"); a command's form: customId so */
             command?: string;
@@ -1819,14 +1819,14 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
-                 * @description reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline)
+                 * @description reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline
                  * @enum {string}
                  */
-                action?: "add" | "remove" | "join" | "leave" | "move";
+                action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
                 /** @description audit: what the entry did */
                 auditAction?: string;
                 content?: string;

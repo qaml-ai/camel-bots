@@ -143,6 +143,7 @@ Every secret reaches the tasks as an environment variable of the same name, from
 | `ROBLOX_CLIENT_ID`, `ROBLOX_CLIENT_SECRET` | camel's Roblox OAuth app, for the Roblox link page's sign-in with Roblox; optional, set by hand; the tasks get them only with `inject_roblox_oauth = true` (docs/operations/roblox.md) |
 | `CAMELRUN_WEBHOOK_SECRET` | camelRun's webhook endpoint secret for `voice.*` events; optional, set by hand; the tasks get it only with `inject_camelrun_webhook_secret = true` (VOICE=on needs it) |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | the triage GitHub App's; optional, set by hand; the tasks get the three only with `inject_github_app = true` (docs/operations/triage-agent.md) |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, `TWITCH_EVENTSUB_SECRET` | camel's Twitch app's, and the EventSub signing secret; optional, set by hand; the tasks get the three only with `inject_twitch = true` (docs/operations/twitch.md) |
 
 Terraform creates the containers for the hand-set secrets and never writes their values, so state holds none. The
 generated ones are written through write-only attributes and are in neither state nor plan. To regenerate one, bump

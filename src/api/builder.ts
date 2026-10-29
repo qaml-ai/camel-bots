@@ -60,8 +60,14 @@ export const BUILDER_INSTRUCTIONS = [
 /** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
 const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
 if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
-/** The full prompt, with or without its web line. */
-export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+/** The prompt's line on Twitch: left out where Twitch isn't set up (src/app/twitch.ts). */
+const TWITCH_LINE = /^- Twitch: .*\n/m;
+if (!TWITCH_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no Twitch line");
+/** The full prompt, with or without its web line and its Twitch line. */
+export const builderInstructions = (web: boolean, twitch = true) => {
+  const prompt = web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+  return twitch ? prompt : prompt.replace(TWITCH_LINE, "");
+};
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
@@ -130,6 +136,8 @@ export interface BuilderConfig {
    * and facts. On unless false.
    */
   web?: boolean;
+  /** Twitch for bots is set up here (src/app/twitch.ts): the prompt keeps its line on it, else leaves it out. */
+  twitch?: boolean;
   /** A bot's hello at its go-live (src/api/first-users.ts): post_hello, and request_install's offer of it. */
   firstUsers?: FirstUsers;
 }
@@ -685,7 +693,7 @@ export class Builder {
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web),
+      systemPrompt: this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web, this.config.twitch === true),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -2454,12 +2462,12 @@ export class Builder {
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
-          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline)" })),
+          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move"), schema.Literal("online"), schema.Literal("offline")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline); twitch: online (default: went live) or offline" })),
           auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
           schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
-          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none)" })),
+          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none); twitch: the channel's login (default: the manifest's first)" })),
           command: schema.Optional(schema.String({ description: "command: the command's name; a grouped one's group and name (\"giveaway create\")" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles: Moderator, Member or a role the bot made; channels: try, general (names or Discord ids)" })),
           customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),

@@ -687,7 +687,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -806,10 +806,10 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
-      action: z.enum(["add", "remove", "join", "leave", "move"]).optional(),
+      action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional(),
       auditAction: z.string().optional(),
       content: z.string().optional(),
       command: z.string().optional(),

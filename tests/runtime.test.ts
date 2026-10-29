@@ -51,6 +51,11 @@ const events = {
     bot: "b1", at: 0, kind: "recording", guild: "g1", channel: "v1", user: null,
     recording: { id: "vr_1", guild: "g1", channel: "v1", tracks: "mixed", seconds: 60, endedBy: "callEnded", startedAt: 0, expiresAt: 1, files: [{ name: "recording.ogg", contentType: "audio/ogg", size: 3, seconds: 60 }] },
   },
+  twitch: {
+    bot: "b1", at: 0, kind: "twitch", guild: null, channel: null, user: null, action: "online",
+    streamer: { id: "141981764", login: "twitchdev", name: "TwitchDev", url: "https://www.twitch.tv/twitchdev" },
+    stream: { id: "9001", type: "live", startedAt: 5, thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_twitchdev-1280x720.jpg?t=0", title: "Building", game: "Software and Game Development" },
+  },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -1725,4 +1730,47 @@ test("ctx.secrets: a bot whose code never names them isn't looked up; a stand-in
   // A made-up stand-in goes out as the text it is.
   assert.deepEqual(sent, ["https://api.example/?k=camel-secret-KEY-000000000000000000000000 {}"]);
   assert.match(outcome.logs[0]!.message, /The secret KEY isn't set any more/);
+});
+
+test("a twitch event reaches the twitch handler; ctx.twitch's reads and follows reach the host, or say Twitch isn't set up", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { twitch: { channels: ["twitchdev"], events: ["online", "offline"] } };
+    export default {
+      async twitch(event, ctx) {
+        const live = await ctx.twitch.stream(event.streamer.login);
+        const channel = await ctx.twitch.channel("https://www.twitch.tv/TwitchDev");
+        await ctx.twitch.clips("twitchdev", { days: 30, limit: 3 });
+        await ctx.twitch.videos("twitchdev");
+        await ctx.twitch.follow("shroud");
+        await ctx.twitch.unfollow("shroud");
+        const following = await ctx.twitch.following();
+        await ctx.discord.send("c1", event.action + " " + event.streamer.name + " " + event.stream.title + " " + live.viewers + " " + channel.game + " " + following.length);
+      },
+    };`);
+  assert.deepEqual(bot.manifest.twitch, { channels: ["twitchdev"], events: ["online", "offline"] });
+  const { host, calls } = fakeHost();
+  const twitch: NonNullable<BotHost["twitch"]> = {
+    channel: async login => (calls.push(["twitch_channel", login]), { game: "Just Chatting" } as any),
+    stream: async login => (calls.push(["twitch_stream", login]), { viewers: 12 } as any),
+    clips: async (login, options) => (calls.push(["twitch_clips", login, options]), []),
+    videos: async (login, options) => (calls.push(["twitch_videos", login, options]), []),
+    follow: async login => (calls.push(["twitch_follow", login]), { followed: true }),
+    unfollow: async login => (calls.push(["twitch_unfollow", login]), { unfollowed: true }),
+    following: async () => (calls.push(["twitch_following"]), [{ login: "twitchdev", from: "manifest", status: "listening" }]),
+  };
+  const outcome = await run(bot, events.twitch, { ...host, twitch });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["twitch_stream", "twitchdev"], ["twitch_channel", "https://www.twitch.tv/TwitchDev"], ["twitch_clips", "twitchdev", { days: 30, limit: 3 }], ["twitch_videos", "twitchdev", {}],
+    ["twitch_follow", "shroud"], ["twitch_unfollow", "shroud"], ["twitch_following"], ["send", "c1", "online TwitchDev Building 12 Just Chatting 1"],
+  ]);
+  // Where Twitch isn't set up, the host has no twitch.
+  const off = await run(bot, events.twitch, fakeHost().host);
+  assert.equal(off.ok, false);
+  assert.match(off.error ?? "", /Twitch isn't set up on this camel-bots server/);
+  // The handler and the manifest's `twitch` go together; logins are checked.
+  await assert.rejects(bundleBot({ "bot.ts": "export default { twitch() {} };" }, "bot.ts", { pool }), /the twitch handler needs `twitch` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: {} }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.twitch needs a twitch handler/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { channels: ['twitch.tv/x'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /a Twitch login/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { events: ['raid'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /twitch/);
 });

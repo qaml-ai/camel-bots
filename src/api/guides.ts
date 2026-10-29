@@ -80,6 +80,7 @@ export const TOPICS = {
   schedules: { when: "before acting later or repeating: schedules, alarms, reminders", code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
   channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
   moderation: { when: "before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites or the audit log", code: true, parts: [A("Moderation, roles, reactions and members"), { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
+  twitch: { when: "before a Twitch bot: go-live alerts, reads", code: true, parts: [B("ctx", { bullets: ["Twitch:"] }), { doc: "guides", section: "Twitch alerts" }] },
   roblox: { when: "Roblox verification, ranks, groups, users, games", code: true, parts: [B("ctx", { bullets: ["Roblox"] }), { doc: "guides", section: "Roblox" }] },
   "join-servers": { when: "before a bot adds people who allow it to its servers (authorize link, join button, verification gate): own apps only", code: true, parts: [{ doc: "guides", section: "Adding people to servers" }] },
   "voice-character": { when: "before picking a realtime provider or character voice: voice IDs, previews, library ownership", code: true, parts: [{ doc: "guides", section: "Voice characters" }] },

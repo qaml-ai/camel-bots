@@ -460,6 +460,24 @@ declare module "camel-bots" {
     entry: AuditEntry;
   }
 
+  /**
+   * A Twitch channel it hears went live or offline (needs `twitch` in the manifest; ctx.twitch.follow adds channels),
+   * a few seconds after Twitch saw it. No server or channel: post with ctx.discord.send in the channel its server chose
+   * (keep that in ctx.sql or ctx.kv). `stream` (online): `title` and `game` absent when Twitch was slow to say;
+   * `thumbnail` 1280x720; `type` "live" for a live broadcast (else a rerun, a premiere…).
+   */
+  export interface TwitchEvent {
+    kind: "twitch";
+    bot: string;
+    at: number;
+    guild: null;
+    channel: null;
+    user: null;
+    action: "online" | "offline";
+    streamer: { id: string; login: string; name: string; url: string; avatar?: string };
+    stream?: { id: string; type: string; startedAt: number; thumbnail: string; title?: string; game?: string };
+  }
+
   /** A server, as getServer gives it: `members` and `online` are Discord's estimates; `level` the boost level (0-3). */
   export interface ServerInfo {
     id: Snowflake;
@@ -519,7 +537,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent;
 
   export interface Embed {
     title?: string;
@@ -847,6 +865,7 @@ declare module "camel-bots" {
     /** Voice calls (the manifest's `listen`, `speak` and `recordVoice`): the Voice interface. */
     voice: Voice;
     roblox: Roblox;
+    twitch: Twitch;
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
@@ -1201,6 +1220,33 @@ declare module "camel-bots" {
   /** Why, for the server's audit log: 400 characters at most. */
   export interface ModerationOptions { reason?: string }
 
+  /**
+   * Twitch, through camel's Twitch app (no keys needed). `login` is a channel's login or twitch.tv link. Reads are
+   * cached (a stream for 30 s) and 60 calls to Twitch a minute: never poll them for go-live, hear it with `twitch`.
+   * `follow` adds a channel to those the twitch handler hears (needs `twitch` in the manifest; its events), throwing
+   * for a channel Twitch doesn't have; `followed` false when it heard it already. 100 a bot with the manifest's.
+   * `following()`: its channels; `status` "pending" until camel hears it (about a minute), "not_found" when gone.
+   */
+  export interface Twitch {
+    /** Who it is and what it streams (title, game; live or not); null when there's no such channel. */
+    channel(login: string): Promise<TwitchChannel | null>;
+    /** Its live stream now, or null when it's offline. */
+    stream(login: string): Promise<TwitchStream | null>;
+    /** Its most viewed clips of the last `days` (7; 1-365), `limit` 1-20 (5). */
+    clips(login: string, options?: { days?: number; limit?: number }): Promise<Array<{ id: string; url: string; title: string; creator: string; views: number; createdAt: number; thumbnail: string; seconds: number }>>;
+    /** Its videos, newest first: `type` archive (past broadcasts), highlight, upload or all (the default); `limit` 1-20 (5). `thumbnail` "" while live. */
+    videos(login: string, options?: { type?: "all" | "archive" | "highlight" | "upload"; limit?: number }): Promise<Array<{ id: string; url: string; title: string; type: string; createdAt: number; seconds: number; views: number; thumbnail: string }>>;
+    follow(login: string): Promise<{ followed: boolean }>;
+    /** Throws for one in the manifest's `twitch.channels`. */
+    unfollow(login: string): Promise<{ unfollowed: boolean }>;
+    following(): Promise<Array<{ login: string; from: "manifest" | "follow"; status: "listening" | "pending" | "not_found" }>>;
+  }
+
+  /** Times are epoch ms; `url`s are twitch.tv pages. `broadcasterType`: "partner", "affiliate" or "". */
+  export interface TwitchChannel { id: string; login: string; name: string; url: string; avatar: string; description: string; broadcasterType: string; createdAt: number; title: string; game: string; tags: string[]; language: string }
+  /** `thumbnail`: 1280x720, a new URL every 5 minutes. */
+  export interface TwitchStream { id: string; login: string; name: string; url: string; title: string; game: string; viewers: number; startedAt: number; thumbnail: string; tags: string[]; language: string; mature: boolean }
+
   /** What a role (or a channel's overwrite) may allow. Administrator, Manage Server and Manage Webhooks are never a bot's to give. */
   export type RolePermission =
     | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
@@ -1389,6 +1435,8 @@ declare module "camel-bots" {
     authorized?: Handler<AuthorizedEvent>;
     /** Members' custom statuses changing, and their coming online or going offline (with `presence: true`). */
     presence?: Handler<PresenceEvent>;
+    /** A Twitch channel it hears went live or offline (with `twitch`). */
+    twitch?: Handler<TwitchEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -1637,6 +1685,11 @@ declare module "camel-bots" {
      * people to servers), with the app's client secret and camel's redirect, as one-screen Add to Discord needs.
      */
     joinServers?: boolean;
+    /**
+     * Twitch channels whose going live (and offline) runs its twitch handler: logins (100 at most with those its code
+     * follows), and `events` (["online"] by default). `{}` alone: only channels its code follows (a /streamer add command).
+     */
+    twitch?: { channels?: string[]; events?: Array<"online" | "offline"> };
     /**
      * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers
      * are asked for Move Members and Connect, and its owner sees that when publishing it.

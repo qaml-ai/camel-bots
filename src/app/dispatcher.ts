@@ -22,6 +22,7 @@ import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
+import { previewTwitchHost, type Twitch } from "./twitch.ts";
 import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
@@ -141,6 +142,8 @@ export interface DispatcherOptions {
   pool?: CodeExecutor;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
+  /** Twitch for bots (src/app/twitch.ts); without it, ctx.twitch says it isn't set up. */
+  twitch?: Twitch;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
     join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: string; guild: string }>;
@@ -582,6 +585,7 @@ export class Dispatcher {
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
       ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
       ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
+      ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
       ...(this.options.secrets ? { secrets: this.options.secrets.host(event.bot) } : {}),
@@ -893,6 +897,8 @@ export class Dispatcher {
         act: async () => { throw new HostError("previews never change ranks"); },
         preview: { log: message => { previewLogs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); } },
       }) } : {}),
+      // Real reads; follows are noted, never made (src/app/twitch.ts).
+      ...(this.options.twitch ? { twitch: previewTwitchHost(this.options.twitch, bot, request.manifest, note => discord.twitchNote(note)) } : {}),
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {
@@ -1091,7 +1097,8 @@ export class Dispatcher {
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
           : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
           // A presence event's: "offline", "online", or "status" (its custom status changed).
-          : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online") : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+          : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online")
+          : event.kind === "twitch" ? `${event.action} ${event.streamer.login}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
         JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;

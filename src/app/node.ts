@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
+import { TWITCH_OFF_RELEASE, TWITCH_WEBHOOK_PATH, Twitch, TwitchApi } from "./twitch.ts";
 import type { AgentEvent, AuthorizedEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, pingLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
@@ -245,6 +246,12 @@ export interface NodeConfig {
    * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
    */
   voice?: { webhookSecret: string; joinTimeoutMs?: number };
+  /**
+   * Twitch for bots (src/app/twitch.ts; TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, TWITCH_EVENTSUB_SECRET): ctx.twitch,
+   * and the manifest's `twitch` through EventSub webhooks at /webhooks/twitch (needs `web`, for its public URL). Off
+   * without it: ctx.twitch says so, a release with `twitch` is refused, and the webhook route is a 404.
+   */
+  twitch?: { clientId: string; clientSecret: string; eventsubSecret: string; apiBase?: string; authBase?: string; fetch?: typeof globalThis.fetch; intervalMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
@@ -480,8 +487,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     rest, directory, db, dms, applicationId: config.discord.applicationId, dispatch: (event: InteractionEvent): Promise<void> => interactionInbox(event),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
   });
+  // Twitch for bots: its alerts run through the inbox (made below, before Twitch can post).
+  const twitch: Twitch | undefined = config.twitch && config.web ? new Twitch({
+    db, node: config.node, api: new TwitchApi(config.twitch), eventsubSecret: config.twitch.eventsubSecret,
+    callbackUrl: new URL(TWITCH_WEBHOOK_PATH, config.web.publicUrl).toString(), dispatch: (key, events): Promise<boolean> => inbox.accept(key, events),
+    ...(config.twitch.intervalMs ? { intervalMs: config.twitch.intervalMs } : {}),
+  }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
+    ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
     ...(roblox ? { roblox } : {}),
@@ -525,10 +539,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     botCommand(profile, stored.manifest);
     // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
     const prepared = await agents.prepare(bot, profile.name, stored.manifest);
+    if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
     await transaction(db, async sql => {
       await versions.release(bot, version, sql, healBase);
       await schedules.sync(bot, stored.manifest, sql);
+      // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
+      if (twitch) await twitch.sync(bot, stored.manifest, sql);
+      else await sql.query("delete from twitch_follows where bot = $1", [bot]);
     });
+    twitch?.kick();
     await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
     // Its calls follow the new manifest (one that stops listening leaves): in the background, as the release is done.
@@ -662,6 +681,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.bioTest ? { bioTest: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
+      ...(twitch ? { twitch: true } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       credits,
@@ -797,6 +817,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     if (path === "/webhooks/camelrun") return voice ? voice.webhook(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === TWITCH_WEBHOOK_PATH) return twitch && accepting ? twitch.webhook(request) : new Response(twitch ? "draining" : "not found", { status: twitch ? 503 : 404, headers: { "cache-control": "no-store" } });
     if (path === GITHUB_TOKEN_PATH) return triage ? triage.exchange(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
@@ -1082,6 +1103,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   scheduler.start();
   serverProfiles?.start();
   inbox.start();
+  twitch?.start();
   turns.start();
   builderDm?.start();
   asks?.start();
@@ -1192,6 +1214,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     scheduler.stop();
     serverProfiles?.stop();
     inbox.stop();
+    twitch?.stop();
     asks?.stop();
   };
   return {

@@ -35,11 +35,11 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch";
   /** reaction: its emoji (`messageId` the message reacted to). */
   emoji?: string;
   /** reaction: add or remove; member: join or leave; voice: join, leave or move. */
-  action?: "add" | "remove" | "join" | "leave" | "move";
+  action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
   /** audit: what the entry did. */
   auditAction?: string;
   content?: string;
@@ -366,6 +366,7 @@ function triggerText(request: PreviewRunRequest): string {
     case "audit": return `made an audit log entry: ${request.auditAction}${placeOf(request)}`;
     case "speech": return `said in voice channel Lounge: ${quote(request.content ?? "")}${placeOf(request)}`;
     case "presence": return request.action === "leave" ? "went offline" : request.content ? `set their custom status to ${quote(request.content)}` : "came online";
+    case "twitch": return `made Twitch channel ${request.content ?? "(the manifest's first)"} go ${request.action === "offline" ? "offline" : "live"}`;
     case "authorized": return `authorized the bot to add them to servers${request.content ? ` (data ${quote(request.content)})` : ""}`;
   }
 }

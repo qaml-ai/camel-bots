@@ -135,16 +135,16 @@ export default {
 - `ctx.reply(message)` answers the event. `ctx.discord.send`, `.edit`, `.delete` and `.react` work in the bot's own
   channels (and the event's); `edit` and `delete` only on its own messages.
 - `ephemeral` only answering commands and components; elsewhere its event's user gets it as a DM.
-- Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (never by a handler), or a command's
-  `modal`.
-- Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (`{ layout: [...] }`, Components V2), not
-  embeds unless asked.
+- Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
+- Build panels (tickets, rules, role pickers, dashboards) as layouts (`{ layout: [...] }`), not embeds unless
+  asked.
 - `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` bill the owner's daily budget (previews:
   camel-builder's). `ctx.ai` needs a prompt saying what to do. Moderate or classify with `ctx.decide` (`read_guide`
   ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
+- Twitch: manifest `twitch` and `ctx.twitch` (`read_guide` twitch).
 
 ## Agents: conversations with tools
 

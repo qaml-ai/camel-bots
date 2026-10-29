@@ -15,6 +15,7 @@ import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
+import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
 
 const env = process.env;
@@ -116,6 +117,10 @@ const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_S
 // shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
 // hasn't granted closes the gateway (4014), so it stays off until then.
 if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
+// Twitch for bots (src/app/twitch.ts): on with TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET and TWITCH_EVENTSUB_SECRET (and
+// PUBLIC_URL, where Twitch posts); off, and said why, while any is missing.
+const twitch = twitchFromEnv(env);
+if ("off" in twitch) console.log(JSON.stringify({ type: "twitch_off", reason: twitch.off }));
 // BIO_TEST: the About me line test (src/discord/bio-test.ts), on unless `off` (or false, 0; any case, spaces trimmed;
 // another value stops the node). Off, each node's start sends the test's servers the usual line back, for good
 // (docs/operations/README.md, "The About me line test").
@@ -191,6 +196,7 @@ const node = await createNode({
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
   ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
+  ...("off" in twitch ? {} : { twitch }),
   heal,
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));

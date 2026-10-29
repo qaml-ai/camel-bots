@@ -12,6 +12,7 @@ import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
   checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake,
 } from "../discord/manage.ts";
+import { TWITCH_NO_REPLY } from "./twitch.ts";
 import { AUTHORIZE_DATA_MAX } from "../discord/authorizations.ts";
 import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
@@ -208,6 +209,7 @@ export class RecordingDiscordHost implements DiscordHost {
     if (this.event.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "audit") throw new HostError("an audit log entry has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (this.event.kind === "authorized") throw new HostError("an authorized event has nothing to reply to; DM them (ctx.discord.dm) or use ctx.discord.send(channel, message) in one of the bot's channels");
+    if (this.event.kind === "twitch") throw new HostError(TWITCH_NO_REPLY);
     // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
     if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") && this.event.guild) {
       const asked = ephemeralOf(message);
@@ -336,6 +338,11 @@ export class RecordingDiscordHost implements DiscordHost {
   /** What ctx.voice would have done live, said (a preview joins nothing). */
   voiceNote(note: string, channel?: Snowflake) {
     this.note(note, channel ? { channel } : {});
+  }
+
+  /** What ctx.twitch would have changed live (a follow), noted. */
+  twitchNote(note: string) {
+    this.note(note);
   }
 
   private note(note: string, fields: { id?: Snowflake; channel?: Snowflake; name?: string } = {}) {

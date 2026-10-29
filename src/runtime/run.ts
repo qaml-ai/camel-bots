@@ -149,7 +149,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
-  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank"] as const;
+  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
+  "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -175,6 +176,13 @@ const sqlParams = (value: unknown) => {
 };
 /** ctx.voice where this camel-bots server runs without voice (VOICE isn't on: self-hosted, or a test node). */
 const VOICE_OFF = "Voice calls are turned off on this camel-bots server (VOICE isn't on), so ctx.voice can't join, listen or talk here";
+/** ctx.twitch where this camel-bots server has no Twitch app (TWITCH_CLIENT_ID and the rest unset). */
+const TWITCH_OFF = "Twitch isn't set up on this camel-bots server, so ctx.twitch can't reach Twitch here";
+/** ctx.twitch's host, or why there is none. */
+const twitchOf = (host: BotHost) => {
+  if (!host.twitch) throw new Error(TWITCH_OFF);
+  return host.twitch;
+};
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
 const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
@@ -745,6 +753,14 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     voice_record_stop: async args => withFiles(await recorder().stop(optional(args.guild, "guild", string) ?? null)),
     voice_record_get: async args => withFiles(await recorder().get(string(args.id, "id"))),
     voice_record_delete: async args => recorder().delete(string(args.id, "id")),
+    // The host checks logins and options (src/app/twitch.ts).
+    twitch_channel: async args => twitchOf(host).channel(string(args.login, "login")),
+    twitch_stream: async args => twitchOf(host).stream(string(args.login, "login")),
+    twitch_clips: async args => twitchOf(host).clips(string(args.login, "login"), record(args.options ?? {}, "options")),
+    twitch_videos: async args => twitchOf(host).videos(string(args.login, "login"), record(args.options ?? {}, "options")),
+    twitch_follow: async args => twitchOf(host).follow(string(args.login, "login")),
+    twitch_unfollow: async args => twitchOf(host).unfollow(string(args.login, "login")),
+    twitch_following: async () => twitchOf(host).following(),
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),
   };
