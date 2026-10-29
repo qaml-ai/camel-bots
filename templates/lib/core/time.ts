@@ -2,9 +2,7 @@
 // next time a repeat comes round, kept at the same local time across daylight-saving changes. The sandbox's V8 has ICU
 // time zone data (Intl.DateTimeFormat with timeZone); tests/templates-core.test.ts pins it.
 //
-// TODO(events): `lib/core/when.ts`, the parser events.md §8.2 specifies, with its table as the tests: "in 2 hours",
-// "tomorrow 9am", "fri 8pm for 3h", "every mon and thu 7pm" → `When` or `{ error }`, using zonedTime and Repeat here.
-// rp-community and giveaways read times with it too, so it lives in core.
+// Typed times ("in 2 hours", "every mon and thu 7pm") are read by when.ts (`parseWhen`), into a When as below.
 
 /** A wall-clock moment: month 1-12, day 1-31, hour 0-23; weekday 0 (Sunday) to 6. */
 export interface LocalTime { year: number; month: number; day: number; hour: number; minute: number; second?: number }
@@ -19,7 +17,7 @@ export type Repeat =
   | { kind: "monthly"; time: string; day: number }
   | { kind: "hours"; every: number; anchor: number };
 
-/** What when.ts reads a typed time as (see the TODO above). */
+/** What when.ts reads a typed time as: when, in which zone, how it repeats, how long it lasts, and whether AM or PM was a guess. */
 export interface When { at: number; repeat?: Repeat; zone: string; ambiguous?: "ampm"; length?: number }
 
 /** The IANA zone someone typed ("america/new_york", "UTC", "London", "new york"), as Intl names it; null when none. */

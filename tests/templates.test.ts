@@ -32,14 +32,16 @@ test("every catalog entry, and core alone, assembles to a bot that checks clean:
     console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
     sizes.set(name, checked.bundleBytes);
   }
-  // The bundle budget (template-harness.ts): core's, each module's own share by its tier, and the commonest all-in-one
-  // and every combo under the limit with room for the bot's own code.
-  const core = sizes.get("core alone")!;
-  assert.ok(core <= BUNDLE_BUDGET.core, `core alone bundles to ${core} bytes: its budget is ${BUNDLE_BUDGET.core}`);
+  // The bundle budget (template-harness.ts): core whole, each module's own code (with every core helper kept on both
+  // sides, so a helper a module happens to use counts as core's), and the commonest all-in-one and every combo under
+  // the limit with room for the bot's own code.
+  const core = await withAllOfCore([]);
+  assert.ok(core <= BUNDLE_BUDGET.core, `core with every helper bundles to ${core} bytes: its budget is ${BUNDLE_BUDGET.core}`);
   const catalog = readCatalog();
   for (const entry of catalog.filter(found => found.kind === "module")) {
-    const own = sizes.get(entry.id)! - core;
-    assert.ok(own <= BUNDLE_BUDGET.module(entry.id), `${entry.id} adds ${own} bytes to core's bundle: its tier's budget is ${BUNDLE_BUDGET.module(entry.id)}`);
+    const own = (await withAllOfCore([entry.id])) - core;
+    console.log(JSON.stringify({ module: entry.id, ownBytes: own, target: BUNDLE_BUDGET.target(entry.id), ceiling: BUNDLE_BUDGET.module(entry.id) }));
+    assert.ok(own <= BUNDLE_BUDGET.module(entry.id), `${entry.id}'s own code bundles to ${own} bytes: its ceiling is ${BUNDLE_BUDGET.module(entry.id)} (target ${BUNDLE_BUDGET.target(entry.id)})`);
   }
   const built = new Set(catalog.map(entry => entry.id));
   const sets: Array<[string, string[]]> = [
@@ -52,6 +54,13 @@ test("every catalog entry, and core alone, assembles to a bot that checks clean:
     console.log(JSON.stringify({ template: name, modules: ids, bundleBytes: together.bytes, ofLimit: together.share }));
   }
 });
+
+/** A bot of these modules with every export of lib/core kept, bundled: its bytes. */
+async function withAllOfCore(ids: string[]): Promise<number> {
+  const { files } = await assembleTemplate(ids);
+  const bot = `${files["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n`;
+  return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
+}
 
 /** A bot of catalog modules and a test module of its own (lib/probe/index.ts), composed last. */
 async function withProbe(ids: string[], probe: string): Promise<Record<string, string>> {
