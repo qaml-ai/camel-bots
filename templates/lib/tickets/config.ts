@@ -1,78 +1,403 @@
-// Tickets' code defaults: the kinds of ticket the panel offers (with their forms) and the words people see. What a bot
-// owner asks for when the bot is made lands here ("add an Order ticket that asks for the order number", "say Thanks for
-// reaching out"). What a server's staff change themselves (staff roles, log channel, threads or channels) is in
-// settings.ts.
+// Tickets' code defaults: the ticket types and their forms, the panels, every word members and staff see, the FAQ the
+// AI answers from, and the numbers that tune it. This is what camel-builder changes when the owner asks (README.md,
+// "Where to change what"). What each server's staff change themselves is in settings.ts.
+import type { Modal, ModalField } from "camel-bots";
 
-/** One question of a ticket type's form: a text box. 5 at most a type. */
-export interface Question {
-  /** Its key in the form: 1-40 letters, digits, - or _. */
-  id: string;
-  /** 45 characters at most. */
-  label: string;
-  /** "paragraph" for a long answer; "short" (one line) by default. */
-  style?: "short" | "paragraph";
-  /** true by default. */
-  required?: boolean;
-  placeholder?: string;
-  /** Characters at most: 1,000 by default, 4,000 at most. */
-  max?: number;
-}
+/** One question of a type's form: any form field but plain text (short, paragraph, select, radio, checkboxes, file). */
+export type Question = Exclude<ModalField, { type: "text" }>;
 
-/** A kind of ticket: a button on the panel (or an option of its select), and the name of its tickets ("support-12"). */
 export interface TicketType {
-  /** 1-16 lowercase letters, digits and -: in customIds, its form's name and its tickets' names. Never change one in use. */
+  /** 1-16 lowercase letters, digits and -: in customIds, its form (tickets-<id>), ticket names and settings. Never change one in use. */
   id: string;
-  /** What the panel's button says. */
   name: string;
   emoji: string;
-  /** One line: under the select's option, and on the alert staff get. */
+  /** On the panel, 100 characters at most. */
   description: string;
-  /** Asked in a form before the ticket opens; none: it opens at once. Answers show on the ticket's first message. */
+  /** 0-5 questions asked in a form before it opens. None: it opens at once and the member writes in it. */
   questions?: readonly Question[];
+  /** Its form's title, 45 characters at most ("{name} ticket" when left out). */
+  formTitle?: string;
+  /** The AI may answer it first (true when left out). Off for anything only staff can decide. */
+  ai?: boolean;
+  /** Its welcome text instead of the default ({user} mentions the opener). */
+  welcome?: string;
+  /** Ask for a star rating when it closes (true when left out). The store's `order` sets false: its review asks instead. */
+  rating?: boolean;
+  /** Only members with one of these role ids may open it ("Level 10+ for partnerships"). */
+  rolesNeeded?: readonly string[];
 }
 
-/** The panel's ticket types, in order. Production bots ask most for support, order, appeal, report and partner. */
+/**
+ * The ticket types, in panel order. Every type with questions is one form in the manifest (`tickets-<id>`): a bot has
+ * 25 forms in all, and tickets uses 5 more (close, staff close, note, rating comment, FAQ), so these defaults use 8.
+ * Types other modules open (`order` for the store, `prize`, `request`, `verify-help`) are ordinary types here, usually
+ * with no questions, `ai: false`, and on no panel.
+ */
 export const TICKET_TYPES: readonly TicketType[] = [
-  { id: "support", name: "Support", emoji: "🛟", description: "Help with anything on this server." },
   {
-    id: "report", name: "Report", emoji: "🚩", description: "Report a member or a problem to the staff.",
-    questions: [
-      { id: "who", label: "Who or what are you reporting?", max: 200 },
-      { id: "what", label: "What happened?", style: "paragraph" },
-    ],
+    id: "support", name: "Support", emoji: "🛟", description: "Questions and problems with anything here.",
+    questions: [{ id: "need", label: "What do you need help with?", style: "paragraph", min: 10, max: 1000, placeholder: "Tell us what happened and what you've tried." }],
   },
   {
-    id: "appeal", name: "Appeal", emoji: "⚖️", description: "Appeal a warning, mute or ban.",
+    id: "report", name: "Report a member", emoji: "🚩", description: "Report someone breaking the rules.", ai: false, formTitle: "Report a member",
     questions: [
-      { id: "action", label: "What are you appealing?", max: 200 },
-      { id: "why", label: "Why should it be lifted?", style: "paragraph" },
+      { id: "who", label: "Who are you reporting?", max: 100, placeholder: "Their name or @" },
+      { id: "what", label: "What happened?", style: "paragraph", min: 10, max: 1000 },
+    ],
+    welcome: "Thanks, {user}. Here's what you told us. If you have screenshots, add them here. A staff member will look at this soon.",
+  },
+  {
+    id: "appeal", name: "Appeal", emoji: "⚖️", description: "Ask us to look again at a warning, mute or role.", ai: false, formTitle: "Appeal",
+    questions: [
+      { id: "what", label: "What are you appealing?", max: 200, placeholder: "A warning, a mute, a role…" },
+      { id: "why", label: "Why should we change it?", style: "paragraph", min: 10, max: 1000 },
     ],
   },
 ];
 
-/** The panel staff post with `ticket panel`. */
-export const PANEL = {
-  title: "🎫 Need help?",
-  text: "Open a ticket and the staff will answer you privately.",
-  /** The select's placeholder, when there are more types than BUTTONS_UP_TO. */
-  placeholder: "What is your ticket about?",
-};
-
-/** Up to this many types show as buttons; more as a select (25 at most). */
-export const BUTTONS_UP_TO = 4;
-
-/** A new ticket's first message. {user} mentions who opened it, {type} is its type's name, {number} its number. */
-export const OPENED_TEXT = "Thanks for opening a ticket, {user}! Tell us what you need here: the staff will be with you soon.";
-
-/** Said in the ticket when a staff member claims it. {staff} mentions them. */
-export const CLAIMED_TEXT = "🙋 {staff} will help you with this ticket.";
-
-/** The ticket type with this id, or undefined (a type taken out of TICKET_TYPES since). */
-export function ticketType(id: string): TicketType | undefined {
-  return TICKET_TYPES.find(type => type.id === id);
+export interface Panel {
+  id: string;
+  title: string;
+  text: string;
+  /** Type ids it offers: up to 5 show as buttons, 6 to 25 as a select. */
+  types: readonly string[];
+  /** 0xRRGGBB. */
+  color?: number;
+  /** An https picture shown at the top (a banner). */
+  image?: string;
 }
 
-/** The manifest form of a type with questions: `tickets-<id>`. */
-export function formName(type: TicketType): string {
-  return `tickets-${type.id}`;
-}
+/** The panels `/ticket panel` posts. With more than one, it asks which goes in the channel. */
+export const PANELS: readonly Panel[] = [
+  { id: "main", title: "🎫 Need help?", text: "Pick what it's about below. You'll get a private ticket that only you and the staff can see.", types: ["support", "report", "appeal"] },
+];
+
+/** What the owner told camel-builder the AI may answer from ("Refunds take 3 days. Verify in #welcome."). */
+export const FAQ = "";
+
+/** How the AI answers a member's question in their ticket. */
+export const AI_INSTRUCTIONS = "You answer one member's question in a private support ticket on a Discord server. Use only the FAQ you are given. " +
+  "Answer in the member's language, plainly, in under 120 words. If the FAQ doesn't answer it, or only staff can do it (refunds, bans, roles, " +
+  "account changes, anything about another member), set handOff to true and leave answer empty. Never make up prices, dates, rules or links. " +
+  "Never ask for passwords, payment details or personal information. Never say you are a person or on the staff.";
+
+/** What the AI is asked when a ticket closes. */
+export const SUMMARY_PROMPT = "Sum up this support ticket for the server's staff in at most two short sentences: what the member needed, and how it ended.";
+
+/** A ticket's thread or channel name: {type} and {number}, or {user} (their name, which staff see). */
+export const NAME_FORMAT = "{type}-{number}";
+/** How this bot's ticket commands are typed, for the words that name one. */
+export const COMMAND = "/ticket";
+/** The time between one person's new tickets. */
+export const COOLDOWN_MS = 60_000;
+/** Past this many new tickets in a server in BURST_MS, new ones wait (a raid), and the AI stops answering. */
+export const BURST = 20;
+export const BURST_MS = 10 * 60_000;
+/** How sure the triage must be that the FAQ answers a question before the AI writes an answer (0 to 1). */
+export const AI_ANSWER_AT = 0.7;
+/** AI answers in one ticket; the member's next message goes to a person. */
+export const AI_MAX_ANSWERS = 2;
+/** Priorities, lowest first, and how "Remind staff after" is scaled for each. */
+export const PRIORITIES = ["⚪ Low", "🟡 Normal", "🟠 High", "🔴 Urgent"] as const;
+export const PRIORITY_FACTORS = { low: 4, normal: 1, high: 0.5, urgent: 0.25 } as const;
+/** How long a closed thread can be reopened, rated or copied (channels: "Delete closed channels after"). */
+export const CLOSED_WINDOW = 24 * 3_600_000;
+export const MAX_REOPENS = 3;
+/** The newest messages a transcript keeps. */
+export const TRANSCRIPT_MAX = 1_000;
+/** People pinged for one new ticket at most. */
+export const PING_MAX = 10;
+/** The opener may use add-member and remove-member too. */
+export const MEMBERS_MAY_ADD = false;
+/** A claimed channel ticket is read-only for the other handlers (threads can't hide from people in them). */
+export const CLAIM_LOCKS = false;
+/** User ids always on every type's ping list (a one-server bot). */
+export const PING_USERS: readonly string[] = [];
+/** People's words (answers, notes, reasons, summaries) are wiped this long after a ticket closes; its row later. */
+export const RETENTION = { words: 90 * 86_400_000, rows: 400 * 86_400_000 } as const;
+/** DM the member their transcript when a ticket closes. It asks servers for Manage Messages (`messages`). */
+export const TRANSCRIPT_DM = false;
+/**
+ * Who is pinged when nobody asked to be for a type: "always" the server's owner (so no ticket goes unseen), or
+ * "no-staff-channel" only in a server without a staff channel. The founder's call; flip it here.
+ */
+export const OWNER_FALLBACK: "always" | "no-staff-channel" = "always";
+
+/** Every message members and staff see. {…} are filled in; mentions ping only where Discord lets them. */
+export const TEXT = {
+  // Setup (/ticket panel)
+  notInServer: "Tickets work in a server. Run this in one.",
+  whichPanel: "🎫 Which panel goes here?",
+  panelOffers: "Offers {types}",
+  notText: "Private threads can only be made in a text channel. Run this in a text channel, or switch tickets to channels on the Tickets page of /settings.",
+  cantPostPanel: "I couldn't post the panel here. {why}",
+  setupUp: "✅ Your ticket panel is up",
+  setupUpdated: "✅ The panel here is up to date",
+  howThread: "Members press a button on it to open a private ticket. It opens as a thread in this channel, and only they and the staff can see it.",
+  howChannel: "Members press a button on it to open a private ticket. It opens as a private channel in {category}, and only they and the staff can see it.",
+  howChannelTop: "Members press a button on it to open a private ticket. It opens as a private channel at the top of your channel list. Pick a category on the Tickets page of /settings to keep them together.",
+  whoAdded: "You'll be added to each new ticket and pinged there. Press a button on the panel to see what members see.",
+  whoChannel: "-# New tickets show up in {channel}. Pinged for them: {people}.",
+  warnThreads: "⚠️ Members can't write in threads here. In this channel's settings, allow Send Messages in Threads for @everyone, or members won't be able to answer in their tickets.",
+  rolesAsk: "**Want others to help?** Pick your staff roles.",
+  rolesNone: "Until you do, only {who} can handle tickets.",
+  rolesSome: "They can join, claim and close tickets.",
+  rolesTip: "-# Tip: a staff channel lets them see new tickets. Press Make one for me.",
+  rolesPick: "Pick your staff roles",
+  channelAsk: "**Want a staff channel?** Staff see every new ticket there, with a button to join it. It helps once more than one person answers.",
+  channelNow: "Now: {channel}.",
+  channelPick: "Pick a staff-only channel",
+  makeOne: "Make one for me",
+  faqAsk: "**Want the AI to answer simple questions?** Add your FAQ, and the AI answers from it before a person does.",
+  faqHas: "Your FAQ has {n} characters.",
+  faqAlso: "It also reads {channel}.",
+  faqHelpdesk: "**Your FAQ is the help desk's notes ({n}).** Add more with /faq note.",
+  faqAdd: "Add your FAQ",
+  faqReplace: "Replace your FAQ",
+  aiLine: "-# The AI reads new tickets to sort them by how urgent they are. It answers questions only once you add a FAQ. You can turn it off on the Tickets page of /settings, with the rest of the settings.",
+  aiLineHelpdesk: "-# The AI reads new tickets to sort them by how urgent they are. It answers questions from the help desk's notes. You can turn it off on the Tickets page of /settings, with the rest of the settings.",
+  everyoneSees: "⚠️ Everyone can see {channel}, so they'd see each ticket's details there. Pick a staff-only channel, or press Make one for me.",
+  useAnyway: "Use it anyway",
+  cantPostStaff: "I can't post in {channel}. Add me to that channel, or press Make one for me.",
+  made: "Made {channel}. Only staff can see it.",
+  madeAlone: "Made {channel}. Only you can see it for now. Pick staff roles above and they'll be let in.",
+  staffTopic: "New tickets show up here. Only staff can see this channel.",
+  faqSaved: "Saved. Your FAQ has {n} characters.",
+  faqCleared: "Your FAQ is cleared. The AI only sorts tickets now.",
+  roleUnpingable: "⚠️ {role} can't be pinged yet, because the server doesn't let anyone mention it. In Server Settings, open Roles, pick it, and turn on Allow anyone to @mention this role.",
+
+  // The panel, and opening
+  typeLine: "{emoji} **{name}** · {description}",
+  pickType: "What is your ticket about?",
+  fillText: "Answer a few questions to open your ticket.",
+  fillButton: "Fill in the form",
+  openTitle: "Open a ticket",
+  openText: "What is it about?",
+  notSetUp: "Tickets aren't set up here yet. Ask the staff to post the ticket panel.",
+  typeGone: "That kind of ticket isn't offered any more. Pick another one from the panel.",
+  hasOpen: "You already have a {type} ticket open. Go to {where}.",
+  addedToOpen: "You already have a {type} ticket open, so I added your question to it. Go to {where}.",
+  burst: "A lot of tickets are opening right now. Please try again in a few minutes.",
+  burstProblem: "More than 20 tickets opened in 10 minutes, so I paused new ones for a bit. If this is a raid, lock the panel's channel.",
+  notMember: "You need to be in {server} to open a ticket there.",
+  blocked: "You can't open tickets on this server. If you think that's a mistake, ask a staff member.",
+  needsRole: "Only members with the right role can open a {type} ticket.",
+  raid: "Tickets are paused for new members for a little while. Please try again later.",
+  cooldown: "You just opened a ticket. You can open another {when}.",
+  copyBack: "Here's what you wrote, so you can copy it.",
+  noPermission: "I couldn't open your ticket, because I'm missing a permission in {channel}. Please tell a staff member about it.",
+  tooMany: "I couldn't open your ticket, because this server has too many ticket channels. Please tell a staff member about it.",
+  failAlert: "⚠️ {user} couldn't open a {type} ticket. {fix}",
+  fixPermission: "I need {permission} in {channel} to open tickets. Give my role that permission there.",
+  fixNotText: "Private threads can only be made in text channels. Move the panel.",
+  fixChannels: "I need Manage Channels and Manage Roles to make ticket channels.",
+  fixFull: "Your ticket categories are full. Close or delete old ticket channels, or switch to threads.",
+  overflow: "{category} is full, so new ticket channels go in {overflow}.",
+  cantWrite: "⚠️ {people}, {user} can't write here, because members can't send messages in threads in {channel}. Allow Send Messages in Threads there for @everyone.",
+  opened: "Your ticket is open. Go to {channel}.",
+  waiting: "🔔 {people}, a new ticket is waiting.",
+  channelTopic: "{type} ticket for {name}.",
+  tooBig: "Too big to keep here. Please post it in this ticket.",
+
+  // The welcome card
+  welcomeTitle: "{emoji} {name} ticket #{number}",
+  welcomeEmpty: "Thanks for opening a ticket, {user}. Tell us what you need here, and add screenshots if they help. A staff member will answer soon.",
+  welcomeAnswers: "Thanks, {user}. Here's what you told us. A staff member will answer soon, and you can add more here.",
+  timedOut: "-# You can't write here while you're timed out, but you'll see our answer here.",
+  waitingSince: "⏳ Waiting for the staff since {since}.",
+  checkingFaq: "🤖 Checking our FAQ for an answer. A person can still help if you need one.",
+  helping: "🙋 {staff} is helping you.",
+  closesUnless: "⏳ This ticket closes {when} unless someone writes.",
+  closedAt: "🔒 Closed {when}.",
+  privateLine: "Only you and the staff can see this ticket.",
+  claim: "Claim",
+  unclaim: "Unclaim",
+  close: "Close",
+
+  // The staff card
+  staffTitle: "{emoji} {name} #{number} · {priority}",
+  openedBy: "Opened by {user} {when}. Go to {channel}.",
+  staffWaiting: "⏳ Waiting for staff since {since}.",
+  staffAi: "🤖 The AI is answering from the FAQ. You'll be pinged if the member needs a person.",
+  answered: "💬 Answered. Waiting for {user} since {since}.",
+  hasItLine: "🙋 {staff} has it.",
+  staffCloses: "⏳ Closes {when} unless someone writes.",
+  notesTitle: "**📝 Notes**",
+  noteLine: "{name}: {note} {when}",
+  notesMore: "-# {n} more in the transcript.",
+  ownerPinged: "-# Nobody asked to be pinged for {type} tickets, so the owner was. Press Ping me to get these pings yourself.",
+  pingMe: "Ping me",
+  join: "Join",
+  note: "Note",
+  move: "Move",
+  priorityPick: "Priority: {current}",
+  setByAi: "Set by the AI",
+  aiOff: "The AI is off until tomorrow because today's AI budget is used up.",
+  closedTitle: "🔒 {name} #{number} · closed",
+  closedBy: "Closed by {user} {when}. Took {took}.",
+  closedByTimer: "Closed {when}. Took {took}.",
+  reason: "Reason: {reason}",
+  outcome: "Outcome: {outcome}.",
+  rated: "Rated {stars} by {user}.",
+  summary: "Summary: {summary}",
+  transcriptIn: "-# Transcript in {channel}.",
+  reopen: "Reopen",
+  firstTitle: "🎫 New tickets show up here",
+  firstText: "Each one gets a card with buttons to join it, claim it and close it.",
+  firstPress: "Press Ping me to be pinged for every new ticket you can handle. Press it again to stop.",
+  firstTip: "Tip: set this channel's notifications to All Messages to hear about every ticket without a ping.",
+  pingMeLong: "Ping me for new tickets",
+  stopPings: "Stop pinging me",
+
+  // The AI
+  needsPerson: "🔔 {people}, {type} #{number} needs a person.",
+  aiTitle: "### 🤖 From our FAQ",
+  aiAsk: "Did that answer your question?",
+  solved: "Yes, close my ticket",
+  human: "I need a person",
+  aiDisclaimer: "This answer was written by AI from the server's FAQ, and it can be wrong.",
+  onlyOpener: "Only the person who opened this ticket can answer that.",
+  solvedReason: "Solved by the FAQ answer.",
+  humanOk: "Okay. I've let the staff know, and someone will be with you soon.",
+  maxAnswers: "I'll get a person to help with this. Someone will be with you soon.",
+
+  // Staff actions
+  onlyStaff: "Only the staff can do that.",
+  onlyStaffJoin: "Only the staff can join tickets.",
+  onlyStaffClaim: "Only the staff can claim tickets.",
+  ticketClosed: "This ticket is closed.",
+  ticketGone: "I can't find this ticket any more.",
+  offerPing: "Want a ping for every new ticket?",
+  joined: "You're in. Go to {channel}.",
+  alreadyIn: "You're already in this ticket. Go to {channel}.",
+  canSee: "You can already see this ticket. Go to {channel}.",
+  helpingNow: "🙋 {opener}, {staff} is helping you now.",
+  hasIt: "{staff} has this ticket already.",
+  takeOver: "Take it over",
+  tookOver: "↪️ {old}, {staff} took over {type} #{number}.",
+  yours: "Done. It's yours now.",
+  claimed: "Claimed. Go to {channel}.",
+  unclaimed: "Unclaimed. It's back with the whole team.",
+  noteSaved: "Note saved. Only staff see it.",
+  moveTitle: "Move #{number}",
+  movePick: "Move it to another type",
+  moved: "This ticket was moved to {type}. The right team will help.",
+  movedPing: "↪️ {old} #{number} was moved to {type}. 🔔 {people}",
+  movedAnswer: "Moved to {type}.",
+  movedKeepsName: "Moved. Discord only lets me rename it twice in 10 minutes, so its name stays for now.",
+  ticketStaff: "Ticket staff",
+  closedPrivately: "Closed.",
+  asked: "Asked. It closes by itself {when} if nobody writes.",
+  added: "➕ {user} was added to this ticket by {by}.",
+  removed: "➖ {user} was taken out of this ticket by {by}.",
+  isOpener: "That's who opened this ticket. Close it instead.",
+  botMember: "Bots can't be added to tickets.",
+  outside: "Use this inside an open ticket.",
+  cantAdd: "I couldn't add {user}. They can't see {channel}, where this ticket's thread is.",
+  cantAddOther: "I couldn't do that. {why}",
+
+  // Reminders and quiet tickets
+  remindTeam: "⏰ {type} #{number} has waited {wait} for an answer. 🔔 {people}",
+  remindClaimer: "⏰ {staff}, {type} #{number} has waited {wait} for your answer.",
+  remindTeamIn: "⏰ {people}, this ticket has waited {wait} for an answer.",
+  remindClaimerIn: "⏰ {staff}, this ticket has waited {wait} for your answer.",
+  askStaff: "{opener}, {staff} thinks this is sorted. Is it okay to close this ticket? It closes by itself {when} if nobody writes.",
+  askQuiet: "{opener}, this ticket has been quiet for {wait}. Is there anything else we can help with? If not, it closes by itself {when}.",
+  yesClose: "Yes, close it",
+  stillNeed: "I still need help",
+  saidSorted: "{opener} said it's sorted.",
+  staysOpen: "Okay. It stays open, and the staff will be with you.",
+  quietReason: "Closed because nobody wrote for {wait}.",
+  leftReason: "Closed because {user} left the server.",
+  deletedReason: "The ticket's thread was deleted.",
+
+  // Closing, rating, reopening
+  mayNotClose: "Only the staff or the person who opened this ticket can close it.",
+  alreadyClosed: "This ticket is already closed.",
+  closedCard: "🔒 Ticket closed",
+  closedByReason: "Closed by {user}. Reason: {reason}",
+  closedByOnly: "Closed by {user}.",
+  rateAsk: "**How did we do?** Your rating helps the staff.",
+  getCopy: "Get a copy",
+  window: "You can reopen this ticket or get a copy until {when}.",
+  closedLast: "Closed {when}.",
+  onlyOpenerRate: "Only the person who opened this ticket can rate it.",
+  thanksRating: "Thanks for rating it {stars}.",
+  addComment: "Add a comment",
+  commentSaved: "Thanks. The staff will see your comment.",
+  reopened: "🔓 {user} reopened this ticket.",
+  reopenedPing: "🔓 {people}, {type} #{number} was reopened by {user}.",
+  reopenedPrivately: "Reopened. Go to {channel}.",
+  noMoreReopens: "This ticket can't be reopened again. Open a new one from the panel.",
+  closedForGood: "This ticket is closed for good. Open a new one from the panel.",
+  copyHere: "Here's a copy of your ticket.",
+  copyGone: "This ticket's messages are gone, so I can't make a copy. Ask the staff if you need one.",
+  copyWait: "You can get another copy {when}.",
+  logTitle: "🗂️ {type} #{number} closed",
+  logOpened: "Opened by {opener} {when}. Closed by {by} after {took}.",
+  logStats: "First answer after {first}. {count} messages.",
+  logNoAnswer: "No first answer. {count} messages.",
+  logLink: "-# Open the ticket: {channel}",
+
+  // The queue and stats (/ticket queue)
+  onlyStaffQueue: "Only the staff can see the ticket queue.",
+  queueTitle: "Open tickets ({n})",
+  queueNone: "No tickets are open.",
+  queueLine: "{dot} **#{number} {type}** · {name} · {state} · {channel}",
+  stateWaiting: "waiting {wait}",
+  stateAnswered: "answered, waiting for {name}",
+  stateCloses: "closes {when}",
+  stateHasIt: "{staff} has it",
+  stats: "Stats",
+  pingOn: "You'll be pinged for new {types} tickets. Press the button again to stop.",
+  pingOff: "You won't be pinged any more.",
+  pingOffOwner: "You won't be pinged any more. Nobody else is pinged for {types} tickets, so the server's owner will be.",
+  noTypes: "You aren't on the staff for any ticket type yet.",
+  statsTitle: "Tickets in the last {days} days",
+  statsAll: "Tickets of all time",
+  statsCounts: "**{opened}** opened · **{closed}** closed · **{open}** open now",
+  statsFirst: "Half got a first answer within **{half}**, and nine in ten within **{most}**.",
+  statsNoFirst: "No first answers yet.",
+  statsClose: "Half were closed within **{half}**.",
+  statsRating: "Rating **{avg}** ★ from {n}.",
+  statsNoRating: "No ratings yet.",
+  statsAi: "The AI solved **{n}** of {all} by itself.",
+  statsStaff: "### Staff",
+  staffLine: "{staff} · helped with {helped} · closed {closed}{stars}",
+  days7: "7 days",
+  days30: "30 days",
+  allTime: "All time",
+  back: "Back",
+
+  // The help desk's hand-off ("Ask the staff"), and the FAQ
+  handoffHeading: "From the help desk",
+  handoffQuestion: "Their question",
+  handoffAnswer: "The help desk said",
+  faqProblem: "I can't read {channel}. Add me to that channel, or add your FAQ with {command} panel.",
+
+  // The Tickets page of /settings
+  pagePanels: "Panels: {panels}.",
+  pageFaq: "FAQ: {faq}.",
+  pageFaqTyped: "{n} characters typed in",
+  pagePinged: "Pinged for new tickets: {people}.",
+  pageOpen: "Open now: {n}.",
+} as const;
+
+/** Tickets' own forms (each type's is made from its questions). */
+export const FORMS = {
+  "tickets-close": { title: "Close this ticket", fields: [{ id: "reason", label: "Why are you closing it? (optional)", description: "Everyone in the ticket will see this.", required: false, max: 200 }] },
+  "tickets-staff-close": {
+    title: "Close ticket", fields: [
+      { id: "reason", label: "Reason (they'll see it)", required: false, max: 200 },
+      { id: "when", type: "radio", label: "When", options: [{ label: "Close it now", value: "now", default: true }, { label: "Ask them first. It closes by itself in a day if they don't answer.", value: "ask" }] },
+    ],
+  },
+  "tickets-note": { title: "Note for staff", fields: [{ id: "note", label: "Your note", description: "The member never sees this.", style: "paragraph", max: 1000 }] },
+  "tickets-rating": { title: "Your rating", fields: [{ id: "comment", label: "Anything you'd like the staff to know?", style: "paragraph", required: false, max: 500 }] },
+  "tickets-faq": {
+    title: "Your FAQ", fields: [{
+      id: "faq", label: "Questions and answers", description: "The AI answers only from this. Write it as you'd tell a new member.", style: "paragraph",
+      required: false, max: 4000, placeholder: "Q: How do I get verified? A: Press Verify in #welcome.",
+    }],
+  },
+} satisfies Record<string, Modal>;

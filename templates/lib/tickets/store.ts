@@ -1,95 +1,258 @@
-// Tickets' table, and every query on it. A ticket is keyed by server and number (numbers count up in each server);
-// `answers` keeps its form's answers and `members` who was let in (JSON), so its messages can be made again.
-import type { Ctx } from "camel-bots";
+// Tickets' tables, and every query on them. Everything is keyed by server first; Discord ids are text. A ticket is one
+// row of tickets_tickets (guild_id, number), its lists and the other module's parts kept as JSON. No message of a
+// ticket is stored: transcripts are read back from Discord when it closes.
+import type { Ctx, Row as ButtonRow } from "camel-bots";
+import type { TicketInfo } from "../core/index.ts";
+
+/** The prototype's table and indexes (shipped), then v1's columns, then its other tables. Append only: never edit one. */
+const COLUMNS = [
+  "type_name text not null default ''", "parent_id text not null default ''", "staff_message_id text not null default ''",
+  "staff_channel_id text not null default ''", "joined text not null default '[]'", "helpers text not null default '[]'",
+  "pinged text not null default '[]'", "from_module text not null default ''", "ref text not null default ''", "extra text not null default '{}'",
+  "priority integer not null default 1", "priority_by text not null default ''", "ai_state text not null default ''",
+  "ai_answers integer not null default 0", "asked_at integer not null default 0", "first_reply_at integer not null default 0",
+  "first_reply_by text not null default ''", "last_at integer not null default 0", "last_side text not null default ''",
+  "last_member_at integer not null default 0", "reminders integer not null default 0", "close_asked_at integer not null default 0",
+  "reopens integer not null default 0", "close_reason text not null default ''", "outcome text not null default ''",
+  "rating integer not null default 0", "rating_note text not null default ''", "summary text not null default ''",
+  "transcript_message_id text not null default ''", "solved_by_ai integer not null default 0", "notes text not null default '[]'",
+  "closed_message_id text not null default ''", "message_count integer not null default 0", "renamed_at integer not null default 0",
+];
 
 export const MIGRATIONS = [
   "create table if not exists tickets_tickets (guild_id text not null, number integer not null, type text not null, opener_id text not null, opener_name text not null default '', kind text not null default 'thread', channel_id text not null default '', message_id text not null default '', status text not null default 'open', claimed_by text not null default '', answers text not null default '[]', members text not null default '[]', opened_at integer not null default 0, closed_at integer not null default 0, closed_by text not null default '', primary key (guild_id, number))",
   "create index if not exists tickets_tickets_opener on tickets_tickets (guild_id, opener_id, type, status)",
   "create index if not exists tickets_tickets_channel on tickets_tickets (guild_id, channel_id)",
+  ...COLUMNS.map(column => `alter table tickets_tickets add column ${column}`),
+  "create index if not exists tickets_tickets_queue on tickets_tickets (guild_id, status, priority, asked_at)",
+  "create index if not exists tickets_tickets_closed on tickets_tickets (guild_id, closed_at)",
+  "create table if not exists tickets_state (guild_id text primary key not null, next_number integer not null default 1, setup_by text not null default '', overflow text not null default '[]', ai_off_day text not null default '', burst text not null default '[]', made_channel text not null default '', made_roles text not null default '[]')",
+  "create table if not exists tickets_pings (guild_id text not null, user_id text not null, type text not null, \"on\" integer not null default 1, primary key (guild_id, user_id, type))",
+  "create table if not exists tickets_panels (guild_id text not null, message_id text not null, panel_id text not null, channel_id text not null, posted_by text not null default '', posted_at integer not null default 0, version text not null default '', primary key (guild_id, message_id))",
+  "create table if not exists tickets_faq (guild_id text primary key not null, text text not null default '', channel_text text not null default '', channel_id text not null default '', read_at integer not null default 0)",
 ];
 
-/** A form's answer, with its question's label as it was asked. */
 export type Answer = { label: string; value: string };
+export type Note = { by: string; name: string; at: number; text: string };
+/** What another module put on a ticket (tickets:open, tickets:update), and the files its form brought. */
+export type Extra = {
+  heading?: string; lines?: string[]; rows?: ButtonRow[]; files?: string[]; tooBig?: string[]; timedOut?: boolean;
+  /** The AI cards posted, by message id, so "I need a person" can take their buttons off. */
+  ai?: Record<string, string>;
+};
+/** Who we wait on: "member" (they wrote last: staff should answer), else staff or the AI did. */
+export type Side = "member" | "staff" | "bot" | "";
 
 export interface Ticket {
-  number: number;
-  /** Its type's id (config.ts). */
-  type: string;
-  opener_id: string;
-  opener_name: string;
-  /** How it was made: a private thread, or a private channel. */
+  number: number; type: string; type_name: string;
+  opener_id: string; opener_name: string;
+  /** How it was made: a private thread or a private channel. */
   kind: "thread" | "channel";
-  channel_id: string;
-  /** Its first message (with Claim and Close). */
-  message_id: string;
-  status: "open" | "closed";
-  /** Who claimed it; "" while nobody has. */
-  claimed_by: string;
-  answers: Answer[];
-  /** Who was let in: its opener, and those `ticket add-member` added. */
-  members: string[];
-  opened_at: number;
-  closed_at: number;
-  closed_by: string;
+  channel_id: string; parent_id: string;
+  /** The welcome card, the staff card (and its channel), and the closed card. */
+  message_id: string; staff_message_id: string; staff_channel_id: string; closed_message_id: string;
+  /** People let in who aren't staff (the opener, add-member's); staff added to its thread; staff who wrote in it. */
+  members: string[]; joined: string[]; helpers: string[];
+  /** Who is pinged for it (its type's ping list when it opened, or the owner). */
+  pinged: string[];
+  from_module: string; ref: string; extra: Extra;
+  answers: Answer[]; notes: Note[];
+  status: "open" | "closed"; claimed_by: string;
+  /** 0-3 (PRIORITIES); set by "ai" or "staff". */
+  priority: number; priority_by: string;
+  /** "" no triage yet, "waiting" an AI answer is coming, "answering" it answered, "off" no more AI here. */
+  ai_state: string; ai_answers: number;
+  /** When staff were asked (opening, or the AI's hand-off; 0 while the AI answers first). */
+  asked_at: number; opened_at: number;
+  first_reply_at: number; first_reply_by: string;
+  /** Who wrote last, and since when we wait on the other side. */
+  last_side: Side; last_at: number; last_member_at: number;
+  reminders: number; close_asked_at: number; reopens: number; renamed_at: number;
+  closed_at: number; closed_by: string; close_reason: string; outcome: string;
+  /** 0 not rated; -1 not asked (the opener left). */
+  rating: number; rating_note: string; summary: string;
+  transcript_message_id: string; solved_by_ai: number; message_count: number;
 }
 
-type Row = Omit<Ticket, "answers" | "members"> & { answers: string; members: string };
+/** A ticket as other modules see it (the bus's events, the registry's reads). */
+export function info(t: Ticket): TicketInfo {
+  return {
+    number: t.number, type: t.type, opener: t.opener_id, channel: t.channel_id, from: t.from_module || null, ref: t.ref || null,
+    status: t.status, claimedBy: t.claimed_by || null, outcome: t.outcome || null, rating: t.rating > 0 ? t.rating : null,
+  };
+}
 
-function parsed(row: Row | undefined): Ticket | null {
+const JSON_FIELDS = ["answers", "members", "joined", "helpers", "pinged", "notes", "extra"] as const;
+type Fields = Partial<Omit<Ticket, "number">>;
+
+function parsed(row: Record<string, unknown> | undefined): Ticket | null {
   if (!row) return null;
-  const list = (text: string) => { try { const value = JSON.parse(text); return Array.isArray(value) ? value : []; } catch { return []; } };
-  return { ...row, answers: list(row.answers), members: list(row.members) };
+  const ticket = { ...row } as Record<string, unknown>;
+  for (const key of JSON_FIELDS) {
+    try { ticket[key] = JSON.parse(String(row[key] ?? "")); } catch { ticket[key] = key === "extra" ? {} : []; }
+  }
+  return ticket as unknown as Ticket;
 }
 
-/** The number the server's next ticket gets. */
-export async function nextNumber(ctx: Ctx, guild: string): Promise<number> {
-  const [row] = await ctx.sql.query<{ n: number }>("select coalesce(max(number), 0) + 1 as n from tickets_tickets where guild_id = ?", guild);
-  return row?.n ?? 1;
+/** The columns writes may name: SQL is built only from these fixed names, never from values (those are `?`). */
+const NAMES: readonly string[] = [
+  "type", "opener_id", "opener_name", "kind", "channel_id", "message_id", "status", "claimed_by", "answers", "members", "opened_at", "closed_at", "closed_by",
+  ...COLUMNS.map(column => column.split(" ")[0]!),
+  "next_number", "setup_by", "overflow", "ai_off_day", "burst", "made_channel", "made_roles",
+];
+
+/** Column names and values for a write: lists and objects as JSON. */
+function columns(fields: object): [string[], Array<string | number>] {
+  const entries = Object.entries(fields).filter(([, value]) => value !== undefined);
+  for (const [key] of entries) if (!NAMES.includes(key)) throw new Error(`tickets: no column ${key}`);
+  return [entries.map(([key]) => key), entries.map(([, value]) => (typeof value === "object" ? JSON.stringify(value) : value as string | number))];
 }
 
-export async function insertTicket(ctx: Ctx, guild: string, ticket: Ticket): Promise<void> {
-  await ctx.sql.exec(
-    `insert into tickets_tickets (guild_id, number, type, opener_id, opener_name, kind, channel_id, message_id, status, claimed_by, answers, members, opened_at, closed_at, closed_by)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    guild, ticket.number, ticket.type, ticket.opener_id, ticket.opener_name, ticket.kind, ticket.channel_id, ticket.message_id, ticket.status,
-    ticket.claimed_by, JSON.stringify(ticket.answers), JSON.stringify(ticket.members), ticket.opened_at, ticket.closed_at, ticket.closed_by,
-  );
+export async function insertTicket(ctx: Ctx, guild: string, number: number, fields: Fields): Promise<void> {
+  const [keys, values] = columns(fields);
+  const statement = `insert into tickets_tickets (guild_id, number, ${keys.join(", ")}) values (?, ?, ${keys.map(() => "?").join(", ")})`;
+  await ctx.sql.exec(statement, guild, number, ...values);
+}
+
+/** The conditions a conditional update may add: two clicks can't both win. */
+const ONLY = { open: " and status = 'open'", closed: " and status = 'closed'", unclaimed: " and claimed_by = ''" } as const;
+
+/** Change a ticket's columns. `only`: if it still is so (false when it wasn't). */
+export async function updateTicket(ctx: Ctx, guild: string, number: number, fields: Fields, only?: keyof typeof ONLY): Promise<boolean> {
+  const [keys, values] = columns(fields);
+  if (!keys.length) return true;
+  const statement = `update tickets_tickets set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and number = ?${only ? ONLY[only] : ""}`;
+  return (await ctx.sql.exec(statement, ...values, guild, number)).changes > 0;
 }
 
 export async function getTicket(ctx: Ctx, guild: string, number: number): Promise<Ticket | null> {
-  const [row] = await ctx.sql.query<Row>(
-    `select number, type, opener_id, opener_name, kind, channel_id, message_id, status, claimed_by, answers, members, opened_at, closed_at, closed_by
-     from tickets_tickets where guild_id = ? and number = ?`, guild, number);
-  return parsed(row);
+  return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and number = ?", guild, number))[0]);
 }
 
-/** The ticket a channel or thread is, or null. */
+/** The open ticket a thread or channel is: the message handler's one query. */
+export async function openTicketIn(ctx: Ctx, guild: string, channel: string): Promise<Ticket | null> {
+  return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and channel_id = ? and status = 'open'", guild, channel))[0]);
+}
+
+/** The newest ticket a thread or channel is, open or closed. */
 export async function ticketIn(ctx: Ctx, guild: string, channel: string): Promise<Ticket | null> {
-  const [row] = await ctx.sql.query<Row>(
-    `select number, type, opener_id, opener_name, kind, channel_id, message_id, status, claimed_by, answers, members, opened_at, closed_at, closed_by
-     from tickets_tickets where guild_id = ? and channel_id = ? order by number desc limit 1`, guild, channel);
-  return parsed(row);
+  return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and channel_id = ? order by number desc limit 1", guild, channel))[0]);
 }
 
-/** The channels of someone's open tickets of a type. */
-export async function openTicketsOf(ctx: Ctx, guild: string, user: string, type: string): Promise<string[]> {
-  const rows = await ctx.sql.query<{ channel_id: string }>(
-    "select channel_id from tickets_tickets where guild_id = ? and opener_id = ? and type = ? and status = 'open' order by number", guild, user, type);
-  return rows.map(row => row.channel_id);
+/** Someone's open tickets of a type. */
+export async function openOf(ctx: Ctx, guild: string, user: string, type: string): Promise<Ticket[]> {
+  const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and opener_id = ? and type = ? and status = 'open' order by number", guild, user, type);
+  return rows.map(row => parsed(row)!);
 }
 
-/** Claim an open ticket nobody has claimed: false when it was closed or claimed already. */
-export async function claimTicket(ctx: Ctx, guild: string, number: number, user: string): Promise<boolean> {
-  const done = await ctx.sql.exec("update tickets_tickets set claimed_by = ? where guild_id = ? and number = ? and status = 'open' and claimed_by = ''", user, guild, number);
-  return done.changes > 0;
+/** A server's tickets: open ones, and those opened or closed since `since` (the queue, stats). */
+export async function ticketsSince(ctx: Ctx, guild: string, since: number): Promise<Ticket[]> {
+  const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and (status = 'open' or opened_at >= ? or closed_at >= ?) order by number desc limit 5000", guild, since, since);
+  return rows.map(row => parsed(row)!);
 }
 
-/** Close an open ticket: false when it was closed already (a second click). */
-export async function closeTicket(ctx: Ctx, guild: string, number: number, user: string, at: number): Promise<boolean> {
-  const done = await ctx.sql.exec("update tickets_tickets set status = 'closed', closed_by = ?, closed_at = ? where guild_id = ? and number = ? and status = 'open'", user, at, guild, number);
-  return done.changes > 0;
+export interface State {
+  next_number: number; setup_by: string; overflow: string[]; ai_off_day: string; burst: number[];
+  /** The staff channel the bot made, and the roles it let in there. */
+  made_channel: string; made_roles: string[];
 }
 
-export async function setMembers(ctx: Ctx, guild: string, number: number, members: readonly string[]): Promise<void> {
-  await ctx.sql.exec("update tickets_tickets set members = ? where guild_id = ? and number = ?", JSON.stringify(members), guild, number);
+export async function getState(ctx: Ctx, guild: string): Promise<State> {
+  const [row] = await ctx.sql.query<Record<string, string | number>>("select * from tickets_state where guild_id = ?", guild);
+  const list = (text: unknown) => { try { return JSON.parse(String(text)); } catch { return []; } };
+  if (!row) {
+    // A server from before next_number (the prototype counted with max(number)): carry on from there.
+    const [last] = await ctx.sql.query<{ n: number | null }>("select max(number) as n from tickets_tickets where guild_id = ?", guild);
+    return { next_number: (last?.n ?? 0) + 1, setup_by: "", overflow: [], ai_off_day: "", burst: [], made_channel: "", made_roles: [] };
+  }
+  return { ...row, overflow: list(row.overflow), burst: list(row.burst), made_roles: list(row.made_roles) } as State;
+}
+
+/** Change a server's state. Its first row starts numbering after the prototype's tickets, when `next_number` isn't given. */
+export async function saveState(ctx: Ctx, guild: string, fields: Partial<State>): Promise<void> {
+  const [keys, values] = columns(fields);
+  const count = keys.includes("next_number") ? "" : "next_number, ";
+  const counted = count ? "(select coalesce(max(number), 0) + 1 from tickets_tickets where guild_id = ?), " : "";
+  const statement = `insert into tickets_state (guild_id, ${count}${keys.join(", ")}) values (?, ${counted}${keys.map(() => "?").join(", ")})
+    on conflict (guild_id) do update set ${keys.map(key => `${key} = excluded.${key}`).join(", ")}`;
+  await ctx.sql.exec(statement, guild, ...(count ? [guild] : []), ...values);
+}
+
+export async function countOpen(ctx: Ctx, guild: string): Promise<number> {
+  return (await ctx.sql.query<{ n: number }>("select count(*) as n from tickets_tickets where guild_id = ? and status = 'open'", guild))[0]?.n ?? 0;
+}
+
+/** Everyone pinged for some type in a server (10 at most). */
+export async function pingedPeople(ctx: Ctx, guild: string): Promise<string[]> {
+  return (await ctx.sql.query<{ user_id: string }>("select user_id from tickets_pings where guild_id = ? and \"on\" = 1 group by user_id order by min(rowid) limit 10", guild)).map(row => row.user_id);
+}
+
+/** Who asked to be pinged for a type, oldest first. */
+export async function pingList(ctx: Ctx, guild: string, type: string): Promise<string[]> {
+  return (await ctx.sql.query<{ user_id: string }>("select user_id from tickets_pings where guild_id = ? and type = ? and \"on\" = 1 order by rowid", guild, type)).map(row => row.user_id);
+}
+
+/** Someone's ping rows: the types they're pinged for (`on` 1), or were offered (0). */
+export async function pingRows(ctx: Ctx, guild: string, user: string): Promise<Array<{ type: string; on: number }>> {
+  return ctx.sql.query("select type, \"on\" from tickets_pings where guild_id = ? and user_id = ?", guild, user);
+}
+
+/** Turn someone's pings on or off for these types. `keep`: leave a row that exists as it is (setup, an offer). */
+export async function setPings(ctx: Ctx, guild: string, user: string, types: readonly string[], on: boolean, keep = false): Promise<void> {
+  for (const type of types) {
+    await ctx.sql.exec(
+      "insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, ?, ?) on conflict (guild_id, user_id, type) do update set \"on\" = case when ? then \"on\" else excluded.\"on\" end",
+      guild, user, type, on ? 1 : 0, keep ? 1 : 0);
+  }
+}
+
+/** Someone found not to be staff for a type any more. */
+export async function dropPing(ctx: Ctx, guild: string, user: string, type: string): Promise<void> {
+  await ctx.sql.exec("delete from tickets_pings where guild_id = ? and user_id = ? and type = ?", guild, user, type);
+}
+
+export type PanelRow = { message_id: string; panel_id: string; channel_id: string; posted_at: number; version: string };
+
+/** A server's posted panels, newest first. */
+export async function listPanels(ctx: Ctx, guild: string): Promise<PanelRow[]> {
+  return ctx.sql.query("select message_id, panel_id, channel_id, posted_at, version from tickets_panels where guild_id = ? order by posted_at desc", guild);
+}
+
+export async function savePanel(ctx: Ctx, guild: string, panel: PanelRow & { posted_by: string }): Promise<void> {
+  await ctx.sql.exec(
+    `insert into tickets_panels (guild_id, message_id, panel_id, channel_id, posted_by, posted_at, version) values (?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id, message_id) do update set version = excluded.version, posted_at = excluded.posted_at`,
+    guild, panel.message_id, panel.panel_id, panel.channel_id, panel.posted_by, panel.posted_at, panel.version);
+}
+
+export async function dropPanel(ctx: Ctx, guild: string, message: string): Promise<void> {
+  await ctx.sql.exec("delete from tickets_panels where guild_id = ? and message_id = ?", guild, message);
+}
+
+export type Faq = { text: string; channel_text: string; channel_id: string; read_at: number };
+
+export async function getFaq(ctx: Ctx, guild: string): Promise<Faq> {
+  const [row] = await ctx.sql.query<Faq>("select text, channel_text, channel_id, read_at from tickets_faq where guild_id = ?", guild);
+  return row ?? { text: "", channel_text: "", channel_id: "", read_at: 0 };
+}
+
+export async function saveFaq(ctx: Ctx, guild: string, faq: Faq): Promise<void> {
+  await ctx.sql.exec(
+    `insert into tickets_faq (guild_id, text, channel_text, channel_id, read_at) values (?, ?, ?, ?, ?)
+     on conflict (guild_id) do update set text = excluded.text, channel_text = excluded.channel_text, channel_id = excluded.channel_id, read_at = excluded.read_at`,
+    guild, faq.text, faq.channel_text, faq.channel_id, faq.read_at);
+}
+
+/** The retention sweep, across every server: words wiped `words` after closing, rows deleted after `rows`. */
+export async function forgetOld(ctx: Ctx, now: number, retention: { words: number; rows: number }): Promise<void> {
+  await ctx.sql.exec(
+    `update tickets_tickets set answers = '[]', notes = '[]', close_reason = '', rating_note = '', summary = '', extra = json_remove(extra, '$.lines')
+     where status = 'closed' and closed_at < ? and (answers <> '[]' or notes <> '[]' or close_reason <> '' or rating_note <> '' or summary <> '' or json_extract(extra, '$.lines') is not null)`,
+    now - retention.words);
+  await ctx.sql.exec("delete from tickets_tickets where status = 'closed' and closed_at < ?", now - retention.rows);
+}
+
+/** Open tickets quiet for a while (the sweep checks their thread or channel still exists). */
+export async function quietTickets(ctx: Ctx, before: number): Promise<Array<{ guild_id: string; number: number; channel_id: string }>> {
+  return ctx.sql.query("select guild_id, number, channel_id from tickets_tickets where status = 'open' and last_at < ? order by last_at limit 25", before);
 }
