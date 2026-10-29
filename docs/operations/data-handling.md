@@ -163,3 +163,11 @@ The remaining random inbox key, bot and kind last at most 24 hours. The receiver
 signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The load balancer's access logs (S3, 90 days, operators only: infra/terraform/alb.tf) do record request paths, URL tokens included; a URL seen there is rotated. Self-heal samples contain metadata only.
 Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
 save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.
+
+## Game-server status
+
+`ctx.games.status` adds no table. Each node caches up to 1024 public server query results in memory for
+45 seconds, then evicts them. Restart clears them.
+Results can contain server names, MOTDs and at most 20 public player names (and Java sample UUIDs). FiveM
+identifiers/endpoints are excluded. No query payload is logged by the service. If bot code saves or logs results,
+normal bot storage and log retention apply. Rate counters are in memory, bounded and reset on restart.

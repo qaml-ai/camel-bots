@@ -304,3 +304,15 @@ export default {
 `;
   assert.deepEqual(await typecheck({ "bot.ts": code }), []);
 });
+
+test("games has its own typed namespace and normalized result", async () => {
+  const source = `import type { Bot, Games, GameStatus } from "camel-bots";
+    export const manifest = {};
+    export default { async message(event, ctx) {
+      const games: Games = ctx.games;
+      const status: GameStatus = await games.status({ kind: "minecraft", host: "play.example.com" });
+      await ctx.reply(String(status.players.online));
+    } } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  assert.ok((await typecheck({ "bot.ts": source.replace('kind: "minecraft"', 'kind: "unsupported"') })).length > 0);
+});

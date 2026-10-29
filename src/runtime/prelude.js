@@ -228,6 +228,7 @@
     }),
     sql,
     kv,
+    games: Object.freeze({ status: options => call("games_status", { options }) }),
     fetch: async (url, init = {}) => {
       const response = await call("fetch", { url: String(url), init: { method: init.method, headers: init.headers, body: init.body } });
       return Object.freeze({

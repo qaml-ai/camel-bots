@@ -608,6 +608,21 @@ export type AiImage = { url: string; name?: string; contentType?: string; size?:
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
 
+export type GameKind = "minecraft" | "bedrock" | "source" | "fivem";
+/** ctx.games.status's question: a public server, by name or IP; `port` defaults by kind. */
+export interface GameQuery { kind: GameKind; host: string; port?: number }
+/** ctx.games.status's answer (bot-sdk.d.ts GameStatus); `online: false` when the server didn't answer in time or sensibly. */
+export interface GameStatus {
+  online: boolean;
+  name?: string;
+  motd?: string;
+  players: { online: number; max: number; sample?: Array<{ name: string; id?: string }> };
+  version?: string;
+  map?: string;
+  latencyMs: number;
+  raw?: Record<string, unknown>;
+}
+
 /**
  * Everything a running handler can reach, one event at a time. The runtime turns each `ctx.*` call in the sandbox into
  * a call here (the methods take plain JSON-able arguments). Implementations must enforce their own limits and never
@@ -740,6 +755,8 @@ export interface BotHost {
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.
    */
   decide(request: DecisionRequest, options?: { deadline?: number }): Promise<DecisionResult>;
+  /** Public game servers' status (src/games/status.ts). */
+  games: { status(query: GameQuery): Promise<GameStatus> };
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */

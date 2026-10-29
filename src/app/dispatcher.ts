@@ -29,6 +29,7 @@ import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
+import { Games } from "../games/status.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -272,6 +273,14 @@ export class Dispatcher {
   private readonly waitLogged = new Map<string, number>();
   /** Each bot's events in the order they arrived, up to its turn queue (bot-order.ts): the inbox takes their places. */
   readonly order = new BotOrder();
+  /** ctx.games.status, live and preview: one cache and one set of rate limits for the node. */
+  private readonly games = new Games();
+
+  /** A game query of `bot`'s, counted against its owner's limit too (the bot's own name when it has none yet). */
+  private async gameStatus(bot: string, query: unknown) {
+    const { rows: [row] } = await this.options.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    return this.games.status(bot, row?.owner ?? bot, query);
+  }
 
   constructor(options: DispatcherOptions) { this.options = options; }
 
@@ -589,6 +598,7 @@ export class Dispatcher {
         remove: name => working(this.options.webhooks!.remove(event.bot, name)),
       } } : {}),
       sql: database.sql,
+      games: { status: query => working(this.gameStatus(event.bot, query)) },
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
@@ -890,6 +900,7 @@ export class Dispatcher {
     const host: BotHost = {
       discord,
       sql: database.sql,
+      games: { status: query => this.gameStatus(bot, query) },
       fetch: (url, init) => outbound.fetch(bot, url, init),
       // The live bot's secrets: a test channel tries the code with what it will run with.
       ...(this.options.secrets ? { secrets: this.options.secrets.host(bot) } : {}),

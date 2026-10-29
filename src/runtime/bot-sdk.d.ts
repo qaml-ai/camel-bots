@@ -834,6 +834,31 @@ declare module "camel-bots" {
   /** A batch's item: its answers, or why it alone failed (the others still answer; a failed one isn't billed). */
   export type DecisionResult<Q extends Questions> = { answers: DecisionAnswers<Q>; error?: undefined } | { error: { message: string }; answers?: undefined };
 
+  /** Native public game-server queries. Read read_guide games before using these. */
+  export interface Games {
+    /**
+     * Real read-only queries, also in preview. Defaults: Java 25565 (SRV when port omitted), Bedrock 19132,
+     * Source/CS2 query port 27015, FiveM 30120; ports 1024 to 65535. Public hostname/IP only; no URL. Private DNS answers are refused.
+     * At most 3 seconds; shared 45-second cache. Unreachable/invalid replies give online:false; bad input,
+     * private addresses and limits throw. 60 calls/bot/minute, 300/owner, 1000/node (cache hits count).
+     * Source player names are best effort; compressed Source replies are unsupported. No manifest flag needed.
+     */
+    status(query: { kind: "minecraft" | "bedrock" | "source" | "fivem"; host: string; port?: number }): Promise<GameStatus>;
+  }
+
+  export interface GameStatus {
+    online: boolean;
+    name?: string;
+    motd?: string;
+    players: { online: number; max: number; sample?: Array<{ name: string; id?: string }> };
+    version?: string;
+    map?: string;
+    /** Query wall time, including DNS; a cached result keeps its original latency. */
+    latencyMs: number;
+    /** Selected game-specific fields, at most 8 KiB; strings 1024 characters, arrays 20 items. */
+    raw?: Record<string, unknown>;
+  }
+
   export interface Ctx {
     webhooks: WebhookApi; crypto: WebhookCrypto;
     /** Answer the event: a reply to a message, or the response to a command or component. */
@@ -853,6 +878,7 @@ declare module "camel-bots" {
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /** The bot's secrets: API keys for ctx.fetch (Secrets). */
     secrets: Secrets;
+    games: Games;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
      * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.

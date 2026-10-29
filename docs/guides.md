@@ -452,3 +452,35 @@ async function stripe(event, ctx) {
 ```
 Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook", webhook:"github", content:"{}",
 headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.
+
+## Game servers
+
+Use `ctx.games.status({ kind, host, port? })` for public game servers. No manifest flag, proxy, API key or
+`ctx.fetch` is needed. `kind` is `minecraft` (Java TCP server-list ping), `bedrock` (UDP RakNet), `source`
+(Source/CS2 A2S_INFO and best-effort A2S_PLAYER), or `fivem` (HTTP info.json and players.json).
+
+```ts
+const status = await ctx.games.status({ kind: "minecraft", host: "play.example.com" });
+await ctx.reply(status.online
+  ? `${status.motd ?? status.name ?? "Server"}: ${status.players.online}/${status.players.max}`
+  : "The server did not answer. Try again later.");
+```
+
+Give a hostname or IP, without a URL or port suffix. Default ports: Java 25565, Bedrock 19132, Source 27015,
+FiveM 30120; any other must be 1024 to 65535. For Java, omitting `port` enables Minecraft SRV lookup; an explicit port skips SRV. Source needs
+its query port, which can differ from its game port. Bedrock servers must support RakNet queries.
+
+The result has `online`, `players: { online, max, sample? }`, `latencyMs`, and when available `name`, `motd`,
+`version`, `map` and selected game-specific `raw` fields. Unknown counts are 0. Samples have at most 20 names;
+Java samples may include UUIDs. FiveM identifiers and endpoints are not returned. Raw data is at most 8 KiB,
+strings 1024 characters, arrays 20 items. Source player samples are optional; compressed Source replies are
+unsupported.
+
+An unreachable server, timeout or malformed reply returns `online: false`. Invalid input, private/local/reserved
+IP addresses (including DNS and SRV answers), and rate limits throw; catch them and explain the error. The
+whole query takes at most 3 seconds. Preview/test-channel calls are real read-only queries, just like `ctx.fetch`.
+
+Results, including offline, share a 45-second cache on each node. Poll on a schedule of at least a minute and
+reuse the result for commands. Per node: 60 calls/bot/minute, 300/owner/minute, 1000 total/minute, including cache
+hits; 300 uncached queries/minute and 32 in flight. Limits reset with the node. There is no AI charge. No server
+data is saved by this feature; save only what your bot needs.

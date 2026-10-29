@@ -126,6 +126,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       commit: async () => { record("commit"); db.exec("commit"); },
       rollback: async () => { record("rollback"); db.exec("rollback"); },
     },
+    games: { status: async query => (record("games", query), { online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) },
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
     transcribe: async (audio, options) => (record("transcribe", audio, options), { text: "heard", language: "en", seconds: audio.seconds ?? 1 }),
@@ -1872,4 +1873,27 @@ test("ctx.roblox.erlc crosses the bridge one part at a time; joinLogs keeps join
   const heard = await run(bot, events.erlc, host);
   assert.equal(heard.ok, true, heard.error);
   assert.deepEqual(calls.at(-1), ["send", "c1", "Tampa RP: join Ana"]);
+});
+
+test("ctx.games.status crosses the sandbox bridge", { skip }, async () => {
+  const bot = await version(`
+    import type { Bot, Games, GameStatus } from "camel-bots";
+    export const manifest = {};
+    export default { async message(event, ctx) {
+      const games: Games = ctx.games;
+      const result: GameStatus = await games.status({ kind: "minecraft", host: "play.example.com" });
+      await ctx.reply(result.online ? result.motd + ": " + result.players.online : "offline");
+    } } satisfies Bot;
+  `);
+  const { host, db } = fakeHost();
+  try {
+    const recorded: any[] = [];
+    host.games = { status: async input => { recorded.push(input); return { online: true, motd: "Hello", players: { online: 2, max: 10 }, latencyMs: 12 }; } };
+    const discord = new RecordingDiscordHost(events.message as any);
+    host.discord = discord;
+    const result = await run(bot, events.message as MessageEvent, host);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(recorded, [{ kind: "minecraft", host: "play.example.com" }]);
+    assert.match(JSON.stringify(discord.actions), /Hello: 2/);
+  } finally { db.close(); }
 });
