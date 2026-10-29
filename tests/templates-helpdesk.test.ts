@@ -105,6 +105,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 27.
     const asked = decide(rig, { asks: 0.95, answered: 0.9, best: ["n1", 0.9], topic: 0.9, supported: 0.9, refuses: 0.05 });
     const run = await rig.message("when are you open?", { user: bo });
     ok(run);
+    console.log(JSON.stringify({ helpdesk: "a help-channel question, to its placeholder", queries: run.sql.length, helpdeskQueries: helpdeskSql(run).length, decide: asked.length, discord: run.calls.map(call => call.method) }));
     assert.match(JSON.stringify(asked[0]!.state), /We're open 9 to 5 UTC, Monday to Friday\./);
     assert.equal(text(replies(run)[0]), "-# 🔎 Looking through the notes…");
     assert.equal(run.agentSends.length, 1);
@@ -147,6 +148,9 @@ test("2, 4, 23. no AI for chat, outside help channels unless addressed, or durin
     // #spam isn't a help channel: nothing, and no query beyond core's.
     const elsewhere = await rig.message("how do I verify?", { user: bo, channel: RULES });
     assert.deepEqual(helpdeskSql(elsewhere), []);
+    // The cheap path: core's two queries (its migrations, the server's settings), nothing of the help desk's.
+    assert.equal(elsewhere.sql.length, 2, elsewhere.sql.join("\n"));
+    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 2, "a help-channel message the skip rules catch");
     assert.equal(asked.length, 0);
     const addressed = await rig.message("mochi, how do I verify?", { user: bo, channel: RULES, mentionsBot: true });
     ok(addressed);
@@ -432,6 +436,11 @@ test("17, 18. import from #rules (trusted authors only), then notes follow the c
 
     const missing = await rig.command("faq import-notes", {});
     assert.equal(text(replies(missing)[0]), "Pick a channel or a file to import.");
+    // Files: the rig's ctx.fetch reads nothing back, so the format is the parser tests'; here, the refusals.
+    const file = (name: string, size: number) => ({ id: "1", name, url: "https://cdn.discordapp.com/x", contentType: "text/plain", size }) as never;
+    assert.match(text(replies(await rig.command("faq import-notes", { file: file("faq.pdf", 10) }))[0]), /^I can only read \.txt and \.md files\./);
+    assert.match(text(replies(await rig.command("faq import-notes", { file: file("faq.md", 2_000_000) }))[0]), /^That file is too big\. Files can be 1 MB at most\./);
+    assert.match(text(replies(await rig.command("faq import-notes", { file: file("faq.md", 100) }))[0]), /^I couldn't read that file\./);
   } finally { rig.close(); }
 });
 

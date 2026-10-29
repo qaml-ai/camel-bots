@@ -1,0 +1,73 @@
+# Help desk
+
+Answers members' questions from the server's notes (what its staff wrote), says where each answer came from, says
+"I don't know" instead of guessing, and puts a person one press away. Questions it couldn't answer wait for staff,
+who turn their answers into notes. The full design is docs/templates/ai-helpdesk.md.
+
+## How it works
+
+- **Where it answers.** In Help channels (a setting), the questions its notes answer, as a reply; elsewhere only when
+  addressed (a mention, its name first, a reply to it). `faq ask` answers privately anywhere. In a help channel it
+  stays quiet about the rest, skips chat (`skipped` in ask.ts), steps back 10 minutes once someone else replies to the
+  asker, and pauses during core's raid mode.
+- **One check before, one after.** `ctx.decide` (check.ts) reads the notes (every note while they fit 24,000
+  characters; else the 12 best by the word index, words.ts, and every title) and judges the message: danger, thanks,
+  didn't help, not a question, answered by a note, only the staff can do it, off-topic, or unknown. A written answer
+  comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
+  says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
+- **No AI when it can't.** Past the daily written answers (Written answers a day), when the bot's AI allowance is
+  used, or when decisions are unavailable, it shows a note as written when the words match clearly.
+- **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
+  help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
+  mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role pings a role.
+- **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
+  sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
+- **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries. A help-channel message
+  the skip rules catch: nothing. A question: about 17 more (9 on its tables; kv, the cooldown and its timer the rest), one
+  `ctx.decide`, and (written) one agent turn.
+
+## Where to change what
+
+| To change | Edit |
+|---|---|
+| What it knows from day one ("our FAQ is…") | `STARTER_NOTES` in `config.ts`. Always write some: from what the owner said, or ask for the five questions members ask most. |
+| Only answer when mentioned | `ADDRESSED_ONLY = true` in `config.ts` (new posts in synced channels then aren't seen: import again) |
+| Answer every question in #help, even unknown ones | Staff pick Help channels in /settings; for "even when you don't know", `whenUnknown`'s default (`"say"`) in `settings.ts` |
+| Another language | `COPY` in `config.ts` (answers already follow the question's language); command and form words in `index.ts` |
+| Let it answer from what it knows | `SOURCE = "general"` in `config.ts` |
+| Ping @Support when it can't answer | Staff pick Ping a role in /settings (the role must let everyone mention it), set Tell staff to "Each one"; or press Ping me |
+| A name and personality | `PERSONA` in `config.ts` (one line for the agent) |
+| Open a ticket instead | `TICKETS_TYPE = "support"` in `config.ts`, with the tickets module in the bot |
+| Only verified members can ask | the start of `ask` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
+| Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
+| It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
+| Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
+| The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
+| Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
+| With the AI character in the bot | `CHAT_MODULE = true` in `config.ts`: Answer when mentioned starts off, and chat and mentions outside help channels are the character's |
+
+## Files
+
+`index.ts` (commands, forms, routing), `settings.ts`, `config.ts`, `store.ts` (tables, queries), `words.ts` (the word
+index), `check.ts` (the before-check), `ask.ts` (a question, to its placeholder), `agent.ts` (the agent, its turn, the
+after-check, the waiting line), `answers.ts` (the posted answer and its buttons), `staff.ts` (help requests channel
+cards, the weekly summary), `notes.ts` (saving, the list, Replace, Remove, Teach), `importer.ts` (channels, files,
+sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
+
+## Tables and keys
+
+`helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added), `helpdesk_terms` (the word index),
+`helpdesk_questions` (30 days, swept daily), `helpdesk_pings`, `helpdesk_days` (180 days). kv: `helpdesk:ai-off`,
+`helpdesk:checks:<guild>:<user>`, `helpdesk:limit:<guild>:<user>`, `helpdesk:sync:<guild>:<channel>` (who is trusted
+in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended), `drain`
+(the waiting line), `weekly` (Mondays 10:00 in the server's time zone). Add a column with a new migration at the end
+of `MIGRATIONS`.
+
+## For other modules
+
+- `core.module("helpdesk")`: `notesFor(guild, text, maxChars)` (the notes as "Q: …\nA: …" blocks: tickets' FAQ),
+  `handoffFor(guild, user)` (their Ask the staff in the last 15 minutes: tickets uses it as the ticket's first text),
+  `noteCount(guild)`.
+- Tools for another module's agent: `search_notes { query }`, `ask_staff { question }`.
+- It returns `STOP` for a help-channel message it judged a question, so a chat module after it (order 78, the
+  character 80) never answers it too.
