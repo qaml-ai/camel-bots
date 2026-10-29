@@ -140,7 +140,8 @@ button opening a form (`modal`), reaction roles, nicknames and timeouts, member 
 (`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
 log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
 groups, private channels and threads (tickets), reading history, a bot's own name, picture and banner in its servers
-(`set_bot_profile`) and an own app's (`set_app_pictures`).
+(`set_bot_profile`) and an own app's (`set_app_pictures`), re-posting a member's video or file (`ctx.fetch` its `url`, 20
+MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
 

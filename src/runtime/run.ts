@@ -3,6 +3,7 @@ import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, t
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
+import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
@@ -138,7 +139,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -230,8 +231,11 @@ const ownAttachments = (event: BotEvent): Set<string> => new Set(
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
 
-/** One event's files, held here while it runs and gone with it: at most this many, and bytes in all. */
-export const EVENT_FILES = Object.freeze({ files: 32, bytes: 48 * 1024 * 1024 });
+/**
+ * One event's files, held here while it runs and gone with it: at most this many, and bytes in all. `readBytes`: the
+ * most of one ctx.files.read gives the bot's code, crossing as base64 in `readChunk`s under the bridge's 1 MiB result.
+ */
+export const EVENT_FILES = Object.freeze({ files: 32, bytes: 48 * 1024 * 1024, readBytes: 8 * 1024 * 1024, readChunk: 512 * 1024 });
 /** camelRun's limits on images to edit: 4, PNG, JPEG or WebP, 25 MB each. */
 export const IMAGE_INPUT = Object.freeze({ images: 4, bytes: 25_000_000, types: ["image/png", "image/jpeg", "image/webp"] });
 const IMAGE_OPTIONS = { size: ["1024x1024", "1536x1024", "1024x1536"], quality: ["low", "medium", "high"] } as const;
@@ -261,6 +265,9 @@ export function fetchedName(url: string, contentType: string): string {
 class EventFiles {
   readonly #files = new Map<string, { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }>();
   #bytes = 0;
+
+  /** What one more file may be: what a message may attach, or less when the event's files are nearly full. */
+  get room() { return Math.min(FILE_LIMITS.bytes, EVENT_FILES.bytes - this.#bytes); }
 
   #room(bytes: number) {
     if (this.#bytes + bytes > EVENT_FILES.bytes) throw new RangeError(`an event's files are ${EVENT_FILES.bytes / 1024 / 1024} MiB at most`);
@@ -298,6 +305,21 @@ class EventFiles {
     const chunk = entry.chunks[0]!;
     const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     return { data, ...(entry.name ? { name: entry.name } : {}), ...(entry.contentType ? { contentType: entry.contentType } : {}) };
+  }
+
+  /** ctx.files.read: `readChunk` bytes of a file from `at`, as base64, and its size; files over `readBytes` refused. */
+  read(handle: unknown, at: unknown): { data: string; size: number } {
+    const { data } = this.get(handle, "the file");
+    if (data.byteLength > EVENT_FILES.readBytes) throw new RangeError(`the file is ${(data.byteLength / 1024 / 1024).toFixed(1)} MiB; ctx.files.read takes ${EVENT_FILES.readBytes / 1024 / 1024} MiB at most (attach it, or give it to ctx.ai, by itself)`);
+    if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || at > data.byteLength) throw new RangeError("at must be an offset within the file");
+    return { data: Buffer.from(data.buffer, data.byteOffset + at, Math.min(EVENT_FILES.readChunk, data.byteLength - at)).toString("base64"), size: data.byteLength };
+  }
+
+  /** ctx.files.info: a file's name, type and size, and a picture's format and pixels from its header. */
+  info(handle: unknown) {
+    const { data, name, contentType } = this.get(handle, "the file");
+    const image = imageInfo(data);
+    return { name: name ?? null, contentType: contentType ?? null, size: data.byteLength, ...(image ? { image } : {}) };
   }
 }
 
@@ -459,12 +481,15 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       if (headers && !Object.values(headers).every(value => typeof value === "string")) throw new TypeError("headers must be strings");
       const method = optional(init.method, "method", string), body = optional(init.body, "body", string);
       const url = string(args.url, "url");
-      const response = await host.fetch(url, { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}) });
-      if (!response.bytes) return { status: response.status, headers: response.headers, body: response.body };
+      // A file it gets is kept as the event's: no bigger than what is left of their room.
+      const response = await host.fetch(url, { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}), maxBytes: files.room });
+      // ctx.files reads an attachment as a file, even text.
+      if (!response.bytes && args.file !== true) return { status: response.status, headers: response.headers, body: response.body };
       // A picture or other file stays here, as a file of the event: the bot sends it, or gives it to ctx.ai, by handle.
-      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+      const bytes = response.bytes ?? Buffer.from(response.body);
+      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || (response.bytes ? "application/octet-stream" : "text/plain");
       const name = fetchedName(url, contentType);
-      return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(response.bytes, name, contentType), name, contentType, size: response.bytes.byteLength } };
+      return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(bytes, name, contentType), name, contentType, size: bytes.byteLength } };
     },
     ai: args => {
       const messages = optional(args.messages, "messages", value => {
@@ -526,6 +551,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       });
     },
     file_put: async args => files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),
+    file_read: async args => files.read(args.handle, args.at ?? 0),
+    file_info: async args => files.info(args.handle),
     images_generate: async args => {
       const prompt = string(args.prompt, "prompt");
       if (!prompt.trim()) throw new TypeError("prompt must not be empty");

@@ -263,7 +263,7 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
     ["edit", "c1", "s1", "edited"],
     ["delete", "c2", "s1"],
     ["react", "c1", "m1", "👍"],
-    ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" }],
+    ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}", maxBytes: 20 * 1024 * 1024 }],
     ["ai", { prompt: "ping" }],
     ["every", "tick", 60000, undefined],
     ["every", "tock", "0 9 * * *", { room: 1 }],
@@ -306,6 +306,51 @@ test("ctx.fetch: a picture comes as a file of the event, never as text; the bot 
   assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.contentType, file.data.byteLength]), [["Week-1.jpeg", "image/jpeg", 600_000], ["raw.bin", "application/octet-stream", 3]]);
   assert.deepEqual([fetchedName("https://x.example/a/cat.PNG", "image/png"), fetchedName("https://x.example/", "image/png"), fetchedName("https://x.example/photo.jpg", "image/webp"), fetchedName("https://x.example/f.rbxmx", "application/x-roblox")],
     ["cat.PNG", "file.png", "photo.webp", "f.rbxmx"]);
+});
+
+test("ctx.files: a fetched file's or an attachment's bytes and a picture's size reach the bot's code; mov and mkv attach (#509, #516)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const res = await ctx.fetch("https://media.example/clip.mov");
+        const bytes = await ctx.files.read(res.file);
+        const photo = await ctx.files.read(event.message.attachments[0]);
+        const sum = bytes.reduce((total, byte) => (total + byte) % 65521, 0);
+        ctx.log(JSON.stringify([res.file, bytes.length, sum, photo.length, await ctx.files.info(event.message.attachments[0]),
+          await ctx.files.info({ name: "own.gif", data: new Uint8Array([71, 73, 70, 56, 57, 97, 3, 0, 2, 0]) }), await ctx.files.info(res.file),
+          [...await ctx.files.read(event.message.attachments[1])], await ctx.files.info(event.message.attachments[1])]));
+        try { await ctx.files.read((await ctx.fetch("https://media.example/huge.mp4")).file); } catch (error) { ctx.log(error.message); }
+        await ctx.reply({ content: "again", files: [res.file, { ...res.file, name: "copy.mkv" }] });
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  // Over one chunk (512 KiB) and the bridge's 1 MiB result: it comes back in parts.
+  const clip = Uint8Array.from({ length: 1_300_000 }, (_, index) => (index * 7) % 256);
+  const png = new Uint8Array(64);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 2, 0, 0, 0, 1, 0x2c]);
+  host.fetch = async (url, init) => (calls.push(["fetch", url, init?.maxBytes]), url.endsWith(".mov") ? { status: 200, headers: { "content-type": "video/quicktime" }, body: "", bytes: clip }
+    : url.endsWith(".mp4") ? { status: 200, headers: { "content-type": "video/mp4" }, body: "", bytes: new Uint8Array(9 * 1024 * 1024) }
+    : url.endsWith("notes.txt") ? { status: 200, headers: { "content-type": "text/plain" }, body: "héllo" }
+    : { status: 200, headers: { "content-type": "image/png" }, body: "", bytes: png });
+  const event = { ...events.message, message: { ...events.message.message, attachments: [
+    { id: "a1", name: "photo.png", url: "https://cdn.discordapp.com/attachments/1/2/photo.png", contentType: "image/png", size: 64 },
+    { id: "a2", name: "notes.txt", url: "https://cdn.discordapp.com/attachments/1/3/notes.txt", contentType: "text/plain", size: 6 },
+  ] } };
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [file, length, sum, photo, info, own, video, text, notes] = JSON.parse(logs[0]!.slice("info: ".length));
+  assert.deepEqual(file, { handle: "file-1", name: "clip.mov", contentType: "video/quicktime", size: 1_300_000 });
+  assert.deepEqual([length, sum, photo], [1_300_000, clip.reduce((total, byte) => (total + byte) % 65521, 0), 64]);
+  assert.deepEqual(info, { name: "photo.png", contentType: "image/png", size: 64, image: { format: "png", width: 512, height: 300 } });
+  assert.deepEqual(own, { name: "own.gif", contentType: null, size: 10, image: { format: "gif", width: 3, height: 2 } });
+  assert.deepEqual(video, { name: "clip.mov", contentType: "video/quicktime", size: 1_300_000 });
+  assert.deepEqual([Buffer.from(text).toString(), notes], ["héllo", { name: "notes.txt", contentType: "text/plain", size: 6 }]);
+  assert.match(logs[1]!, /9\.0 MiB; ctx\.files\.read takes 8 MiB at most/);
+  // Each fetch may bring no more than the event's files have room for: 20 MiB, less once they fill.
+  assert.deepEqual(calls.filter(call => call[0] === "fetch").map(call => call[2]).slice(0, 2), [20 * 1024 * 1024, 20 * 1024 * 1024]);
+  const reply = calls.find(call => call[0] === "reply") as [string, string, any];
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.data.byteLength]), [["clip.mov", 1_300_000], ["copy.mkv", 1_300_000]]);
 });
 
 test("threads, channels and history cross the bridge to the host; its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {

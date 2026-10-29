@@ -577,8 +577,11 @@ export interface BotHost {
     commit(): Promise<void>;
     rollback(): Promise<void>;
   };
-  /** `bytes`: a body that isn't text (a picture, a PDF), as it was; `body` is then "". */
-  fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }>;
+  /**
+   * `bytes`: a body that isn't text (a picture, a PDF), as it was; `body` is then "". `maxBytes`: the most such a body
+   * may be, when less than the host's own cap (the room the event's files have).
+   */
+  fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }>;
   /**
    * `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see.
    * `deadline` (epoch ms): when the call gives up, so the handler still has time to answer within its event's.

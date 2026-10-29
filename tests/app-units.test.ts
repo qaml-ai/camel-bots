@@ -109,6 +109,32 @@ test("outbound: a body that isn't text comes as bytes, untouched; text by its ty
   assert.equal(textBody(undefined, Buffer.from([]))!, "");
 });
 
+test("outbound: a file is up to 20 MiB (or the room asked for), text 1 MiB; a stated length over fails early; 200 MiB a minute per bot (#516)", async () => {
+  const video = Buffer.alloc(5 * 1024 * 1024, 7);
+  let sent = 0;
+  const server = await serve((req, res) => {
+    if (req.url === "/clip.mp4") { sent += video.byteLength; return res.writeHead(200, { "content-type": "video/mp4" }).end(video); }
+    if (req.url === "/stated") return res.writeHead(200, { "content-type": "video/mp4", "content-length": String(30 * 1024 * 1024) }).end();
+    if (req.url === "/text") return res.writeHead(200, { "content-type": "text/plain" }).end("x".repeat(2 * 1024 * 1024));
+    res.end("x".repeat(2 * 1024 * 1024));
+  });
+  try {
+    const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], perMinuteBytes: 12 * 1024 * 1024 });
+    const base = `http://127.0.0.1:${server.port}`;
+    const clip = await outbound.fetch("bot", `${base}/clip.mp4`);
+    assert.equal(clip.bytes!.byteLength, video.byteLength);
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`, { maxBytes: 1024 * 1024 }), /over 1048576 bytes/);
+    await assert.rejects(outbound.fetch("bot", `${base}/stated`), /over 20971520 bytes \(it is 31457280\)/);
+    await assert.rejects(outbound.fetch("bot", `${base}/text`), /over 1048576 bytes/);
+    await assert.rejects(outbound.fetch("bot", `${base}/untyped`), /over 1048576 bytes of text/);
+    // 5 MiB, 1 MiB cut short, and 2 MiB of untyped text: past 12 MiB the next file stops where the minute's bytes end.
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`), /12 MiB a minute per bot/);
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`), /12 MiB a minute per bot/);
+    assert.equal((await outbound.fetch("other", `${base}/clip.mp4`)).bytes!.byteLength, video.byteLength);
+    assert.ok(sent >= 3 * video.byteLength);
+  } finally { server.close(); }
+});
+
 test("schedules: manifest ones sync on release, bots set their own, and due ones are claimed once", async () => {
   const { pool } = await testDatabase();
   const db = pool();

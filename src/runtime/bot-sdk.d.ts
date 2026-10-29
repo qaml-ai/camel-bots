@@ -492,7 +492,7 @@ declare module "camel-bots" {
     ephemeral?: boolean;
     /**
      * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, log, md, csv, tsv, json, xml, yaml,
-     * yml, toml, pdf, lua, luau, rbxmx, rbxlx, mp3, ogg, wav, m4a, flac, mp4 or webm, by the name's extension (no
+     * yml, toml, pdf, lua, luau, rbxmx, rbxlx, mp3, ogg, wav, m4a, flac, mp4, mov, mkv or webm, by the name's extension (no
      * programs, archives or HTML). An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace the
      * message's files.
      */
@@ -544,7 +544,10 @@ declare module "camel-bots" {
   /** A file to attach: its bytes (a Uint8Array, or base64), an image the bot made, or a file it fetched. */
   export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image | FetchedFile;
 
-  /** A picture or other file ctx.fetch got (`response.file`): attach it, or pass it to ctx.ai's `images`, in the same event. */
+  /**
+   * A picture or other file ctx.fetch got (`response.file`): attach it, pass it to ctx.ai's `images`, or read it
+   * (ctx.files), in the same event.
+   */
   export interface FetchedFile {
     handle: string;
     name: string;
@@ -604,6 +607,14 @@ declare module "camel-bots" {
     file?: FetchedFile;
     text(): Promise<string>;
     json<T = unknown>(): Promise<T>;
+  }
+
+  /** What ctx.files.info says of a file: a picture's (PNG, JPEG, GIF or WebP) format and pixels, read from its header. */
+  export interface FileInfo {
+    name: string | null;
+    contentType: string | null;
+    size: number;
+    image?: { format: "png" | "jpeg" | "gif" | "webp"; width: number; height: number };
   }
 
   export interface AiRequest {
@@ -847,8 +858,10 @@ declare module "camel-bots" {
     /** JSON values by key, in a `kv` table of the same database. */
     kv: Kv;
     /**
-     * https only, to the public internet; 10 s and 1 MB at most. A picture or other file comes as `file`, not text:
-     * attach it (`files: [res.file]`) or show it to ctx.ai (`images: [res.file]`).
+     * https only, to the public internet; 10 s, 60 requests and 200 MiB a minute. Text (`body`) is 1 MiB at most. A
+     * picture, video or other file comes as `file` (20 MiB at most, and 48 MiB of an event's files), kept by camel, not in
+     * the bot's memory: attach it (`files: [res.file]`: re-post an attachment by fetching its `url`), show it to ctx.ai
+     * (`images: [res.file]`) or read it (ctx.files).
      */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /**
@@ -861,6 +874,13 @@ declare module "camel-bots" {
      * `language` (ISO 639-1) is detected when left out; `prompt` hints names and jargon.
      */
     transcribe(attachment: Attachment, options?: { language?: string; prompt?: string }): Promise<Transcript>;
+    /** Files' bytes and pictures' sizes: an attachment (fetched as ctx.fetch fetches), or a file of this event. */
+    files: {
+      /** Its bytes, 8 MiB at most. */
+      read(file: Attachment | BotFile): Promise<Uint8Array>;
+      /** Its name, type and size, and a picture's format, width and height (from its header; nothing is decoded). */
+      info(file: Attachment | BotFile): Promise<FileInfo>;
+    };
     images: {
       /**
        * Make an image, or edit `images`, billed to the AI budget (about $0.01 at medium, $0.05 at high); about 10 s.

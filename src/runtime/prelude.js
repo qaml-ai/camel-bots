@@ -124,6 +124,19 @@
     for (let at = 0; at === 0 || base64.length > at; at += CHUNK) handle = await call("file_put", { handle, data: base64.slice(at, at + CHUNK) });
     return handle;
   };
+  // A file to read on the host (ctx.files): its handle; an attachment fetched first (kept as a file, even text);
+  // bytes the bot has already, as they are.
+  const opened = async (file, name) => {
+    if (file && typeof file === "object" && typeof file.handle === "string") return { handle: file.handle };
+    if (file && typeof file === "object" && file.data instanceof Uint8Array) return { bytes: file.data };
+    if (file && typeof file === "object" && typeof file.data === "string") return { bytes: Uint8Array.fromBase64(file.data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")) };
+    if (file && typeof file === "object" && typeof file.url === "string") {
+      const response = await call("fetch", { url: file.url, init: {}, file: true });
+      if (!(response.status >= 200 && 300 > response.status)) throw new Error(`${name}: fetching ${file.name ?? file.url} answered HTTP ${response.status}`);
+      return { handle: response.file.handle };
+    }
+    throw new TypeError(`${name} takes an attachment, or a file of this event (ctx.fetch's \`file\`, an image ctx.images made)`);
+  };
   // A file as the bridge takes it: by handle (an image the bot made, or bytes uploaded first), with its name and type.
   const fileRef = async file => {
     if (!file || typeof file !== "object") return file;
@@ -236,6 +249,35 @@
       calls.push(answered);
       return answered;
     },
+    // A file's bytes in the bot's code, and a picture's size: read on the host, by handle. An attachment is fetched
+    // first (as ctx.fetch: its rate, its 20 MiB), its bytes kept as a file of the event.
+    files: Object.freeze({
+      read: file => {
+        const read = opened(file, "ctx.files.read").then(async ({ handle, bytes }) => {
+          if (bytes) return bytes;
+          let all = null;
+          for (let at = 0; ;) {
+            const chunk = await call("file_read", { handle, at });
+            all ??= new Uint8Array(chunk.size);
+            const part = Uint8Array.fromBase64(chunk.data);
+            all.set(part, at);
+            at += part.length;
+            if (at >= chunk.size || part.length === 0) return all;
+          }
+        });
+        calls.push(read);
+        return read;
+      },
+      info: file => {
+        // Bytes the bot has go up first.
+        const info = opened(file, "ctx.files.info").then(async ({ handle, bytes }) => {
+          const found = await call("file_info", { handle: handle ?? await upload(bytes) });
+          return Object.freeze({ ...found, name: found.name ?? file.name ?? null, contentType: found.contentType ?? file.contentType ?? null });
+        });
+        calls.push(info);
+        return info;
+      },
+    }),
     images: Object.freeze({
       generate: (request = {}) => {
         // Its images' bytes upload first, as ctx.ai's do: the event waits for both, awaited or not. Bad input (null) is a
