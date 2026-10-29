@@ -12,7 +12,8 @@
 --     cleared when it's switched on or the plan ends). Goes with the bot.
 --   made_with_owners: what a person's wallet last said about camelBot Plus (`plan`: up to MADE_WITH_PLAN_BOTS of their
 --     bots go without the line at no charge), when the plan renews or ends (`plan_through`, looked at again then), and
---     when it was read. Goes with the person.
+--     when the read kept started (`checked_at`: an answer from a read that started earlier counts for nothing). Goes
+--     with the person.
 
 -- The foreign keys take a share row exclusive lock on app_bots and users for a moment: waiting 5 s at most, a deploy
 -- behind a long transaction fails fast instead (072_get_help.sql says how).

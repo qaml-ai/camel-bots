@@ -131,7 +131,8 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
 - **The switch**: `PUT /api/bots/{id}/made-with` (`{ shown }`), and a bot's `madeWith` in one bot's answers (whether
   it shows, why: `plan`, `paid` until a date, `short`, or `shown`; with the plan, how many of its 3 bots are used; and
   the store link). Off with the plan takes one of its 3 places while one is free (`plan_at`), at no charge; places are
-  taken under a lock per person, so two clicks can't both take the last. Otherwise off spends 100
+  taken under a lock per person, only while the plan kept there lasts, so two clicks can't both take the last and
+  none is taken after the plan's end; a bot whose spend is under way takes none. Otherwise off spends 100
   credits at once with the key `made-with:<bot>:<period start>`; too few is 402 `credits_short`, nothing taken. The
   period's start is kept before the spend, so a retry or a second click spends the same key, with the same words
   (they name the bot by its id: camelRun refuses a key used again with other words, so a rename must not change
@@ -139,17 +140,24 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   answer and is asked again days later pays for 30 days from then. On frees its place in the plan.
 - **Renewal**: a round every 5 minutes on the `credits:made-with` lease renews each switched-off bot 30 minutes before
   its period ends: nothing while the plan covers it (or has a free place, which it takes), else the next 30 days from
-  the end of this one. Too few, and it's switched back on and its Settings say so.
+  the end of this one. Too few, and it's switched back on and its Settings say so. Only clicks and these renewals
+  charge, and a renewal pays only for a bot still due, decided in the statement that keeps its period's start: a
+  stale list, two rounds, or a plan's end found mid-round never pay twice. A place the plan no longer backs is let go
+  there (no paid days left: the line comes back, free).
 - **The plan starts** (the wallet had no plan and now has one; never at a month's renewal, so a bot switched back on
   stays on): its 3 places go first to bots switched off and paid for (the longest off first; their paid days stay),
   then to live bots that still show the line (a look on Camel's app, or an own app), the ones in the most servers
   first and the newest on a tie. **It ends**: a bot it covered with paid days left keeps them and renews from credits
-  at their end; one without gets the line back.
+  at their end; one without gets the line back. A start or end is kept with its places in one transaction, under the
+  person's lock: a start that failed to fill them isn't kept, so the next read finds it again.
 - **The plan** is read from the wallet when a bot's page loads, once a day for everyone with a bot whose About me shows
   (a look on Camel's app, or an own app), and again once its renewal or end date has passed. `refreshOwner(owner)` reads
   it at once: the code that grants or ends a plan can call it, so its bots lose the line the moment the plan starts.
+  The wallet is read before the lock, and its answer counts only if no read that started later was kept already
+  (`checked_at` is when a read started): a slow "plan" can't undo a newer "ended", nor the reverse.
 - **Applying** re-sends what Discord shows: the bot's servers on Camel's app are queued (ServerProfiles), and an own
-  app's About me is sent at once, or each round until its token works again.
+  app's About me is sent at once, or each round until its token works again. It runs whatever happened before it (a
+  click that was short still sends the bots a plan's start it found changed).
 
 ## Switching it on
 
@@ -177,6 +185,9 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
 5. Publish the SKUs right after the apply. In the minutes between, Discord refuses the buy buttons of an unpublished
    SKU: those messages go again without them, with the store's link, and the reconciler grants anything bought
    meanwhile.
+6. Right after publishing, add the four SKUs to the store on the Developer Portal's Manage Store page
+   (`/developers/applications/<app>/storefront/`): it takes published SKUs only ("Publish SKUs to add to store").
+   Their store images: 680x240 for the packs, 250x250 for camelBot Plus.
 
 Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
 

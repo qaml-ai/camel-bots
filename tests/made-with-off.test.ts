@@ -43,9 +43,13 @@ class FakeCredits implements PaidCredits {
   /** Every spend asked, in order: who, the key, and the reference. */
   readonly asked: Array<{ owner: string; key: string; reference: string }> = [];
   failNext: { posted: boolean } | null = null;
+  /** When set, answers a wallet read in its place (a slow or out-of-order camelRun); undefined: the usual answer. */
+  onWallet?: (owner: string) => Promise<Wallet> | undefined;
   /** Each key spent, and its words. */
   readonly #paid = new Map<string, string>();
   async wallet(owner: string): Promise<Wallet> {
+    const hooked = this.onWallet?.(owner);
+    if (hooked) return hooked;
     return { credits: this.balance.get(owner) ?? 0, plan: this.plans.get(owner) ?? null };
   }
   async spend(owner: string, credits: number, key: string, reference: string): Promise<boolean> {
@@ -610,4 +614,205 @@ test("camel-builder hears the line can come off only while paid credits are on: 
     assert.ok(on.includes(MADE_WITH_SWITCH) && !on.includes(fixed));
   }
   assert.match(MADE_WITH_SWITCH, /"Show 'Made with camelAI'".*Settings.*100 credits every 30 days.*camelBot Plus makes it free on up to 3 of their bots/);
+});
+
+/** A plan as the fake wallet gives one: renewing in 20 days. */
+const PLAN = () => ({ left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+/** Until `done()` says so, a turn of the event loop at a time. */
+const until = async (done: () => boolean) => { while (!done()) await new Promise(resolve => setImmediate(resolve)); };
+
+test("a plan's end found by a renewal charges the bot once, for 30 days; two rounds at once pay a due bot once", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const bots = [
+    await w.lookBot("b0000000000000091", ANA, "one", G1, "1."),
+    await w.lookBot("b0000000000000092", ANA, "two", G2, "2."),
+    await w.lookBot("b0000000000000093", ANA, "three", G3, "3."),
+    await w.lookBot("b0000000000000094", ANA, "four", G4, "4."),
+  ] as const;
+  w.credits.plans.set(ANA, PLAN());
+  w.credits.balance.set(ANA, 500);
+  for (const bot of bots) await w.madeWith.set(ANA, bot, false);
+  assert.equal(w.credits.balance.get(ANA), 400, "the 4th paid for, the plan's 3 free");
+  const asked = w.credits.asked.length;
+  // The 4th's period ends in 10 minutes, and the plan has ended, unread: the round's renewal is what finds it.
+  const end = new Date(Date.now() + 10 * 60_000);
+  end.setUTCMilliseconds(0);
+  await w.db.query("update made_with_off set paid_through = $2 where bot = $1", [bots[3], end]);
+  w.credits.plans.delete(ANA);
+  await w.db.query("update made_with_owners set checked_at = now() where owner = $1", [ANA]);
+  await w.madeWith.round();
+  assert.deepEqual(w.credits.asked.slice(asked).map(entry => entry.key), [`made-with:${bots[3]}:${end.toISOString()}`]);
+  assert.equal(w.credits.balance.get(ANA), 300);
+  const through = (await w.db.query("select paid_through from made_with_off where bot = $1", [bots[3]])).rows[0].paid_through as Date;
+  assert.equal(through.getTime(), end.getTime() + 30 * DAY_MS);
+  // The plan's 3 had no paid days: back on, nothing charged.
+  assert.deepEqual(await w.covered(ANA), []);
+  assert.deepEqual(await Promise.all(bots.slice(0, 3).map(async bot => (await w.madeWith.view(ANA, bot)).why)), ["shown", "shown", "shown"]);
+
+  // Due again; two rounds at once (a stale list): paid once.
+  const soon = new Date(Date.now() + 5 * 60_000);
+  soon.setUTCMilliseconds(0);
+  await w.db.query("update made_with_off set paid_through = $2 where bot = $1", [bots[3], soon]);
+  await Promise.all([w.madeWith.round(), w.madeWith.round()]);
+  assert.equal(w.credits.balance.get(ANA), 200);
+  assert.deepEqual([...new Set(w.credits.asked.slice(asked + 1).map(entry => entry.key))], [`made-with:${bots[3]}:${soon.toISOString()}`]);
+  assert.equal(((await w.db.query("select paid_through from made_with_off where bot = $1", [bots[3]])).rows[0].paid_through as Date).getTime(), soon.getTime() + 30 * DAY_MS);
+});
+
+test("a click that meets the plan's end takes no place after it; a wallet answer older than one kept counts for nothing", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const kit = await w.lookBot("b0000000000000071", ANA, "kit", G1, "Kit.");
+  const other = await w.lookBot("b0000000000000072", ANA, "other", G2, "Other.");
+  w.credits.plans.set(ANA, PLAN());
+  await w.madeWith.refreshOwner(ANA);
+  // The click reads the wallet (the plan), and before it takes a place, the plan's end is kept: the transaction that
+  // would take it waits until then (a db whose second transaction runs the end first).
+  let transactions = 0;
+  const gated = new Proxy(w.db, {
+    get(target, prop) {
+      if (prop === "connect") {
+        return async () => {
+          if (++transactions === 2) {
+            w.credits.plans.delete(ANA);
+            await w.madeWith.refreshOwner(ANA);
+          }
+          return target.connect();
+        };
+      }
+      const value = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const clicker = new MadeWithOff({ db: gated, paidCredits: w.credits, apps: w.apps });
+  await assert.rejects(clicker.set(ANA, kit, false), (error: unknown) => error instanceof MadeWithCreditsShort);
+  assert.equal(transactions >= 2, true);
+  assert.deepEqual(await w.covered(ANA), []);
+  assert.equal((await w.madeWith.view(ANA, kit)).why, "shown");
+
+  // A read that started before the kept one, answering "plan" late: let go, nothing covered.
+  w.credits.plans.set(ANA, PLAN());
+  await w.db.query("update made_with_owners set plan = false, checked_at = now() + interval '1 minute' where owner = $1", [ANA]);
+  await w.madeWith.refreshOwner(ANA);
+  assert.equal((await w.db.query("select plan from made_with_owners where owner = $1", [ANA])).rows[0].plan, false);
+  await w.madeWith.set(ANA, other, true);
+  assert.deepEqual(await w.covered(ANA), []);
+});
+
+test("Plus bought and refunded at once: whichever answer is newer is kept, and nothing is charged or marked short", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const a = await w.lookBot("b0000000000000081", BO, "a", G1, "A.");
+  const b = await w.lookBot("b0000000000000082", BO, "b", G2, "B.");
+  for (const bot of [a, b]) await w.release(bot);
+  const answer = (plan: Wallet["plan"]) => ({ credits: 0, plan });
+  const short = async () => (await w.db.query("select count(*)::int as n from made_with_off where short_at is not null")).rows[0].n as number;
+
+  // The "plan" read starts first and answers last: the "ended" one, started later, is kept.
+  let calls = 0;
+  let late!: () => void;
+  const held = new Promise<void>(resolve => { late = resolve; });
+  w.credits.onWallet = () => ++calls === 1 ? held.then(() => answer(PLAN())) : Promise.resolve(answer(null));
+  const first = w.madeWith.refreshOwner(BO);
+  await until(() => calls === 1);
+  await w.madeWith.refreshOwner(BO);
+  late();
+  await first;
+  assert.equal((await w.db.query("select plan from made_with_owners where owner = $1", [BO])).rows[0].plan, false);
+  assert.deepEqual(await w.covered(BO), []);
+
+  // The other way round: "plan" kept first (its places filled), then "ended": the places are let go with no charge.
+  calls = 0;
+  let release!: () => void;
+  const ending = new Promise<void>(resolve => { release = resolve; });
+  w.credits.onWallet = () => ++calls === 1 ? Promise.resolve(answer(PLAN())) : ending.then(() => answer(null));
+  const started = w.madeWith.refreshOwner(BO);
+  await until(() => calls === 1);
+  const ended = (async () => { await until(() => calls === 2); release(); })();
+  await Promise.all([started, ended, w.madeWith.refreshOwner(BO)]);
+  w.credits.onWallet = undefined;
+  assert.equal((await w.db.query("select plan from made_with_owners where owner = $1", [BO])).rows[0].plan, false);
+  assert.deepEqual(await w.covered(BO), []);
+  assert.deepEqual([w.credits.asked.length, await short()], [0, 0]);
+  assert.deepEqual([(await w.madeWith.view(BO, a)).why, (await w.madeWith.view(BO, b)).why], ["shown", "shown"]);
+  await w.madeWith.round();
+  assert.deepEqual([w.credits.asked.length, await short()], [0, 0]);
+});
+
+test("a place the plan no longer backs: a renewal lets it go (no paid days: back on, free); every switch that isn't a place clears it", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const [s1, s2, s3, s4] = [
+    await w.lookBot("b00000000000000a1", ANA, "s1", G1, "S1."),
+    await w.lookBot("b00000000000000a2", ANA, "s2", G2, "S2."),
+    await w.lookBot("b00000000000000a3", ANA, "s3", G3, "S3."),
+    await w.lookBot("b00000000000000a4", ANA, "s4", G4, "S4."),
+  ] as const;
+  await w.madeWith.refreshOwner(ANA);
+  // Places left behind without the plan: s1 with no paid days, s2 and s3 with some ending soon; s4 switched on, with paid days.
+  await w.db.query(`insert into made_with_off (bot, off, plan_at, paid_through) values
+    ($1, true, now(), null), ($2, true, now(), now() + interval '5 minutes'), ($3, true, now(), now() + interval '10 minutes'), ($4, false, now(), now() + interval '9 days')`, [s1, s2, s3, s4]);
+  w.credits.balance.set(ANA, 100);
+  const round = await w.madeWith.round();
+  assert.deepEqual([round.renewed, round.short], [1, 1]);
+  assert.equal(w.credits.balance.get(ANA), 0);
+  assert.deepEqual(w.credits.asked.map(entry => entry.key.split(":")[1]), [s2, s3]);
+  assert.deepEqual(await Promise.all([s1, s2, s3].map(async bot => (await w.madeWith.view(ANA, bot)).why)), ["shown", "paid", "short"]);
+  // Switched off again within its paid days: off, and not one of the plan's.
+  await w.madeWith.set(ANA, s4, false);
+  assert.equal((await w.madeWith.view(ANA, s4)).why, "paid");
+  assert.equal((await w.db.query("select count(*)::int as n from made_with_off where plan_at is not null")).rows[0].n, 0);
+  await w.run();
+  assert.deepEqual([w.bio(G1), w.bio(G2), w.bio(G3), w.bio(G4)], [aboutMeForDiscord("S1.", "camelApp"), "S2.", aboutMeForDiscord("S3.", "camelApp"), "S4."]);
+});
+
+test("a click that finds the plan starting sends every bot the start changed, even when the click itself is short", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const roll = await w.ownBot("b00000000000000b1", BO, "roll", "Rolls.");
+  const k1 = await w.lookBot("b00000000000000b2", BO, "k1", G1, "K1.");
+  const k2 = await w.lookBot("b00000000000000b3", BO, "k2", G2, "K2.");
+  const crumb = await w.lookBot("b00000000000000b4", BO, "crumb", G3, "Crumbs.");
+  for (const bot of [roll.id, k1, k2]) await w.release(bot);
+  w.credits.plans.set(BO, PLAN());
+  // The plan unread until the click: its start takes the 3 live bots, and crumb, the 4th, is short.
+  await assert.rejects(w.madeWith.set(BO, crumb, false), (error: unknown) => error instanceof MadeWithCreditsShort);
+  assert.deepEqual(await w.covered(BO), [roll.id, k1, k2].sort());
+  assert.equal(roll.app.description, "Rolls.");
+  await w.run();
+  assert.deepEqual([w.bio(G1), w.bio(G2), w.bio(G3)], ["K1.", "K2.", aboutMeForDiscord("Crumbs.", "camelApp")]);
+});
+
+test("a plan's start that failed to fill its places is found again at the next read", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const a = await w.lookBot("b00000000000000c1", ANA, "a", G1, "A.");
+  await w.release(a);
+  await w.db.query(`create function no_places() returns trigger language plpgsql as $$ begin raise exception 'no places today'; end $$`);
+  await w.db.query("create trigger no_places before insert or update on made_with_off for each row when (new.plan_at is not null) execute function no_places()");
+  w.credits.plans.set(ANA, PLAN());
+  await assert.rejects(w.madeWith.refreshOwner(ANA), /no places today/);
+  assert.notEqual((await w.db.query("select plan from made_with_owners where owner = $1", [ANA])).rows[0]?.plan, true, "the plan isn't kept without its places");
+  await w.db.query("drop trigger no_places on made_with_off");
+  await w.madeWith.refreshOwner(ANA);
+  assert.deepEqual(await w.covered(ANA), [a]);
+});
+
+test("a bot whose spend is under way gets no place in the plan: its spend goes on with its key", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const x = await w.lookBot("b00000000000000d1", ANA, "x", G1, "X.");
+  const y = await w.lookBot("b00000000000000d2", ANA, "y", G2, "Y.");
+  for (const bot of [x, y]) await w.release(bot);
+  w.credits.balance.set(ANA, 100);
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    w.credits.failNext = { posted: true };
+    await assert.rejects(w.madeWith.set(ANA, x, false), /didn't answer/);
+  } finally { console.error = quiet; }
+  assert.equal(w.credits.balance.get(ANA), 0);
+  w.credits.plans.set(ANA, PLAN());
+  await w.madeWith.refreshOwner(ANA);
+  assert.deepEqual(await w.covered(ANA), [y]);
+  // Clicked again: the same key, nothing more taken, paid for, and still not one of the plan's.
+  await w.madeWith.set(ANA, x, false);
+  assert.equal(w.credits.balance.get(ANA), 0);
+  assert.equal(new Set(w.credits.asked.map(entry => entry.key)).size, 1);
+  assert.equal((await w.madeWith.view(ANA, x)).why, "paid");
+  assert.deepEqual(await w.covered(ANA), [y]);
 });
