@@ -1,0 +1,280 @@
+// Cases and their cards. A case is one record of something done to a member (by the bot or staff), numbered per server;
+// its card is a staff-only embed in Mod alerts with buttons. One case, one card; a member's next removals within 5
+// minutes go onto their open card. Removal cards stop at 30 an hour and Unsure cards at 20 (the rest go into the hourly
+// summary, where Put one back can still undo them); urgent, safety, raid and staff cards, and long timeouts, never wait.
+// The first card makes a private #mod-alerts when no channel is set.
+import type { Button, Ctx, Embed, Row } from "camel-bots";
+import { COLORS, channelMention, escapeMarkdown, fitText, joinList, plural, userMention, zonedParts } from "../core/index.ts";
+import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
+import { CARD, INTRO, PINGS, RESPONSES, quoted } from "./copy.ts";
+import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
+import { tell } from "./act.ts";
+import type { ModCore, ModSettings } from "./settings.ts";
+
+export interface Case {
+  guild_id: string; case_id: number; user_id: string; user_name: string; user_avatar: string; kind: string; rule_id: string;
+  strikes: number; cleared: number; step: string; by_id: string; by_name: string; reason: string; channel_id: string;
+  message_id: string; reply_to: string; text: string; files: string; score: number; status: string; card_id: string;
+  card_channel: string; card_case: number; summed: number; dm_ok: number; appeal: string; timed_out_until: number;
+  unban_at: number; notes: string; at: number; handled_by: string; handled_at: number;
+}
+export type NewCase = Partial<Case> & { user_id: string; kind: string };
+
+const COLUMNS = ["user_id", "user_name", "user_avatar", "kind", "rule_id", "strikes", "step", "by_id", "by_name", "reason", "channel_id", "message_id", "reply_to", "text", "files", "score", "status", "summed", "timed_out_until", "unban_at", "at"] as const;
+
+/** Keep a case, numbered after the server's last: its number. */
+export async function newCase(ctx: Ctx, guild: string, fields: NewCase): Promise<number> {
+  const values = COLUMNS.map(column => (fields as Record<string, unknown>)[column] ?? (column === "at" ? Date.now() : column === "status" ? "open" : ["strikes", "score", "summed", "timed_out_until", "unban_at"].includes(column) ? 0 : "")) as Array<string | number>;
+  const [row] = await ctx.sql.query<{ case_id: number }>(
+    `insert into moderation_cases (guild_id, case_id, user_id, user_name, user_avatar, kind, rule_id, strikes, step, by_id, by_name, reason, channel_id, message_id, reply_to, text, files, score, status, summed, timed_out_until, unban_at, at)
+     select ?, coalesce(max(case_id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from moderation_cases where guild_id = ? returning case_id`,
+    guild, ...values, guild);
+  return row!.case_id;
+}
+
+export async function getCase(ctx: Ctx, guild: string, id: number): Promise<Case | null> {
+  const [row] = await ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and case_id = ?", guild, id);
+  return row ?? null;
+}
+
+/** A card's cases: the one it was posted for and those merged into it. */
+export async function cardCases(ctx: Ctx, guild: string, id: number): Promise<Case[]> {
+  return ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and (case_id = ? or card_case = ?) order by case_id", guild, id, id);
+}
+
+/** Mark a case handled, only while it's in one of `from` (one statement: a second press finds it handled). */
+export async function handle(ctx: Ctx, guild: string, ids: readonly number[], from: readonly string[], to: string, by: string): Promise<number> {
+  const { changes } = await ctx.sql.exec(
+    "update moderation_cases set status = ?, handled_by = ?, handled_at = ? where guild_id = ? and case_id in (select value from json_each(?)) and status in (select value from json_each(?))",
+    to, by, Date.now(), guild, JSON.stringify(ids), JSON.stringify(from));
+  return changes;
+}
+
+export async function setCaseNotes(ctx: Ctx, guild: string, id: number, notes: CardNotes): Promise<void> {
+  await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, id);
+}
+
+export async function setDmOk(ctx: Ctx, guild: string, id: number, ok: boolean): Promise<void> {
+  await ctx.sql.exec("update moderation_cases set dm_ok = ? where guild_id = ? and case_id = ?", ok ? 1 : 0, guild, id);
+}
+
+/** A member's cases flagged by the bot in the last 30 days, and how many of those staff undid. */
+export async function flaggedCount(ctx: Ctx, guild: string, user: string): Promise<{ n: number; undone: number }> {
+  const [row] = await ctx.sql.query<{ n: number; undone: number | null }>(
+    "select count(*) as n, sum(status = 'undone') as undone from moderation_cases where guild_id = ? and user_id = ? and at > ? and by_id = '' and kind in ('remove', 'unsure', 'urgent')",
+    guild, user, Date.now() - 30 * 86_400_000);
+  return { n: row?.n ?? 0, undone: row?.undone ?? 0 };
+}
+
+// ── The server's facts: its name and owner, kept a day ──
+
+export async function serverFacts(ctx: Ctx, server: Server): Promise<{ owner: string; name: string }> {
+  const kept = rowOf<{ owner: string; name: string; at: number } | null>(server.rows, "owner", null);
+  if (kept && kept.at > Date.now() - 86_400_000) return kept;
+  try {
+    const info = await ctx.discord.getServer(server.guild);
+    const facts = { owner: info.owner, name: info.name, at: Date.now() };
+    server.rows.set("owner", facts);
+    await saveRow(ctx, server.guild, "owner", facts);
+    return facts;
+  } catch {
+    return kept ?? { owner: "", name: "the server" };
+  }
+}
+
+// ── Mod alerts ──
+
+/** The Mod alerts channel: the setting, or a private #mod-alerts made now (once a day at most). Null when there's none. */
+export async function alertsChannel(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings): Promise<string | null> {
+  if (settings.alertChannel) return settings.alertChannel;
+  const made = rowOf<{ channel: string; at: number } | null>(server.rows, "alerts_made", null);
+  const today = new Date().toISOString().slice(0, 10);
+  if (made && made.at > Date.now() - 86_400_000) return null;
+  try {
+    const { id } = await ctx.discord.createChannel({ guild: server.guild, name: "mod-alerts", private: true, roles: (await core.staffRoles(server.guild)).slice(0, 20), topic: INTRO.topic });
+    await saveRow(ctx, server.guild, "alerts_made", { channel: id, at: Date.now() });
+    server.rows.set("alerts_made", { channel: id, at: Date.now() });
+    await core.setSetting(server.guild, "alertChannel", id);
+    settings.alertChannel = id;
+    await postIntro(ctx, core, server, id);
+    return id;
+  } catch (error) {
+    core.log(`couldn't make #mod-alerts: ${(error as Error).message}`);
+    await core.problem(server.guild, "alerts", INTRO.noChannel);
+    if (rowOf<string>(server.rows, "noplace_dm", "") !== today) {
+      await saveRow(ctx, server.guild, "noplace_dm", today);
+      server.rows.set("noplace_dm", today);
+      const facts = await serverFacts(ctx, server);
+      if (facts.owner) await tell(ctx, facts.owner, INTRO.noPlace(facts.name, true));
+    }
+    return null;
+  }
+}
+
+/** The intro card, posted first in a new Mod alerts channel: its content mentions the owner once. */
+export async function postIntro(ctx: Ctx, core: ModCore, server: Server, channel: string): Promise<void> {
+  const { owner } = await serverFacts(ctx, server);
+  await core.post({ guild: server.guild, channel, purpose: "alerts" }, {
+    content: INTRO.hello(owner ? userMention(owner) : "Hello"),
+    embeds: [{ title: INTRO.title, description: INTRO.text.join("\n\n"), color: COLORS.brand }],
+    components: [pingRow()],
+  });
+}
+
+export const pingRow = (): Row => ({ type: "row", components: [
+  { type: "button", customId: "moderation:pingme", label: PINGS.me, style: "primary" },
+  { type: "button", customId: "moderation:pingstop", label: PINGS.stop, style: "secondary" },
+] });
+
+/** The line urgent cards start with: the ping list and the role to ping, mentioned. Null when nobody is on it. */
+export async function pingLine(ctx: Ctx, server: Server, settings: ModSettings): Promise<string | null> {
+  const people = pingList(server, (await serverFacts(ctx, server)).owner).slice(0, PINGS_MAX).map(userMention);
+  if (settings.pingRole) people.push(`<@&${settings.pingRole}>`);
+  return people.length ? CARD.pingLine(joinList(people)) : null;
+}
+
+// ── Cards ──
+
+/** What a card keeps on its case, so it can be drawn again when handled or merged into. */
+export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null }
+export type CardKind = "removal" | "unsure" | "safety" | "urgent" | "staff" | "record" | "minorsHeld";
+
+const button = (customId: string, label: string, style: Button["style"] = "secondary", modal?: string): Button => ({ type: "button", customId, label, style, ...(modal ? { modal } : {}) });
+const link = (url: string, label: string): Button => ({ type: "button", url, label, style: "link" });
+
+/** The second row every member card has: Time out, Kick, Ban (each opens its form). */
+export const actRow = (user: string, id: number): Row => ({ type: "row", components: [
+  button(`moderation:to:${user}:${id}`, "Time out", "secondary", "moderation-timeout"),
+  button(`moderation:kick:${user}:${id}`, "Kick", "secondary", "moderation-kick"),
+  button(`moderation:ban:${user}:${id}`, "Ban", "danger", "moderation-ban"),
+] });
+export const historyButton = (user: string) => button(`moderation:hist:${user}`, "History");
+
+/** A card's rows by its kind, live or handled (`handled`: only History, plus Kick and Ban on a right call). */
+export function cardRows(kind: CardKind, c: Pick<Case, "case_id" | "user_id">, linkTo: string | undefined, handled?: "right" | "done"): Row[] {
+  const { case_id: id, user_id: user } = c;
+  if (handled === "right") return [{ type: "row", components: [historyButton(user), ...actRow(user, id).components.slice(1)] }];
+  if (handled || kind === "record") return [{ type: "row", components: [historyButton(user)] }];
+  const go = linkTo ? [link(linkTo, "Go to it")] : [];
+  if (kind === "staff") return [{ type: "row", components: [button(`moderation:sundo:${id}`, "Undo"), historyButton(user)] }];
+  if (kind === "unsure") return [{ type: "row", components: [button(`moderation:rm:${id}`, "Remove it", "danger"), button(`moderation:del:${id}`, "Delete only"), button(`moderation:fine:${id}`, "It's fine", "success"), ...go, historyButton(user)] }, actRow(user, id)];
+  if (kind === "safety") return [{ type: "row", components: [button(`moderation:onit:${id}`, "I'm on it", "primary"), button(`moderation:support:${id}`, "Send them support"), button(`moderation:joke:${id}`, "It was a joke"), ...go, historyButton(user)] }];
+  const first = [button(`moderation:undo:${id}`, "Undo, it was fine", "success"), ...(kind === "minorsHeld" ? [button(`moderation:del:${id}`, "Delete it", "danger")] : [button(`moderation:right:${id}`, "Right call")]), historyButton(user)];
+  return [{ type: "row", components: first }, actRow(user, id)];
+}
+
+/** Where a message is: a link to it (Unsure cards), or to the one before it in its channel (removed ones). */
+export async function messageLink(ctx: Ctx, guild: string, channel: string, message: string, at: number, gone: boolean): Promise<string> {
+  if (!gone) return `https://discord.com/channels/${guild}/${channel}/${message}`;
+  const [before] = await ctx.sql.query<{ message_id: string }>(
+    "select message_id from moderation_messages where guild_id = ? and at >= ? and at < ? and channel_id = ? and removed = 0 order by at desc limit 1", guild, at - 3_600_000, at, channel);
+  return `https://discord.com/channels/${guild}/${channel}${before ? `/${before.message_id}` : ""}`;
+}
+
+/** A card's description: the text in a code block (in a spoiler for the safety rules), where, and its files' names. */
+export function describe(c: Pick<Case, "text" | "rule_id" | "channel_id" | "at" | "files">, linkTo: string): string {
+  const files = c.files ? (JSON.parse(c.files) as string[]) : [];
+  return [quoted(fitText(c.text, 1000) || " ", SPOILERED.includes(c.rule_id)), CARD.where(channelMention(c.channel_id), c.at, linkTo), files.length ? CARD.files(files) : ""].filter(Boolean).join("\n");
+}
+
+export interface Posted { card: string | null; summed: boolean; merged: boolean }
+
+/**
+ * Post a case's card in Mod alerts: urgent cards with the ping line; removals merged onto the member's open card from
+ * the last 5 minutes; past the hour's cap, into the summary instead. Saves where it went.
+ */
+export async function postCard(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, notes: CardNotes, options: { exempt?: boolean } = {}): Promise<Posted> {
+  const guild = server.guild;
+  const capKey = notes.kind === "unsure" ? "unsure" : notes.kind === "removal" ? "cards" : null;
+  if (notes.kind === "removal") {
+    const [open] = await ctx.sql.query<{ case_id: number; card_id: string; card_channel: string; notes: string }>(
+      "select case_id, card_id, card_channel, notes from moderation_cases where guild_id = ? and user_id = ? and at > ? and card_id != '' and card_case = 0 and status = 'open' and kind = 'remove' and case_id != ? order by case_id desc limit 1",
+      guild, c.user_id, Date.now() - MERGE_MS, c.case_id);
+    if (open) return mergeInto(ctx, guild, open, c, notes);
+  }
+  if (capKey && !options.exempt && hourCount(server, capKey) >= (capKey === "unsure" ? UNSURE_PER_HOUR : CARDS_PER_HOUR)) {
+    await ctx.sql.exec("update moderation_cases set summed = 2, notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, c.case_id);
+    await armSummary(core, guild);
+    return { card: null, summed: true, merged: false };
+  }
+  const channel = await alertsChannel(ctx, core, server, settings);
+  const urgent = notes.kind === "urgent" || notes.kind === "safety" || notes.kind === "minorsHeld";
+  const content = urgent ? await pingLine(ctx, server, settings) : null;
+  const sent = await core.post({ guild, channel, purpose: "alerts" }, { ...(content ? { content } : {}), embeds: [notes.embed], components: cardRows(notes.kind, c, notes.link) });
+  await ctx.sql.exec("update moderation_cases set card_id = ?, card_channel = ?, notes = ? where guild_id = ? and case_id = ?", sent.ok ? sent.id : "", channel ?? "", JSON.stringify(notes), guild, c.case_id);
+  if (capKey) await countHour(ctx, server, capKey);
+  return { card: sent.ok ? sent.id : null, summed: false, merged: false };
+}
+
+/** A removal onto the member's open card: "3 messages removed · No flooding, No repeating", Undo undoing them all. */
+async function mergeInto(ctx: Ctx, guild: string, open: { case_id: number; card_id: string; card_channel: string; notes: string }, c: Case, notes: CardNotes): Promise<Posted> {
+  await ctx.sql.exec("update moderation_cases set card_case = ?, card_id = ?, card_channel = ?, notes = ? where guild_id = ? and case_id = ?", open.case_id, open.card_id, open.card_channel, JSON.stringify(notes), guild, c.case_id);
+  const all = await cardCases(ctx, guild, open.case_id);
+  const rules = [...new Set(all.map(one => ruleNameOf(one)))];
+  const kept = JSON.parse(open.notes || "{}") as CardNotes;
+  const embed: Embed = { ...notes.embed, title: CARD.merged(all.length, rules.join(", ")) };
+  const merged: CardNotes = { ...kept, embed };
+  await setCaseNotes(ctx, guild, open.case_id, merged);
+  try { await ctx.discord.edit(open.card_id, { embeds: [embed], components: cardRows("removal", { case_id: open.case_id, user_id: c.user_id }, kept.link) }, open.card_channel); }
+  catch (error) { console.log(`[moderation] couldn't add to card ${open.card_id}: ${(error as Error).message}`); }
+  return { card: open.card_id, summed: false, merged: true };
+}
+
+/** The rule's name a case was made for, as kept on it. */
+export const ruleNameOf = (c: Pick<Case, "notes" | "rule_id">) => {
+  try { return (JSON.parse(c.notes) as CardNotes).embed.title?.split(" · ").slice(1).join(" · ") || c.rule_id; } catch { return c.rule_id; }
+};
+
+/**
+ * A handled card: grey, its title starting "Undone ·" (and the like), a Handled field saying who and when, and only
+ * History left (Kick and Ban too on a right call).
+ */
+export async function markCard(ctx: Ctx, c: Case, prefix: string, handled: string, rows: "right" | "done" = "done"): Promise<void> {
+  if (!c.card_id) return;
+  const notes = JSON.parse(c.notes || "{}") as Partial<CardNotes>;
+  const embed: Embed = { ...(notes.embed ?? {}), color: COLORS.muted, title: `${prefix} ${(notes.embed?.title ?? "").replace(/^(Undone|Right call|Dismissed|Removed|Deleted|On it|Accepted|Kept) · /, "")}`.trim() };
+  embed.fields = [...(notes.embed?.fields ?? []).filter(field => field.name !== "Handled"), { name: "Handled", value: handled }];
+  await setCaseNotes(ctx, c.guild_id, c.case_id, { kind: notes.kind ?? "removal", ...notes, embed });
+  try { await ctx.discord.edit(c.card_id, { embeds: [embed], components: cardRows(notes.kind ?? "removal", c, notes.link, rows) }, c.card_channel || undefined); }
+  catch (error) { console.log(`[moderation] couldn't edit card ${c.card_id}: ${(error as Error).message}`); }
+}
+
+/** A plain staff-facing name: "Ann", escaped. */
+export const nameOf = (name: string) => escapeMarkdown(name || "someone");
+
+// ── The hourly summary ──
+
+export async function armSummary(core: ModCore, guild: string): Promise<void> {
+  const hour = (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000;
+  await core.timers.set({ guild, kind: "summary", key: guild, when: new Date(hour), sooner: true });
+}
+
+/** The summary's timer: the last hour's small clean-ups and held-back cards, with Put one back… (nothing to say: nothing posted). */
+export async function postSummary(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, until: number): Promise<void> {
+  const guild = server.guild, since = rowOf<number>(server.rows, "summary_at", until - 3_600_000);
+  const rows = await ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and summed > 0 and at > ? and at <= ? order by summed desc, case_id desc limit 500", guild, since, until);
+  await saveRow(ctx, guild, "summary_at", until);
+  if (!rows.length) return;
+  const lines: string[] = [];
+  const small = rows.filter(row => row.summed === 1);
+  const byRule = new Map<string, Case[]>();
+  for (const row of small) byRule.set(ruleNameOf(row), [...(byRule.get(ruleNameOf(row)) ?? []), row]);
+  for (const [rule, cases] of byRule) lines.push(`${plural(cases.length, "message")} removed by ${rule}, from ${plural(new Set(cases.map(one => one.user_id)).size, "member")}.`);
+  const held = rows.filter(row => row.summed === 2);
+  const unsure = held.filter(row => row.kind === "unsure").length;
+  if (held.length) lines.push(CARD.summaryHeld(held.length - unsure, unsure));
+  const zone = await core.timezone(guild);
+  const removals = rows.filter(row => row.kind === "remove" && row.status === "open").slice(0, 25);
+  const select: Row | null = removals.length ? { type: "row", components: [{
+    type: "select", customId: "moderation:back", placeholder: CARD.putOneBack,
+    options: removals.map(row => {
+      const at = zonedParts(row.at, zone);
+      return { value: String(row.case_id), label: fitText(`${row.user_name} · '${row.text || "…"}' · ${String(at.hour).padStart(2, "0")}:${String(at.minute).padStart(2, "0")}`, 100), description: fitText(ruleNameOf(row), 100) };
+    }),
+  }] } : null;
+  const channel = await alertsChannel(ctx, core, server, settings);
+  await core.post({ guild, channel, purpose: "alerts" }, { embeds: [{ title: CARD.summaryTitle, description: lines.join("\n"), color: COLORS.muted }], ...(select ? { components: [select] } : {}) });
+}
+
+/** A rule's response in words ("Delete it and give a strike"). */
+export const responseWords = (response: string) => RESPONSES[response] ?? response;

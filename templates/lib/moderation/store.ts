@@ -1,62 +1,71 @@
-// Moderation's tables, and every query on them. Warnings are numbered per server (#1, #2…); `moderator_id` is "" for
-// automod's, whose `rule` says which rule caught it. Expired warnings stay (a member's history): they stop counting
-// once older than the "Warnings last" setting, read at query time, so a change to it counts for old warnings too.
+// Moderation's tables, and the queries most files share (each file keeps its own small ones). Every key starts with
+// guild_id; bot-wide rows use guild_id ''. Migrations are append-only: add a new one at the end.
 import type { Ctx } from "camel-bots";
 
 export const MIGRATIONS = [
+  // The first version's tables, kept so a bot built from it upgrades cleanly (nothing reads them now).
   "create table if not exists moderation_warnings (guild_id text not null, id integer not null, user_id text not null, moderator_id text not null default '', reason text not null, rule text not null default '', at integer not null, primary key (guild_id, id))",
   "create index if not exists moderation_warnings_user on moderation_warnings (guild_id, user_id, at)",
   "create table if not exists moderation_recent (guild_id text not null, user_id text not null, text_key text not null, count integer not null, first_at integer not null, primary key (guild_id, user_id))",
+  // A server's rules, gentle start, ping list and counters, as JSON by key; bot-wide ones (the AI's pause and spend,
+  // the breaker counts) under guild_id ''. Read in one query per message.
+  "create table if not exists moderation_server (guild_id text not null, key text not null, value text not null, primary key (guild_id, key))",
+  // Every person's message, for a day ("Keep message text for"): deleted-message logs, edits, context, raids, undo.
+  "create table if not exists moderation_messages (guild_id text not null, message_id text not null, channel_id text not null, user_id text not null, user_name text not null default '', at integer not null, until integer not null, text text not null, text_key text not null, reply_to text not null default '', files text not null default '', young integer not null default 0, first integer not null default 0, ai text not null default '', hit text not null default '', removed integer not null default 0, cost real not null default 0, primary key (guild_id, message_id))",
+  "create index if not exists moderation_messages_user on moderation_messages (guild_id, user_id, at)",
+  "create index if not exists moderation_messages_text on moderation_messages (guild_id, text_key, at)",
+  "create index if not exists moderation_messages_at on moderation_messages (guild_id, at)",
+  "create index if not exists moderation_messages_until on moderation_messages (until)",
+  "create index if not exists moderation_messages_wait on moderation_messages (ai, at) where ai = 'wait'",
+  // New accounts (and members blocked from appealing).
+  "create table if not exists moderation_members (guild_id text not null, user_id text not null, first_seen integer not null, messages integer not null default 0, no_appeals integer not null default 0, primary key (guild_id, user_id))",
+  // Cases: one record of something done to a member, numbered per server.
+  "create table if not exists moderation_cases (guild_id text not null, case_id integer not null, user_id text not null, user_name text not null default '', user_avatar text not null default '', kind text not null, rule_id text not null default '', strikes integer not null default 0, cleared integer not null default 0, step text not null default '', by_id text not null default '', by_name text not null default '', reason text not null default '', channel_id text not null default '', message_id text not null default '', reply_to text not null default '', text text not null default '', files text not null default '', score real not null default 0, status text not null default 'open', card_id text not null default '', card_channel text not null default '', card_case integer not null default 0, summed integer not null default 0, dm_ok integer not null default -1, appeal text not null default '', timed_out_until integer not null default 0, unban_at integer not null default 0, notes text not null default '', at integer not null, handled_by text not null default '', handled_at integer not null default 0, primary key (guild_id, case_id))",
+  "create index if not exists moderation_cases_user on moderation_cases (guild_id, user_id, at)",
+  "create index if not exists moderation_cases_card on moderation_cases (guild_id, card_case)",
+  "create table if not exists moderation_raids (guild_id text not null, raid_id integer not null, started_at integer not null, last_sign_at integer not null, ends_at integer not null, by text not null default '', signs text not null default '', counts text not null default '{}', raiders text not null default '[]', held text not null default '[]', card_id text not null default '', card_channel text not null default '', state text not null default 'on', primary key (guild_id, raid_id))",
+  "create table if not exists moderation_joins (guild_id text not null, at integer not null, user_id text not null, account_at integer not null, primary key (guild_id, at, user_id))",
+  "create table if not exists moderation_join_days (guild_id text not null, day text not null, joins integer not null, primary key (guild_id, day))",
+  "create table if not exists moderation_logbuf (guild_id text not null, id integer not null, kind text not null, data text not null, at integer not null, primary key (guild_id, id))",
 ];
 
-export type Warning = { id: number; user_id: string; moderator_id: string; reason: string; rule: string; at: number };
+/** A cached message, as the checks and logs read it back. */
+export interface Cached {
+  message_id: string; channel_id: string; user_id: string; user_name: string; at: number; text: string; reply_to: string;
+  files: string; young: number; first: number; ai: string; hit: string; removed: number;
+}
+const CACHED = "message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed";
 
-/** Keep a warning, numbered after the server's last: its number. */
-export async function addWarning(ctx: Ctx, guild: string, warning: { user: string; moderator: string; reason: string; rule: string }, now: number): Promise<number> {
-  const [row] = await ctx.sql.query<{ id: number }>(
-    `insert into moderation_warnings (guild_id, id, user_id, moderator_id, reason, rule, at)
-     select ?, coalesce(max(id), 0) + 1, ?, ?, ?, ?, ? from moderation_warnings where guild_id = ? returning id`,
-    guild, warning.user, warning.moderator, warning.reason, warning.rule, now, guild,
-  );
-  return row?.id ?? 0;
+export async function cachedMessage(ctx: Ctx, guild: string, message: string): Promise<Cached | null> {
+  const [row] = await ctx.sql.query<Cached>(`select ${"message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed"} from moderation_messages where guild_id = ? and message_id = ?`, guild, message);
+  return row ?? null;
 }
 
-/** How many warnings a member has from `since` on (0: all of them). */
-export async function countActive(ctx: Ctx, guild: string, user: string, since: number): Promise<number> {
-  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_warnings where guild_id = ? and user_id = ? and at >= ?", guild, user, since);
-  return row?.n ?? 0;
+/** Cached messages by id (a bulk delete, a batch). */
+export async function cachedMessages(ctx: Ctx, guild: string, ids: readonly string[]): Promise<Cached[]> {
+  return ctx.sql.query<Cached>(
+    "select message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed from moderation_messages where guild_id = ? and message_id in (select value from json_each(?)) order by at",
+    guild, JSON.stringify(ids));
 }
 
-/** A member's warnings from `since` on, newest first, `limit` at most. */
-export async function listActive(ctx: Ctx, guild: string, user: string, since: number, limit = 15): Promise<Warning[]> {
-  return ctx.sql.query<Warning>(
-    "select id, user_id, moderator_id, reason, rule, at from moderation_warnings where guild_id = ? and user_id = ? and at >= ? order by at desc, id desc limit ?",
-    guild, user, since, limit);
+/** A member's messages since `since` (a scam's or a raider's last 10 minutes), not yet removed. */
+export async function messagesOf(ctx: Ctx, guild: string, user: string, since: number): Promise<Cached[]> {
+  return ctx.sql.query<Cached>(
+    "select message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed from moderation_messages where guild_id = ? and user_id = ? and at > ? and removed = 0 order by at limit 200",
+    guild, user, since);
 }
 
-/** Remove one of a member's warnings: whether there was one with that number. */
-export async function removeWarning(ctx: Ctx, guild: string, user: string, id: number): Promise<boolean> {
-  return (await ctx.sql.exec("delete from moderation_warnings where guild_id = ? and user_id = ? and id = ?", guild, user, id)).changes > 0;
+export async function markRemoved(ctx: Ctx, guild: string, ids: readonly string[]): Promise<void> {
+  await ctx.sql.exec("update moderation_messages set removed = 1 where guild_id = ? and message_id in (select value from json_each(?))", guild, JSON.stringify(ids));
 }
 
-/** Remove all of a member's warnings: how many there were. */
-export async function clearWarnings(ctx: Ctx, guild: string, user: string): Promise<number> {
-  return (await ctx.sql.exec("delete from moderation_warnings where guild_id = ? and user_id = ?", guild, user)).changes;
+/** One more message from a new account here: how many it has sent here, this one included. */
+export async function noteNewAccount(ctx: Ctx, guild: string, user: string, now: number): Promise<number> {
+  const [row] = await ctx.sql.query<{ messages: number }>(
+    `insert into moderation_members (guild_id, user_id, first_seen, messages) values (?, ?, ?, 1)
+     on conflict (guild_id, user_id) do update set messages = moderation_members.messages + 1 returning messages`,
+    guild, user, now);
+  return row?.messages ?? 1;
 }
 
-/**
- * Note a member's message for the repeats rule (one statement, one row per member): how many times in a row they have
- * sent the same text (`key`, rules.ts textKey) since the first of them, within `windowMs`. Another text starts over.
- */
-export async function noteRepeat(ctx: Ctx, guild: string, user: string, key: string, now: number, windowMs: number): Promise<number> {
-  const [row] = await ctx.sql.query<{ count: number }>(
-    `insert into moderation_recent (guild_id, user_id, text_key, count, first_at) values (?, ?, ?, 1, ?)
-     on conflict (guild_id, user_id) do update set
-       count = case when moderation_recent.text_key = excluded.text_key and moderation_recent.first_at > ? then moderation_recent.count + 1 else 1 end,
-       first_at = case when moderation_recent.text_key = excluded.text_key and moderation_recent.first_at > ? then moderation_recent.first_at else excluded.first_at end,
-       text_key = excluded.text_key
-     returning count`,
-    guild, user, key, now, now - windowMs, now - windowMs,
-  );
-  return row?.count ?? 1;
-}
+export { CACHED };

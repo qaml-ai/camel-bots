@@ -1,63 +1,143 @@
-// Moderation: staff commands (warn, timeout, kick, ban, purge…), warnings that add up to a timeout, kick or ban, a mod
-// log, and automod on every message (cheap checks in code, then one AI check). README.md says what to change where.
-import type { Command } from "camel-bots";
-import { defineModule, formatDuration } from "../core/index.ts";
-import { BLOCKED_WORDS } from "./config.ts";
-import { SETTINGS } from "./settings.ts";
+// Moderation: the server's rules in its own words (built-in checks and AI rules, each with its own response), cards
+// for staff with one-click Undo, Time out, Kick and Ban, strikes that add up to timeouts and fade, appeals, raid
+// protection and a server log. README.md says what to change where.
+import type { Manifest, Modal } from "camel-bots";
+import { defineModule, idParts, privately } from "../core/index.ts";
+import { LOCKDOWN } from "./config.ts";
+import { CARD, RESPONSES } from "./copy.ts";
+import { LOCK_SETTINGS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
-import { automod } from "./automod.ts";
-import { ladder, stepText } from "./strikes.ts";
-import {
-  banCommand, kickCommand, purgeCommand, timeoutCommand, unbanCommand, unwarnCommand, warnCommand, warningsCommand, type CommandHandler,
-} from "./commands.ts";
+import { onEdit, onMessage, runBatch } from "./automod.ts";
+import { readServer } from "./server.ts";
+import { runJob } from "./respond.ts";
+import { cardButton } from "./buttons.ts";
+import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
+import { COMMANDS, command } from "./commands.ts";
+import { rulesClick } from "./rules.ts";
+import { setupClick } from "./setup.ts";
+import { editCard, onJoin, onRaidEnded, onRaidStarted, raidBanJob, raidButton, renewHolds } from "./raid.ts";
+import { flushLog, joinLog, logMember, onAudit, onDeleted } from "./logs.ts";
+import { postIntro, postSummary } from "./cases.ts";
+import { panelText } from "./status.ts";
+import { sweep } from "./sweep.ts";
+import { removeMember, auditReason } from "./act.ts";
 
-const member = (description: string) => ({ name: "member", description, type: "user", required: true }) as const;
-// The reason goes in the server's audit log, the mod log and the member's DM.
-const reason = { name: "reason", description: "Why", type: "string" } as const;
+const reason = { id: "reason", label: "Reason (they'll see it)", style: "short", required: false, max: 300 } as const;
+const MODALS: Record<string, Modal> = {
+  "moderation-timeout": { title: "Time out this member", fields: [
+    { id: "length", type: "radio", label: "How long", options: [["10 minutes", 600_000], ["1 hour", 3_600_000], ["1 day", 86_400_000], ["1 week", 604_800_000], ["28 days", 28 * 86_400_000]].map(([label, ms]) => ({ label: String(label), value: String(ms), ...(ms === 3_600_000 ? { default: true } : {}) })) },
+    reason,
+  ] },
+  "moderation-kick": { title: "Kick this member", fields: [{ type: "text", content: "They can join again with an invite." }, reason] },
+  "moderation-ban": { title: "Ban this member", fields: [
+    reason,
+    { id: "delete", type: "radio", label: "Delete their messages from", options: [["Don't delete", 0], ["The last hour", 3600], ["The last day", 86_400], ["The last 7 days", 604_800]].map(([label, s]) => ({ label: String(label), value: String(s), ...(s === 86_400 ? { default: true } : {}) })) },
+    { id: "length", type: "radio", label: "How long", options: [["Forever", 0], ["1 day", 1], ["7 days", 7], ["30 days", 30]].map(([label, days]) => ({ label: String(label), value: String(Number(days) * 86_400_000), ...(days === 0 ? { default: true } : {}) })) },
+  ] },
+  "moderation-note": { title: "Add a note", fields: [{ id: "note", label: "Note", description: "Only staff see notes.", style: "paragraph", max: 500 }] },
+  "moderation-rule": { title: "A rule", fields: [
+    { id: "name", label: "Name", style: "short", required: false, max: 40, placeholder: "No politics" },
+    { id: "meaning", label: "What it means", style: "paragraph", required: false, max: 300, placeholder: "No arguing about politics or elections. News links are fine in #news." },
+    { id: "response", type: "select", label: "What happens", required: false, options: ["strike", "strike2", "delete", "watch", "timeout"].map(value => ({ label: RESPONSES[value]!, value, ...(value === "strike" ? { default: true } : {}) })) },
+  ] },
+  "moderation-test": { title: "Test a message", fields: [{ id: "text", label: "A message to try", style: "paragraph", max: 1000 }] },
+  "moderation-appeal": { title: "Appeal", fields: [
+    { id: "what", label: "What happened?", style: "paragraph", max: 1000 },
+    { id: "why", label: "Why should staff change it?", style: "paragraph", required: false, max: 500 },
+  ] },
+  "moderation-answer": { title: "Your answer", fields: [{ id: "note", label: "A note for them (optional)", description: "They'll see it. On an accepted ban, you can paste an invite here.", style: "paragraph", required: false, max: 500 }] },
+};
 
-// Each needs the Discord permission its action does (warnings lead to timeouts): Discord hides it from everyone else.
-// Their names, descriptions and options count towards Discord's 8,000 characters for all of a bot's commands.
-const COMMANDS: Command[] = [
-  { name: "warn", group: "mod", description: "Warn a member", requires: ["timeout"], ephemeral: true, options: [member("Who"), { ...reason, required: true }] },
-  { name: "warnings", group: "mod", description: "A member's active warnings", requires: ["timeout"], ephemeral: true, options: [member("Whose")] },
-  { name: "unwarn", group: "mod", description: "Remove a warning, or all of a member's", requires: ["timeout"], ephemeral: true, options: [member("Whose"), { name: "number", description: "Which one (none: all)", type: "integer" }] },
-  { name: "timeout", group: "mod", description: "Time a member out", requires: ["timeout"], ephemeral: true, options: [member("Who"), { name: "duration", description: "10m, 2h, 1d (0 lifts it)", type: "string", required: true }, reason] },
-  { name: "kick", group: "mod", description: "Kick a member", requires: ["kick"], ephemeral: true, options: [member("Who"), reason] },
-  { name: "ban", group: "mod", description: "Ban someone", requires: ["ban"], ephemeral: true, options: [member("Who"), reason, { name: "days", description: "Days of their messages to delete (0-7)", type: "integer" }] },
-  { name: "unban", group: "mod", description: "Unban someone", requires: ["ban"], ephemeral: true, options: [member("Who"), reason] },
-  { name: "purge", group: "mod", description: "Delete recent messages here", requires: ["manageMessages"], ephemeral: true, options: [{ name: "count", description: "How many (1-100)", type: "integer", required: true }, { ...member("Only theirs"), required: false }] },
-];
-
-const HANDLERS: Readonly<Record<string, CommandHandler>> = {
-  warn: warnCommand, warnings: warningsCommand, unwarn: unwarnCommand, timeout: timeoutCommand,
-  kick: kickCommand, ban: banCommand, unban: unbanCommand, purge: purgeCommand,
+// `moderation`: timeouts, kicks and bans; `messages`: deleting anyone's messages, and DMs; `channels`: making
+// #mod-alerts and #server-log, and reading a channel's age restriction; `history`: purge and importing rules; `edits`:
+// edited and deleted messages; `members`: joins (where Discord allows it); `audit`: role and server changes, staff's
+// own actions; `mentionRoles`: "Ping a role" on urgent cards. Manage Roles only with LOCKDOWN (config.ts).
+const MANIFEST: Manifest = {
+  moderation: true, messages: true, channels: true, history: true, edits: true, members: true, audit: true, mentionRoles: true,
+  ...(LOCKDOWN ? { manageChannels: true } : {}),
+  commands: COMMANDS, modals: MODALS,
 };
 
 export default defineModule({
   id: "moderation",
   title: "Moderation",
-  description: "Warnings that add up, staff commands, a mod log and automod.",
+  description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals, raids and a server log.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
-  // Automod lets staff be (core.isStaff), so /settings shows the server's staff roles.
+  // Staff buttons check core.isStaff; "today" and the summary's times follow the server's time zone.
   staff: true,
-  // moderation: timeouts, kicks and bans, and reading members' roles; messages: deleting anyone's messages, and DMs;
-  // history: reading a channel's messages to purge them.
-  manifest: { moderation: true, messages: true, history: true, commands: COMMANDS },
+  timezone: true,
+  manifest: MANIFEST,
 
-  async message(event, ctx, core) {
-    // A filter reads every message on purpose: those addressed to other camel bots (forOtherBot) too.
-    return automod(event, ctx, core);
+  // A filter reads every person's message on purpose, those addressed to other camel bots (forOtherBot) too, and
+  // returns STOP for one it deleted so later modules (leveling) don't count it.
+  message: (event, ctx, core) => onMessage(event, ctx, core),
+  messageEdited: (event, ctx, core) => onEdit(event, ctx, core),
+  messageDeleted: (event, ctx, core) => onDeleted(event, ctx, core),
+  async member(event, ctx, core) {
+    const settings = await core.settings(event.guild);
+    await onJoin(event, ctx, core, settings);
+    await logMember(event, ctx, core, settings);
+  },
+  audit: (event, ctx, core) => onAudit(event, ctx, core),
+  command: (event, ctx, core) => command(event, ctx, core),
+
+  async interaction(event, ctx, core) {
+    const parts = idParts(event.customId);
+    const [area = "", first = "", second = ""] = parts;
+    // The member's own presses on their DM (no server there): Appeal's form, and Check my appeal.
+    if (area === "appeal") return event.modal ? submitAppeal(event, ctx, core, first, Number(second)) : undefined;
+    if (area === "check") return checkAppeal(event, ctx, core, first, Number(second));
+    if (!event.guild) return;
+    if (area === "setup") return setupClick(event, ctx, core, parts);
+    if (area === "rules") return rulesClick(event, ctx, core, parts);
+    if (area === "raid" || area === "acc" || area === "keep" || area === "noappeal") {
+      if (!(await core.isStaff(event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff)));
+      if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
+      if (area === "noappeal") return stopAppeals(event, ctx, first);
+      return answerAppeal(event, ctx, core, area === "acc", Number(first));
+    }
+    if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately("This button isn't used any more."));
   },
 
-  async command(event, ctx, core) {
-    await HANDLERS[event.name]?.(event, ctx, core);
+  async timer(timer, ctx, core) {
+    const data = (timer.data ?? {}) as Record<string, string>;
+    if (timer.kind === "notice") await ctx.discord.delete(timer.key, data.channel).catch(() => undefined);
+    else if (timer.kind === "ai:batch") await runBatch(ctx, core);
+    else if (timer.kind === "summary") await postSummary(ctx, core, await readServer(ctx, timer.guild), await core.settings(timer.guild), timer.due);
+    else if (timer.kind === "log:flush") await flushLog(ctx, core, timer.guild);
+    else if (timer.kind === "raidcard") await editCard(ctx, timer.guild, Number(timer.key));
+    else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
+    else if (timer.kind === "unban") await removeMember(ctx, await readServer(ctx, timer.guild), "unban", { id: timer.key, name: data.name ?? "them" }, auditReason("The ban's time is up", null));
   },
+
+  async job(job, ctx, core) {
+    const server = await readServer(ctx, job.guild);
+    if (job.kind === "raidban") await raidBanJob(ctx, core, server, job.data as { user: string; raid: number; by: string });
+    else await runJob(job, ctx, core, server);
+  },
+
+  sweep: (run, ctx, core) => sweep(run, ctx, core),
+
+  on: {
+    "raid:started": (data, ctx, core) => onRaidStarted(data, ctx, core),
+    "raid:ended": (data, ctx, core) => onRaidEnded(data, ctx, core),
+  },
+
+  // What welcome reads: which joins this log shows, so it leaves out its own plain lines.
+  api: (ctx, core) => ({ joinLog: guild => joinLog(core, guild) }),
 
   async panelText(guild, ctx, core) {
+    return panelText(ctx, core, await readServer(ctx, guild), await core.settings(guild));
+  },
+
+  hidden: () => (LOCKDOWN ? [] : LOCK_SETTINGS),
+
+  async settingsChanged(guild, changed, ctx, core) {
     const settings = await core.settings(guild);
-    const steps = ladder(settings).reverse().map(step => `${step.at} → ${stepText(step)}`);
-    const lasts = settings.warnExpiry ? `warnings last ${formatDuration(settings.warnExpiry)}` : "warnings never expire";
-    return `**Strikes**: ${steps.length ? steps.join(" · ") : "warnings only"} (${lasts}).\n-# The bot's own blocked words: ${BLOCKED_WORDS.length} (lib/moderation/config.ts).`;
+    if (changed.includes("alertChannel") && settings.alertChannel) await postIntro(ctx, core, await readServer(ctx, guild), settings.alertChannel);
+    // Raid protection off during raid mode ends moderation's part of it (its holds lifted); raid mode stays core's.
+    if (changed.includes("raid") && settings.raid === "off") await onRaidEnded({ guild, since: 0, endedAt: Date.now(), by: "moderation", quiet: false }, ctx, core);
+    if (changed.includes("keepText")) await ctx.sql.exec("update moderation_messages set until = at + ? where guild_id = ?", settings.keepText, guild);
   },
 });

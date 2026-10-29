@@ -1,0 +1,233 @@
+// Raids. Raid mode is core's, shared with verification and welcome (core.raid); moderation starts it from what it sees
+// (the same text from many accounts, a burst of new accounts posting, mass mentions from many, a join flood) and does
+// its part while it's on, whoever started it: it times out the accounts that sent the raid's message and deletes
+// their last 10 minutes (holding back near camel's breaker, where Ban does the cleanup), holds new accounts that join
+// (a 1-hour timeout, renewed, lifted at the end), sends no notes or DMs, and keeps one live raid card in Mod alerts.
+// Locking channels is opt-in (LOCKDOWN in config.ts): the card says how to lock by hand meanwhile.
+import type { Ctx, Embed, InteractionEvent, MemberEvent, Row } from "camel-bots";
+import { COLORS, privately, type Events } from "../core/index.ts";
+import { BREAKER, LOCKDOWN, RAID } from "./config.ts";
+import { RAID_TEXT, CARD } from "./copy.ts";
+import { readServer, type Server } from "./server.ts";
+import { accountMadeAt, youngerThan } from "./checks.ts";
+import { auditReason, byChannel, deleteMessages, deletesNow, removeMember } from "./act.ts";
+import { alertsChannel, pingLine, nameOf } from "./cases.ts";
+import { messagesOf } from "./store.ts";
+import type { Caught } from "./respond.ts";
+import type { ModCore, ModSettings } from "./settings.ts";
+
+interface RaidRow {
+  raid_id: number; started_at: number; last_sign_at: number; ends_at: number; by: string; signs: string; counts: string;
+  raiders: string; held: string; card_id: string; card_channel: string; state: string;
+}
+type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean };
+
+async function current(ctx: Ctx, guild: string): Promise<RaidRow | null> {
+  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? order by raid_id desc limit 1", guild);
+  return row ?? null;
+}
+
+/** For a message that could be part of a raid: one query over the last minute, and raid mode started (or kept on) on a sign. */
+export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, message: Caught, now: { key: string; hit: string; raid: unknown }): Promise<void> {
+  const guild = server.guild, user = message.user.id;
+  const [row] = await ctx.sql.query<{ same: number; young: number; posters: number; mentioners: number }>(
+    `select count(distinct case when text_key = ? then user_id end) as same, count(distinct case when text_key = ? and young = 1 then user_id end) as young,
+       count(distinct case when young = 1 and first = 1 then user_id end) as posters, count(distinct case when hit = 'mentions' then user_id end) as mentioners
+     from moderation_messages where guild_id = ? and at > ? and user_id != ?`,
+    now.key, now.key, guild, Date.now() - RAID.windowMs, user);
+  if (!row) return;
+  const same = row.same + 1, sameYoung = row.young + (message.young ? 1 : 0);
+  const linked = /https?:\/\/|discord\.gg|<@/.test(message.text);
+  const signs: Array<{ text: string; times: number }> = [];
+  if (same >= RAID.same && (linked || sameYoung >= RAID.sameYoung)) signs.push({ text: RAID_TEXT.signs.same(same), times: same / RAID.same });
+  if (message.young && message.first && row.posters + 1 >= RAID.newPosters) signs.push({ text: RAID_TEXT.signs.newPosters(row.posters + 1), times: (row.posters + 1) / RAID.newPosters });
+  if (now.hit === "mentions" && row.mentioners + 1 >= RAID.mentioners) signs.push({ text: RAID_TEXT.signs.mentions(row.mentioners + 1), times: (row.mentioners + 1) / RAID.mentioners });
+  if (!signs.length) return;
+  await sign(ctx, core, server, settings, signs.map(found => found.text).join(" "), Math.max(...signs.map(found => found.times)));
+  if (signs.some(found => found.text === RAID_TEXT.signs.same(same)) && settings.raid === "act") await punishRaiders(ctx, core, server, now.key, message);
+}
+
+/** A sign: raid mode starts (or stays on 15 minutes more); twice the line starts it even within the hour after staff ended one. */
+async function sign(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, text: string, times: number): Promise<void> {
+  const guild = server.guild;
+  const started = await core.raid.start(guild, { by: "moderation", reason: text, ms: RAID.quietMs, force: times >= 2 });
+  if (started === "held") return;
+  const row = await current(ctx, guild);
+  if (row && row.state === "on" && row.started_at > Date.now() - RAID.maxMs) {
+    const signs = [...new Set([...(row.signs ? row.signs.split("\n") : []), text])].slice(-5).join("\n");
+    await ctx.sql.exec("update moderation_raids set last_sign_at = ?, ends_at = ?, signs = ? where guild_id = ? and raid_id = ?", Date.now(), Date.now() + RAID.quietMs, signs, guild, row.raid_id);
+    await editSoon(core, guild, row.raid_id);
+  }
+}
+
+/** The members who sent the raid's message: timed out for a day, their last 10 minutes deleted (bundled per channel). */
+async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, key: string, message: Caught): Promise<void> {
+  const guild = server.guild;
+  const row = await current(ctx, guild);
+  if (!row || row.state !== "on") return;
+  const senders = await ctx.sql.query<{ user_id: string; user_name: string }>(
+    "select distinct user_id, user_name from moderation_messages where guild_id = ? and text_key = ? and at > ?", guild, key, Date.now() - RAID.windowMs);
+  const raiders = new Set(JSON.parse(row.raiders) as string[]);
+  const fresh = [...senders, { user_id: message.user.id, user_name: message.user.name }].filter(sender => !raiders.has(sender.user_id));
+  if (!fresh.length) return;
+  const counts = JSON.parse(row.counts) as Counts;
+  for (const sender of fresh) {
+    raiders.add(sender.user_id);
+    if (deletesNow(server) >= BREAKER.raidDeletes) { counts.left = true; continue; }
+    const recent = await messagesOf(ctx, guild, sender.user_id, Date.now() - RAID.cleanMs);
+    const ids = recent.some(found => found.message_id === message.id) ? recent : [...recent, { channel_id: message.channel, message_id: message.id }];
+    const { deleted, refusal } = await deleteMessages(ctx, server, byChannel(ids), auditReason("Raid", null), "raid");
+    counts.deleted += deleted;
+    if (refusal?.why === "held") counts.left = true;
+  }
+  await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message" })), "moderation");
+  counts.timedOut += fresh.length;
+  await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify([...raiders]), JSON.stringify(counts), guild, row.raid_id);
+  await editSoon(core, guild, row.raid_id);
+}
+
+/** A join: counted (the join flood sign), and in raid mode a new account is held (a 1-hour timeout, renewed until it ends). */
+export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settings: ModSettings): Promise<void> {
+  if (event.action !== "join" || event.member.bot || settings.raid === "off") return;
+  const guild = event.guild, now = Date.now();
+  await ctx.sql.exec("insert into moderation_joins (guild_id, at, user_id, account_at) values (?, ?, ?, ?) on conflict do nothing", guild, now, event.user.id, accountMadeAt(event.user.id));
+  await ctx.sql.exec("insert into moderation_join_days (guild_id, day, joins) values (?, ?, 1) on conflict (guild_id, day) do update set joins = joins + 1", guild, new Date(now).toISOString().slice(0, 10));
+  const [row] = await ctx.sql.query<{ minute: number; week: number | null }>(
+    "select (select count(*) from moderation_joins where guild_id = ? and at > ?) as minute, (select sum(joins) from moderation_join_days where guild_id = ? and day >= ?) as week",
+    guild, now - 60_000, guild, new Date(now - 7 * 86_400_000).toISOString().slice(0, 10));
+  const usual = Math.max(1, Math.round((row?.week ?? 0) / (7 * 1440)));
+  const server = await readServer(ctx, guild);
+  if ((row?.minute ?? 0) >= settings.raidJoins && (row?.minute ?? 0) >= RAID.joinsTimesUsual * usual) {
+    await sign(ctx, core, server, settings, RAID_TEXT.signs.joins(row!.minute, Math.max(0, Math.round((row?.week ?? 0) / (7 * 1440)))), row!.minute / settings.raidJoins);
+  }
+  if (settings.raid === "act" && youngerThan(event.user.id, settings.newAccount) && (await core.raid.get(guild))) await hold(ctx, core, guild, [event.user.id]);
+}
+
+async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Promise<void> {
+  const row = await current(ctx, guild);
+  if (!row || row.state !== "on") return;
+  const held = [...new Set([...(JSON.parse(row.held) as string[]), ...users])];
+  const counts = { ...(JSON.parse(row.counts) as Counts), held: held.length };
+  await ctx.sql.exec("update moderation_raids set held = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(held), JSON.stringify(counts), guild, row.raid_id);
+  await core.queue.add(guild, "timeout", users.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" })), "moderation");
+  await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000, sooner: true });
+  await editSoon(core, guild, row.raid_id);
+}
+
+/** The holds' renewal timer: held again while raid mode lasts. */
+export async function renewHolds(ctx: Ctx, core: ModCore, guild: string): Promise<void> {
+  const row = await current(ctx, guild);
+  if (!row || row.state !== "on" || !(await core.raid.get(guild))) return;
+  const held = JSON.parse(row.held) as string[];
+  if (held.length) await core.queue.add(guild, "timeout", held.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" })), "moderation");
+  await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000 });
+}
+
+// ── On the bus: raid mode started or ended (by any module) ──
+
+export async function onRaidStarted(data: Events["raid:started"], ctx: Ctx, core: ModCore): Promise<void> {
+  const guild = data.guild;
+  const settings = await core.settings(guild);
+  if (settings.raid === "off") return;
+  const [last] = await ctx.sql.query<{ n: number | null }>("select max(raid_id) as n from moderation_raids where guild_id = ?", guild);
+  const id = (last?.n ?? 0) + 1;
+  const counts: Counts = { deleted: 0, timedOut: 0, held: 0, banned: 0, ban: 0 };
+  await ctx.sql.exec("insert into moderation_raids (guild_id, raid_id, started_at, last_sign_at, ends_at, by, signs, counts) values (?, ?, ?, ?, ?, ?, ?, ?)",
+    guild, id, data.since, data.since, data.until, data.by, data.reason, JSON.stringify(counts));
+  const server = await readServer(ctx, guild);
+  const channel = await alertsChannel(ctx, core, server, settings);
+  const row = (await current(ctx, guild))!;
+  const content = await pingLine(ctx, server, settings);
+  const sent = await core.post({ guild, channel, purpose: "raid" }, { ...(content ? { content } : {}), ...raidCard(row) });
+  if (sent.ok) await ctx.sql.exec("update moderation_raids set card_id = ?, card_channel = ? where guild_id = ? and raid_id = ?", sent.id, channel ?? "", guild, id);
+}
+
+export async function onRaidEnded(data: Events["raid:ended"], ctx: Ctx, core: ModCore): Promise<void> {
+  const row = await current(ctx, data.guild);
+  if (!row || row.state !== "on") return;
+  await ctx.sql.exec("update moderation_raids set state = ?, by = ? where guild_id = ? and raid_id = ?", data.quiet ? "quiet" : "ended", data.quiet ? row.by : data.by, data.guild, row.raid_id);
+  const held = JSON.parse(row.held) as string[];
+  if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended" })), "moderation");
+  await core.timers.cancel({ guild: data.guild, kind: "raid:renew", key: String(row.raid_id) });
+  await editCard(ctx, data.guild, row.raid_id);
+}
+
+// ── The raid card ──
+
+function raidCard(row: RaidRow, ended?: string): { embeds: Embed[]; components: Row[] } {
+  const counts = JSON.parse(row.counts) as Counts;
+  const raiders = (JSON.parse(row.raiders) as string[]).length;
+  const by = row.by === "moderation" ? "" : row.by;
+  const signs = row.signs.split("\n").filter(Boolean).join(" ");
+  const fields = [
+    { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
+    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}` },
+    { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, ...(LOCKDOWN ? [] : [RAID_TEXT.lockByHand])].join(" ") },
+  ];
+  const description = by ? RAID_TEXT.startedBy(/^\d+$/.test(by) ? `<@${by}>` : by, signs) : RAID_TEXT.started(row.started_at, signs);
+  const embed: Embed = { title: RAID_TEXT.title, description, color: ended ? COLORS.muted : COLORS.bad, fields };
+  if (ended) return { embeds: [embed], components: [] };
+  const id = row.raid_id;
+  const components: Row[] = [{ type: "row", components: [
+    { type: "button", customId: `moderation:raid:end:${id}`, label: RAID_TEXT.end, style: "secondary" },
+    { type: "button", customId: `moderation:raid:not:${id}`, label: RAID_TEXT.notARaid, style: "secondary" },
+  ] }];
+  if (raiders) components.push({ type: "row", components: [{ type: "button", customId: `moderation:raid:ban:${id}`, label: RAID_TEXT.ban(raiders), style: "danger" }] });
+  return { embeds: [embed], components };
+}
+
+/** Edit the raid card within 10 seconds (one edit for a burst of changes). */
+const editSoon = (core: ModCore, guild: string, id: number) => core.timers.set({ guild, kind: "raidcard", key: String(id), when: RAID.editMs, sooner: true });
+
+export async function editCard(ctx: Ctx, guild: string, id: number): Promise<void> {
+  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and raid_id = ?", guild, id);
+  if (!row?.card_id) return;
+  const ended = row.state === "on" ? undefined : row.state === "quiet" ? RAID_TEXT.endedQuiet : row.state === "not" ? RAID_TEXT.notRaid(`<@${row.by}>`) : RAID_TEXT.ended(/^\d+$/.test(row.by) ? `<@${row.by}>` : row.by);
+  try { await ctx.discord.edit(row.card_id, raidCard(row, ended), row.card_channel); } catch (error) { console.log(`[moderation] couldn't edit the raid card: ${(error as Error).message}`); }
+}
+
+/** The raid card's buttons (staff checked by the caller). */
+export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCore, action: string, id: number): Promise<void> {
+  const guild = event.guild!;
+  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and raid_id = ?", guild, id);
+  if (!row) return void (await ctx.reply(privately("That raid is gone.")));
+  if (action === "end" || action === "not") {
+    if (row.state !== "on") return void (await ctx.reply(privately(CARD.already(nameOf(row.by)))));
+    await core.raid.end(guild, event.user.id);
+    if (action === "not") {
+      await ctx.sql.exec("update moderation_raids set state = 'not', by = ? where guild_id = ? and raid_id = ?", event.user.id, guild, id);
+      const raiders = JSON.parse(row.raiders) as string[];
+      if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid" })), "moderation");
+    }
+    await editCard(ctx, guild, id);
+    return void (await ctx.reply(privately(action === "not" ? RAID_TEXT.notRaid("You") : RAID_TEXT.ended("you"))));
+  }
+  const raiders = JSON.parse(row.raiders) as string[];
+  if (action === "ban") {
+    return void (await ctx.reply({ content: RAID_TEXT.banConfirm(raiders.length), ephemeral: true, components: [{ type: "row", components: [
+      { type: "button", customId: `moderation:raid:banyes:${id}`, label: RAID_TEXT.banThem, style: "danger" },
+      { type: "button", customId: "moderation:raid:cancel:0", label: RAID_TEXT.cancel, style: "secondary" },
+    ] }] }));
+  }
+  if (action === "cancel") return void (await ctx.reply(privately("Nothing was banned.")));
+  if (action === "banyes") {
+    const counts = { ...(JSON.parse(row.counts) as Counts), ban: raiders.length };
+    await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), guild, id);
+    await core.queue.add(guild, "raidban", raiders.map(user => ({ user, raid: id, by: event.user.name })), "moderation");
+    await editSoon(core, guild, id);
+    await ctx.reply(privately(`Banning ${raiders.length}. The raid card counts them as they go.`));
+  }
+}
+
+/** One queued raid ban: paced under camel's 20 in 10 minutes, deleting their last day (one count each, not per message). */
+export async function raidBanJob(ctx: Ctx, core: ModCore, server: Server, data: { user: string; raid: number; by: string }): Promise<void> {
+  const refused = await removeMember(ctx, server, "ban", { id: data.user, name: "a raider" }, auditReason("Raid spam account", data.by), { deleteSeconds: 86_400, limit: BREAKER.queuedRemovals });
+  if (refused?.why === "held" || refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
+  if (!refused) {
+    const [row] = await ctx.sql.query<{ counts: string }>("select counts from moderation_raids where guild_id = ? and raid_id = ?", server.guild, data.raid);
+    const counts = { ...(JSON.parse(row?.counts ?? "{}") as Counts) };
+    counts.banned = (counts.banned ?? 0) + 1;
+    await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), server.guild, data.raid);
+    await editSoon(core, server.guild, data.raid);
+  }
+}
