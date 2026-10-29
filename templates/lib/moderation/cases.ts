@@ -100,23 +100,26 @@ export async function alertsChannel(ctx: Ctx, core: ModCore, server: Server, set
     return id;
   } catch (error) {
     core.log(`couldn't make #mod-alerts: ${(error as Error).message}`);
-    await core.problem(server.guild, "alerts", INTRO.noChannel);
+    await core.problem(server.guild, "alerts", INTRO.noChannel(slash(core, "setup")));
     if (rowOf<string>(server.rows, "noplace_dm", "") !== today) {
       await saveRow(ctx, server.guild, "noplace_dm", today);
       server.rows.set("noplace_dm", today);
       const facts = await serverFacts(ctx, server);
-      if (facts.owner) await tell(ctx, facts.owner, INTRO.noPlace(facts.name, true));
+      if (facts.owner) await tell(ctx, facts.owner, INTRO.noPlace(facts.name, slash(core, "setup")));
     }
     return null;
   }
 }
+
+/** One of moderation's commands as people type it here: "/setup" alone, "/mod setup" with other modules. */
+export const slash = (core: ModCore, name: string) => `/${core.command(name, "mod")}`;
 
 /** The intro card, posted first in a new Mod alerts channel: its content mentions the owner once. */
 export async function postIntro(ctx: Ctx, core: ModCore, server: Server, channel: string): Promise<void> {
   const { owner } = await serverFacts(ctx, server);
   await core.post({ guild: server.guild, channel, purpose: "alerts" }, {
     content: INTRO.hello(owner ? userMention(owner) : "Hello"),
-    embeds: [{ title: INTRO.title, description: INTRO.text.join("\n\n"), color: COLORS.brand }],
+    embeds: [{ title: INTRO.title, description: INTRO.text(slash(core, "setup")).join("\n\n"), color: COLORS.brand }],
     components: [pingRow()],
   });
 }
@@ -139,7 +142,14 @@ export async function pingLine(ctx: Ctx, server: Server, settings: ModSettings):
 export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null }
 export type CardKind = "removal" | "unsure" | "safety" | "urgent" | "staff" | "record" | "minorsHeld";
 
-const button = (customId: string, label: string, style: Button["style"] = "secondary", modal?: string): Button => ({ type: "button", customId, label, style, ...(modal ? { modal } : {}) });
+/** A button (a form's when `modal` is given). */
+export const button = (customId: string, label: string, style: Button["style"] = "secondary", modal?: string): Button => ({ type: "button", customId, label, style, ...(modal ? { modal } : {}) });
+
+/** Whether someone may change moderation (setup, the rules): the owner, or Manage Server in Discord. */
+export async function canManage(ctx: Ctx, server: Server, user: string): Promise<boolean> {
+  const permissions = await ctx.discord.memberPermissions(server.guild, user).catch(() => null);
+  return permissions?.some(found => found === "manageServer" || found === "administrator") === true || (await serverFacts(ctx, server)).owner === user;
+}
 const link = (url: string, label: string): Button => ({ type: "button", url, label, style: "link" });
 
 /** The second row every member card has: Time out, Kick, Ban (each opens its form). */
@@ -187,8 +197,8 @@ export async function postCard(ctx: Ctx, core: ModCore, server: Server, settings
   const guild = server.guild;
   const capKey = notes.kind === "unsure" ? "unsure" : notes.kind === "removal" ? "cards" : null;
   if (notes.kind === "removal") {
-    const [open] = await ctx.sql.query<{ case_id: number; card_id: string; card_channel: string; notes: string }>(
-      "select case_id, card_id, card_channel, notes from moderation_cases where guild_id = ? and user_id = ? and at > ? and card_id != '' and card_case = 0 and status = 'open' and kind = 'remove' and case_id != ? order by case_id desc limit 1",
+    const [open] = await ctx.sql.query<Case>(
+      "select * from moderation_cases where guild_id = ? and user_id = ? and at > ? and card_id != '' and card_case = 0 and status = 'open' and kind = 'remove' and case_id != ? order by case_id desc limit 1",
       guild, c.user_id, Date.now() - MERGE_MS, c.case_id);
     if (open) return mergeInto(ctx, guild, open, c, notes);
   }
@@ -207,16 +217,11 @@ export async function postCard(ctx: Ctx, core: ModCore, server: Server, settings
 }
 
 /** A removal onto the member's open card: "3 messages removed · No flooding, No repeating", Undo undoing them all. */
-async function mergeInto(ctx: Ctx, guild: string, open: { case_id: number; card_id: string; card_channel: string; notes: string }, c: Case, notes: CardNotes): Promise<Posted> {
+async function mergeInto(ctx: Ctx, guild: string, open: Case, c: Case, notes: CardNotes): Promise<Posted> {
   await ctx.sql.exec("update moderation_cases set card_case = ?, card_id = ?, card_channel = ?, notes = ? where guild_id = ? and case_id = ?", open.case_id, open.card_id, open.card_channel, JSON.stringify(notes), guild, c.case_id);
   const all = await cardCases(ctx, guild, open.case_id);
   const rules = [...new Set(all.map(one => ruleNameOf(one)))];
-  const kept = JSON.parse(open.notes || "{}") as CardNotes;
-  const embed: Embed = { ...notes.embed, title: CARD.merged(all.length, rules.join(", ")) };
-  const merged: CardNotes = { ...kept, embed };
-  await setCaseNotes(ctx, guild, open.case_id, merged);
-  try { await ctx.discord.edit(open.card_id, { embeds: [embed], components: cardRows("removal", { case_id: open.case_id, user_id: c.user_id }, kept.link) }, open.card_channel); }
-  catch (error) { console.log(`[moderation] couldn't add to card ${open.card_id}: ${(error as Error).message}`); }
+  await redraw(ctx, open, () => ({ ...notes.embed, title: CARD.merged(all.length, rules.join(", ")) }));
   return { card: open.card_id, summed: false, merged: true };
 }
 
@@ -230,12 +235,25 @@ export const ruleNameOf = (c: Pick<Case, "notes" | "rule_id">) => {
  * History left (Kick and Ban too on a right call).
  */
 export async function markCard(ctx: Ctx, c: Case, prefix: string, handled: string, rows: "right" | "done" = "done"): Promise<void> {
-  if (!c.card_id) return;
-  const notes = JSON.parse(c.notes || "{}") as Partial<CardNotes>;
-  const embed: Embed = { ...(notes.embed ?? {}), color: COLORS.muted, title: `${prefix} ${(notes.embed?.title ?? "").replace(/^(Undone|Right call|Dismissed|Removed|Deleted|On it|Accepted|Kept) · /, "")}`.trim() };
-  embed.fields = [...(notes.embed?.fields ?? []).filter(field => field.name !== "Handled"), { name: "Handled", value: handled }];
-  await setCaseNotes(ctx, c.guild_id, c.case_id, { kind: notes.kind ?? "removal", ...notes, embed });
-  try { await ctx.discord.edit(c.card_id, { embeds: [embed], components: cardRows(notes.kind ?? "removal", c, notes.link, rows) }, c.card_channel || undefined); }
+  await redraw(ctx, c, embed => ({
+    ...embed, color: COLORS.muted, title: `${prefix} ${(embed.title ?? "").replace(/^(Undone|Right call|Dismissed|Removed|Deleted|On it|Accepted|Kept) · /, "")}`.trim(),
+    fields: [...(embed.fields ?? []).filter(field => field.name !== "Handled"), { name: "Handled", value: handled }],
+  }), rows);
+}
+
+/** Add a line to a card's Done field (a DM that didn't go, a step Discord refused). */
+export async function noteOnCard(ctx: Ctx, guild: string, caseId: number, line: string): Promise<void> {
+  const c = await getCase(ctx, guild, caseId);
+  if (c) await redraw(ctx, c, embed => ({ ...embed, fields: (embed.fields ?? []).map(field => (field.name === "Done" ? { ...field, value: `${field.value} ${line}` } : field)) }));
+}
+
+/** Draw a case's card again after a change to its embed (kept on the case, so it can be drawn again later). */
+async function redraw(ctx: Ctx, c: Case, change: (embed: Embed) => Embed, rows?: "right" | "done"): Promise<void> {
+  if (!c.card_id || !c.notes) return;
+  const notes = JSON.parse(c.notes) as CardNotes;
+  notes.embed = change(notes.embed);
+  await setCaseNotes(ctx, c.guild_id, c.case_id, notes);
+  try { await ctx.discord.edit(c.card_id, { embeds: [notes.embed], components: cardRows(notes.kind, c, notes.link, rows) }, c.card_channel || undefined); }
   catch (error) { console.log(`[moderation] couldn't edit card ${c.card_id}: ${(error as Error).message}`); }
 }
 

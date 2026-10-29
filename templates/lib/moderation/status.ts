@@ -4,10 +4,9 @@ import type { Ctx } from "camel-bots";
 import { COLORS, joinList, localDate, roleMention, userMention, zonedTime } from "../core/index.ts";
 import { CARD, STATUS, PINGS } from "./copy.ts";
 import { gentleUntil, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { aiHeld, spendOf } from "./ai.ts";
-import { alertsChannel, serverFacts } from "./cases.ts";
+import { aiPaused } from "./ai.ts";
+import { alertsChannel, serverFacts, slash } from "./cases.ts";
 import { parseSteps, stepsWords } from "./strikes.ts";
-import { AI_BUDGET_USD, AI_SAVE_AT } from "./config.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 /** Today's numbers, in the server's time zone: removed, undone, unsure, raids. */
@@ -27,12 +26,11 @@ export async function panelText(ctx: Ctx, core: ModCore, server: Server, setting
   const { steps, bad } = parseSteps(settings.steps);
   const pings = pingList(server, (await serverFacts(ctx, server)).owner);
   const lines = [
-    `${STATUS.today(today.removed, today.undone, today.unsure)} ${STATUS.steps(stepsWords(steps), settings.strikesLast)} ${STATUS.ai(settings.ai, gentleUntil(server))} ${pings.length ? PINGS.who(joinList(pings.map(userMention))) : ""} ${STATUS.rulesWhere}`.replace(/\s+/g, " "),
+    `${STATUS.today(today.removed, today.undone, today.unsure)} ${STATUS.steps(stepsWords(steps), settings.strikesLast)} ${STATUS.ai(settings.ai, gentleUntil(server))} ${pings.length ? PINGS.who(joinList(pings.map(userMention))) : ""} ${STATUS.rulesWhere(slash(core, "rules"))}`.replace(/\s+/g, " "),
     ...bad.map(part => `⚠️ ${STATUS.steps_bad(part)}`),
     ...(pings.length || settings.pingRole ? [] : [`⚠️ ${PINGS.nobody}`]),
   ];
-  if (settings.ai && spendOf(server).total >= AI_SAVE_AT * AI_BUDGET_USD) lines.push(`⚠️ ${STATUS.saving}`);
-  if (settings.ai && aiHeld(server, { user: "0", text: "", replyTo: "" }) === "paused") lines.push(`⚠️ ${CARD.aiPaused(Math.max(rowOf<number>(server.bot, "ai_paused_until", 0), rowOf<number>(server.rows, "ai_paused_until", 0)))}`);
+  if (settings.ai && aiPaused(server)) lines.push(`⚠️ ${CARD.aiPaused(Math.max(rowOf<number>(server.bot, "ai_paused_until", 0), rowOf<number>(server.rows, "ai_paused_until", 0)))}`);
   if (settings.pingRole) {
     const role = (await ctx.discord.listRoles(server.guild).catch(() => [])).find(found => found.id === settings.pingRole);
     if (role && !role.mentionable) lines.push(`⚠️ ${STATUS.pingRoleMuted(roleMention(role.id))}`);

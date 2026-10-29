@@ -153,7 +153,7 @@ export function capsShare(text: string): number | null {
   return upper + lower < CAPS.letters ? null : upper / (upper + lower);
 }
 
-/** A message could be part of a raid (or is riskier, for saving mode): a link, an invite or a mention. */
+/** A message could be part of a raid: a link, an invite or a mention. */
 export function hasLinkOrMention(text: string): boolean {
   return linksIn(text).length > 0 || findInvite(text, []) !== null || countMentions(text) > 0;
 }

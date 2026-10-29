@@ -141,7 +141,7 @@ export const CARD = {
   handledBy: (who: string, at: number) => `By ${who} ${timestamp(at)}.`,
   already: (who: string) => `Already handled by ${who}.`,
   alreadySent: (who: string) => `Already sent by ${who}.`,
-  notStaff: "Only staff can use these buttons. The owner can add your role with /mod setup.",
+  notStaff: (setup: string) => `Only staff can use these buttons. The owner can add your role with ${setup}.`,
   allowedWord: (word: string) => `**${word}** is allowed now in this server.`,
   allowedSite: (site: string) => `**${site}** is allowed now in this server.`,
   putBackFailed: (channel: string, text: string) => `Couldn't put it back in ${channel}. Here's what it said.\n${quoted(text)}`,
@@ -237,16 +237,6 @@ export const RAID_TEXT = {
   banThem: "Ban them", cancel: "Cancel",
 };
 
-// ── The server log ──
-
-export const LOG = {
-  deleted: "Message deleted", edited: "Message edited", bulk: (n: number, channel: string) => `${n} messages deleted in ${channel}`,
-  joined: "Joined", left: "Left", joinLine: (mention: string, made: number) => `${mention} · account made ${agoWords(Date.now() - made)}`,
-  roles: "Roles changed", gave: (by: string, to: string, role: string) => `${by} gave ${to} **${role}**.`, took: (by: string, from: string, role: string) => `${by} took **${role}** from ${from}.`,
-  staffAction: (what: string, who: string, by: string, reason: string | null) => `${what} in Discord. ${who}, by ${by}${reason ? `, who said '${reason}'` : ""}.`,
-  server: (what: string, name: string, by: string) => `${what}. ${name}, by ${by}.`,
-};
-
 // ── Other staff lines ──
 
 export const PINGS = {
@@ -260,14 +250,14 @@ export const PINGS = {
 export const INTRO = {
   hello: (owner: string) => `${owner}, this is where the bot tells staff what it does.`,
   title: "Moderation cards",
-  text: [
+  text: (setup: string) => [
     "The bot posts a card here each time it removes something or isn't sure, with buttons to undo it or act. This channel is private to staff.",
-    "Until staff roles are set, the owner alone can press the buttons. Use /mod setup, which takes two minutes.",
+    `Until staff roles are set, the owner alone can press the buttons. Use ${setup}, which takes two minutes.`,
     "To spot raids and show the conversation around a message, the bot keeps messages' text for 24 hours, then deletes it.",
   ],
   topic: "Moderation cards from this bot. Only staff can see this channel.",
-  noChannel: "The bot has no Mod alerts channel, and it couldn't make #mod-alerts. It needs Manage Channels. Or pick a channel in /mod setup.",
-  noPlace: (server: string, noChannels: boolean) => `I removed a message in **${server}**, but I have no place to tell staff. Run /mod setup there to pick a channel.${noChannels ? " I couldn't make a #mod-alerts channel. The bot needs Manage Channels." : ""}`,
+  noChannel: (setup: string) => `The bot has no Mod alerts channel, and it couldn't make #mod-alerts. It needs Manage Channels. Or pick a channel in ${setup}.`,
+  noPlace: (server: string, setup: string) => `I removed a message in **${server}**, but I have no place to tell staff. Run ${setup} there to pick a channel. I couldn't make a #mod-alerts channel. The bot needs Manage Channels.`,
 };
 
 /** The Moderation page of /settings, and setup's numbers ("Today the bot removed 12 messages…"). */
@@ -275,8 +265,7 @@ export const STATUS = {
   today: (removed: number, undone: number, unsure: number) => `Today the bot removed ${plural(removed, "message")}. Staff undid ${undone}, and ${unsure} ${unsure === 1 ? "was" : "were"} unsure.`,
   steps: (text: string, lasts: number) => `Strikes lead to ${text}, and each lasts ${lengthWords(lasts)}.`,
   ai: (on: boolean, until: number) => (on ? `The AI check is on${until ? `, and gentle until ${dateStamp(until)}` : ""}.` : "The AI check is off."),
-  rulesWhere: "The rules are in /mod rules.",
-  saving: "The AI is saving today's budget, so it checks only new accounts and messages with links, mentions or replies.",
+  rulesWhere: (rules: string) => `The rules are in ${rules}.`,
   pingRoleMuted: (role: string) => `${role} can't be pinged. In Server Settings > Roles, turn on Allow anyone to @mention this role.`,
   steps_bad: (part: string) => `Couldn't read '${part}' in Strike steps. Write steps like 2 = 10m, 3 = 1h, 6 = ban.`,
   content: "The bot gets empty messages, so it can't check them. Its Discord app needs the Message Content intent.",

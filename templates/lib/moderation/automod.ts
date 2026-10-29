@@ -5,19 +5,18 @@
 // Discord call. Behind (a message over 1.5 s old), judging and acting move to a batch (the `ai:batch` timer): up to
 // 100 waiting messages in one ctx.decide, with deletes bundled per channel. Edits go through the checks again when
 // the text changed.
-import type { Ctx, Json, MessageEditedEvent, MessageEvent } from "camel-bots";
+import type { Ctx, MessageDeletedEvent, MessageEditedEvent, MessageEvent } from "camel-bots";
 import { STOP, type Stop } from "../core/index.ts";
 import { AI_MIN_LETTERS, BATCH, JUDGE_NOW_LAG_MS, MINORS_DELETE_AT_ONCE, YOUNG_MS } from "./config.ts";
 import { brandNew, hasLinkOrMention, letterCount, runCheck, textKey, youngerThan, type Facts } from "./checks.ts";
-import { aiAnswered, aiFailed, aiHeld, contextFor, costOf, judge, nearLine, outcome, questionsFor, type Verdict } from "./ai.ts";
+import { aiAnswered, aiFailed, aiPaused, judge, type Judging } from "./ai.ts";
 import { readServer, rowOf, saveRow, type Rule, type Server } from "./server.ts";
-import { cachedMessage, noteNewAccount, type Cached } from "./store.ts";
+import { cachedMessage, cachedMessages, markRemoved, noteNewAccount, type Cached } from "./store.ts";
 import { letBe, respond, type Caught, type Hit } from "./respond.ts";
 import { deleteMessages } from "./act.ts";
 import { aiPauseCard, aiResumed } from "./status.ts";
 import { STATUS } from "./copy.ts";
 import { raidSigns } from "./raid.ts";
-import { logEdit } from "./logs.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 /** Empty messages in a row (no text, no files) before the `content` problem shows: an own app without Message Content. */
@@ -41,7 +40,7 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: ModCore): P
   const guild = event.guild;
   if (!guild || event.message.fromBot) return;
   const settings = await core.settings(guild);
-  if (event.channel === settings.alertChannel || event.channel === settings.logChannel) return;
+  if (event.channel === settings.alertChannel) return;
   const server = await readServer(ctx, guild);
   const message = caughtOf(event);
   if (!message.text.trim() && !message.files.length && !event.message.mentionsBot) return emptyMessage(ctx, core, server);
@@ -52,21 +51,32 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: ModCore): P
   return deleted ? STOP : undefined;
 }
 
-/** An edit: logged, and checked again when its text changed (a link preview loading changes nothing). */
+/**
+ * An edit: checked again when its text changed (a link preview loading changes nothing), and told to the server log
+ * (`moderation:edited`, which the Logs module hears) with what it said before.
+ */
 export async function onEdit(event: MessageEditedEvent, ctx: Ctx, core: ModCore): Promise<void> {
   const guild = event.guild;
   if (!guild) return;
   const settings = await core.settings(guild);
-  if (event.channel === settings.alertChannel || event.channel === settings.logChannel) return;
+  if (event.channel === settings.alertChannel) return;
   const before = await cachedMessage(ctx, guild, event.message.id);
   if (before && before.text === event.message.content) return;
   const server = await readServer(ctx, guild);
-  if (before) await logEdit(ctx, core, settings, guild, before, event.message.content, event.channel);
   const message: Caught = {
     id: event.message.id, channel: event.channel, user: { id: event.user.id, name: event.user.name, ...(event.user.avatar ? { avatar: event.user.avatar } : {}) },
     text: event.message.content, files: (event.message.attachments ?? []).map(file => file.name), replyTo: before?.reply_to ?? "", at: before?.at ?? event.at, young: false, first: false,
   };
   await check(ctx, core, server, settings, message, { lagMs: Date.now() - event.message.editedAt, edit: true });
+  if (before) await core.emit("moderation:edited", { guild, channel: event.channel, message: event.message.id, user: before.user_id, name: before.user_name, before: before.text, after: event.message.content });
+}
+
+/** Messages deleted, not by the bot: they're gone from the cache's work (a scam's cleanup), and told to the server log. */
+export async function onDeleted(event: MessageDeletedEvent, ctx: Ctx, core: ModCore): Promise<void> {
+  const rows = (await cachedMessages(ctx, event.guild, event.messages)).filter(row => !row.removed);
+  if (!rows.length) return;
+  await markRemoved(ctx, event.guild, rows.map(row => row.message_id));
+  await core.emit("moderation:deleted", { guild: event.guild, channel: event.channel, messages: rows.map(row => ({ id: row.message_id, user: row.user_id, name: row.user_name, text: row.text, at: row.at })) });
 }
 
 /** Steps 1-8 for one message: whether it was deleted now. */
@@ -96,19 +106,13 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
   let ai = "", cost = 0;
   const aiRules = rules.filter(rule => rule.kind === "ai");
   const asks = !hit && settings.ai && aiRules.length > 0 && letterCount(message.text) >= AI_MIN_LETTERS && counts.clean === 0;
-  if (asks && aiHeld(server, { user: message.user.id, text: message.text, replyTo: message.replyTo }) === null) {
+  if (asks && !aiPaused(server)) {
     if (behind) ai = "wait";
     else {
-      try {
-        const judged = await judge(ctx, server, aiRules, { id: message.id, channel: message.channel, user: message.user.id, at: message.at, text: message.text, replyTo: message.replyTo });
-        cost = judged.cost;
-        ai = judged.verdict ? "hit" : "done";
-        if (judged.verdict) hit = { rule: judged.verdict.rule, verdict: judged.verdict, message };
-        await aiAnswered(ctx, server);
-      } catch (error) {
-        ai = "skipped";
-        if ((await aiFailed(ctx, core, server, error)) === "budget") await aiPauseCard(ctx, core, server, settings);
-      }
+      const judged = (await askAi(ctx, core, server, settings, [judging(message, aiRules)]))?.get(message.id);
+      cost = judged?.cost ?? 0;
+      ai = !judged ? "skipped" : judged.verdict ? "hit" : "done";
+      if (judged?.verdict) hit = { rule: judged.verdict.rule, verdict: judged.verdict, message };
     }
   } else if (asks) ai = "skipped";
   const waits = behind && hit !== null;
@@ -155,7 +159,7 @@ async function clearEmpty(ctx: Ctx, core: ModCore, server: Server): Promise<void
 /** The batch timer: judge and act on up to 100 waiting messages across servers, then set itself again for the rest. */
 export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
   const rows = await ctx.sql.query<Cached & { guild_id: string }>(
-    "select guild_id, message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed from moderation_messages where ai = 'wait' order by at limit ?", BATCH);
+    "select * from moderation_messages where ai = 'wait' order by at limit ?", BATCH);
   const guilds = [...new Set(rows.map(row => row.guild_id))];
   for (const guild of guilds) {
     if (core.timeLeft() < 3_000) break;
@@ -165,39 +169,44 @@ export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
   if (more?.n) await core.timers.set({ guild: "", kind: "ai:batch", key: "batch", when: 1_000, sooner: true });
 }
 
+const judging = (message: Caught, rules: Rule[]): Judging => ({ id: message.id, channel: message.channel, user: message.user.id, at: message.at, text: message.text, replyTo: message.replyTo, rules });
+
+/** Ask the AI (judge): null when it failed, and then camel's budget pauses it until midnight UTC, with the pause card. */
+async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, items: Judging[]): Promise<Awaited<ReturnType<typeof judge>> | null> {
+  try {
+    const judged = await judge(ctx, server, items);
+    await aiAnswered(ctx, server);
+    return judged;
+  } catch (error) {
+    const why = await aiFailed(ctx, core, server, error);
+    if (why === "budget") await aiPauseCard(ctx, core, server, settings);
+    if (why === "trouble") await core.problem(server.guild, "ai-trouble", STATUS.aiTrouble);
+    return null;
+  }
+}
+
 async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<Cached & { guild_id: string }>): Promise<void> {
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const raid = settings.raid === "act" ? await core.raid.get(guild) : null;
   const hits: Hit[] = [];
-  const toJudge: Array<{ row: Cached; rules: Rule[] }> = [];
+  const toJudge: Judging[] = [];
+  const messages = new Map(rows.map(row => [row.message_id, cachedCaught(row)]));
   for (const row of rows) {
-    const message = cachedCaught(row);
+    const message = messages.get(row.message_id)!;
     const rules = rulesHere(server.rules, settings, row.channel_id);
     const rule = row.hit ? rules.find(found => found.id === row.hit) : undefined;
     if (rule) hits.push({ rule, message, found: runCheck(rule.id, { text: row.text, files: message.files, recent: 0, same: 0, brandNew: true }, settings) ?? { found: "" } });
-    else {
-      const aiRules = rules.filter(found => found.kind === "ai");
-      if (aiRules.length && aiHeld(server, { user: message.user.id, text: message.text, replyTo: message.replyTo }) === null) toJudge.push({ row, rules: aiRules });
+    else if (rules.some(found => found.kind === "ai") && !aiPaused(server)) {
+      toJudge.push(judging(message, rules.filter(found => found.kind === "ai")));
     }
   }
-  const states = new Map<string, string>(rows.map(row => [row.message_id, row.hit ? "hit" : "skipped"]));
-  const costs = new Map<string, number>();
-  if (toJudge.length) {
-    try {
-      const verdicts = await judgeMany(ctx, server, toJudge, costs);
-      for (const { row } of toJudge) {
-        const verdict = verdicts.get(row.message_id);
-        states.set(row.message_id, verdict === undefined ? "skipped" : verdict ? "hit" : "done");
-        if (verdict) hits.push({ rule: verdict.rule, verdict, message: cachedCaught(row) });
-      }
-      await aiAnswered(ctx, server);
-    } catch (error) {
-      if ((await aiFailed(ctx, core, server, error)) === "budget") await aiPauseCard(ctx, core, server, settings);
-    }
-  }
-  for (const [id, state] of states) {
-    await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", state, costs.get(id) ?? 0, guild, id);
+  const judged = toJudge.length ? await askAi(ctx, core, server, settings, toJudge) : null;
+  for (const row of rows) {
+    const one = judged?.get(row.message_id);
+    if (one?.verdict) hits.push({ rule: one.verdict.rule, verdict: one.verdict, message: messages.get(row.message_id)! });
+    const state = row.hit ? "hit" : !one ? "skipped" : one.verdict ? "hit" : "done";
+    await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", state, one?.cost ?? 0, guild, row.message_id);
   }
   // Who is let be, then what will be deleted, bundled per channel; then each response.
   const acting: Hit[] = [];
@@ -210,31 +219,6 @@ async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<C
     if (core.timeLeft() < 3_000) break;
     await respond(ctx, core, server, settings, hit, raid, deletes.includes(hit) ? { refusal: done.refusal } : undefined);
   }
-}
-
-/** The first pass for many messages in one ctx.decide { items }, then their second looks in another. */
-async function judgeMany(ctx: Ctx, server: Server, items: Array<{ row: Cached; rules: Rule[] }>, costs: Map<string, number>): Promise<Map<string, Verdict | null>> {
-  const firsts = items.map(item => ({ state: item.row.text, questions: questionsFor(item.rules, false) }));
-  const { results } = await ctx.decide({ items: firsts });
-  const verdicts = new Map<string, Verdict | null>();
-  const seconds: Array<{ row: Cached; near: Rule[]; state: { [key: string]: Json }; before: number }> = [];
-  for (const [index, item] of items.entries()) {
-    const result = results[index];
-    costs.set(item.row.message_id, costOf(firsts[index]!.state, firsts[index]!.questions));
-    if (!result?.answers) continue;
-    const near = nearLine(item.rules, result.answers);
-    if (!near.length) { verdicts.set(item.row.message_id, null); continue; }
-    const { state, before } = await contextFor(ctx, server.guild, { id: item.row.message_id, channel: item.row.channel_id, user: item.row.user_id, at: item.row.at, text: item.row.text, replyTo: item.row.reply_to });
-    seconds.push({ row: item.row, near, state, before });
-  }
-  if (!seconds.length) return verdicts;
-  const looks = await ctx.decide({ items: seconds.map(second => ({ state: second.state, questions: questionsFor(second.near, true) })) });
-  for (const [index, second] of seconds.entries()) {
-    const result = looks.results[index];
-    costs.set(second.row.message_id, (costs.get(second.row.message_id) ?? 0) + costOf(second.state, questionsFor(second.near, true)));
-    if (result?.answers) verdicts.set(second.row.message_id, outcome(second.near, result.answers, server, second.before));
-  }
-  return verdicts;
 }
 
 /** A cached row as the checks read a message. */

@@ -13,7 +13,7 @@ import { accountMadeAt, youngerThan } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, flaggedCount, getCase, messageLink, newCase, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
@@ -267,15 +267,4 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
     const refused = await timeoutMember(ctx, guild, { id: String(data.user), name: "them" }, Number(data.ms), String(data.reason));
     if (refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
   }
-}
-
-/** Add a line to a card's Done field (a DM that didn't go, a step Discord refused). */
-async function noteOnCard(ctx: Ctx, guild: string, caseId: number, line: string): Promise<void> {
-  const c = await getCase(ctx, guild, caseId);
-  if (!c?.card_id || !c.notes) return;
-  const notes = JSON.parse(c.notes) as CardNotes;
-  const fields = (notes.embed.fields ?? []).map(field => (field.name === "Done" ? { ...field, value: `${field.value} ${line}` } : field));
-  notes.embed = { ...notes.embed, fields };
-  await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, caseId);
-  try { await ctx.discord.edit(c.card_id, { embeds: [notes.embed] }, c.card_channel); } catch { /* the card may be gone */ }
 }

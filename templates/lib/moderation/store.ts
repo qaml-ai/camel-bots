@@ -34,24 +34,23 @@ export interface Cached {
   message_id: string; channel_id: string; user_id: string; user_name: string; at: number; text: string; reply_to: string;
   files: string; young: number; first: number; ai: string; hit: string; removed: number;
 }
-const CACHED = "message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed";
 
 export async function cachedMessage(ctx: Ctx, guild: string, message: string): Promise<Cached | null> {
-  const [row] = await ctx.sql.query<Cached>(`select ${"message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed"} from moderation_messages where guild_id = ? and message_id = ?`, guild, message);
+  const [row] = await ctx.sql.query<Cached>("select * from moderation_messages where guild_id = ? and message_id = ?", guild, message);
   return row ?? null;
 }
 
 /** Cached messages by id (a bulk delete, a batch). */
 export async function cachedMessages(ctx: Ctx, guild: string, ids: readonly string[]): Promise<Cached[]> {
   return ctx.sql.query<Cached>(
-    "select message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed from moderation_messages where guild_id = ? and message_id in (select value from json_each(?)) order by at",
+    "select * from moderation_messages where guild_id = ? and message_id in (select value from json_each(?)) order by at",
     guild, JSON.stringify(ids));
 }
 
 /** A member's messages since `since` (a scam's or a raider's last 10 minutes), not yet removed. */
 export async function messagesOf(ctx: Ctx, guild: string, user: string, since: number): Promise<Cached[]> {
   return ctx.sql.query<Cached>(
-    "select message_id, channel_id, user_id, user_name, at, text, reply_to, files, young, first, ai, hit, removed from moderation_messages where guild_id = ? and user_id = ? and at > ? and removed = 0 order by at limit 200",
+    "select * from moderation_messages where guild_id = ? and user_id = ? and at > ? and removed = 0 order by at limit 200",
     guild, user, since);
 }
 
@@ -67,5 +66,3 @@ export async function noteNewAccount(ctx: Ctx, guild: string, user: string, now:
     guild, user, now);
   return row?.messages ?? 1;
 }
-
-export { CACHED };

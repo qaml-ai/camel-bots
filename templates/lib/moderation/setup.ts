@@ -5,13 +5,12 @@ import { card, channelMention, COLORS, joinList, privately, roleMention, userMen
 import { GENTLE } from "./config.ts";
 import { INTRO, PINGS, STATUS } from "./copy.ts";
 import { gentleUntil, pingList, readServer, rowOf, saveRow, type Server } from "./server.ts";
-import { alertsChannel, pingRow, postIntro, serverFacts } from "./cases.ts";
+import { alertsChannel, button, canManage, pingRow, postIntro, serverFacts, slash } from "./cases.ts";
 import { todayNumbers } from "./status.ts";
 import { testMessage } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 const id = (...parts: Array<string | number>) => `moderation:setup:${parts.join(":")}`;
-const button = (customId: string, label: string, style: "primary" | "secondary" | "success" | "danger" = "secondary", modal?: string) => ({ type: "button" as const, customId, label, style, ...(modal ? { modal } : {}) });
 const nav = (step: number): Row => ({ type: "row", components: [
   ...(step > 1 ? [button(id("go", step - 1), "Back")] : []),
   ...(step < 5 ? [button(id("go", step + 1), "Next", "primary")] : [button(id("test"), "Test a message", "secondary", "moderation-test"), button(id("done"), "Done", "success")]),
@@ -49,10 +48,16 @@ async function step(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
     if (gentle) text.push(GENTLE.act !== null ? "The AI starts gentle. For 3 days it removes only what it's very sure of and asks you about the rest. Your answers tune it." : "For 3 days the AI's removals are warnings, not strikes. Your answers tune it.");
     rows.push({ type: "row", components: [button("moderation:rules:import", "Import from your rules channel"), button("moderation:rules:back", "Change the rules"), ...(gentle ? [button(id("full"), "Start full protection now")] : [])] });
   } else if (n === 4) {
-    text.push("A log shows deleted and edited messages, role changes, server changes and new accounts joining. To show deleted messages, the bot keeps each message's text for 24 hours, then deletes it.");
-    if (settings.logChannel) text.push(`Now: ${channelMention(settings.logChannel)}.`);
-    rows.push({ type: "row", components: [button(id("makelog"), "Make a private #server-log", "primary"), button(id("go", 5), "Not now")] });
-    rows.push({ type: "row", components: [{ type: "channelSelect", customId: id("log"), placeholder: "Or pick a channel", channelTypes: ["text"], ...(settings.logChannel ? { defaults: [settings.logChannel] } : {}) }] });
+    // The server log is the Logs module's: with it in the bot, this step picks its channel (`logs:use-channel`).
+    const logs = core.module("logs");
+    const now = logs ? await logs.channel(guild) : null;
+    text.push(logs ? "A log shows deleted and edited messages, role changes, server changes and new accounts joining. To show deleted messages, the bot keeps each message's text for 24 hours, then deletes it."
+      : "A server log (deleted and edited messages, role changes, new accounts joining) is its own feature. Ask the bot's builder to add Logs.");
+    if (now) text.push(`Now: ${channelMention(now)}.`);
+    if (logs) {
+      rows.push({ type: "row", components: [button(id("makelog"), "Make a private #server-log", "primary"), button(id("go", 5), "Not now")] });
+      rows.push({ type: "row", components: [{ type: "channelSelect", customId: id("log"), placeholder: "Or pick a channel", channelTypes: ["text"], ...(now ? { defaults: [now] } : {}) }] });
+    }
   } else {
     if (numbers) {
       const today = await todayNumbers(ctx, core, guild);
@@ -94,10 +99,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   const guild = event.guild!;
   const [, what = "", arg = ""] = parts;
   const server = await readServer(ctx, guild);
-  const permissions = await ctx.discord.memberPermissions(guild, event.user.id).catch(() => null);
-  if (!permissions?.some(found => found === "manageServer" || found === "administrator") && (await serverFacts(ctx, server)).owner !== event.user.id) {
-    return void (await ctx.reply(privately("Setting up moderation needs Manage Server.")));
-  }
+  if (!(await canManage(ctx, server, event.user.id))) return void (await ctx.reply(privately("Setting up moderation needs Manage Server.")));
   const settings = await core.settings(guild);
   const show = async (n: number, notice?: string) => {
     const message = await step(ctx, core, server, await core.settings(guild), n);
@@ -110,12 +112,12 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   }
   if (what === "done") {
     await saveRow(ctx, guild, "setup_done", Date.now());
-    return void (await (event.message ? ctx.discord.edit(event.message.id, card({ title: "All set", text: "Run /mod setup again any time to see today's numbers or change these." })) : ctx.reply(privately("All set."))));
+    return void (await (event.message ? ctx.discord.edit(event.message.id, card({ title: "All set", text: `Run ${slash(core, "setup")} again any time to see today's numbers or change these.` })) : ctx.reply(privately("All set."))));
   }
   if (what === "make") {
     if (!settings.alertChannel) {
       const made = await alertsChannel(ctx, core, server, settings);
-      return void (await show(2, made ? `✅ Made ${channelMention(made)}.` : `⚠️ ${INTRO.noChannel}`));
+      return void (await show(2, made ? `✅ Made ${channelMention(made)}.` : `⚠️ ${INTRO.noChannel(slash(core, "setup"))}`));
     }
     return void (await show(2));
   }
@@ -137,14 +139,14 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   if (what === "makelog") {
     try {
       const { id: channel } = await ctx.discord.createChannel({ guild, name: "server-log", private: true, roles: (await core.staffRoles(guild)).slice(0, 20), topic: "The server log from this bot. Only staff can see this channel." });
-      await core.setSetting(guild, "logChannel", channel);
+      await core.emit("logs:use-channel", { guild, channel });
       return void (await show(5, `✅ Made ${channelMention(channel)}.`));
     } catch {
       return void (await show(4, "⚠️ The bot couldn't make #server-log. It needs Manage Channels. Or pick a channel."));
     }
   }
   if (what === "log") {
-    await core.setSetting(guild, "logChannel", event.values?.[0] ?? null);
+    if (event.values?.[0]) await core.emit("logs:use-channel", { guild, channel: event.values[0] });
     return void (await show(5));
   }
   await show(1);

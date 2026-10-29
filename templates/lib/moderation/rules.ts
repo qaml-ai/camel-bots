@@ -10,13 +10,12 @@ import { actLine, deleteRow, gentleUntil, readServer, rowOf, rulesOf, saveRow, s
 import { runCheck, type Facts } from "./checks.ts";
 import { outcome, questionsFor } from "./ai.ts";
 import { parseSteps, stepsText, type Step } from "./strikes.ts";
-import { serverFacts } from "./cases.ts";
+import { button, canManage } from "./cases.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 const SENSE_WORDS: Readonly<Record<Sensitivity, string>> = { strict: "Strict", balanced: "Balanced", relaxed: "Relaxed" };
 const LENGTHS: ReadonlyArray<[string, number]> = [["5 minutes", 300_000], ["1 hour", 3_600_000], ["1 day", 86_400_000], ["1 week", 604_800_000], ["28 days", 28 * 86_400_000]];
 const id = (...parts: Array<string | number>) => `moderation:rules:${parts.join(":")}`;
-const button = (customId: string, label: string, style: "primary" | "secondary" | "success" | "danger" = "secondary", modal?: string) => ({ type: "button" as const, customId, label, style, ...(modal ? { modal } : {}) });
 
 /** "Delete it and time them out (1 hour)". */
 const responseText = (rule: Pick<Rule, "response" | "timeoutFor">) => `${RESPONSES[rule.response]}${rule.response === "timeout" ? ` (${lengthWords(rule.timeoutFor)})` : ""}`;
@@ -115,11 +114,8 @@ function strikesPage(settings: ModSettings, notice?: string): LayoutMessage {
 export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCore, parts: string[]): Promise<void> {
   const guild = event.guild!;
   const [, what = "", ruleId = ""] = parts;
-  const permissions = await ctx.discord.memberPermissions(guild, event.user.id).catch(() => null);
   const server = await readServer(ctx, guild);
-  if (!permissions?.some(found => found === "manageServer" || found === "administrator") && (await serverFacts(ctx, server)).owner !== event.user.id) {
-    return void (await ctx.reply(privately("Changing the rules needs Manage Server.")));
-  }
+  if (!(await canManage(ctx, server, event.user.id))) return void (await ctx.reply(privately("Changing the rules needs Manage Server.")));
   const settings = await core.settings(guild);
   const show = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply({ ...message, ephemeral: true }));
   const rule = server.rules.find(found => found.id === (ruleId || event.values?.[0]));

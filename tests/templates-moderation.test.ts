@@ -455,7 +455,7 @@ test("17: Keep it clean skips age-restricted channels; Protect minors there dele
   } finally { rig.close(); }
 });
 
-test("18, 18a, 18b: no AI for 2 letters, for text judged clean today, or (saving) for a plain message from an old account", { skip, timeout: 60_000 }, async () => {
+test("18, 18a: no AI for 2 letters, or for text judged clean here today", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     const asked = decideWith(rig, {});
@@ -465,14 +465,8 @@ test("18, 18a, 18b: no AI for 2 letters, for text judged clean today, or (saving
     assert.equal(asked.length, 1);
     await message(rig, "anyone up for ranked tonight", { user: CY, channel: A });
     assert.equal(asked.length, 1, "18a: judged clean here today");
-    setRow(rig, "", "ai_spend", { day: new Date().toISOString().slice(0, 10), total: 4.2, servers: {} });
     await message(rig, "what a lovely day it is", { user: CY, channel: B });
-    assert.equal(asked.length, 1, "18b: saving, a year-old account's plain message");
-    await message(rig, "what a lovely day it is today", { user: newAccount(10, "Gil"), channel: C });
-    assert.equal(asked.length, 2, "a 10-day-old account is checked");
-    await message(rig, "look at https://youtube.com/watch?v=1 please", { user: CY, channel: A });
-    await message(rig, "what a lovely reply this is", { user: CY, channel: B, replyTo: snowflake() });
-    assert.equal(asked.length, 4, "links and replies are checked");
+    assert.equal(asked.length, 2, "other text is judged");
   } finally { rig.close(); }
 });
 
@@ -551,7 +545,7 @@ test("22, 23, 23a: only staff press Undo; Undo removes the strike and the bot's 
     const { run, caseId } = await aiRemoval(rig);
     assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [600], "the step's timeout");
     const refused = await rig.click(`moderation:undo:${caseId}`, { user: CY });
-    assert.equal(replyText(refused), "Only staff can use these buttons. The owner can add your role with /mod setup.");
+    assert.equal(replyText(refused), "Only staff can use these buttons. The owner can add your role with /setup.");
     assert.equal(cases(rig, IDS.bo)[0]!.status, "open");
 
     const undo = await rig.click(`moderation:undo:${caseId}`, { user: ADA });
@@ -892,60 +886,23 @@ test("34b, 35, 38: a join flood starts raid mode and holds new accounts an hour;
   } finally { rig.close(); }
 });
 
-// ── Logging ──
-
-test("39, 40, 41: the server log: a deleted message with its text, not the bot's own deletes; edits only when the text changed (and checked again); a bulk delete as one entry with a .txt", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"], { logChannel: LOG });
-  try {
-    const id = snowflake();
-    await message(rig, "this will be deleted later", { id });
-    await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: IDS.general, user: null, messages: [id] });
-    const flushed = all(await fireTimers(rig, "log:flush"));
-    const entry = calls(flushed, "send").find(call => call.args[0] === LOG)!.args[1] as Sent;
-    assert.equal(entry.embeds?.[0]?.title, "Message deleted");
-    assert.match(entry.embeds?.[0]?.description ?? "", /this will be deleted later/);
-    assert.match(field(entry, "By"), /<@300000000000000002> Bo/);
-
-    const scam = snowflake();
-    await message(rig, "free nitro https://dlscord-gift.com/claim", { id: scam, user: CY });
-    await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: IDS.general, user: null, messages: [scam] });
-    assert.deepEqual(calls(all(await fireTimers(rig, "log:flush")), "send").filter(call => call.args[0] === LOG), [], "the bot's own delete isn't logged");
-
-    const edited = snowflake();
-    await message(rig, "see you at noon", { id: edited, channel: A });
-    const same = await send(rig, { kind: "messageEdited", guild: IDS.guildA, channel: A, user: { id: IDS.bo, name: "Bo" }, message: { id: edited, content: "see you at noon", editedAt: Date.now() } });
-    assert.deepEqual(same.sql.filter(sql => /logbuf/.test(sql)), [], "an embed loading changes nothing");
-    const changed = await send(rig, { kind: "messageEdited", guild: IDS.guildA, channel: A, user: { id: IDS.bo, name: "Bo" }, message: { id: edited, content: "free nitro https://dlscord-gift.com/claim", editedAt: Date.now() } });
-    assert.equal(deletedIds(changed).length, 1, "the new text is checked");
-    const log = calls(all(await fireTimers(rig, "log:flush")), "send").find(call => call.args[0] === LOG)!.args[1] as Sent;
-    assert.equal(log.embeds?.[0]?.title, "Message edited");
-    assert.match(field(log, "Before"), /see you at noon/);
-
-    const ids = Array.from({ length: 50 }, () => snowflake());
-    for (const [i, one] of ids.entries()) {
-      rig.exec("insert into moderation_messages (guild_id, message_id, channel_id, user_id, user_name, at, until, text, text_key) values (?, ?, ?, ?, 'Cy', ?, ?, ?, ?)", IDS.guildA, one, B, IDS.cy, Date.now(), Date.now() + DAY, `line ${i}`, `k${i}`);
-    }
-    await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: B, user: null, messages: ids });
-    const bulk = calls(all(await fireTimers(rig, "log:flush")), "send").filter(call => call.args[0] === LOG).map(call => call.args[1] as Sent);
-    assert.equal(bulk.length, 1, "one entry, not 50");
-    assert.equal(bulk[0]!.embeds?.[0]?.title, `50 messages deleted in <#${B}>`);
-    assert.equal((bulk[0]!.files as Array<{ name: string }>)[0]!.name, "deleted-messages.txt");
-  } finally { rig.close(); }
-});
+// ── Staff's actions in Discord (the server log itself is the Logs module's: tests/templates-logs.test.ts) ──
 
 const audit = (rig: TemplateRig, entry: Record<string, unknown>) => send(rig, { kind: "audit", guild: IDS.guildA, channel: null, user: { id: IDS.ada, name: "" }, entry: { id: snowflake(), type: 0, user: IDS.ada, reason: null, at: Date.now(), ...entry } });
 
-test("42: audit: role changes logged; a ban in Discord is a case and a log line, no card; this bot's own entries skipped", { skip, timeout: 60_000 }, async () => {
-  const rig = await rigWith(["moderation"], { logChannel: LOG });
+test("42: a ban in Discord is a case (History is complete) and no card; this bot's own entries are skipped; deletes and edits are told to the log", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
   try {
-    await audit(rig, { action: "memberRoleUpdate", target: IDS.bo, changes: [{ key: "$add", new: [{ id: IDS.roleA, name: "Helper" }] }] });
     const banned = await audit(rig, { action: "ban", target: IDS.cy, reason: "spamming" });
     assert.deepEqual(cards(banned), []);
     assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id]), [["discord-ban", IDS.ada]]);
     await audit(rig, { action: "ban", target: IDS.bo, reason: `camel bot Mod (${BOT}): spam bot (by Ada) [case 4]` });
     assert.deepEqual(cases(rig, IDS.bo), [], "this bot's own ban");
-    const lines = calls(all(await fireTimers(rig, "log:flush")), "send").filter(call => call.args[0] === LOG).flatMap(call => (call.args[1] as Sent).embeds ?? []).map(embed => embed.description);
-    assert.deepEqual(lines, [`<@${IDS.ada}> gave <@${IDS.bo}> **Helper**.`, `Banned in Discord. <@${IDS.cy}>, by <@${IDS.ada}>, who said 'spamming'.`]);
+    const id = snowflake();
+    await message(rig, "see you at noon", { id });
+    const gone = await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: IDS.general, user: null, messages: [id] });
+    ok(gone);
+    assert.equal(rig.query<{ removed: number }>("select removed from moderation_messages where message_id = ?", id)[0]!.removed, 1, "gone from the cache's work");
   } finally { rig.close(); }
 });
 

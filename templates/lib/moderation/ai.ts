@@ -6,14 +6,13 @@
 // first pass moves there; the second look stays here.
 //
 // The budget: the module can't read what camel charged, so it estimates each call (DECIDE_PRICE) on the cache row;
-// the hourly sweep adds them up (ai_spend). Near the day's budget it checks only riskier messages; when camel says the
-// budget is used, it pauses until midnight UTC and tells staff once.
+// the hourly sweep adds them up (ai_spend), for a public bot's cap on one server (AI_DAILY_PER_SERVER). When camel
+// says the budget is used, it pauses until midnight UTC and tells staff once.
 import type { Ctx, DecisionState, Json, Questions } from "camel-bots";
 import { errorText } from "../core/index.ts";
-import { AI_BUDGET_USD, AI_DAILY_PER_SERVER, AI_SAVE_AT, AI_TROUBLE, CONTEXT, DECIDE_PRICE, LEARN, RISKY_ACCOUNT_MS } from "./config.ts";
+import { AI_DAILY_PER_SERVER, AI_TROUBLE, CONTEXT, DECIDE_PRICE, LEARN } from "./config.ts";
 import { actLine, askLine, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage } from "./store.ts";
-import { hasLinkOrMention, youngerThan } from "./checks.ts";
 import type { ModCore } from "./settings.ts";
 
 /** What the AI said of a message: the rule it acts on (or asks about), how sure, and how much it read around it. */
@@ -65,18 +64,35 @@ export function outcome(rules: readonly Rule[], answers: Record<string, unknown>
 /** The first pass's rules near or past their line: those the second look asks again. */
 export const nearLine = (rules: readonly Rule[], answers: Record<string, unknown> | undefined) => rules.filter(rule => noulOf(answers, rule.id) >= askLine(rule));
 
-/** Judge one message inline: its verdict (or null) and what it cost. Throws as ctx.decide does. */
-export async function judge(ctx: Ctx, server: Server, rules: readonly Rule[], message: Parameters<typeof contextFor>[2]): Promise<{ verdict: Verdict | null; cost: number }> {
-  const first = questionsFor(rules, false);
-  const { answers } = await ctx.decide({ state: message.text, questions: first });
-  let cost = costOf(message.text, first);
-  const near = nearLine(rules, answers);
-  if (!near.length) return { verdict: null, cost };
-  const { state, before } = await contextFor(ctx, server.guild, message);
-  const second = questionsFor(near, true);
-  const look = await ctx.decide({ state, questions: second });
-  cost += costOf(state, second);
-  return { verdict: outcome(near, look.answers, server, before), cost };
+/** A message to judge, and the AI rules that apply where it was posted. */
+export type Judging = Parameters<typeof contextFor>[2] & { rules: readonly Rule[] };
+
+/**
+ * Judge messages (one inline, or a batch of up to 100): the first pass for all in one ctx.decide { items }, then the
+ * second look for those near a line in another. Each one's verdict (null: clean) and what it cost; none for one whose
+ * item failed. Throws as ctx.decide does (the budget used).
+ */
+export async function judge(ctx: Ctx, server: Server, items: readonly Judging[]): Promise<Map<string, { verdict: Verdict | null; cost: number }>> {
+  const judged = new Map<string, { verdict: Verdict | null; cost: number }>();
+  const firsts = items.map(item => ({ state: item.text, questions: questionsFor(item.rules, false) }));
+  const { results } = await ctx.decide({ items: firsts });
+  const looks: Array<{ item: Judging; near: Rule[]; state: { [key: string]: Json }; questions: Questions; before: number }> = [];
+  for (const [index, item] of items.entries()) {
+    const answers = results[index]?.answers;
+    if (!answers) continue;
+    judged.set(item.id, { verdict: null, cost: costOf(firsts[index]!.state, firsts[index]!.questions) });
+    const near = nearLine(item.rules, answers);
+    if (near.length) looks.push({ item, near, questions: questionsFor(near, true), ...(await contextFor(ctx, server.guild, item)) });
+  }
+  if (!looks.length) return judged;
+  const second = await ctx.decide({ items: looks.map(look => ({ state: look.state, questions: look.questions })) });
+  for (const [index, look] of looks.entries()) {
+    const answers = second.results[index]?.answers;
+    const one = judged.get(look.item.id)!;
+    one.cost += costOf(look.state, look.questions);
+    if (answers) one.verdict = outcome(look.near, answers, server, look.before);
+  }
+  return judged;
 }
 
 // ── The budget ──
@@ -90,13 +106,9 @@ export const spendOf = (server: Server): Spend => {
   return spend.day === today() ? spend : { day: today(), total: 0, servers: {} };
 };
 
-/** Why the AI isn't asked about this message now, or null: paused, this server's cap, or saving and it isn't risky. */
-export function aiHeld(server: Server, message: { user: string; text: string; replyTo: string }, now = Date.now()): "paused" | "saving" | null {
-  if (rowOf<number>(server.bot, "ai_paused_until", 0) > now || rowOf<number>(server.rows, "ai_paused_until", 0) > now) return "paused";
-  const spend = spendOf(server);
-  if (spend.total < AI_SAVE_AT * AI_BUDGET_USD) return null;
-  const risky = youngerThan(message.user, RISKY_ACCOUNT_MS, now) || hasLinkOrMention(message.text) || message.replyTo !== "";
-  return risky ? null : "saving";
+/** Whether the AI is paused now: camel's budget used (until midnight UTC), troubles, or this server's own cap. */
+export function aiPaused(server: Server, now = Date.now()): boolean {
+  return rowOf<number>(server.bot, "ai_paused_until", 0) > now || rowOf<number>(server.rows, "ai_paused_until", 0) > now;
 }
 
 /** A call failed: camel's budget pauses the AI until midnight UTC; other failures, 5 in a row, rest it 5 minutes. */

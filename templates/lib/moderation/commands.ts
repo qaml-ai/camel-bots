@@ -3,7 +3,7 @@
 // the member (before a kick or ban, while they still share a server), acts with the reason in the audit log
 // ("spam bot (by Ann) [case 113]"), posts a staff action card and answers in plain words. Also History, notes,
 // removing a strike, and purge.
-import type { Command, CommandEvent, Ctx, Embed, InteractionEvent, Row } from "camel-bots";
+import type { AuditEvent, Command, CommandEvent, Ctx, Embed, InteractionEvent, Row } from "camel-bots";
 import { COLORS, card, escapeMarkdown, fitText, pager, parseDuration, plural, privately, timestamp, userMention } from "../core/index.ts";
 import { BREAKER } from "./config.ts";
 import { CARD, DM, REPLY, agoWords, lengthWords, nextStepSentence, quoted, timeoutWords } from "./copy.ts";
@@ -160,6 +160,16 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   if (c.kind === "ban") await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
   return refused?.text ?? `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : "Their timeout is lifted."}`;
+}
+
+/** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
+export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<void> {
+  const { entry } = event;
+  // This bot's own: camel writes "camel bot <name> (<its id>)", and its reasons carry "[case N]".
+  if (!entry.target || (entry.reason && (entry.reason.includes(`(${event.bot})`) || entry.reason.includes("[case ")))) return;
+  const timeout = entry.action === "memberUpdate" && entry.changes?.some(change => change.key === "communication_disabled_until");
+  if (!["ban", "kick", "unban"].includes(entry.action) && !timeout) return;
+  await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" });
 }
 
 // ── History ──

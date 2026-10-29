@@ -7,20 +7,20 @@ import { LOCKDOWN } from "./config.ts";
 import { CARD, RESPONSES } from "./copy.ts";
 import { LOCK_SETTINGS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
-import { onEdit, onMessage, runBatch } from "./automod.ts";
+import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
 import { runJob } from "./respond.ts";
 import { cardButton } from "./buttons.ts";
 import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
-import { COMMANDS, command } from "./commands.ts";
+import { COMMANDS, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
 import { editCard, onJoin, onRaidEnded, onRaidStarted, raidBanJob, raidButton, renewHolds } from "./raid.ts";
-import { flushLog, joinLog, logMember, onAudit, onDeleted } from "./logs.ts";
-import { postIntro, postSummary } from "./cases.ts";
+import { postIntro, postSummary, slash } from "./cases.ts";
 import { panelText } from "./status.ts";
 import { sweep } from "./sweep.ts";
 import { removeMember, auditReason } from "./act.ts";
+import { activeStrikes } from "./strikes.ts";
 
 const reason = { id: "reason", label: "Reason (they'll see it)", style: "short", required: false, max: 300 } as const;
 const MODALS: Record<string, Modal> = {
@@ -75,11 +75,9 @@ export default defineModule({
   messageEdited: (event, ctx, core) => onEdit(event, ctx, core),
   messageDeleted: (event, ctx, core) => onDeleted(event, ctx, core),
   async member(event, ctx, core) {
-    const settings = await core.settings(event.guild);
-    await onJoin(event, ctx, core, settings);
-    await logMember(event, ctx, core, settings);
+    await onJoin(event, ctx, core, await core.settings(event.guild));
   },
-  audit: (event, ctx, core) => onAudit(event, ctx, core),
+  audit: (event, ctx, core) => recordStaffAction(event, ctx),
   command: (event, ctx, core) => command(event, ctx, core),
 
   async interaction(event, ctx, core) {
@@ -92,7 +90,7 @@ export default defineModule({
     if (area === "setup") return setupClick(event, ctx, core, parts);
     if (area === "rules") return rulesClick(event, ctx, core, parts);
     if (area === "raid" || area === "acc" || area === "keep" || area === "noappeal") {
-      if (!(await core.isStaff(event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff)));
+      if (!(await core.isStaff(event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff(slash(core, "setup")))));
       if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
       if (area === "noappeal") return stopAppeals(event, ctx, first);
       return answerAppeal(event, ctx, core, area === "acc", Number(first));
@@ -105,7 +103,6 @@ export default defineModule({
     if (timer.kind === "notice") await ctx.discord.delete(timer.key, data.channel).catch(() => undefined);
     else if (timer.kind === "ai:batch") await runBatch(ctx, core);
     else if (timer.kind === "summary") await postSummary(ctx, core, await readServer(ctx, timer.guild), await core.settings(timer.guild), timer.due);
-    else if (timer.kind === "log:flush") await flushLog(ctx, core, timer.guild);
     else if (timer.kind === "raidcard") await editCard(ctx, timer.guild, Number(timer.key));
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
     else if (timer.kind === "unban") await removeMember(ctx, await readServer(ctx, timer.guild), "unban", { id: timer.key, name: data.name ?? "them" }, auditReason("The ban's time is up", null));
@@ -124,8 +121,8 @@ export default defineModule({
     "raid:ended": (data, ctx, core) => onRaidEnded(data, ctx, core),
   },
 
-  // What welcome reads: which joins this log shows, so it leaves out its own plain lines.
-  api: (ctx, core) => ({ joinLog: guild => joinLog(core, guild) }),
+  // What other modules may read: a member's active strikes (and, by its being there, that moderation is in the bot).
+  api: (ctx, core) => ({ activeStrikes: async (guild, user) => activeStrikes(ctx, guild, user, (await core.settings(guild)).strikesLast) }),
 
   async panelText(guild, ctx, core) {
     return panelText(ctx, core, await readServer(ctx, guild), await core.settings(guild));

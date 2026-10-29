@@ -22,8 +22,9 @@ interface RaidRow {
 }
 type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean };
 
-async function current(ctx: Ctx, guild: string): Promise<RaidRow | null> {
-  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? order by raid_id desc limit 1", guild);
+/** A raid of the server's: `id`, or (0) its latest. */
+async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | null> {
+  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and (raid_id = ? or ? = 0) order by raid_id desc limit 1", guild, id, id);
   return row ?? null;
 }
 
@@ -52,7 +53,7 @@ async function sign(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
   const guild = server.guild;
   const started = await core.raid.start(guild, { by: "moderation", reason: text, ms: RAID.quietMs, force: times >= 2 });
   if (started === "held") return;
-  const row = await current(ctx, guild);
+  const row = await raidRow(ctx, guild, 0);
   if (row && row.state === "on" && row.started_at > Date.now() - RAID.maxMs) {
     const signs = [...new Set([...(row.signs ? row.signs.split("\n") : []), text])].slice(-5).join("\n");
     await ctx.sql.exec("update moderation_raids set last_sign_at = ?, ends_at = ?, signs = ? where guild_id = ? and raid_id = ?", Date.now(), Date.now() + RAID.quietMs, signs, guild, row.raid_id);
@@ -63,7 +64,7 @@ async function sign(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
 /** The members who sent the raid's message: timed out for a day, their last 10 minutes deleted (bundled per channel). */
 async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, key: string, message: Caught): Promise<void> {
   const guild = server.guild;
-  const row = await current(ctx, guild);
+  const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on") return;
   const senders = await ctx.sql.query<{ user_id: string; user_name: string }>(
     "select distinct user_id, user_name from moderation_messages where guild_id = ? and text_key = ? and at > ?", guild, key, Date.now() - RAID.windowMs);
@@ -109,7 +110,7 @@ export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settin
 }
 
 async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Promise<void> {
-  const row = await current(ctx, guild);
+  const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on") return;
   const held = [...new Set([...(JSON.parse(row.held) as string[]), ...users])];
   const counts = { ...(JSON.parse(row.counts) as Counts), held: held.length };
@@ -121,7 +122,7 @@ async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Pr
 
 /** The holds' renewal timer: held again while raid mode lasts. */
 export async function renewHolds(ctx: Ctx, core: ModCore, guild: string): Promise<void> {
-  const row = await current(ctx, guild);
+  const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on" || !(await core.raid.get(guild))) return;
   const held = JSON.parse(row.held) as string[];
   if (held.length) await core.queue.add(guild, "timeout", held.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" })), "moderation");
@@ -141,14 +142,14 @@ export async function onRaidStarted(data: Events["raid:started"], ctx: Ctx, core
     guild, id, data.since, data.since, data.until, data.by, data.reason, JSON.stringify(counts));
   const server = await readServer(ctx, guild);
   const channel = await alertsChannel(ctx, core, server, settings);
-  const row = (await current(ctx, guild))!;
+  const row = (await raidRow(ctx, guild, 0))!;
   const content = await pingLine(ctx, server, settings);
   const sent = await core.post({ guild, channel, purpose: "raid" }, { ...(content ? { content } : {}), ...raidCard(row) });
   if (sent.ok) await ctx.sql.exec("update moderation_raids set card_id = ?, card_channel = ? where guild_id = ? and raid_id = ?", sent.id, channel ?? "", guild, id);
 }
 
 export async function onRaidEnded(data: Events["raid:ended"], ctx: Ctx, core: ModCore): Promise<void> {
-  const row = await current(ctx, data.guild);
+  const row = await raidRow(ctx, data.guild, 0);
   if (!row || row.state !== "on") return;
   await ctx.sql.exec("update moderation_raids set state = ?, by = ? where guild_id = ? and raid_id = ?", data.quiet ? "quiet" : "ended", data.quiet ? row.by : data.by, data.guild, row.raid_id);
   const held = JSON.parse(row.held) as string[];
@@ -185,7 +186,7 @@ function raidCard(row: RaidRow, ended?: string): { embeds: Embed[]; components: 
 const editSoon = (core: ModCore, guild: string, id: number) => core.timers.set({ guild, kind: "raidcard", key: String(id), when: RAID.editMs, sooner: true });
 
 export async function editCard(ctx: Ctx, guild: string, id: number): Promise<void> {
-  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and raid_id = ?", guild, id);
+  const row = await raidRow(ctx, guild, id);
   if (!row?.card_id) return;
   const ended = row.state === "on" ? undefined : row.state === "quiet" ? RAID_TEXT.endedQuiet : row.state === "not" ? RAID_TEXT.notRaid(`<@${row.by}>`) : RAID_TEXT.ended(/^\d+$/.test(row.by) ? `<@${row.by}>` : row.by);
   try { await ctx.discord.edit(row.card_id, raidCard(row, ended), row.card_channel); } catch (error) { console.log(`[moderation] couldn't edit the raid card: ${(error as Error).message}`); }
@@ -194,7 +195,7 @@ export async function editCard(ctx: Ctx, guild: string, id: number): Promise<voi
 /** The raid card's buttons (staff checked by the caller). */
 export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCore, action: string, id: number): Promise<void> {
   const guild = event.guild!;
-  const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and raid_id = ?", guild, id);
+  const row = await raidRow(ctx, guild, id);
   if (!row) return void (await ctx.reply(privately("That raid is gone.")));
   if (action === "end" || action === "not") {
     if (row.state !== "on") return void (await ctx.reply(privately(CARD.already(nameOf(row.by)))));

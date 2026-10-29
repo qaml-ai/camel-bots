@@ -51,10 +51,6 @@ export const CONTEXT = { messages: 4, ms: 10 * 60_000 } as const;
 export const BATCH = 100;
 /** AI rules a server may have: one ctx.decide asks them all. */
 export const MAX_AI_RULES = 12;
-/** The AI budget a day, as camel's default; raise it with the bot's budget, or it saves too early. */
-export const AI_BUDGET_USD = 5;
-/** Past this share of the budget, the AI checks only riskier messages. */
-export const AI_SAVE_AT = 0.8;
 /** One server's AI a day, in USD (0: no cap). For a public bot in many servers. */
 export const AI_DAILY_PER_SERVER = 0;
 /** ctx.decide's price: per million input tokens, and the tokens each question adds. */
@@ -170,8 +166,6 @@ export const FLOOD_MS = 8_000;
 export const REPEAT_MS = 60_000;
 /** Accounts younger than this (or "New account", if longer) get a member row. */
 export const YOUNG_MS = 30 * 86_400_000;
-/** Saving mode checks accounts younger than this. */
-export const RISKY_ACCOUNT_MS = 90 * 86_400_000;
 
 // ── The rules every server starts with ──
 
