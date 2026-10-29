@@ -307,6 +307,8 @@ export class DiscordBotHost implements DiscordHost {
   #creates = 0;
   /** Whether the deferred "thinking…" response has been replaced (or removed). */
   #originalUsed = false;
+  /** Whether the person was answered through the interaction's webhook (a reply, or an edit or delete of its message). */
+  #answered = false;
   /** See `acted`. */
   #acted = false;
 
@@ -388,7 +390,9 @@ export class DiscordBotHost implements DiscordHost {
     const e = this.#event;
     const startedAt = Date.now();
     try {
-      return await send();
+      const sent = await send();
+      this.#answered = true;
+      return sent;
     } catch (error) {
       if (isUnknownWebhook(error) && (e.kind === "command" || e.kind === "interaction")) {
         this.#report({
@@ -1996,9 +2000,21 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * After the handler: a command (or modal) the bot never replied to still shows "thinking…"; remove it, or say the
-   * bot failed. The runtime calls this with the event's outcome.
+   * bot failed. A component whose handler failed without answering gets that said privately. The runtime calls this
+   * with the event's outcome.
    */
   async finalize(outcome: Pick<EventOutcome, "ok">): Promise<void> {
+    const e = this.#event;
+    // A button, select or form on a message was acked silently: when its handler failed before answering, the person
+    // would see nothing at all (not even Discord's "interaction failed"), so they're told privately.
+    if (!outcome.ok && e.kind === "interaction" && !this.#deferredMessage && !this.#answered) {
+      const line = await this.#lineIn(e.channel);
+      const failed = "Something went wrong running this.";
+      await this.#viaHook("finalize", () => this.#rest.post(this.#hook(), {
+        auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } },
+      }));
+      return;
+    }
     if (!this.#deferredMessage || this.#originalUsed) return;
     this.#originalUsed = true;
     const original = `${this.#hook()}/messages/@original`;
