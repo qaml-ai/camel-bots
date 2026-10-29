@@ -25,6 +25,7 @@
     "@aws-sdk/client-sesv2": "^3.1148.0",
     "@camelai/run": "^0.22.1",
     "esbuild": "^0.28.2",
+    "fast-xml-parser": "^5.11.2",
     "pg": "^8.23.1",
     "tldts": "^7.4.19",
     "typescript": "^5.8.0",

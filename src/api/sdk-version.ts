@@ -35,6 +35,7 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-29", what: "Twitch: the manifest's `twitch`, the `twitch` event (go-live alerts), `ctx.twitch` (follow, stream, clips, videos; `read_guide` twitch)" },
   { date: "2026-10-29", what: "voice from code: `ctx.voice.say`, `prompt`; `playAudio` with `ctx.voice.play` and `audio` (MP3, Ogg Opus, WAV) (`read_guide` voice)" },
   { date: "2026-10-29", what: "ctx.discord: `pin`, emojis and stickers (`manageExpressions`), scheduled events (`read_sdk_reference`)" },
+  { date: "2026-10-29", what: "RSS/Atom/YouTube: manifest.feeds, ctx.feeds watch/unwatch/list/read and feed events (`read_guide` feeds)" },
   { date: "2026-10-29", what: "`ctx.files.read`/`info`: a file's bytes (8 MiB) and a picture's size; ctx.fetch files to 20 MiB; mov and mkv attach (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
   { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },

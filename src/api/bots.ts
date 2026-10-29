@@ -11,6 +11,7 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
+import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
@@ -75,7 +76,7 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
@@ -106,6 +107,8 @@ export interface PreviewInput {
   /** webhook: the hook name and optional signature headers for an isolated test. */
   webhook?: string;
   headers?: Record<string, string>;
+  /** feed: the public HTTPS feed whose latest item to run as a fake event. */
+  feed?: string;
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
@@ -1515,6 +1518,17 @@ export class Bots {
       }));
       request = { kind: "webhook", webhook: name };
       event = () => fake;
+    } else if (input.kind === "feed") {
+      if (!input.feed) throw badRequest("feed: provide a public HTTPS feed URL to preview its latest item");
+      const items = await new Feeds(this.deps.db).read(bot, input.feed, true).catch(error => {
+        if (error instanceof HostError) throw badRequest(`Feed preview: ${error.message}`);
+        throw error;
+      });
+      const item = items[0];
+      if (!item) throw badRequest("The feed has no items to preview");
+      request = { kind: "feed", feed: input.feed };
+      event = bundled => ({ kind: "feed", bot, at: Date.now(), guild: null, channel: null, user: null,
+        feed: bundled.manifest.feeds?.find(f => f.url === input.feed) ?? { url: input.feed! }, item });
     } else if (input.kind === "schedule") {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");

@@ -22,6 +22,7 @@ import { previewLayout, previewSent } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
+import { Feeds } from "./feeds.ts";
 import type { Schedules } from "./schedules.ts";
 import { previewTwitchHost, type Twitch } from "./twitch.ts";
 import type { Versions } from "./versions.ts";
@@ -105,6 +106,8 @@ export interface DispatcherOptions {
   versions: Versions;
   schedules: Schedules;
   webhooks?: Webhooks;
+  /** ctx.feeds (src/app/feeds.ts); its own on the options' database without. */
+  feeds?: Feeds;
   outbound: Outbound;
   /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
   roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string; erlc?: Erlc };
@@ -282,7 +285,8 @@ export class Dispatcher {
     return this.games.status(bot, row?.owner ?? bot, query);
   }
 
-  constructor(options: DispatcherOptions) { this.options = options; }
+  private readonly feeds: Feeds;
+  constructor(options: DispatcherOptions) { this.options = options; this.feeds = options.feeds ?? new Feeds(options.db); }
 
   /** Run `event` on its bot's owner, queued there in its `place` in the bot's line (taken now when not given). */
   dispatch(event: BotEvent, hops = 0, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
@@ -601,6 +605,7 @@ export class Dispatcher {
       } } : {}),
       sql: database.sql,
       games: { status: query => working(this.gameStatus(event.bot, query)) },
+      feeds: this.feeds.host(event.bot),
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
@@ -903,6 +908,7 @@ export class Dispatcher {
       discord,
       sql: database.sql,
       games: { status: query => this.gameStatus(bot, query) },
+      feeds: this.feeds.host(bot, true),
       fetch: (url, init) => outbound.fetch(bot, url, init),
       // The live bot's secrets: a test channel tries the code with what it will run with.
       ...(this.options.secrets ? { secrets: this.options.secrets.host(bot) } : {}),

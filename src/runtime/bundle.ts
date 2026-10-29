@@ -62,6 +62,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
     .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),
   webhooks: z.array(z.strictObject({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) })).max(10).refine(unique, "webhook names must be unique").optional(),
+  feeds: z.array(z.strictObject({ url: z.url().max(2048).refine(url => { if (!URL.canParse(url)) return false; const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password; }, "feeds need public HTTPS URLs without credentials"), name: z.string().min(1).max(64).refine(name => !!name.trim(), "a feed name cannot be blank").optional() })).max(20).refine(entries => new Set(entries.map(e => URL.canParse(e.url) ? new URL(e.url).href.split("#")[0] : e.url)).size === entries.length, "feed URLs must be unique").optional(),
   schedules: z.array(z.strictObject({
     name: z.string().min(1).max(64),
     every: z.union([
@@ -216,6 +217,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const known = new Set(tools.tools.map(tool => tool.name));
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
+  if (manifest.data.feeds?.length && !handlers.includes("feed")) throw problem("Missing feed handler", "manifest.feeds needs a feed handler");
   // Reactions, voice and boosts reach a bot only when its manifest asks, and run its handler for them: both or neither.
   const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"]] as const).flatMap(([handler, flag]) =>
     handlers.includes(handler) === (manifest.data[flag] === true) ? []

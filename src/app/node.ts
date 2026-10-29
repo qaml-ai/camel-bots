@@ -34,6 +34,7 @@ import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { FetchHosts } from "../ops/fetch-hosts.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
+import { Feeds } from "./feeds.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
@@ -426,6 +427,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const versions = new Versions(db);
   const schedules = new Schedules(db);
   const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
+  const feeds = new Feeds(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? 1;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
@@ -512,7 +514,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     db, erlc: roblox.erlc, secret: async (bot, name) => (await secrets.values(bot, [name]))[name], deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
   const dispatcher = new Dispatcher({
-    node: config.node, db, store, versions, schedules, webhooks, internalSecret: config.internalSecret, pool, dms, dmChat,
+    node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
@@ -566,6 +568,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
       await webhooks.sync(bot, stored.manifest, sql);
+      await feeds.sync(bot, stored.manifest, sql);
     });
     twitch?.kick();
     void erlcFeed?.sync().catch(error => console.error(JSON.stringify({ type: "erlc_sync_failed", error: (error as Error).message })));
@@ -1123,6 +1126,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
+  feeds.start();
+  started.push(() => { void feeds.stop(); });
   serverProfiles?.start();
   inbox.start();
   twitch?.start();
@@ -1237,6 +1242,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (journeyTimer) clearInterval(journeyTimer);
     flushStats();
     scheduler.stop();
+    void feeds.stop();
     serverProfiles?.stop();
     inbox.stop();
     twitch?.stop();
@@ -1249,6 +1255,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       clearTimeout(smokeTimer);
       const started = Date.now();
       stopTaking();
+      await feeds.stop();
       const phase = (phase: string) => console.log(JSON.stringify({ type: "drain_phase", node: config.node, phase, ms: Date.now() - started }));
       phase("started");
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
@@ -1301,6 +1308,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     async crash() {
       clearTimeout(smokeTimer);
       stopTaking();
+      await feeds.stop();
       // The OAuth steps' hour so far: logged at once, its event written if the database still takes it.
       void oauthCounts.close();
       turns!.crash();

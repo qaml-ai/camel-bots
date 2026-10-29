@@ -355,6 +355,12 @@
       },
       timingSafeEqual: (a, b) => call("crypto_equal", { a: encode(a), b: encode(b) }),
     }),
+    feeds: Object.freeze({
+      watch: (url, name) => call("feeds_watch", { url, name }),
+      unwatch: url => call("feeds_unwatch", { url }),
+      list: () => call("feeds_list", {}),
+      read: url => call("feeds_read", { url }),
+    }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
       // A Date crosses as its ISO string (an invalid one throws here).

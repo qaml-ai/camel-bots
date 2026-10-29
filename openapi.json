@@ -5208,6 +5208,23 @@
               ]
             }
           },
+          "feeds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          },
           "schedules": {
             "type": "array",
             "items": {
@@ -5273,7 +5290,8 @@
                 "recording",
                 "twitch",
                 "webhook",
-                "erlc"
+                "erlc",
+                "feed"
               ]
             }
           },
@@ -5318,7 +5336,8 @@
               "presence",
               "twitch",
               "webhook",
-              "erlc"
+              "erlc",
+              "feed"
             ]
           },
           "emoji": {
@@ -5355,6 +5374,11 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "feed": {
+            "description": "feed: public HTTPS URL; fires its latest item as a fake event",
+            "type": "string",
+            "maxLength": 2048
           },
           "schedule": {
             "description": "schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)",
@@ -5669,7 +5693,8 @@
                   "presence",
                   "twitch",
                   "webhook",
-                  "erlc"
+                  "erlc",
+                  "feed"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
@@ -5835,6 +5860,10 @@
                 "type": "string"
               },
               "webhook": {
+                "type": "string"
+              },
+              "feed": {
+                "description": "feed: the feed whose latest item ran",
                 "type": "string"
               },
               "schedule": {

@@ -164,6 +164,17 @@ export interface WebhookHost {
   rotate(name: string): Promise<{ name: string; url: string }>;
   remove(name: string): Promise<void>;
 }
+export interface FeedSubscription { url: string; name?: string }
+export interface FeedItem { id: string; title: string; link: string; published: string | null; author: string | null; summary: string; image?: string }
+export interface Feeds {
+  watch(url: string, name?: string): Promise<void>;
+  unwatch(url: string): Promise<void>;
+  list(): Promise<FeedSubscription[]>;
+  read(url: string): Promise<FeedItem[]>;
+}
+export interface FeedEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "feed"; feed: FeedSubscription; item: FeedItem; guild: null; channel: null; user: null;
+}
 
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
   kind: "schedule";
@@ -478,7 +489,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -488,13 +499,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc", feed: "feed",
 };
 
 /**
@@ -787,6 +798,7 @@ export interface BotHost {
   decide(request: DecisionRequest, options?: { deadline?: number }): Promise<DecisionResult>;
   /** Public game servers' status (src/games/status.ts). */
   games: { status(query: GameQuery): Promise<GameStatus> };
+  feeds?: Feeds;
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
@@ -1207,6 +1219,8 @@ export interface BotManifest {
    * They are the version's, so a button keeps opening its form while the version that sent it is released.
    */
   modals?: Record<string, BotModal>;
+  /** Shared public RSS/Atom watches. */
+  feeds?: FeedSubscription[];
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
   webhooks?: Array<{ name: string }>;

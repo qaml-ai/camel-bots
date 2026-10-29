@@ -1752,6 +1752,10 @@ export interface components {
             webhooks?: {
                 name: string;
             }[];
+            feeds?: {
+                url: string;
+                name?: string;
+            }[];
             schedules?: {
                 name: string;
                 every: string | number;
@@ -1763,14 +1767,14 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
@@ -1786,6 +1790,8 @@ export interface components {
             headers?: {
                 [key: string]: string;
             };
+            /** @description feed: public HTTPS URL; fires its latest item as a fake event */
+            feed?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
             /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default); erlc: a command run in the ER:LC server (":h hi"; else action join or leave) */
@@ -1899,7 +1905,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -1961,6 +1967,8 @@ export interface components {
                 /** @description Where, when not the test channel's own */
                 channel?: string;
                 webhook?: string;
+                /** @description feed: the feed whose latest item ran */
+                feed?: string;
                 /** @description schedule: which fired */
                 schedule?: string;
                 /** @description schedule: an alarm */

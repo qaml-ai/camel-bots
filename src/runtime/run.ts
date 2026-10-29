@@ -157,7 +157,8 @@ export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_del
   "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
-  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command"] as const;
+  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command",
+  "feeds_watch", "feeds_unwatch", "feeds_list", "feeds_read"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -672,6 +673,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     webhook_remove: args => webhooks().remove(string(args.name, "name")),
     crypto_hmac: args => hmacCalls.call(args),
     crypto_equal: async args => safeEqual(args.a, args.b),
+    feeds_watch: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.watch(string(args.url, "url"), optional(args.name, "name", string)); },
+    feeds_unwatch: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.unwatch(string(args.url, "url")); },
+    feeds_list: () => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.list(); },
+    feeds_read: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.read(string(args.url, "url")); },
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
       return host.schedule.every(string(args.name, "name"), args.spec, args.data as Json | undefined);

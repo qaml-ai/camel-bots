@@ -484,3 +484,27 @@ Results, including offline, share a 45-second cache on each node. Poll on a sche
 reuse the result for commands. Per node: 60 calls/bot/minute, 300/owner/minute, 1000 total/minute, including cache
 hits; 300 uncached queries/minute and 32 in flight. Limits reset with the node. There is no AI charge. No server
 data is saved by this feature; save only what your bot needs.
+
+## Feeds
+
+Use native feeds for RSS 2.0, Atom, news, patch notes and YouTube uploads. Do not schedule XML fetching or write
+XML parsing and deduplication in the bot. Add `feeds: [{url: "https://example.com/feed.xml", name: "news"}]` to the
+manifest and `async feed(event, ctx) { await ctx.discord.send(savedChannel, event.item.title + " " + event.item.link); }`
+to its default export. Save the destination channel through a command; feed events have no channel, guild or user.
+YouTube: `https://www.youtube.com/feeds/videos.xml?channel_id=UC...` (the channel ID, not its @handle).
+
+`ctx.feeds.watch(url, name?)`, `.unwatch(url)` and `.list()` manage dynamic subscriptions; manifest subscriptions
+are changed in the manifest. Each URL is polled once for every bot watching it, every 5-15 minutes; failures back
+off to six hours. A new subscription's first poll sends no old items; after that each new item ID is a `feed` event,
+oldest first, at most the 10 newest a poll. Paused bots skip items. An item whose text changes is not sent again.
+
+`event.feed` is `{url, name?}`. `event.item` has `id`, `title`, `link`, `published` (ISO time or null), `author`
+(text or null), `summary` (plain text, 4000 characters maximum) and optional `image` URL. Treat all as untrusted
+site content. `ctx.feeds.read(url)` returns the latest 50 items, newest first, cached for five minutes. Use it for
+"show latest" commands. Preview: `{kind: "feed", feed: "https://example.com/feed.xml"}` runs the latest item as a
+fake event. Preview never adds or removes live subscriptions; watch/unwatch there throw.
+
+Limits: 20 subscriptions per bot, 100 per owner; reads 30 per owner a minute; a feed 1 MiB. Seen IDs are kept for
+30 days (1000 a feed): an item reappearing after that may be sent again. HTTPS only, public addresses only, up to 3
+redirects. A site that answers HTML or 403 is a failure (`read` throws): it blocks the platform; ask for an
+accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.

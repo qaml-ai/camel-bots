@@ -58,6 +58,7 @@ const events = {
     stream: { id: "9001", type: "live", startedAt: 5, thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_twitchdev-1280x720.jpg?t=0", title: "Building", game: "Software and Game Development" },
   },
   erlc: { bot: "b1", at: 0, kind: "erlc", guild: null, channel: null, user: null, server: { id: "srv1", name: "Tampa RP" }, entries: [{ type: "join", at: 5000, player: { name: "Ana", id: 10 } }] },
+  feed: { kind: "feed", bot: "b1", at: 0, guild: null, channel: null, user: null, feed: { url: "https://example.com/feed" }, item: { id: "one", title: "News", link: "https://example.com/one", published: null, author: null, summary: "" } },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -1955,4 +1956,27 @@ test("ctx.games.status crosses the sandbox bridge", { skip }, async () => {
     assert.deepEqual(recorded, [{ kind: "minecraft", host: "play.example.com" }]);
     assert.match(JSON.stringify(discord.actions), /Hello: 2/);
   } finally { db.close(); }
+});
+
+test("feed handler, manifest and ctx.feeds cross the sandbox bridge", { skip }, async () => {
+  const url = "https://example.com/feed";
+  const bot = await version(`
+    export const manifest = { feeds: [{ url: "${url}", name: "news" }] };
+    export default { async feed(event, ctx) {
+      await ctx.feeds.watch(event.feed.url, "latest");
+      await ctx.feeds.list(); await ctx.feeds.read(event.feed.url); await ctx.feeds.unwatch(event.feed.url);
+      await ctx.discord.send("c1", event.item.title);
+    } };
+  `);
+  const { host, calls } = fakeHost();
+  host.feeds = {
+    watch: async (...args) => { calls.push(["watch", ...args]); },
+    unwatch: async (...args) => { calls.push(["unwatch", ...args]); },
+    list: async () => { calls.push(["list"]); return [{ url }]; },
+    read: async (...args) => { calls.push(["read", ...args]); return [events.feed.item]; },
+  };
+  assert.deepEqual(bot.manifest.feeds, [{ url, name: "news" }]);
+  assert.equal((await run(bot, events.feed, host)).ok, true);
+  assert.deepEqual(calls.slice(0,4), [["watch", url, "latest"], ["list"], ["read", url], ["unwatch", url]]);
+  await assert.rejects(version(`export const manifest = { feeds: [{ url: "${url}" }] }; export default { command() {} };`), /feed handler/);
 });

@@ -602,6 +602,7 @@ export class DiscordBotHost implements DiscordHost {
   async reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }> {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
     const e = this.#event;
+    if (e.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "erlc") throw new HostError("an ER:LC event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");

@@ -171,3 +171,15 @@ save payloads in their database, log them, or send them to AI; normal bot data a
 Results can contain server names, MOTDs and at most 20 public player names (and Java sample UUIDs). FiveM
 identifiers/endpoints are excluded. No query payload is logged by the service. If bot code saves or logs results,
 normal bot storage and log retention apply. Rate counters are in memory, bounded and reset on restart.
+
+## Public feeds
+
+`feeds` keeps normalized public URLs, conditional-request headers, the latest 50 bounded items (1 MiB source,
+4000-character summaries), up to 1000 hashed seen IDs with timestamps, and aggregate poll/failure counts.
+Seen IDs expire after 30 days; refresh prunes them. Unsubscribed/read-only cache rows are removed after 24 hours
+without a read, by the poll loop or next admission. `bot_feeds` holds bot-to-URL subscriptions, optional names,
+source (manifest/dynamic) and seeded state. They cascade on bot deletion, or are removed by unwatch/release.
+`feed_reads` keeps one counter/window per owner, pruned after a day and on account deletion. URLs must be public
+HTTPS without credentials; do not put secrets in query strings. Logs use a hash of the URL and HTTP status only.
+Feed events use the existing inbox and event payload retention above; successful deliveries strip inbox contents.
+Fetching never sends content to AI; a bot may choose to include items in its own AI calls on its usual budget.

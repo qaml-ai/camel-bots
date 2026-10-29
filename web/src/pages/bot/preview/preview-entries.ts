@@ -84,7 +84,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "erlc"; webhook?: string; emoji?: string; action?: string; auditAction?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "erlc" | "feed"; webhook?: string; emoji?: string; action?: string; auditAction?: string; agent?: string; feed?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -136,6 +136,7 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
   }
   if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
   if (request.kind === "webhook") return { trigger: `sent test webhook “${request.webhook}”`, failedOn: "a test webhook" };
+  if (request.kind === "feed") return { trigger: `tested the latest feed item (${request.feed ?? "feed"})`, failedOn: "a feed item" };
   if (request.kind === "schedule") {
     const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
     return { trigger: request.auto ? `⏰ The ${what} went off` : `ran the ⏰ ${what}`, failedOn: `the ${what}` };

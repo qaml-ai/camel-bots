@@ -588,7 +588,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
   export interface Embed {
     title?: string;
@@ -861,8 +861,34 @@ declare module "camel-bots" {
     raw?: Record<string, unknown>;
   }
 
+  /** RSS/Atom and YouTube feeds. HTTPS public URLs only; 20 subscriptions per bot, 100 per owner.
+   * Shared polling every 5-15 minutes; errors back off to 6 hours. A first poll sends no old items; later, up to 10 new a poll.
+   * read is cached for 5 minutes; 30 reads per owner per minute. Feeds may refuse our IP: errors are reported,
+   * never bypassed. No AI charge for fetching; a feed handler's AI calls use its normal budget.
+   */
+  export interface Feeds {
+    /** Start watching; an existing URL keeps its baseline. Names are optional, at most 64 characters. */
+    watch(url: string, name?: string): Promise<void>;
+    /** Stop a dynamic watch. Manifest feeds must be removed from the manifest. */
+    unwatch(url: string): Promise<void>;
+    list(): Promise<FeedSubscription[]>;
+    /** Latest 50 items, newest first. Summaries are plain text, at most 4000 characters. */
+    read(url: string): Promise<FeedItem[]>;
+  }
+  export interface FeedSubscription { url: string; name?: string }
+  export interface FeedItem {
+    id: string; title: string; link: string; published: string | null; author: string | null;
+    summary: string; image?: string;
+  }
+  /** A newly seen item. No channel or person: send to a channel saved by your bot with ctx.discord.send. */
+  export interface FeedEvent {
+    kind: "feed"; bot: string; at: number; guild: null; channel: null; user: null;
+    feed: FeedSubscription; item: FeedItem;
+  }
+
   export interface Ctx {
     webhooks: WebhookApi; crypto: WebhookCrypto;
+    feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */
     reply(message: Message): Promise<{ id: Snowflake | null }>;
     /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
@@ -1583,6 +1609,7 @@ declare module "camel-bots" {
     message?: Handler<MessageEvent>;
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
+    feed?: Handler<FeedEvent>;
     schedule?: Handler<ScheduleEvent>;
     webhook?: Handler<WebhookEvent>;
     agent?: Handler<AgentEvent>;
@@ -1709,6 +1736,8 @@ declare module "camel-bots" {
   export interface Manifest {
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
     commands?: Command[];
+    /** Public RSS/Atom feeds; new items run the feed handler. First poll seeds without old events. */
+    feeds?: FeedSubscription[];
     /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
     schedules?: Array<{ name: string; every: string | number }>;
     /** Inbound URLs are created on publish; see read_guide("webhooks"). */
