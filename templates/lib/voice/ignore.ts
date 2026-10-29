@@ -3,6 +3,7 @@
 // ever adds to a running call's ignore list, so turning one on applies now and turning it off from the next call.
 import type { CommandEvent, Ctx } from "camel-bots";
 import { privately } from "../core/index.ts";
+import { commandWords } from "./commands.ts";
 import { IGNORE } from "./copy.ts";
 import { applyIgnore, callIn } from "./calls.ts";
 import type { VoiceCore } from "./settings.ts";
@@ -29,7 +30,7 @@ export async function ignoreMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   if (was === SELF) return ctx.reply(privately(here ? `${IGNORE.off}\n${IGNORE.nextCall}` : IGNORE.off));
   const listed = (await ignoreList(ctx, guild)).includes(id);
   if (here && listed) await applyIgnore(ctx, core, guild, here.channel);
-  return ctx.reply(privately([IGNORE.on, IGNORE.firstWords, listed ? "" : `-# ${IGNORE.full}`].filter(Boolean).join("\n")));
+  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, listed ? "" : `-# ${IGNORE.full}`].filter(Boolean).join("\n")));
 }
 
 export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {

@@ -5,7 +5,7 @@ import type { CommandEvent, Ctx, Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
 import { callIn, joinCommand, leaveCommand } from "./calls.ts";
 import { textReply } from "./chat.ts";
-import { COMMAND_LIST, NAMES } from "./commands.ts";
+import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
 import { AUTO_JOIN, TALKS, TEXT_REPLIES } from "./config.ts";
 import { PANEL } from "./copy.ts";
 import { forgetCommand, forgetMeCommand } from "./forget.ts";
@@ -76,13 +76,13 @@ export default defineModule({
     ];
   },
 
-  async panelText(guild, ctx) {
+  async panelText(guild, ctx, core) {
     const here = await callIn(ctx, guild);
     const [tuned] = await ctx.sql.query<{ self: number | null; moderators: number | null }>(
       "select sum(ignored = 1) as self, sum(ignored = 2) as moderators from voice_people where guild_id = ?", guild);
     return [
       here ? PANEL.inCall(here.channel, here.since) : PANEL.notInCall,
-      PANEL.joins,
+      PANEL.joins(commandWords(core)),
       PANEL.ignored(tuned?.self ?? 0, tuned?.moderators ?? 0),
       PANEL.owner,
     ].filter(Boolean).join("\n");

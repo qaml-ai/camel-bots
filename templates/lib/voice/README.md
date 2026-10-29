@@ -52,8 +52,8 @@ tried by ear first). Bot code can't pick it yet; the platform does.
 
 ## Commands
 
-Alone in a bot they are `/mochi join` and so on; with other template modules, `/mochi voice join` (set `GROUPED` in
-`commands.ts` to match, below).
+Alone in a bot they are `/mochi join` and so on; with other template modules, `/mochi voice join`. Every line of copy
+names them as they are in this bot (below).
 
 - `join [channel]`: join the caller's voice channel, or the one picked. `leave`: leave (only someone in the call).
 - `ignore-me`: stop hearing me in calls here, or undo it. `ignore member` (Moderate Members): the same for someone else.
@@ -92,10 +92,10 @@ the end of `MIGRATIONS`.
 | Voice-only (no text answers) | `TEXT_REPLIES = false` in `config.ts` |
 | Limits (notes a person, cooldowns, how long things are kept) | `config.ts` |
 
-**Command words in copy.** `COMMANDS` (`commands.ts`) is how every line names a command. `BOT_NAME` is the bot's name
-on camel's shared app (`/mochi …`); set it to `""` on the bot's own app, where commands are top level. `GROUPED` must
-match bot.ts: `false` while voice is the only template module (compose registers its commands without their group),
-`true` once another module joins (`/mochi voice join`).
+**Command words in copy.** `commandWords(core)` (`commands.ts`) is how every line names a command: `core.command`
+says whether this bot has them in the `voice` group, so nothing changes when a module is added. `BOT_NAME` is the
+bot's name on camel's shared app (`/mochi …`); set it to `""` on the bot's own app, where commands are top level.
+Settings help is fixed text, so it names commands by their own name ("its notes command").
 
 ## Things the platform can do now
 
@@ -120,7 +120,7 @@ Still not possible: other bots' speech, and code reading what the bot itself sai
   1. `persona.ts`: replace `CHARACTER` with `export { CHARACTER } from "../character/persona.ts";` and keep `GAMES`.
   2. `instructions.ts`: `import { SHARED_RULES } from "../character/instructions.ts";` and add `...SHARED_RULES,` where
      the comment says.
-  3. `config.ts`: `TEXT_REPLIES = false`. `commands.ts`: `GROUPED = true`.
+  3. `config.ts`: `TEXT_REPLIES = false`.
   Nothing else: `memory.ts` finds the character (`core.module("character")`) and saves and forgets through
   `character:remember` and `character:forget`, so a note made in a call is known in text. `server_info` reads the
   character's What it should know. /settings leaves voice's What it should know, Remembers when asked and Answers

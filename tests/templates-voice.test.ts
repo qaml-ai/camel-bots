@@ -264,8 +264,8 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
     assert.match(textOf(lastMessage(await rig.command("help"))), /`join` Join your voice channel/);
   } finally { rig.close(); }
 
-  // With another template module the commands are grouped: GROUPED (commands.ts) says so to every line of copy.
-  const grouped = await TemplateRig.start(await voiceWith({ "lib/voice/commands.ts": ["export const GROUPED: boolean = false;", "export const GROUPED: boolean = true;"] }, ["voice", "leveling"]), pool);
+  // With another template module the commands are grouped, and every line of copy says so (core.command).
+  const grouped = await TemplateRig.start(["voice", "leveling"], pool);
   try {
     assert.ok(grouped.version.manifest.commands!.filter(command => command.name === "ignore-me").every(command => command.group === "voice"));
     inCall(grouped);

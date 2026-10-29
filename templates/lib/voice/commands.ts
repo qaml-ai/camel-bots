@@ -1,28 +1,34 @@
-// Voice's slash commands, and how people type them: every line of copy names a command through COMMANDS, so renaming
-// one here changes it everywhere.
+// Voice's slash commands, and how people type them: every line of copy names a command through commandWords, so
+// renaming one here changes it everywhere.
 import type { Command } from "camel-bots";
 import { CHARACTER } from "./persona.ts";
+import type { VoiceCore } from "./settings.ts";
 
 export const GROUP = "voice";
 
-/** Each command's name, as its handler and COMMANDS read it. */
+/** Each command's name, as its handler and the copy read it. */
 export const NAMES = {
   join: "join", leave: "leave", ignoreMe: "ignore-me", ignore: "ignore", forgetMe: "forget-me", forget: "forget", notes: "notes",
 } as const;
 
 /**
- * How people type a command. On camel's shared app a bot's commands sit under its name (BOT_NAME, "mochi"); on its own
- * app they are top level, so BOT_NAME is "" there. GROUPED: false while voice is the bot's only template module, since
- * compose then registers its commands without their group (`/mochi join`); set it to true once the bot has another
- * template module, when they become `/mochi voice join` (core's COMMAND_NAMES, founder decision #6).
+ * The bot's name, before its commands on camel's shared app (`/mochi join`). On the bot's own app its commands are top
+ * level: set it to "" there (`/join`).
  */
 export const BOT_NAME: string = CHARACTER.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
-export const GROUPED: boolean = false;
 
-const typed = (name: string) => `/${[BOT_NAME, GROUPED ? GROUP : "", name].filter(Boolean).join(" ")}`;
-
-/** "/mochi join", for copy (copy.ts puts them in backticks). */
-export const COMMANDS = Object.fromEntries(Object.entries(NAMES).map(([key, name]) => [key, typed(name)])) as Record<keyof typeof NAMES, string>;
+/**
+ * How people type its commands now, in backticks, for copy: `/mochi join` in a bot of voice alone, `/mochi voice join`
+ * once it has another template module (core.command follows how compose registered them: founder decision #6).
+ */
+export function commandWords(core: VoiceCore): Record<keyof typeof NAMES, string> {
+  const typed = (name: string) => `\`/${[BOT_NAME, core.command(name, GROUP)].filter(Boolean).join(" ")}\``;
+  return {
+    join: typed(NAMES.join), leave: typed(NAMES.leave), ignoreMe: typed(NAMES.ignoreMe), ignore: typed(NAMES.ignore),
+    forgetMe: typed(NAMES.forgetMe), forget: typed(NAMES.forget), notes: typed(NAMES.notes),
+  };
+}
+export type CommandWords = ReturnType<typeof commandWords>;
 
 /** `voice forget`'s choices. */
 export const FORGET = { calls: "calls", notes: "notes", all: "all" } as const;

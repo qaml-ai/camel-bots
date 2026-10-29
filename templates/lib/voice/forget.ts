@@ -5,7 +5,7 @@ import type { CommandEvent, Ctx } from "camel-bots";
 import { privately } from "../core/index.ts";
 import { callIn, leaveCall } from "./calls.ts";
 import { chatKey } from "./chat.ts";
-import { FORGET } from "./commands.ts";
+import { FORGET, commandWords } from "./commands.ts";
 import { FORGOT } from "./copy.ts";
 import { forgetNotes, forgetServerNotes } from "./memory.ts";
 import { dropLines } from "./notes.ts";
@@ -32,5 +32,5 @@ export async function forgetCommand(event: CommandEvent, ctx: Ctx, core: VoiceCo
   const keys = [`voice-${guild}`, ...chats.map(chatKey)];
   for (const key of keys) await ctx.agent(key, "voice").reset();
   core.log(`forgot call memory: reset ${keys.join(", ")}`);
-  return ctx.reply(privately([what === FORGET.all ? FORGOT.all : FORGOT.calls, left ? FORGOT.leftCall : ""].filter(Boolean).join("\n")));
+  return ctx.reply(privately([what === FORGET.all ? FORGOT.all : FORGOT.calls, left ? FORGOT.leftCall(commandWords(core)) : ""].filter(Boolean).join("\n")));
 }

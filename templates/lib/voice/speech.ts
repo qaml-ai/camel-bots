@@ -8,6 +8,7 @@
 // minute quiet does it ask camel (ctx.voice.list) whether this is a new call.
 import type { Ctx, SpeechEvent } from "camel-bots";
 import { CRISIS_EVERY_MS, HINT_EVERY_MS, TALKS } from "./config.ts";
+import { commandWords } from "./commands.ts";
 import { CALL } from "./copy.ts";
 import { applyIgnore, callIn } from "./calls.ts";
 import { keepLine } from "./notes.ts";
@@ -30,14 +31,15 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
   const notesLine = settings.notes && row.notes_line_since !== row.since;
   if (hint || notesLine) {
     await ctx.sql.exec("update voice_calls set hint_at = ?, notes_line_since = ? where guild_id = ?", hint ? now : row.hint_at, notesLine ? row.since : row.notes_line_since, guild);
-    await ctx.reply([hint ? CALL.hint : "", notesLine ? CALL.notes : ""].filter(Boolean).join("\n"));
+    const words = commandWords(core);
+    await ctx.reply([hint ? CALL.hint(words) : "", notesLine ? CALL.notes(words) : ""].filter(Boolean).join("\n"));
   }
   if (row.outbox) for (const message of await takePosts(ctx, guild, row, now)) await ctx.reply(message);
 
   // People talk, but nobody has talked to it for a while: it goes (a listen-only bot is never talked to).
   if (TALKS && !event.addressed && settings.idleLeave > 0 && now - row.last_addressed_at > settings.idleLeave) {
     await endCall(ctx, guild);
-    await ctx.reply(CALL.quiet);
+    await ctx.reply(CALL.quiet(commandWords(core)));
     await ctx.voice.leave(guild);
     return;
   }

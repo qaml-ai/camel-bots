@@ -2,6 +2,7 @@
 // out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by itself and saying why.
 import type { CommandEvent, Ctx, Message, VoiceCall } from "camel-bots";
 import { errorText, privately } from "../core/index.ts";
+import { commandWords } from "./commands.ts";
 import { BUSY_CALL_MS, GREET_ON_JOIN, TALKS } from "./config.ts";
 import { CALL, JOIN, resting } from "./copy.ts";
 import type { VoiceCore } from "./settings.ts";
@@ -61,15 +62,15 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
   if (here) return ctx.reply(JOIN.moved(target));
   // It can speak first now (ctx.voice.prompt): a hello in its own words, so people hear it arrive.
   if (TALKS && GREET_ON_JOIN) await ctx.voice.prompt(CALL.greeting, { guild }).catch(error => core.log("no greeting:", errorText(error)));
-  return ctx.reply(JOIN.joined(target, (await core.settings(guild)).notes));
+  return ctx.reply(JOIN.joined(target, (await core.settings(guild)).notes, commandWords(core)));
 }
 
-export async function leaveCommand(event: CommandEvent, ctx: Ctx, _core: VoiceCore, guild: string): Promise<unknown> {
+export async function leaveCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   const here = await callIn(ctx, guild);
   if (!here) return ctx.reply(privately(JOIN.notInCall));
   if (await ctx.voice.channelOf(event.user.id, guild) !== here.channel) return ctx.reply(privately(JOIN.notYourCall));
   await leaveCall(ctx, guild);
-  return ctx.reply(JOIN.bye);
+  return ctx.reply(JOIN.bye(commandWords(core)));
 }
 
 /** Leave the server's call (`voice leave`, a tool, `voice forget`): false when it wasn't in one. */

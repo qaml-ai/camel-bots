@@ -1,7 +1,7 @@
 // Voice's settings, as /settings shows them on its "Voice" page (in this order): what each server's staff change.
 // Change a default here. The character, its name and its voice are the bot owner's, in code (persona.ts, config.ts).
+// Help is fixed text, so it names commands by their own name: whether they sit in a group depends on the bot.
 import type { Core, Settings } from "../core/index.ts";
-import { COMMANDS } from "./commands.ts";
 
 const MINUTE = 60_000;
 
@@ -16,7 +16,7 @@ export const SETTINGS = {
   },
   memory: {
     kind: "toggle", label: "Remembers when asked", default: true,
-    help: `It keeps short notes about people who ask it to remember something about themselves. Anyone can clear theirs with ${COMMANDS.forgetMe}.`,
+    help: "It keeps short notes about people who ask it to remember something about themselves. Anyone can clear theirs with its forget-me command.",
   },
   idleLeave: {
     kind: "duration", label: "Leaves a quiet call after", default: 15 * MINUTE, min: 0, max: 240 * MINUTE,
@@ -28,11 +28,11 @@ export const SETTINGS = {
   },
   notes: {
     kind: "toggle", label: "Takes notes of calls", default: false,
-    help: `Keeps what's said in calls as text for 7 days to summarize them. It says so at the start of every call. People who spoke get a summary with ${COMMANDS.notes}.`,
+    help: "Keeps what's said in calls as text for 7 days to summarize them. It says so at the start of every call. People who spoke get a summary with its notes command.",
   },
   notesChannel: {
     kind: "channel", label: "Where call notes go", channelTypes: ["text", "announcement"],
-    help: `After each call, a summary goes here. Pick a channel for the people who use these calls. Empty means only ${COMMANDS.notes}.`,
+    help: "After each call, a summary goes here. Pick a channel for the people who use these calls. Empty means only its notes command.",
   },
 } as const satisfies Settings;
 

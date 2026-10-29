@@ -1,14 +1,13 @@
-// Every fixed word voice posts or replies, in one place. Commands come from COMMANDS (commands.ts), so a rename shows
-// here at once; the character's name from persona.ts.
+// Every fixed word voice posts or replies, in one place. A line that names a command takes `words` (commandWords in
+// commands.ts: how people type them in this bot), so a rename shows here at once; the character's name is persona.ts's.
 import { channelMention, escapeMarkdown, fillTemplate, joinList, plural, timestamp } from "../core/index.ts";
-import { COMMANDS } from "./commands.ts";
+import type { CommandWords } from "./commands.ts";
 import { AUTO_JOIN, IGNORE_MAX, TALKS } from "./config.ts";
 import { CHARACTER } from "./persona.ts";
 
-const code = (command: string) => `\`${command}\``;
 const named = (name: string) => `**${escapeMarkdown(name)}**`;
 const talkToMe = TALKS ? `Say “${CHARACTER.name}” to talk to me.` : "";
-const sendAway = `To send me away, use ${code(COMMANDS.leave)}. To stop me hearing you, use ${code(COMMANDS.ignoreMe)}.`;
+const sendAway = (words: CommandWords) => `To send me away, use ${words.leave}. To stop me hearing you, use ${words.ignoreMe}.`;
 const spaced = (...parts: string[]) => parts.filter(Boolean).join(" ");
 
 /** The next midnight UTC, when the day's AI budget starts again. */
@@ -23,9 +22,9 @@ export const resting = (now = Date.now()) =>
 
 /** Lines posted in the call's own chat (from a speech event, with ctx.reply), and what the voice is asked to say on `voice join`. */
 export const CALL = {
-  hint: `-# ${spaced(talkToMe, sendAway)}`,
-  notes: `-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use ${code(COMMANDS.ignoreMe)}.`,
-  quiet: `I'll head out, since nobody has talked to me for a while. Use ${code(COMMANDS.join)} to bring me back.`,
+  hint: (words: CommandWords) => `-# ${spaced(talkToMe, sendAway(words))}`,
+  notes: (words: CommandWords) => `-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use ${words.ignoreMe}.`,
+  quiet: (words: CommandWords) => `I'll head out, since nobody has talked to me for a while. Use ${words.join} to bring me back.`,
   crisis: "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.",
   greeting: "Someone just brought you into this voice call. Say hello to everyone in one short sentence, in character.",
 };
@@ -35,19 +34,19 @@ const joinsByItself = AUTO_JOIN === true ? "-# I also join by myself when someon
   : Array.isArray(AUTO_JOIN) && AUTO_JOIN.length ? `-# I also join by myself when someone comes into ${joinList(AUTO_JOIN.map(channelMention), "or")}.` : "";
 
 export const JOIN = {
-  joined: (channel: string, notes: boolean) => [spaced(`I'm in ${channelMention(channel)}.`, talkToMe), joinsByItself, notes ? CALL.notes : ""].filter(Boolean).join("\n"),
+  joined: (channel: string, notes: boolean, words: CommandWords) => [spaced(`I'm in ${channelMention(channel)}.`, talkToMe), joinsByItself, notes ? CALL.notes(words) : ""].filter(Boolean).join("\n"),
   already: (channel: string) => spaced(`I'm already in ${channelMention(channel)}.`, talkToMe),
   moved: (channel: string) => `I moved to ${channelMention(channel)}.`,
   elsewhere: (channel: string) => `I'm in a call in ${channelMention(channel)} right now. Come over, or ask them to send me away first.`,
   notInVoice: "Join a voice channel first, or pick one with `channel`.",
   refused: (reason: string) => `I can't join. ${reason.trim().replace(/[.;:,]*$/, "")}.`,
-  bye: `Bye! I'll stay out for 10 minutes unless someone uses ${code(COMMANDS.join)}.`,
+  bye: (words: CommandWords) => `Bye! I'll stay out for 10 minutes unless someone uses ${words.join}.`,
   notInCall: "I'm not in a voice call here.",
   notYourCall: "Only people in the call can send me away. Staff can also disconnect me from the channel.",
 };
 
 export const IGNORE = {
-  on: `Got it. I won't hear you in voice calls in this server, so nothing you say there reaches me. Use ${code(COMMANDS.ignoreMe)} again to undo.`,
+  on: (words: CommandWords) => `Got it. I won't hear you in voice calls in this server, so nothing you say there reaches me. Use ${words.ignoreMe} again to undo.`,
   firstWords: "-# If you're the first to speak when I join a call by myself, I may hear that once.",
   full: `I can tune out ${IGNORE_MAX} people in a call, and this server has more. Yours applies when there's room.`,
   off: "Okay, I can hear you in voice calls here again.",
@@ -63,7 +62,7 @@ export const FORGOT = {
   mine: (count: number) => (count === 0 ? "I had nothing saved about you." : count === 1 ? "Done. I forgot the one note I'd saved about you." : `Done. I forgot the ${count} notes I'd saved about you.`),
   callMemoryStays: "-# What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.",
   calls: "Done. I forgot what was asked in this server's calls and chats.",
-  leftCall: `I left the call to start fresh. Use ${code(COMMANDS.join)} to bring me back.`,
+  leftCall: (words: CommandWords) => `I left the call to start fresh. Use ${words.join} to bring me back.`,
   notes: (count: number) => `Done. I forgot ${plural(count, "note")} about people here.`,
   all: "Done. I forgot everything from this server.",
   characterNotes: "Notes about people are the character's in this bot. Each person clears theirs on its memories card.",
@@ -112,8 +111,8 @@ export const SCORES = {
 export const PANEL = {
   inCall: (channel: string, since: number) => `In a call in ${channelMention(channel)}, since ${timestamp(since)}.`,
   notInCall: "Not in a call right now.",
-  joins: AUTO_JOIN === true ? "Joins by itself when someone comes into any voice channel."
-    : Array.isArray(AUTO_JOIN) && AUTO_JOIN.length ? `Joins by itself in ${joinList(AUTO_JOIN.map(channelMention))}.` : `Joins only when someone uses ${COMMANDS.join}.`,
+  joins: (words: CommandWords) => (AUTO_JOIN === true ? "Joins by itself when someone comes into any voice channel."
+    : Array.isArray(AUTO_JOIN) && AUTO_JOIN.length ? `Joins by itself in ${joinList(AUTO_JOIN.map(channelMention))}.` : `Joins only when someone uses ${words.join}.`),
   ignored: (self: number, moderators: number) => [
     self ? `${plural(self, "member")} asked not to be heard.` : "",
     moderators ? `Moderators tuned out ${moderators}.` : "",
