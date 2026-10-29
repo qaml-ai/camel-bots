@@ -946,8 +946,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.Version, await bots.release(bot, (await body(request, S.Release)).version, session.user.id));
+    const { version, label } = await body(request, S.Release);
+    return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });
+  route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
+    ok(S.Version, await bots.labelVersion((await owned(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
   route("GET", "/api/bots/:id/versions/:version/files", async (_request, params, context) =>
     json(await bots.versionFiles((await owned(context, params)).bot, versionOf(params))));
   route("GET", "/api/bots/:id/versions/:version/files/*path", async (_request, params, context) =>
@@ -1274,6 +1277,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },
+  { method: "PATCH", path: "/api/bots/{id}/versions/{version}", summary: "Label a version (\"1.1\"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it", body: S.VersionLabel, response: S.Version },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files", summary: "A version's files, as released (404 source_not_recorded for versions released before sources were kept)", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },

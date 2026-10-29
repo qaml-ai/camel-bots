@@ -312,7 +312,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     ["POST", `/api/bots/${bot.id}/check`], ["POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" }], ["DELETE", `/api/bots/${bot.id}/preview`],
     ["GET", `/api/bots/${bot.id}/versions`], ["POST", `/api/bots/${bot.id}/release`, {}],
     ["GET", `/api/bots/${bot.id}/versions/1/files`], ["GET", `/api/bots/${bot.id}/versions/1/files/bot.ts`], ["GET", `/api/bots/${bot.id}/versions/1/download`],
-    ["POST", `/api/bots/${bot.id}/versions/1/rollback`],
+    ["POST", `/api/bots/${bot.id}/versions/1/rollback`], ["PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0" }],
     ["GET", `/api/bots/${bot.id}/install`], ["POST", `/api/bots/${bot.id}/bindings`, { guildId: OTHER_GUILD, channelId: CHANNEL }],
     ["GET", `/api/bots/${bot.id}/events`], ["GET", `/api/bots/${bot.id}/logs`], ["GET", `/api/bots/${bot.id}/export`],
   ] as Array<[string, string, unknown?]>) {
@@ -396,7 +396,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await write("NOTES.md", "v1 notes");
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
   assert.deepEqual(released.body, {
-    version: 1, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
+    version: 1, label: null, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
@@ -662,8 +662,23 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await write("bot.ts", source.replace(`"add", description: "Add one"`, `"add", description: "Add one" }, { name: "show", description: "Show"`));
   // The draft's hash agrees with Postgres's however its text is spelled (bytes, not UTF-16 units).
   await write("lib/unicode.ts", "export const party = \"🎉 é ü 中\";");
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body.version, 2);
+  // A label it doesn't take, or one another version has, releases nothing (#499).
+  await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0-Beta" });
+  for (const [label, status] of [["12", 400], ["1.0 final", 400], ["1.0-beta", 409]] as const) {
+    const refused = await call(ana, "POST", `/api/bots/${bot.id}/release`, { label });
+    assert.equal(refused.status, status, `${label}: ${JSON.stringify(refused.body)}`);
+  }
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.nextVersion, 2);
+  const labelled = (await call(ana, "POST", `/api/bots/${bot.id}/release`, { label: "1.1" })).body;
+  assert.deepEqual([labelled.version, labelled.label], [2, "1.1"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.liveLabel, "1.1");
+  // Labels change and come off later; the number stays the version.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/2`, { label: "1.0-BETA" })).body.error.code, "label_taken");
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: null })).body.label, null);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0-beta" })).body.label, "1.0-beta");
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/9`, { label: "9.0" })).status, 404);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; label: string | null }) => [entry.version, entry.label]), [[2, "1.1"], [1, "1.0-beta"]]);
   await remove("lib/unicode.ts");
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean; manifest: unknown }) => [entry.version, entry.released, entry.manifest]),
     [[2, true, { commands: ["add", "show"], schedules: [] }], [1, false, { commands: ["add"], schedules: [] }]]);
@@ -698,7 +713,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack.body));
   assert.deepEqual(await handlersOf(3), ["command"]);
   assert.deepEqual({ ...rolledBack.body, createdAt: undefined }, {
-    version: 3, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
+    version: 3, label: null, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
   });
   const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;

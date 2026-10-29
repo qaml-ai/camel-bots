@@ -30,6 +30,15 @@ function invalidateReleased(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: keys.versions(id) });
 }
 
+/** Give a version a label ("1.1"), or take it off (null). */
+export function useLabelVersion(bot: Bot) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ version, label }: { version: number; label: string | null }) => api.labelVersion(bot.id, version, label),
+    onSuccess: () => void client.invalidateQueries({ queryKey: keys.versions(bot.id) }),
+  });
+}
+
 /** Roll back to a version: a new version made from its code, which the builder's code becomes too. */
 function rollBack(client: QueryClient, bot: Bot, version: number) {
   return api.rollback(bot.id, version).then((released) => {

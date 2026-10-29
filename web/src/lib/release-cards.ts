@@ -1,4 +1,5 @@
 import type { ChatMessage, ToolPart } from "@camelai/run/chat";
+import { versionName } from "@shared/version-label";
 import type { Bot, BotChanges } from "@/api/types";
 import { commandText } from "./commands";
 import { type BotRef, byRef, partBot } from "./current-bot";
@@ -59,7 +60,7 @@ const someOf = (commands: string[]) => listed(commands.length > 4 ? [...commands
  * and removes, else that it updates its code (nothing while the changes load, without `nextVersion`). Never live yet,
  * what it takes for people to use them: publishing, and adding it to a server unless it's in a channel already.
  */
-export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"> & { bindings: readonly unknown[] }, changes: Pick<BotChanges, "files" | "commands"> & Partial<Pick<BotChanges, "nextVersion">>): string {
+export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"> & { bindings: readonly unknown[] }, changes: Pick<BotChanges, "files" | "commands"> & Partial<Pick<BotChanges, "nextVersion" | "liveLabel">>): string {
   const added = changes.commands.added.map((name) => commandText(bot, name));
   const removed = changes.commands.removed.map((name) => commandText(bot, name));
   if (bot.releasedVersion === null) {
@@ -67,7 +68,7 @@ export function publishSummary(bot: Pick<Bot, "name" | "app" | "releasedVersion"
   }
   const does = [...(added.length ? [`adds ${someOf(added)}`] : []), ...(removed.length ? [`removes ${someOf(removed)}`] : [])];
   const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
-  return `Version ${bot.releasedVersion} is live right now.${what && changes.nextVersion !== undefined ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
+  return `${versionName(bot.releasedVersion, changes.liveLabel, { capital: true })} is live right now.${what && changes.nextVersion !== undefined ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
 }
 
 const KEY = "camel-bots:release-cards";

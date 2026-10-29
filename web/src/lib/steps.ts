@@ -116,6 +116,7 @@ export const STEPS: Record<string, Step> = {
   failures: same("Looking at what has been failing", "Looked at what has been failing"),
   versions: same("Looking at its versions", "Looked at its versions"),
   read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
+  label_version: same("Labelling a version", "Labelled a version"),
   create_bot: (args) => {
     const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : "a bot";
     return same(`Making ${name}`, `Made ${name}`, `Couldn't make ${name}`);

@@ -1,4 +1,5 @@
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
+import { labelProblem } from "@shared/version-label";
 import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
@@ -104,9 +105,16 @@ function statusOf(entry: MockBot): Bot["status"] {
 }
 function versionView(entry: MockBot, version: MockVersion): Version {
   return {
-    version: version.version, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] },
+    version: version.version, label: version.label ?? null, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] },
     releasedBy: version.files ? { id: ME.id, name: ME.name } : null, hasSources: !!version.files, rolledBackFrom: version.rolledBackFrom ?? null,
   };
+}
+/** As the server's: a bad label is 400, one another version has (ignoring case) 409 label_taken. */
+function checkLabel(entry: MockBot, label: string, version?: number) {
+  const problem = labelProblem(label);
+  if (problem) throw new ApiError(400, "invalid_request", problem);
+  const taken = entry.versions.find((other) => other.version !== version && other.label?.toLowerCase() === label.toLowerCase());
+  if (taken) throw new ApiError(409, "label_taken", `Version ${taken.version} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
 }
 function versionSources(entry: MockBot, number: number): Record<string, string> {
   const version = entry.versions.find((candidate) => candidate.version === number);
@@ -609,18 +617,33 @@ export const mockApi: Api = {
     const entry = find(id);
     return entry.versions.map((version) => versionView(entry, version)).reverse();
   },
-  async release(id, version) {
+  async release(id, version, label) {
     await latency();
     const entry = find(id);
     let target = entry.versions.find((candidate) => candidate.version === version);
     if (version !== undefined && !target) throw new ApiError(404, "not_found", `There's no version ${version}.`);
+    if (label !== undefined) checkLabel(entry, label, version);
     if (!target) {
       if (!entry.commands.length) throw new ApiError(422, "draft_invalid", "Your bot has no commands yet. Ask the builder to make some.");
       target = { version: (entry.versions.at(-1)?.version ?? 0) + 1, createdAt: Date.now(), commands: [...entry.commands], files: { ...entry.files } };
       entry.versions.push(target);
     }
+    if (label !== undefined) target.label = label;
     entry.bot.releasedVersion = target.version;
     entry.bot.status = statusOf(entry);
+    touch(entry);
+    return versionView(entry, target);
+  },
+  async labelVersion(id, version, label) {
+    await latency();
+    const entry = find(id);
+    const target = entry.versions.find((candidate) => candidate.version === version);
+    if (!target) throw new ApiError(404, "not_found", `No version ${version}`);
+    if (label === null) delete target.label;
+    else {
+      checkLabel(entry, label, version);
+      target.label = label;
+    }
     touch(entry);
     return versionView(entry, target);
   },
@@ -682,7 +705,7 @@ export const mockApi: Api = {
     if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
     const before = live?.commands ?? [];
     const commands = { added: entry.commands.filter((name) => !before.includes(name)), removed: before.filter((name) => !entry.commands.includes(name)) };
-    return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
+    return { live: entry.bot.releasedVersion, liveLabel: live?.label ?? null, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
   },
   async nextSteps(id) {
     await latency();

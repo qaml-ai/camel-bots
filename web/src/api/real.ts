@@ -150,7 +150,8 @@ export const realApi: Api = {
   nextSteps: (id) => json(nextStepsSchema, "GET", `/api/bots/${enc(id)}/next-steps`),
   hello: async (id) => (await json(helloSchema, "GET", `/api/bots/${enc(id)}/hello`)).offer,
   helloAction: async (id, action) => (await json(helloResultSchema, "POST", `/api/bots/${enc(id)}/hello`, { action })).url,
-  release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
+  release: (id, version, label) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, { ...(version === undefined ? {} : { version }), ...(label === undefined ? {} : { label }) }),
+  labelVersion: (id, version, label) => json(versionSchema, "PATCH", `/api/bots/${enc(id)}/versions/${version}`, { label }),
   rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
   versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),
   async versionFile(id, version, path) {

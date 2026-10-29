@@ -359,14 +359,20 @@ export const VoiceTestHeard = z.object({
 }).meta({ id: "VoiceTestHeard" });
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
-  version: z.number().int(), createdAt: z.string().describe("ISO 8601"),
+  version: z.number().int(), label: z.string().nullable().describe("Its label (\"1.1\", \"2.0-beta\"), shown beside its number; null without one"),
+  createdAt: z.string().describe("ISO 8601"),
   released: z.boolean().describe("Whether it is the version the bot runs now"), manifest: ManifestSummary,
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
   warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),
 }).meta({ id: "Version" });
-export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
+const versionLabel = z.string().describe("Letters, digits, \".\", \"-\", \"_\" or \"+\", 1 to 20, starting with a letter or digit, not only digits (src/shared/version-label.ts); unique per bot, ignoring case");
+export const Release = z.object({
+  version: z.number().int().positive().optional(),
+  label: versionLabel.optional().describe("A label for the version released (400 when it isn't one, 409 label_taken when another version has it)"),
+}).meta({ id: "Release" });
+export const VersionLabel = z.object({ label: versionLabel.nullable().describe("The label, or null to take it off") }).meta({ id: "VersionLabel" });
 
 export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
 export const NextSteps = z.object({
@@ -471,6 +477,7 @@ const botToken = z.string().trim().min(1).max(200);
 export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
 export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
+  liveLabel: z.string().nullable().describe("The live version's label, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
   capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"]), added: z.boolean().describe("Not in the live version") }))

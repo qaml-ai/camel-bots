@@ -899,6 +899,8 @@ export type PreviewSchedule = z.infer<typeof previewScheduleSchema>;
 
 export const versionSchema = z.object({
   version: z.number(),
+  /** Its label ("1.1"), shown beside its number; null without one (or from an older server). */
+  label: z.string().nullable().optional().transform((label) => label ?? null),
   createdAt: time,
   /** The version the bot runs now. */
   released: z.boolean(),
@@ -915,6 +917,8 @@ export type Version = z.output<typeof versionSchema>;
 /** What publishing now would release: the next version, and the code files and commands changed since the live one. */
 export const botChangesSchema = z.object({
   live: z.number().nullable(),
+  /** The live version's label; null without one (or from an older server). */
+  liveLabel: z.string().nullable().optional().transform((label) => label ?? null),
   nextVersion: z.number(),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */

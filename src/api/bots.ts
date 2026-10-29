@@ -22,6 +22,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
@@ -1132,7 +1133,7 @@ export class Bots {
    * kept), and the commands it adds and removes.
    */
   async changes(bot: string) {
-    const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select version from bot_releases where bot = $1", [bot])]);
+    const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select r.version, v.label from bot_releases r join bot_versions v using (bot, version) where r.bot = $1", [bot])]);
     const version: number | null = live.rows[0]?.version ?? null;
     const before = version === null ? {} : codeOf((await this.deps.drafts.version(bot, version)) ?? {});
     const files: Array<{ path: string; change: "added" | "changed" | "removed" }> = [];
@@ -1157,7 +1158,7 @@ export class Bots {
       commands.added = now.filter(name => !before.includes(name));
       commands.removed = before.filter(name => !now.includes(name));
     }
-    return { live: version, nextVersion: next, files, capabilities, commands };
+    return { live: version, liveLabel: version === null ? null : (live.rows[0]?.label ?? null), nextVersion: next, files, capabilities, commands };
   }
 
   /** The saved code's sources (its notes left out). */
@@ -1893,7 +1894,7 @@ export class Bots {
 
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
-      select v.version, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
+      select v.version, v.label, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
         v.snapshot is not null as has_sources
       from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
       where v.bot = $1 order by v.version desc`, [bot]);
@@ -1913,10 +1914,32 @@ export class Bots {
     return checked.ok ? null : "The heal check failed";
   }
 
-  /** Release saved code once it checks clean, or an existing version. A heal also checks its scope and live base. */
-  async release(bot: string, version?: number, user?: string, healBase?: number) {
+  /**
+   * Give a version a label (src/shared/version-label.ts), or take it off with null. 400 for a label that isn't one, 404
+   * for no such version, 409 label_taken when another of the bot's versions has it.
+   */
+  async labelVersion(bot: string, version: number, label: string | null) {
+    if (label !== null) await this.checkLabel(bot, label, version);
+    const set = await labelled(label, () => this.deps.versions.setLabel(bot, version, label));
+    if (!set) throw notFound(`No version ${version}`);
+    return (await this.listVersions(bot)).find(entry => entry.version === version)!;
+  }
+
+  private async checkLabel(bot: string, label: string, version?: number) {
+    const problem = labelProblem(label);
+    if (problem) throw badRequest(problem);
+    const { rows: [taken] } = await this.deps.db.query("select version from bot_versions where bot = $1 and lower(label) = lower($2) and version is distinct from $3", [bot, label, version ?? null]);
+    if (taken) throw labelTaken(label, taken.version);
+  }
+
+  /**
+   * Release saved code once it checks clean, or an existing version, with `label` when given (checked first: a bad or
+   * taken one releases nothing). A heal also checks its scope and live base.
+   */
+  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
     let number = version;
     let warnings: string[];
+    if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.deps.drafts.saved(bot);
@@ -1935,11 +1958,14 @@ export class Bots {
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved.files, saved.snapshot);
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
+      number = (await labelled(label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
+        sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}), ...(label !== undefined ? { label } : {}),
+      }))).version;
       warnings = modelWarnings(bundled.manifest, sources);
     } else {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
+      if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
     if (healBase !== undefined) {
@@ -2568,9 +2594,20 @@ const cursorOf = (cursor: string) => {
   return cursor;
 };
 
-function versionView(row: { version: number; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
+const labelTaken = (label: string, version?: number) => new ApiError(409, "label_taken", `${version ? `Version ${version}` : "Another version"} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
+
+/** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
+async function labelled<T>(label: string | null, write: () => Promise<T>): Promise<T> {
+  try { return await write(); }
+  catch (error) {
+    if (label !== null && (error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "bot_versions_label") throw labelTaken(label);
+    throw error;
+  }
+}
+
+function versionView(row: { version: number; label: string | null; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
   return {
-    version: row.version, createdAt: iso(row.created_at), released: row.released,
+    version: row.version, label: row.label, createdAt: iso(row.created_at), released: row.released,
     releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
     hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
     manifest: { commands: (row.manifest.commands ?? []).map(command => commandPath(command)), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },

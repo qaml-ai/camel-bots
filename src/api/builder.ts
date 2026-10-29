@@ -2539,6 +2539,18 @@ export class Builder {
           };
         },
       }),
+      label_version: tool({
+        description: "Give one of a bot's versions a label shown beside its number (\"1.1\", \"2.0\"; versions shows them), or take it off (null). Only when the person asks: the number stays what the version is. Letters, digits, . - _ +, not only digits, 20 at most; unique per bot.",
+        input: schema.Object({
+          bot,
+          version: schema.Integer({ description: "The version's number (versions)", minimum: 1 }),
+          label: schema.Union([schema.String({ maxLength: 20 }), schema.Null()], { description: "The label, or null to take it off" }),
+        }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          return { bot: found, version: await bots.labelVersion(found.id, args.version, args.label) };
+        },
+      }),
       read_version_file: tool({
         description: "One file of a bot's released version, as it was released (read only). To bring old code back, open the bot, write it into /bot and save.",
         input: schema.Object({
@@ -3002,6 +3014,7 @@ export class Builder {
           bot: botId,
           version: schema.Optional(schema.Integer({ description: "An earlier version to release again; by default a new one from the saved code", minimum: 1 })),
           summary: schema.Optional(schema.String({ description: "What changed, for the person's card: a sentence", maxLength: 200 })),
+          label: schema.Optional(schema.String({ description: "A label for it beside its number, only when the person names one (\"1.1\", \"2.0\"): letters, digits, . - _ +, not only digits; unique per bot", maxLength: 20 })),
         }),
         needsApproval: true,
         // A release bundles and typechecks the bot: as long as a preview may take.
@@ -3015,7 +3028,7 @@ export class Builder {
               let released;
               try {
                 if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-                released = await bots.release(found.id, args.version, caller.owner, heal?.version);
+                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label);
               } catch (error) {
                 if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
                 throw error;

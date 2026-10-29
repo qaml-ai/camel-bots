@@ -2260,6 +2260,62 @@
         }
       }
     },
+    "/api/bots/{id}/versions/{version}": {
+      "patch": {
+        "summary": "Label a version (\"1.1\"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it",
+        "operationId": "patchApiBotsBy_idVersionsBy_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionLabel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/versions/{version}/files": {
       "get": {
         "summary": "A version's files, as released (404 source_not_recorded for versions released before sources were kept)",
@@ -5571,6 +5627,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "label": {
+            "nullable": true,
+            "description": "Its label (\"1.1\", \"2.0-beta\"), shown beside its number; null without one",
+            "type": "string"
+          },
           "createdAt": {
             "type": "string",
             "description": "ISO 8601"
@@ -5638,6 +5699,7 @@
         },
         "required": [
           "version",
+          "label",
           "createdAt",
           "released",
           "manifest",
@@ -5654,8 +5716,25 @@
             "minimum": 0,
             "exclusiveMinimum": true,
             "maximum": 9007199254740991
+          },
+          "label": {
+            "description": "A label for the version released (400 when it isn't one, 409 label_taken when another version has it)",
+            "type": "string"
           }
         }
+      },
+      "VersionLabel": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "nullable": true,
+            "description": "The label, or null to take it off",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ]
       },
       "InstallLink": {
         "type": "object",
@@ -6299,6 +6378,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "liveLabel": {
+            "nullable": true,
+            "description": "The live version's label, or null",
+            "type": "string"
+          },
           "nextVersion": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -6396,6 +6480,7 @@
         },
         "required": [
           "live",
+          "liveLabel",
           "nextVersion",
           "files",
           "capabilities",

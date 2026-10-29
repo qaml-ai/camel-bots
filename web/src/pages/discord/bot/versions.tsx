@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
+import { labelProblem, VERSION_LABEL } from "@shared/version-label";
 import type { Bot, Version } from "@/api";
-import { useVersions } from "@/api/queries";
+import { errorText, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { commandText } from "@/lib/commands";
 import { liveVersion, notPublished } from "@/lib/release-state";
 import { cn } from "@/lib/utils";
-import { usePending, useRelease, useRollback } from "../../bot/use-publish";
+import { useLabelVersion, usePending, useRelease, useRollback } from "../../bot/use-publish";
 import { useConfirmFocus } from "./confirm-focus";
 import { small } from "./problems";
 
@@ -15,6 +17,58 @@ const day = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "s
 /** A small label beside a version: Live, Not published. */
 export function Tag({ live, children }: { live?: boolean; children: string }) {
   return <span className={cn("ml-2 rounded px-1.5 py-px text-[11px] font-bold uppercase", live ? "bg-success/18 text-[#57d38c]" : "bg-secondary text-foreground")}>{children}</span>;
+}
+
+/**
+ * A version's label ("1.1"), edited in its row: Save, Remove (when it has one) or Cancel. The number stays the version's
+ * own; the label only names it (src/shared/version-label.ts).
+ */
+function LabelForm({ bot, version, onDone }: { bot: Bot; version: Version; onDone: () => void }) {
+  const [text, setText] = useState(version.label ?? "");
+  const label = useLabelVersion(bot);
+  const id = useId();
+  const trimmed = text.trim();
+  const problem = trimmed ? labelProblem(trimmed) : null;
+  const save = (value: string | null) => label.mutate({ version: version.version, label: value }, { onSuccess: onDone });
+  return (
+    <form
+      aria-label={`Label version ${version.version}`}
+      className="flex basis-full flex-wrap items-center justify-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!problem) save(trimmed || null);
+      }}
+    >
+      <Input
+        autoFocus
+        aria-label="Label"
+        aria-describedby={id}
+        aria-invalid={!!problem || label.isError}
+        maxLength={VERSION_LABEL.max}
+        placeholder="1.1"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onDone();
+        }}
+        className="h-7 w-28 font-mono text-[13px]"
+      />
+      <Button type="submit" variant="blurple" className={small} disabled={label.isPending || !!problem || trimmed === (version.label ?? "")}>
+        Save
+      </Button>
+      {version.label ? (
+        <Button type="button" variant="grey" className={small} disabled={label.isPending} onClick={() => save(null)}>
+          Remove
+        </Button>
+      ) : null}
+      <Button type="button" variant="text-link" className={small} onClick={onDone}>
+        Cancel
+      </Button>
+      <span id={id} role={problem || label.isError ? "alert" : undefined} className={cn("basis-full text-right text-[13px]", problem || label.isError ? "text-dc-red-text" : "text-muted-foreground")}>
+        {problem ?? (label.isError ? errorText(label.error) : "A name shown beside its number, like 1.1 or 2.0.")}
+      </span>
+    </form>
+  );
 }
 
 /**
@@ -27,6 +81,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   const rollback = useRollback(bot);
   const pending = usePending(bot) > 0;
   const [confirming, setConfirming] = useState<number | null>(null);
+  const [labeling, setLabeling] = useState<number | null>(null);
   const focus = useConfirmFocus();
   const question = useId();
   if (versions.isPending) return <Skeleton className="h-40 rounded-xl" />;
@@ -99,8 +154,14 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
             <div className="grid min-w-0 flex-1 gap-0.5">
               <div>
                 <b className="font-semibold text-dc-strong">Version {version.version}</b>
+                {version.label ? <span className="ml-2 rounded bg-secondary px-1.5 py-px font-mono text-[12px] text-dc-strong">{version.label}</span> : null}
                 {isLive ? <Tag live>Live</Tag> : null}
                 {newer ? <Tag>Not published</Tag> : null}
+                {labeling !== version.version ? (
+                  <Button variant="text-link" className={cn(small, "ml-1")} onClick={() => setLabeling(version.version)}>
+                    {version.label ? "Edit label" : "Add label"}
+                  </Button>
+                ) : null}
               </div>
               <span className="text-[13px] text-muted-foreground">
                 {commands || "No commands"} · {day(version.createdAt)}
@@ -108,6 +169,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
               </span>
             </div>
             {action(version)}
+            {labeling === version.version ? <LabelForm bot={bot} version={version} onDone={() => setLabeling(null)} /> : null}
           </li>
         );
       })}

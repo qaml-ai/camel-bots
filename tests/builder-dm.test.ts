@@ -533,6 +533,8 @@ test("a Publish card says what it changes for people using the bot, as the web c
   assert.equal(publishSummary(mochi, changes(["a", "b", "c", "d", "e", "f", "g"])), "Version 2 is live right now. Version 3 adds /mochi a, /mochi b, /mochi c, /mochi d and 3 more.");
   // On its own app, its commands are top-level.
   assert.equal(publishSummary({ ...mochi, app: { id: "1" } }, changes(["Roll"])), "Version 2 is live right now. Version 3 adds /roll.");
+  // The live version's label, beside its number (#499).
+  assert.equal(publishSummary(mochi, { ...changes([]), liveLabel: "1.1" }), "Version 2 (1.1) is live right now. Version 3 updates its code.");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {

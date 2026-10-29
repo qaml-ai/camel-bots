@@ -732,6 +732,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Label a version ("1.1"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it */
+        patch: operations["patchApiBotsBy_idVersionsBy_version"];
+        trace?: never;
+    };
     "/api/bots/{id}/versions/{version}/files": {
         parameters: {
             query?: never;
@@ -1872,6 +1889,8 @@ export interface components {
         };
         Version: {
             version: number;
+            /** @description Its label ("1.1", "2.0-beta"), shown beside its number; null without one */
+            label: string | null;
             /** @description ISO 8601 */
             createdAt: string;
             /** @description Whether it is the version the bot runs now */
@@ -1894,6 +1913,12 @@ export interface components {
         };
         Release: {
             version?: number;
+            /** @description A label for the version released (400 when it isn't one, 409 label_taken when another version has it) */
+            label?: string;
+        };
+        VersionLabel: {
+            /** @description The label, or null to take it off */
+            label: string | null;
         };
         InstallLink: {
             url: string;
@@ -2093,6 +2118,8 @@ export interface components {
         BotChanges: {
             /** @description The live version, or null */
             live: number | null;
+            /** @description The live version's label, or null */
+            liveLabel: string | null;
             /** @description The number publishing now would give */
             nextVersion: number;
             /** @description Code files changed since the live version (notes left out) */
@@ -4103,6 +4130,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Release"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Version"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiBotsBy_idVersionsBy_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionLabel"];
             };
         };
         responses: {

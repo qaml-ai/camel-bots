@@ -127,8 +127,10 @@ export interface Api {
   versionFile(id: string, version: number, path: string): Promise<string>;
   /** A zip of the version's files. */
   versionDownloadUrl(id: string, version: number): string;
-  /** Releases a version, or bundles the draft into a new one when none is given. */
-  release(id: string, version?: number): Promise<Version>;
+  /** Releases a version, or bundles the draft into a new one when none is given; `label` names it ("1.1"). */
+  release(id: string, version?: number, label?: string): Promise<Version>;
+  /** Gives a version a label ("1.1"), or takes it off (null): 409 label_taken when another version has it. */
+  labelVersion(id: string, version: number, label: string | null): Promise<Version>;
   /** Releases a new version made from `version`'s code, which becomes the builder's code too. */
   rollback(id: string, version: number): Promise<Version>;
 
