@@ -1,12 +1,14 @@
 // Notes from text staff already wrote: a channel (#rules, #faq) whose notes then follow its new posts, edits and
 // deletes, and a .txt or .md file in the export's format. Imports read only trusted authors (IMPORT_FROM): the
 // server's owner, bots, the person importing, staff who imported that channel before, and people with a staff role.
+// Embeds count as text (a bot's rules embed), so only pictures can't be read.
 import type { Attachment, CommandEvent, Ctx, FetchedMessage, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReceivedEmbed } from "camel-bots";
 import { channelMention, escapeMarkdown, fillTemplate, fitText, privately } from "../core/index.ts";
 import { COPY, IMPORT_FROM, LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { allNotes, notesFromMessage, type Note } from "./store.ts";
 import { changeNote, ensureState, removeNotes, saveNote, tipFor } from "./notes.ts";
+import { named } from "./views.ts";
 
 export interface Piece { title: string; body: string; also: string }
 
@@ -19,14 +21,12 @@ const plainTitle = (line: string) => fitText(line.replace(/[*_#`>|~]/g, "").repl
 
 /** A piece too long for one note, split at paragraphs (then lines) into notes of LIMITS.noteChars. */
 function fitPieces(title: string, body: string, also = ""): Piece[] {
-  if (body.length <= LIMITS.noteChars) return [{ title, body, also }];
   const parts: string[] = [];
-  let part = "";
-  for (const paragraph of body.split(/\n\s*\n|\n/)) {
-    if (part && part.length + paragraph.length + 2 > LIMITS.noteChars) { parts.push(part); part = ""; }
-    part = part ? `${part}\n\n${paragraph}` : paragraph;
+  for (const paragraph of body.length > LIMITS.noteChars ? body.split(/\n\s*\n|\n/) : [body]) {
+    const last = parts.length - 1;
+    if (last >= 0 && parts[last]!.length + paragraph.length + 2 <= LIMITS.noteChars) parts[last] += `\n\n${paragraph}`;
+    else parts.push(paragraph);
   }
-  if (part) parts.push(part);
   return parts.map((text, index) => ({ title: index ? fitText(`${title} (${index + 1})`, 100) : title, body: fitText(text, LIMITS.noteChars), also }));
 }
 
@@ -36,48 +36,36 @@ function fitPieces(title: string, body: string, also = ""): Piece[] {
  */
 export function splitNotes(text: string): Piece[] {
   const lines = text.replace(/\r/g, "").split("\n");
-  const headings = lines.filter(line => HEADING.test(line)).length;
-  const numbered = lines.filter(line => NUMBERED.test(line)).length;
-  const sections: Array<{ title: string | null; lines: string[]; raw: string[] }> = [{ title: null, lines: [], raw: [] }];
+  const headings = lines.some(line => HEADING.test(line));
+  const numbered = !headings && lines.filter(line => NUMBERED.test(line)).length >= 2;
+  const sections: Array<{ title: string; body: string[]; size: number }> = [{ title: "", body: [], size: 0 }];
   for (const line of lines) {
     const heading = headings ? HEADING.exec(line) : null;
-    const item = !headings && numbered >= 2 ? NUMBERED.exec(line) : null;
-    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? ""), lines: [], raw: [line] });
-    else if (item) {
-      const words = plainTitle(item[2]!).split(" ").slice(0, 6).join(" ");
-      sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words }), lines: [item[2]!], raw: [line] });
-    } else {
-      sections[sections.length - 1]!.lines.push(line);
-      sections[sections.length - 1]!.raw.push(line);
-    }
+    const item = numbered ? NUMBERED.exec(line) : null;
+    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? ""), body: [], size: line.length });
+    else if (item) sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words: plainTitle(item[2]!).split(" ").slice(0, 6).join(" ") }), body: [item[2]!], size: 0 });
+    else sections[sections.length - 1]!.body.push(line);
   }
-  const pieces: Piece[] = [];
-  for (const section of sections) {
-    const body = section.lines.join("\n").trim();
-    if (!body || section.raw.join("\n").trim().length < 20) continue;
-    pieces.push(...fitPieces(section.title || plainTitle(body.split("\n")[0]!), body));
-  }
-  return pieces;
+  return sections.flatMap(section => {
+    const body = section.body.join("\n").trim();
+    return body && section.size + body.length + 1 >= 20 ? fitPieces(section.title || plainTitle(body.split("\n")[0]!), body) : [];
+  });
 }
 
 /** A file's notes: `## ` lines start notes and "Also asked as:" fills their other ways; or Q: and A: pairs; or as a message. */
 export function parseFile(text: string): Piece[] {
   const lines = text.replace(/\r/g, "").split("\n");
-  const pieces: Piece[] = [];
-  const isAlso = (line: string) => line.trim().toLowerCase().startsWith(COPY.alsoAsked.toLowerCase());
-  const starts = lines.some(line => /^##\s+\S/.test(line)) ? /^##\s+(.+)$/ : lines.some(line => /^\s*q\s*:/i.test(line)) ? /^\s*q\s*:\s*(.+)$/i : null;
-  if (!starts) return splitNotes(text);
-  let current: { title: string; body: string[]; also: string } | null = null;
-  const close = () => { if (current && current.body.join("\n").trim()) pieces.push(...fitPieces(fitText(current.title, 100), current.body.join("\n").trim(), current.also)); };
+  const start = lines.some(line => /^##\s+\S/.test(line)) ? /^##\s+(.+)$/ : lines.some(line => /^\s*q\s*:/i.test(line)) ? /^\s*q\s*:\s*(.+)$/i : null;
+  if (!start) return splitNotes(text);
+  const notes: Array<{ title: string; body: string[]; also: string }> = [];
   for (const line of lines) {
-    const start = starts.exec(line);
-    if (start) { close(); current = { title: start[1]!.trim(), body: [], also: "" }; continue; }
-    if (!current) continue;
-    if (isAlso(line)) current.also = line.trim().slice(COPY.alsoAsked.length).trim();
-    else current.body.push(line.replace(/^\s*a\s*:\s*/i, ""));
+    const opened = start.exec(line);
+    const note = notes[notes.length - 1];
+    if (opened) notes.push({ title: fitText(opened[1]!.trim(), 100), body: [], also: "" });
+    else if (note && line.trim().toLowerCase().startsWith(COPY.alsoAsked.toLowerCase())) note.also = line.trim().slice(COPY.alsoAsked.length).trim();
+    else note?.body.push(line.replace(/^\s*a\s*:\s*/i, ""));
   }
-  close();
-  return pieces;
+  return notes.flatMap(note => (note.body.join("\n").trim() ? fitPieces(note.title, note.body.join("\n").trim(), note.also) : []));
 }
 
 /** Every note in the file format imports read back. */
@@ -85,12 +73,10 @@ export function exportText(notes: readonly Note[]): string {
   return `${notes.map(note => `## ${note.title}\n${note.body}${note.also ? `\n${COPY.alsoAsked} ${note.also}` : ""}`).join("\n\n")}\n`;
 }
 
-/** An embed's words, as a message's would be: its title a heading, its fields bold lines. */
-function embedText(embed: ReceivedEmbed): string {
-  return [embed.title ? `## ${embed.title}` : "", embed.description ?? "", ...(embed.fields ?? []).map(field => `**${field.name}**\n${field.value}`)]
-    .filter(Boolean).join("\n");
-}
-export const messageText = (content: string, embeds: readonly ReceivedEmbed[] = []) => [content, ...embeds.map(embedText)].filter(text => text.trim()).join("\n");
+/** A message's words, its embeds' too (their titles as headings, fields as bold lines). */
+const messageText = (content: string, embeds: readonly ReceivedEmbed[] = []) => [content, ...embeds.flatMap(embed => [
+  embed.title ? `## ${embed.title}` : "", embed.description ?? "", ...(embed.fields ?? []).map(field => `**${field.name}**\n${field.value}`),
+])].filter(text => text.trim()).join("\n");
 
 /** UTF-8 bytes of a text (a file to attach), and back. */
 export function utf8(text: string): Uint8Array {
@@ -111,12 +97,13 @@ async function syncMessage(ctx: Ctx, guild: string, channel: string, message: st
   const counts = { updated: 0, added: 0, removed: 0, full: false };
   for (const [index, piece] of pieces.entries()) {
     const note = old[index];
-    if (note) {
-      if (note.title === piece.title && note.body === piece.body) continue;
+    if (note && (note.title !== piece.title || note.body !== piece.body)) {
       await changeNote(ctx, guild, note.id, { ...piece, also: note.also }, false);
       counts.updated++;
-    } else if ((await saveNote(ctx, guild, { ...piece, source: "import", channel, message, ...(author ? { author } : {}) })) === null) counts.full = true;
-    else counts.added++;
+    } else if (!note) {
+      if ((await saveNote(ctx, guild, { ...piece, source: "import", channel, message, author })) === null) counts.full = true;
+      else counts.added++;
+    }
   }
   const extra = old.slice(pieces.length).map(note => note.id);
   await removeNotes(ctx, guild, extra);
@@ -124,66 +111,58 @@ async function syncMessage(ctx: Ctx, guild: string, channel: string, message: st
   return counts;
 }
 
+/** Who is trusted in a synced channel: their new posts and edits there make notes (one kv read). */
 const trustKey = (guild: string, channel: string) => `helpdesk:sync:${guild}:${channel}`;
-
-/** The newest LIMITS.importMessages messages of a channel, oldest first, 100 at a time while the event has time. */
-async function readChannel(ctx: Ctx, core: HelpdeskCore, channel: string): Promise<{ messages: FetchedMessage[]; all: boolean }> {
-  const messages: FetchedMessage[] = [];
-  let before: string | undefined;
-  while (messages.length < LIMITS.importMessages) {
-    const page = await ctx.discord.fetchMessages(channel, { limit: 100, ...(before ? { before } : {}) });
-    messages.unshift(...page);
-    if (page.length < 100) return { messages, all: true };
-    before = page[0]!.id;
-    if (core.timeLeft() < 8_000) break;
-  }
-  return { messages, all: false };
-}
-
-/** Who an import trusts: those named, bots, and (IMPORT_FROM "trusted") the owner and people with a staff role. */
-async function trustedIn(core: HelpdeskCore, guild: string, messages: readonly FetchedMessage[], named: Set<string>): Promise<Set<string>> {
-  const trusted = new Set(named);
-  let checks = 0;
-  for (const { author } of messages) {
-    if (trusted.has(author.id) || author.bot) continue;
-    if (IMPORT_FROM === "anyone") trusted.add(author.id);
-    else if (checks++ < ROLE_CHECKS && core.timeLeft() > 5_000 && (await core.isStaff(guild, author.id))) trusted.add(author.id);
-  }
-  return trusted;
-}
+const trusted = async (ctx: Ctx, guild: string, channel: string, user: string) =>
+  IMPORT_FROM === "anyone" || ((await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? []).includes(user);
 
 async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: { id: string; name: string }): Promise<string> {
   const where = channelMention(channel);
-  const read = await readChannel(ctx, core, channel).catch(error => { console.warn(`[helpdesk] import of ${channel}: ${error}`); return null; });
-  if (!read) return fillTemplate(COPY.cantRead, { channel: where });
+  // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
+  const messages: FetchedMessage[] = [];
+  let all = false;
+  try {
+    while (messages.length < LIMITS.importMessages && core.timeLeft() > 8_000) {
+      const page = await ctx.discord.fetchMessages(channel, { limit: 100, ...(messages[0] ? { before: messages[0].id } : {}) });
+      messages.unshift(...page);
+      if (page.length < 100) { all = true; break; }
+    }
+  } catch (error) {
+    console.warn(`[helpdesk] import of ${channel}: ${error}`);
+    return fillTemplate(COPY.cantRead, { channel: where });
+  }
   const before = (await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? [];
   const owner = await ctx.discord.getServer(guild).then(server => [server.owner], () => []);
-  const trusted = await trustedIn(core, guild, read.messages, new Set([...before, by.id, ...owner]));
+  const people = new Set([...before, by.id, ...owner]);
+  let checks = 0;
+  for (const { author } of messages) {
+    if (people.has(author.id) || author.bot) continue;
+    if (IMPORT_FROM === "anyone" || (checks++ < ROLE_CHECKS && core.timeLeft() > 5_000 && (await core.isStaff(guild, author.id)))) people.add(author.id);
+  }
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
-  for (const message of read.messages) {
+  for (const message of messages) {
     const text = messageText(message.content, message.embeds);
-    if (!message.author.bot && !trusted.has(message.author.id)) { if (text.trim()) totals.skipped++; continue; }
-    if (!text.trim()) { if (message.attachments?.length) totals.pictures++; continue; }
-    const pieces = splitNotes(text);
-    const done = await syncMessage(ctx, guild, channel, message.id, pieces, existing.filter(note => note.source_message === message.id), message.author);
-    totals.updated += done.updated; totals.added += done.added; totals.removed += done.removed; totals.full ||= done.full;
-    if (pieces.length) totals.used++;
+    if (!message.author.bot && !people.has(message.author.id)) totals.skipped += text.trim() ? 1 : 0;
+    else if (!text.trim()) totals.pictures += message.attachments?.length ? 1 : 0;
+    else {
+      const pieces = splitNotes(text);
+      const done = await syncMessage(ctx, guild, channel, message.id, pieces, existing.filter(note => note.source_message === message.id), message.author);
+      totals.updated += done.updated; totals.added += done.added; totals.removed += done.removed; totals.full ||= done.full;
+      if (pieces.length) totals.used++;
+    }
   }
   // Notes whose message is gone: within what was read (all of it, or from its oldest message on).
-  const fetched = new Set(read.messages.map(message => message.id));
-  const oldest = read.messages[0]?.id;
-  const gone = existing.filter(note => !fetched.has(note.source_message) && (read.all || (oldest !== undefined && BigInt(note.source_message || "0") > BigInt(oldest))));
-  await removeNotes(ctx, guild, gone.map(note => note.id));
+  const read = new Set(messages.map(message => message.id));
+  const oldest = BigInt(messages[0]?.id ?? "0");
+  const gone = existing.filter(note => !read.has(note.source_message) && (all || BigInt(note.source_message || "0") > oldest)).map(note => note.id);
+  await removeNotes(ctx, guild, gone);
   totals.removed += gone.length;
-
-  const settings = await core.settings(guild);
-  if (!settings.syncChannels.includes(channel) && settings.syncChannels.length < 10) await core.setSetting(guild, "syncChannels", [...settings.syncChannels, channel]);
+  const synced = (await core.settings(guild)).syncChannels;
+  if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
   // Everyone it trusted here (never a bot: bots' posts don't reach it), so their new posts and edits follow too.
-  await ctx.kv.set(trustKey(guild, channel), [...trusted].slice(0, 100));
-
-  const said = existing.length
-    ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
+  await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
+  const said = existing.length ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
     : totals.used ? COPY.imported(totals.added, totals.used, where) : fillTemplate(COPY.nothingUsable, { channel: where });
   return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : ""]
     .filter(Boolean).join("\n");
@@ -203,12 +182,12 @@ async function importFile(ctx: Ctx, guild: string, file: Attachment, by: { id: s
   }
   // A file imported again replaces the notes it made before.
   await removeNotes(ctx, guild, (await allNotes(ctx, guild)).filter(note => note.source === "file" && note.source_file === file.name).map(note => note.id));
-  let made = 0, full = false;
+  let made = 0;
   for (const piece of parseFile(text)) {
-    if ((await saveNote(ctx, guild, { ...piece, source: "file", file: file.name, author: by })) === null) { full = true; break; }
+    if ((await saveNote(ctx, guild, { ...piece, source: "file", file: file.name, author: by })) === null) return `${COPY.fileMade(made, escapeMarkdown(file.name))}\n${COPY.noteCap}`;
     made++;
   }
-  return [COPY.fileMade(made, escapeMarkdown(file.name)), full ? COPY.noteCap : ""].filter(Boolean).join("\n");
+  return COPY.fileMade(made, escapeMarkdown(file.name));
 }
 
 /** `faq import-notes channel: file:`. */
@@ -220,7 +199,7 @@ export async function importCommand(event: CommandEvent, ctx: Ctx, core: Helpdes
   await ensureState(ctx, core, guild);
   const said = file ? await importFile(ctx, guild, file, event.user) : await importChannel(ctx, core, guild, channel!, event.user);
   const tip = await tipFor(ctx, core, guild);
-  await ctx.reply(privately(tip ? `${said}\n${tip}` : said));
+  await ctx.reply(privately(named(core, tip ? `${said}\n${tip}` : said)));
 }
 
 /** `faq export-notes`: every note as help-desk-notes.md. */
@@ -230,16 +209,15 @@ export async function exportCommand(event: CommandEvent, ctx: Ctx, core: Helpdes
   const notes = await allNotes(ctx, guild);
   const tip = await tipFor(ctx, core, guild);
   await ctx.reply({
-    content: fitText(`${COPY.exported(notes.length)}${tip ? `\n${tip}` : ""}`, 2_000), ephemeral: true,
+    content: fitText(named(core, `${COPY.exported(notes.length)}${tip ? `\n${tip}` : ""}`), 2_000), ephemeral: true,
     files: [{ name: COPY.exportFile, data: utf8(exportText(notes)), contentType: "text/markdown" }],
   });
 }
 
-/** A new post in a synced channel: notes from it when its author is trusted there (one kv read). */
+/** A new post in a synced channel: notes from it when its author is trusted there. */
 export async function syncPosted(event: MessageEvent, ctx: Ctx): Promise<void> {
   const guild = event.guild!;
-  const trusted = (await ctx.kv.get<string[]>(trustKey(guild, event.channel))) ?? [];
-  if (!trusted.includes(event.user.id) && IMPORT_FROM !== "anyone") return;
+  if (!(await trusted(ctx, guild, event.channel, event.user.id))) return;
   const pieces = splitNotes(messageText(event.message.content, event.message.embeds));
   if (pieces.length) await syncMessage(ctx, guild, event.channel, event.message.id, pieces, await notesFromMessage(ctx, guild, event.message.id), event.user);
 }
@@ -249,10 +227,7 @@ export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: Help
   const guild = event.guild;
   if (!guild || !(await core.settings(guild)).syncChannels.includes(event.channel)) return;
   const old = await notesFromMessage(ctx, guild, event.message.id);
-  if (!old.length) {
-    const trusted = (await ctx.kv.get<string[]>(trustKey(guild, event.channel))) ?? [];
-    if (!trusted.includes(event.user.id) && IMPORT_FROM !== "anyone") return;
-  }
+  if (!old.length && !(await trusted(ctx, guild, event.channel, event.user.id))) return;
   await syncMessage(ctx, guild, event.channel, event.message.id, splitNotes(messageText(event.message.content, event.message.embeds)), old, event.user);
 }
 
@@ -266,7 +241,5 @@ export async function syncDeleted(event: MessageDeletedEvent, ctx: Ctx, core: He
 
 /** Synced channels a server removed forget who was trusted there. */
 export async function forgetUnsynced(ctx: Ctx, guild: string, synced: readonly string[]): Promise<void> {
-  for (const { key } of await ctx.kv.list(`helpdesk:sync:${guild}:`)) {
-    if (!synced.includes(key.split(":").pop()!)) await ctx.kv.delete(key);
-  }
+  for (const { key } of await ctx.kv.list(`helpdesk:sync:${guild}:`)) if (!synced.includes(key.split(":").pop()!)) await ctx.kv.delete(key);
 }

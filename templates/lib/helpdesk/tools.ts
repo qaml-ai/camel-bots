@@ -3,7 +3,7 @@
 import type { ModuleTool } from "../core/index.ts";
 import { COPY } from "./config.ts";
 import type { SETTINGS } from "./settings.ts";
-import { addQuestion, allNotes, getQuestion } from "./store.ts";
+import { addQuestion, allNotes, updateQuestion } from "./store.ts";
 import { normalize, search } from "./words.ts";
 import { ensureState } from "./notes.ts";
 import { postCard } from "./staff.ts";
@@ -39,8 +39,8 @@ export const TOOLS: Record<string, ModuleTool<typeof SETTINGS>> = {
       const id = await addQuestion(ctx, guild, {
         user: call.user ?? { id: "", name: "" }, channel: call.channel ?? "", message: "", text: question, norm: normalize(question), status: "handed", mode: "agent",
       });
-      await ctx.sql.exec("update helpdesk_questions set handed_at = ? where guild_id = ? and id = ?", Date.now(), guild, id);
-      const posted = await postCard(ctx, core, guild, (await getQuestion(ctx, guild, id))!, "request", settings);
+      await updateQuestion(ctx, guild, id, { handed_at: Date.now() });
+      const posted = await postCard(ctx, core, guild, id, "request", settings);
       return posted ? { ok: true, say: COPY.toolPassed } : { ok: false, say: COPY.toolNoStaff };
     },
   },

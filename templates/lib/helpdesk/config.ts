@@ -48,63 +48,32 @@ export const CHAT_MODULE = false;
  */
 export const IMPORT_FROM: "trusted" | "anyone" = "trusted";
 
-/** The decision lines (0 to 1), starting points for the eval. */
+/**
+ * The decision lines (0 to 1), starting points for the eval. danger: the safety reply. asks: a help channel's message
+ * is a question from here; addressed, below `greeting` it's a greeting. thanks, unhappy: a follow-up. staff: only the
+ * staff can do it. offTopic: below this on `topic`. confidence: `answered` must reach the line of How sure before
+ * answering. byTitle: a big FAQ's note picked by its title alone. After the answer: refuses (it says it doesn't know)
+ * and supported (below it, what it says isn't all in the notes). quote: a stopped answer shows the before-check's best
+ * note as written from this confidence.
+ */
 export const THRESHOLDS = {
-  /** Someone may be in danger: the safety reply. */
-  danger: 0.6,
-  /** A message in a help channel is a question from here. */
-  asks: 0.6,
-  /** Addressed, below this it's a greeting. */
-  greeting: 0.4,
-  thanks: 0.8,
-  unhappy: 0.7,
-  /** Only the staff can do it. */
-  staff: 0.7,
-  /** Below this on `topic`, it's off-topic. */
-  offTopic: 0.3,
-  /** `answered` must reach the line of the server's How sure before answering. */
+  danger: 0.6, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
   confidence: { careful: 0.85, balanced: 0.7, eager: 0.55 },
-  /** A big FAQ's note picked by its title alone. */
-  byTitle: 0.6,
-  /** After the answer: it says it doesn't know. */
-  refuses: 0.7,
-  /** After the answer: below this, what it says isn't all in the notes. */
-  supported: 0.6,
-  /** A stopped answer shows the before-check's best note as written from this confidence. */
-  quote: 0.7,
+  byTitle: 0.6, refuses: 0.7, supported: 0.6, quote: 0.7,
 } as const;
 
-/** Sizes, counts and times. */
+/**
+ * Sizes, counts and times. notes: a server's most (a choice takes 255 options, so every title fits the check).
+ * wholeFaq: a FAQ up to this many characters goes to the check whole; a bigger one sends its `searchNotes` best notes
+ * in full. checksPerPerson and checksPerServer: checks a day. waiting: questions in line for a turn, bot-wide (past
+ * it, the note as written or "I don't know"). pings: people on the ping list mentioned on a card. stepBackMs: how
+ * long it waits once someone else replied to the asker. lateMs: a turn that never ended is tidied after this.
+ */
 export const LIMITS = {
-  /** Notes a server keeps (a choice takes 255 options, so every title fits the check). */
-  notes: 250,
-  noteChars: 1_500,
-  /** A FAQ up to this many characters goes to the check whole. */
-  wholeFaq: 24_000,
-  /** A bigger one: this many best notes go in full. */
-  searchNotes: 12,
-  checksPerPerson: 40,
-  checksPerServer: 3_000,
-  /** Questions waiting for a turn, bot-wide: past this, the note as written or "I don't know". */
-  waiting: 50,
-  turnChars: 16_000,
-  answerChars: 1_800,
-  importMessages: 300,
-  fileBytes: 1_000_000,
-  /** People on the ping list mentioned on a card. */
-  pings: 5,
-  learnedPerNote: 100,
-  termsPerNote: 60,
-  queryTerms: 20,
-  cooldownMs: 15_000,
-  followUpMs: 30 * 60_000,
-  stepBackMs: 10 * 60_000,
-  lateMs: 2 * 60_000,
-  drainMs: 60_000,
-  handoffMs: 15 * 60_000,
-  tellMs: 7 * 86_400_000,
-  keepMs: 30 * 86_400_000,
-  daysKept: 180,
+  notes: 250, noteChars: 1_500, wholeFaq: 24_000, searchNotes: 12, checksPerPerson: 40, checksPerServer: 3_000, waiting: 50,
+  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, learnedPerNote: 100,
+  termsPerNote: 60, queryTerms: 20, cooldownMs: 15_000, followUpMs: 30 * 60_000, stepBackMs: 10 * 60_000, lateMs: 2 * 60_000,
+  drainMs: 60_000, handoffMs: 15 * 60_000, tellMs: 7 * 86_400_000, keepMs: 30 * 86_400_000, daysKept: 180,
 } as const;
 
 /** "1 note", "3 notes". */
@@ -112,7 +81,8 @@ const n = (count: number, one: string, many = `${one}s`) => `${count} ${count ==
 
 /**
  * Every fixed text people see, in one place (English; translate here for another language). `{name}` fills in; an
- * entry with a count is a function.
+ * entry with a count is a function. `{note}`, `{notes}`, `{import}` and `{ask}` are the help desk's commands as people
+ * type them in this bot ("/notes" alone, "/faq notes" beside other modules: views.ts `named`).
  */
 export const COPY = {
   // A posted answer.
@@ -174,7 +144,7 @@ export const COPY = {
   iSaid: "**I said**",
   iDidntKnow: "I didn't know.",
   askedIn: "-# Asked in {channel} · {time} · [Go to the question]({link})",
-  askedPrivately: "-# Asked privately with faq ask.",
+  askedPrivately: "-# Asked privately with {ask}.",
   askedThrough: "-# Asked in {channel} · {time}",
   askedInVoice: "-# Asked in a voice call · {time}",
   safetyIn: "-# In {channel} · [Go to the message]({link})",
@@ -193,7 +163,6 @@ export const COPY = {
   staffAnsweredHere: "**{staff} answered your question.**",
   couldntPost: "I couldn't post in {channel}, so I added your answer to my reply there. Here's the link to send them. {link}",
   couldntReach: "I couldn't post your answer in {channel} or add it to my reply there. Please send it to them yourself.",
-  answerSent: "Sent. I mentioned them in {channel}.",
 
   // The weekly summary.
   weeklyTitle: "Help desk this week",
@@ -204,13 +173,13 @@ export const COPY = {
 
   // Notes.
   noteSaved: "Saved **{title}**. I'll answer from it from now on.",
-  noteCap: `This server has ${LIMITS.notes} notes, the most I keep. Remove some with \`faq notes\` first.`,
+  noteCap: `This server has ${LIMITS.notes} notes, the most I keep. Remove some with \`{notes}\` first.`,
   notesTitle: "Notes · {n}",
   noNotesYet: "No notes yet.",
   noteLine: "**{number}. {title}** · {source}",
   noteStats: "-# Used {uses} times · 👍 {helpful} · 👎 {unhelpful}",
   pickNote: "Pick a note to see it",
-  notesFooter: "Add one with `faq note`. Import more with `faq import-notes`.",
+  notesFooter: "Add one with `{note}`. Import more with `{import}`.",
   noteAlso: "-# Other ways people ask. {also}",
   noteUsed: "-# {source}. Used {n} times.",
   formEmpty: "-# The form starts empty. Copy the text above into it and change what you need.",
@@ -235,7 +204,7 @@ export const COPY = {
   reimported: "Updated {u}, added {a} and removed {r} notes from {channel}.",
   skipped: (count: number) =>
     `I skipped ${n(count, "message")} by other people. I only use messages by you, the server's owner, bots and staff who imported this channel before. Anyone else on the staff can run this import too.`,
-  pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures, which I can't read. Add those with \`faq note\`, or import them as a file.`,
+  pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures, which I can't read. Add those with \`{note}\`, or import them as a file.`,
   cantRead: "I can't read {channel} yet. Run `/camel add` in {channel} to add me there, then try again.",
   nothingUsable: "I found nothing to make notes from in {channel}.",
   fileMade: (notes: number, file: string) => `Made **${notes}** ${notes === 1 ? "note" : "notes"} from ${file}.`,
@@ -243,7 +212,7 @@ export const COPY = {
   fileTooBig: "That file is too big. Files can be 1 MB at most.",
   fileUnreadable: "I couldn't read that file. Try again in a moment.",
   pickOne: "Pick a channel or a file to import.",
-  exported: (count: number) => `Here are all ${n(count, "note")}. Change them and import the file again with \`faq import-notes\`.`,
+  exported: (count: number) => `Here are all ${n(count, "note")}. Change them and import the file again with \`{import}\`.`,
   exportFile: "help-desk-notes.md",
   alsoAsked: "Also asked as:",
 
@@ -252,16 +221,15 @@ export const COPY = {
   unansweredSub: "-# {n} in the last 30 days. Newest first.",
   unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {k} times",
   unansweredEmpty: "Nothing waiting. I answered everything in the last 30 days, or nobody asked.",
-  dismissed: "Dismissed. It's off the list.",
 
   // First-use tips on staff commands' private replies, the first that applies.
-  tipNotes: "-# Tip. Import #rules or #faq with `faq import-notes`, or add a note with `faq note`.",
+  tipNotes: "-# Tip. Import #rules or #faq with `{import}`, or add a note with `{note}`.",
   tipStaffChannel: "-# Tip. Pick a help requests channel in /settings so members can reach the staff from my answers.",
   tipHelpChannel: "-# Tip. Pick a help channel in /settings, and I'll answer the questions asked there that my notes cover.",
 
   // The /settings page.
   panelNotes: "**Notes** {n}. {sources}.",
-  panelNoNotes: "**Notes** None yet. Import #rules with `faq import-notes`, or add one with `faq note`.",
+  panelNoNotes: "**Notes** None yet. Import #rules with `{import}`, or add one with `{note}`.",
   panelWeek: "**This week** {a} answered · {h} helped · {u} didn't · {k} unanswered",
   panelHear: "-# I only hear channels I'm added to. Run /camel add in each help channel.",
   panelPaused: "-# AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",

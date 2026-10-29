@@ -4,7 +4,7 @@ import type { Ctx } from "camel-bots";
 import type { Apis } from "../core/index.ts";
 import { LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { allNotes, countNotes, readState } from "./store.ts";
+import { allNotes, readState } from "./store.ts";
 import { search } from "./words.ts";
 import { isAnswer, messageLink } from "./answers.ts";
 import { ensureState } from "./notes.ts";
@@ -36,6 +36,6 @@ export function helpdeskApi(ctx: Ctx, core: HelpdeskCore): Apis["helpdesk"] {
       if (!row) return null;
       return { question: row.text, answer: isAnswer(row.mode) ? row.answer : "", link: row.message_id ? messageLink(guild, row.channel_id, row.message_id) : "" };
     },
-    noteCount: guild => countNotes(ctx, guild),
+    noteCount: async guild => (await readState(ctx, guild))?.notes ?? 0,
   };
 }

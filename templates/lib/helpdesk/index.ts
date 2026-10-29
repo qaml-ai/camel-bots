@@ -6,8 +6,8 @@ import { ADDRESSED_ONLY, COPY, LIMITS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, closeSameWording, getQuestion, setStaffDown, utcDay } from "./store.ts";
 import { askCommand, onMessage } from "./ask.ts";
-import { AGENT, AGENT_NAME, agentTimer, aiPaused, fallback, onAgentEnd } from "./agent.ts";
-import { askStaffClick, questionsDeleted, rateClick } from "./answers.ts";
+import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
+import { answerClick, questionsDeleted } from "./answers.ts";
 import { armWeekly, cardClick, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
 import { exportCommand, forgetUnsynced, importCommand, syncDeleted, syncEdited } from "./importer.ts";
@@ -48,8 +48,6 @@ const FORMS: Record<string, Modal> = {
   ] },
 };
 
-const TIDY_MS = 10 * 60_000;
-
 export default defineModule({
   id: "helpdesk",
   title: "Help desk",
@@ -85,8 +83,7 @@ export default defineModule({
     // `faq note`'s form submits with the command's name.
     if (event.customId === "note") return noteFormSent(event, ctx, core);
     const [action = "", id, page] = idParts(event.customId);
-    if (action === "helped" || action === "unhelped") return rateClick(event, ctx, core);
-    if (action === "staff") return askStaffClick(event, ctx, core);
+    if (action === "helped" || action === "unhelped" || action === "staff") return answerClick(event, ctx, core);
     if (action === "card") return cardClick(event, ctx, core);
     if (action === "replace") return noteFormSent(event, ctx, core);
     if (action === "unans") {
@@ -101,7 +98,7 @@ export default defineModule({
       if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, guild, Number(page) || 0));
       return;
     }
-    return notesClick(event, ctx);
+    return notesClick(event, ctx, core);
   },
 
   agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
@@ -124,14 +121,7 @@ export default defineModule({
   // /settings' Recheck on the help requests channel: offer it on answers again.
   recheck: async (guild, _purpose, ctx) => setStaffDown(ctx, guild, ""),
 
-  async sweep(sweep, ctx, core) {
-    // An answer whose late timer was lost: tidied, a few at a time.
-    const stuck = await ctx.sql.query<{ guild: string; id: number }>(
-      "select guild_id as guild, id from helpdesk_questions where status = 'answering' and asked_at < ? order by asked_at limit 20", Date.now() - TIDY_MS);
-    for (const { guild, id } of stuck) {
-      const row = await getQuestion(ctx, guild, id);
-      if (row) await fallback(ctx, core, guild, row);
-    }
+  async sweep(sweep, ctx) {
     if (!sweep.daily) return;
     // Questions hold members' messages: 30 days, answered or not. Daily counts: 180 days.
     await ctx.sql.exec("delete from helpdesk_questions where asked_at < ?", Date.now() - LIMITS.keepMs);
