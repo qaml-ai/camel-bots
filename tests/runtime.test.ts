@@ -60,6 +60,8 @@ const events = {
     streamer: { id: "141981764", login: "twitchdev", name: "TwitchDev", url: "https://www.twitch.tv/twitchdev" },
     stream: { id: "9001", type: "live", startedAt: 5, thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_twitchdev-1280x720.jpg?t=0", title: "Building", game: "Software and Game Development" },
   },
+  erlc: { bot: "b1", at: 0, kind: "erlc", guild: null, channel: null, user: null, server: { id: "srv1", name: "Tampa RP" }, entries: [{ type: "join", at: 5000, player: { name: "Ana", id: 10 } }] },
+  feed: { kind: "feed", bot: "b1", at: 0, guild: null, channel: null, user: null, feed: { url: "https://example.com/feed" }, item: { id: "one", title: "News", link: "https://example.com/one", published: null, author: null, summary: "" } },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -116,6 +118,21 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       getPresence: async (user, guild) => (record("getPresence", user, guild), { status: "online", customStatus: "discord.gg/camel", activities: [{ type: "custom", name: "Custom Status", state: "discord.gg/camel" }] }),
       listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
       fetchAuditLog: async (guild, options) => (record("fetchAuditLog", guild, options), []),
+      pin: async (channel, id, options) => record("pin", channel, id, options),
+      unpin: async (channel, id, options) => record("unpin", channel, id, options),
+      listPins: async (channel, options) => (record("listPins", channel, options), []),
+      listEmojis: async guild => (record("listEmojis", guild), []),
+      createEmoji: async options => (record("createEmoji", { ...options, image: { bytes: options.image.data.byteLength, contentType: options.image.contentType } }),
+        { id: "e1", name: options.name, animated: false, url: "https://cdn.discordapp.com/emojis/e1.png", mention: `<:${options.name}:e1>`, roles: [], available: true, mine: true }),
+      deleteEmoji: async (emoji, options) => record("deleteEmoji", emoji, options),
+      listStickers: async guild => (record("listStickers", guild), []),
+      createSticker: async options => (record("createSticker", { ...options, image: { bytes: options.image.data.byteLength } }),
+        { id: "st1", name: options.name, description: "", tags: options.tags, format: "png", url: "https://media.discordapp.net/stickers/st1.png", available: true, mine: true }),
+      deleteSticker: async (sticker, options) => record("deleteSticker", sticker, options),
+      listScheduledEvents: async guild => (record("listScheduledEvents", guild), []),
+      createScheduledEvent: async options => (record("createScheduledEvent", options), { id: "ev1", guild: "g1", name: options.name, description: null, start: 1, end: null, channel: null, location: "here", status: "scheduled", creator: null, interested: 0, url: "https://discord.com/events/g1/ev1", mine: true }),
+      editScheduledEvent: async (event, edit) => (record("editScheduledEvent", event, edit), { id: event, guild: "g1", name: "x", description: null, start: 1, end: null, channel: null, location: "here", status: "active", creator: null, interested: 0, url: "https://discord.com/events/g1/ev1", mine: true }),
+      deleteScheduledEvent: async event => record("deleteScheduledEvent", event),
       ...overrides.discord,
     },
     sql: {
@@ -128,6 +145,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       commit: async () => { record("commit"); db.exec("commit"); },
       rollback: async () => { record("rollback"); db.exec("rollback"); },
     },
+    games: { status: async query => (record("games", query), { online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) },
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
     transcribe: async (audio, options) => (record("transcribe", audio, options), { text: "heard", language: "en", seconds: audio.seconds ?? 1 }),
@@ -739,6 +757,50 @@ test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs,
   assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
   assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
   assert.equal(replies[5], "volume 0.8");
+});
+
+test("pins, emojis, stickers and scheduled events reach the host, an image's bytes fetched from Discord's CDN", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { pins: true, manageExpressions: true, scheduledEvents: true };
+    export default {
+      async message(event, ctx) {
+        await ctx.discord.pin(event.message.id);
+        await ctx.discord.unpin(event.message.id, "c2", { reason: "old" });
+        await ctx.discord.listPins(undefined, { before: new Date(5000) });
+        await ctx.discord.listEmojis();
+        const emoji = await ctx.discord.createEmoji({ name: "party", image: "<a:party:123456789012345678>" });
+        await ctx.discord.createEmoji({ name: "dot", image: { data: new Uint8Array([137, 80, 78, 71]), name: "dot.png" } });
+        await ctx.discord.deleteEmoji(emoji.mention);
+        await ctx.discord.createSticker({ name: "wave", tags: "wave", image: { id: "234567890123456789", name: "wave", format: "png", url: "https://media.discordapp.net/stickers/234567890123456789.png" } });
+        await ctx.discord.deleteSticker("st1");
+        await ctx.discord.listScheduledEvents("g1");
+        const made = await ctx.discord.createScheduledEvent({ name: "Game night", start: new Date(86400000), location: "Room 2" });
+        await ctx.discord.editScheduledEvent(made.id, { status: "active" });
+        await ctx.discord.deleteScheduledEvent(made.id);
+      },
+    };
+  `);
+  const fetched: string[] = [];
+  const { host, calls } = fakeHost();
+  host.fetch = async url => (fetched.push(url), { status: 200, headers: { "content-type": "image/png" }, body: "", bytes: new Uint8Array([137, 80, 78, 71, 1]) });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(fetched, ["https://cdn.discordapp.com/emojis/123456789012345678.gif", "https://media.discordapp.net/stickers/234567890123456789.png"]);
+  assert.deepEqual(calls, [
+    ["pin", "c1", "m1", {}],
+    ["unpin", "c2", "m1", { reason: "old" }],
+    ["listPins", "c1", { before: 5000 }],
+    ["listEmojis", null],
+    ["createEmoji", { name: "party", image: { bytes: 5, contentType: "image/png" } }],
+    ["createEmoji", { name: "dot", image: { bytes: 4, contentType: undefined } }],
+    ["deleteEmoji", "<:party:e1>", {}],
+    ["createSticker", { name: "wave", tags: "wave", image: { bytes: 5 } }],
+    ["deleteSticker", "st1", {}],
+    ["listScheduledEvents", "g1"],
+    ["createScheduledEvent", { name: "Game night", start: "1970-01-02T00:00:00.000Z", location: "Room 2" }],
+    ["editScheduledEvent", "ev1", { status: "active" }],
+    ["deleteScheduledEvent", "ev1"],
+  ]);
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {
@@ -1762,6 +1824,8 @@ test("ctx.roblox crosses the bridge: reads, rank from groups, linked by event.us
     linked: async user => (calls.push(["linked", user]), { id: 156, name: "builderman", displayName: "B", via: "oauth", linkedAt: "" }),
     linkUrl: async () => "https://bots.example/roblox/link",
     setRank: async (group, user, role, options) => (calls.push(["setRank", group, user, role, options]), { group: 7, user: 156, from: { id: 10, name: "Cadet", rank: 5 }, to: { id: 20, name: "Officer", rank: 100 }, changed: true }),
+    erlc: async () => { throw new Error("unused"); },
+    erlcCommand: async () => { throw new Error("unused"); },
   };
   const outcome = await run(bot, events.message, { ...host, roblox });
   assert.equal(outcome.ok, true, outcome.error);
@@ -1941,4 +2005,86 @@ test("ctx.crypto.hmac keys with a secret's stand-in: the host opens the value, t
   assert.equal(third, createHmac("sha256", "k").update(standIn).digest("hex"));
   assert.deepEqual(asked, ["STRIPE_WEBHOOK_SECRET"]);
   assert.ok(!JSON.stringify(outcome).includes(secret));
+});
+
+test("ctx.roblox.erlc crosses the bridge one part at a time; joinLogs keeps joins and leaves; an erlc event runs its handler", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { erlc: { secret: "TAMPA_KEY", events: ["join", "leave"] }, erlcCommands: true };
+    export default {
+      async message(event, ctx) {
+        const server = ctx.roblox.erlc();
+        const [info, players, joins, kills] = await Promise.all([server.server(), server.players(), server.joinLogs(), server.killLogs()]);
+        const answer = await ctx.roblox.erlc("OTHER_KEY").command(":h hello", { reason: "shift" });
+        await ctx.reply([info.name, players.length, joins.map(entry => entry.type).join("+"), kills.length, answer.message].join(" "));
+      },
+      async erlc(event, ctx) {
+        await ctx.discord.send("c1", event.server.name + ": " + event.entries.map(entry => entry.type + " " + entry.player.name).join(", "));
+      },
+    };
+  `);
+  assert.deepEqual(bot.manifest.erlc, { secret: "TAMPA_KEY", events: ["join", "leave"] });
+  const { host, calls } = fakeHost();
+  const snapshot = {
+    id: "srv1", server: { name: "Tampa RP", ownerId: 1, coOwnerIds: [], players: 1, maxPlayers: 40, joinKey: "t", accountVerification: "Disabled", teamBalance: false },
+    players: [{ name: "Ana", id: 10, team: "Police", permission: "Normal", callsign: null, wantedStars: 0, location: null }], queue: [], staff: { admins: [], mods: [], helpers: [] }, vehicles: [],
+    logs: [{ type: "join" as const, at: 1, player: { name: "Ana", id: 10 } }, { type: "kill" as const, at: 2, killer: { name: "Ana", id: 10 }, killed: { name: "Ben", id: 11 } }, { type: "leave" as const, at: 3, player: { name: "Ben", id: 11 } }],
+  };
+  const roblox = {
+    erlc: async (secret: string | null) => (calls.push(["erlc", secret]), snapshot),
+    erlcCommand: async (secret: string | null, command: string, options: unknown) => (calls.push(["erlcCommand", secret, command, options]), { message: "Success" }),
+  } as unknown as BotHost["roblox"];
+  const outcome = await run(bot, events.message, { ...host, roblox });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.find(call => call[0] === "reply"), ["reply", "message", "Tampa RP 1 join+leave 1 Success"]);
+  assert.deepEqual(calls.filter(call => call[0] === "erlcCommand"), [["erlcCommand", "OTHER_KEY", ":h hello", { reason: "shift" }]]);
+  assert.ok(calls.filter(call => call[0] === "erlc").every(call => call[1] === null));
+  const heard = await run(bot, events.erlc, host);
+  assert.equal(heard.ok, true, heard.error);
+  assert.deepEqual(calls.at(-1), ["send", "c1", "Tampa RP: join Ana"]);
+});
+
+test("ctx.games.status crosses the sandbox bridge", { skip }, async () => {
+  const bot = await version(`
+    import type { Bot, Games, GameStatus } from "camel-bots";
+    export const manifest = {};
+    export default { async message(event, ctx) {
+      const games: Games = ctx.games;
+      const result: GameStatus = await games.status({ kind: "minecraft", host: "play.example.com" });
+      await ctx.reply(result.online ? result.motd + ": " + result.players.online : "offline");
+    } } satisfies Bot;
+  `);
+  const { host, db } = fakeHost();
+  try {
+    const recorded: any[] = [];
+    host.games = { status: async input => { recorded.push(input); return { online: true, motd: "Hello", players: { online: 2, max: 10 }, latencyMs: 12 }; } };
+    const discord = new RecordingDiscordHost(events.message as any);
+    host.discord = discord;
+    const result = await run(bot, events.message as MessageEvent, host);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(recorded, [{ kind: "minecraft", host: "play.example.com" }]);
+    assert.match(JSON.stringify(discord.actions), /Hello: 2/);
+  } finally { db.close(); }
+});
+
+test("feed handler, manifest and ctx.feeds cross the sandbox bridge", { skip }, async () => {
+  const url = "https://example.com/feed";
+  const bot = await version(`
+    export const manifest = { feeds: [{ url: "${url}", name: "news" }] };
+    export default { async feed(event, ctx) {
+      await ctx.feeds.watch(event.feed.url, "latest");
+      await ctx.feeds.list(); await ctx.feeds.read(event.feed.url); await ctx.feeds.unwatch(event.feed.url);
+      await ctx.discord.send("c1", event.item.title);
+    } };
+  `);
+  const { host, calls } = fakeHost();
+  host.feeds = {
+    watch: async (...args) => { calls.push(["watch", ...args]); },
+    unwatch: async (...args) => { calls.push(["unwatch", ...args]); },
+    list: async () => { calls.push(["list"]); return [{ url }]; },
+    read: async (...args) => { calls.push(["read", ...args]); return [events.feed.item]; },
+  };
+  assert.deepEqual(bot.manifest.feeds, [{ url, name: "news" }]);
+  assert.equal((await run(bot, events.feed, host)).ok, true);
+  assert.deepEqual(calls.slice(0,4), [["watch", url, "latest"], ["list"], ["read", url], ["unwatch", url]]);
+  await assert.rejects(version(`export const manifest = { feeds: [{ url: "${url}" }] }; export default { command() {} };`), /feed handler/);
 });

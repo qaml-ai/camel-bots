@@ -441,6 +441,8 @@ export class TemplateRig {
     const alarms = this.alarms;
     const host: BotHost = {
       discord: discord as unknown as BotHost["discord"],
+      // A game server's status (ctx.games): offline, unless a module's tests stub it.
+      games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },
       sql: {
         exec: async (statement, params) => { sql.push(statement); return db.exec(statement, params); },
         query: async (statement, params) => { sql.push(statement); return db.query(statement, params); },

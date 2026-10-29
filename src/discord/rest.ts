@@ -40,6 +40,8 @@ export interface RequestOptions {
   retries?: number;
   /** Upload these with `body` as multipart: `files[n]`, the body as `payload_json` (with its `attachments`). */
   files?: Array<{ name: string; data: Uint8Array; contentType: string }>;
+  /** A multipart form of these fields instead of a JSON body (a sticker's: its name, tags and `file`). */
+  form?: Record<string, string | { name: string; data: Uint8Array; contentType: string }>;
   /** What the server's audit log says the action was for (X-Audit-Log-Reason). */
   reason?: string;
   /**
@@ -332,7 +334,8 @@ export class DiscordRest {
     if (options.auth !== false) headers.authorization = `Bot ${this.#token}`;
     if (options.reason) headers["x-audit-log-reason"] = encodeURIComponent(options.reason.slice(0, 512));
     // Multipart sets its own content type, with the boundary.
-    if (options.body !== undefined && !options.files?.length) headers["content-type"] = "application/json";
+    const upload = !!options.files?.length || !!options.form;
+    if (options.body !== undefined && !upload) headers["content-type"] = "application/json";
     const maxRetries = options.retries ?? this.#maxRetries;
     const started = Date.now();
     const answered: number[] = [];
@@ -344,14 +347,14 @@ export class DiscordRest {
       if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route, false, options);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
-      const timeout = Math.min(this.#timeoutMs * (options.files?.length ? UPLOAD_TIME : 1), deadline - Date.now());
+      const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       let response: Response;
       try {
         response = await fetch(url, {
           method,
           headers,
-          body: options.files?.length ? multipart(options.body, options.files) : options.body === undefined ? undefined : JSON.stringify(options.body),
+          body: options.form ? form(options.form) : options.files?.length ? multipart(options.body, options.files) : options.body === undefined ? undefined : JSON.stringify(options.body),
           signal: AbortSignal.timeout(timeout),
         });
       } catch (error) {
@@ -426,6 +429,15 @@ function multipart(body: unknown, files: NonNullable<RequestOptions["files"]>): 
   form.append("payload_json", JSON.stringify(body ?? {}));
   files.forEach((file, i) => form.append(`files[${i}]`, new Blob([file.data as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name));
   return form;
+}
+
+function form(fields: NonNullable<RequestOptions["form"]>): FormData {
+  const out = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    if (typeof value === "string") out.append(name, value);
+    else out.append(name, new Blob([value.data as Uint8Array<ArrayBuffer>], { type: value.contentType }), value.name);
+  }
+  return out;
 }
 
 function retryAfter(headers: Headers, body: unknown): number {

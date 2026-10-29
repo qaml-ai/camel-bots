@@ -229,3 +229,9 @@ it("names what mentions point at: the test server's people, channels and roles, 
     "500000000000000001": "@Verified", "500000000000000002": "#tickets",
   });
 });
+
+
+it("labels a feed's latest fake item in the test channel", () => {
+  const preview = run({ request: { kind: "feed", feed: "https://example.com/feed" }, actions: [{ type: "send", id: "feed1", channel: "1", message: { content: "A new upload" } }] });
+  expect(previewEntries([preview], [], words)[0]).toMatchObject({ trigger: "tested the latest feed item (https://example.com/feed)", message: { content: "A new upload" } });
+});

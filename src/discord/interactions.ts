@@ -255,11 +255,13 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
 
 /**
  * Whether an interaction ran through the user's own install of the app, not one where it ran (Discord names only the
- * user's install, "1", among the installs that let it run): a server the app isn't in, another DM or a group DM.
+ * user's install, "1", among the installs that let it run): a server the app isn't in, another DM or a group DM. Never
+ * the DM with the app's own bot (context 1): the app is there whichever installs Discord names (a tap on a button the
+ * bot sent there can name only the user's), and its handler may do all it can elsewhere.
  */
 export const byUserInstall = (interaction: RawInteraction) => {
   const owners = interaction.authorizing_integration_owners;
-  return !!owners && owners["1"] !== undefined && owners["0"] === undefined;
+  return !!owners && owners["1"] !== undefined && owners["0"] === undefined && interaction.context !== 1;
 };
 
 /**

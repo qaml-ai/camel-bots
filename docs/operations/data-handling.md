@@ -21,6 +21,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `heal_attempts` (self-heal phase 1, [self-heal.md](self-heal.md)) | No message text; the heal worker's prompt and answer, the fix's diff of the bot's code, and each replayed event's error first line (scrubbed of secrets) | 30 days (the watcher's hourly prune) | Yes |
 | `bot_logs` | Only what the bot's own code logs (`console.log`), which may quote messages | 7 days, and the newest 1,000 lines a bot (up to 100 more between trims; src/ops/events.ts `pruneBotLogs`, Dispatcher.record) | Yes |
 | `bot_events` | No text field: kind, user id and name, channel, server, and a failure's error text (which can quote text) | The member's user id and name: **30 days**, then cleared (set to null) by the watcher's daily job (src/ops/events.ts `forgetEventMembers`; it looks 7 days past the 30, so after a watcher outage longer than a week run it once with a longer `lookbackDays`). The rest of the row (kind, channel, server, outcome, times): no time limit, for usage figures; people-reached counts stop at 30 days back | Yes |
+| `bot_fetch_hosts` (src/ops/fetch-hosts.ts) | No payloads: UTC day, bot id, registrable domain only (eTLD+1 including private suffixes; IP or local hostname when there is no domain), first seen and outcome counts. No URL path, query, headers, body or error text | 30 UTC days, pruned hourly by the watcher; node memory flushed every minute and on shutdown | Yes |
 | `bot_days`, `bot_lifetimes` (src/ops/activity.ts) | No: the bot's id, its owner's user id, the UTC days it was used, and when it was made, went live and was deleted. No Discord member's id | No time limit, for the team's retention figures | Anonymized: within one watcher round (about 5 minutes) the rows lose the bot's id (a random one instead) and its owner, and their times are cut to the UTC day; the team's bots' are deleted. A row with an owner goes with their account |
 | `camel_create_runs` (src/discord/bio-test.ts, the About me line test) | No: who ran /camel create (their camelBots user id), the server it ran in, whether Camel's app was there, what its About me ended with, and whether it made their account | The server: **90 days**, then cleared by the watcher's daily job (`forgetCreateRunServers`). The rest: no time limit; the user id is cleared when their account is deleted | n/a |
 | `discord_sent`, `discord_gateway_events` | No: ids only | 30 days, 1 day | n/a |
@@ -33,6 +34,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
 | `roblox_links` (src/app/roblox-links.ts, [roblox.md](roblox.md)) | No: a Discord user's id and the Roblox account they linked on camel's link page (its id, name, display name), how they proved it and when. No Discord or Roblox token: both are revoked as soon as they said who the person is | Until the person unlinks it on the page (or links another, which replaces it). Read by bots in servers they share with them | n/a (no bot owns a row) |
+| `erlc_feeds`, `erlc_servers` (src/app/erlc-feed.ts, [roblox.md](roblox.md)) | No: which bots hear which ER:LC private server (the name of the secret holding its key, never the key), the server's name, and where its log feed is (the newest second seen and that second's entries' fingerprints). The entries themselves (Roblox names and ids, commands typed in the game) go to the bots as `erlc` events, kept as other events are | While the bot hears it; a server with no bot hearing it goes at the next sync (a minute) | Yes (the feed); the server's row with its last feed |
 | CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
@@ -161,3 +163,23 @@ The remaining random inbox key, bot and kind last at most 24 hours. The receiver
 signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The load balancer's access logs (S3, 90 days, operators only: infra/terraform/alb.tf) do record request paths, URL tokens included; a URL seen there is rotated. Self-heal samples contain metadata only.
 Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
 save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.
+
+## Game-server status
+
+`ctx.games.status` adds no table. Each node caches up to 1024 public server query results in memory for
+45 seconds, then evicts them. Restart clears them.
+Results can contain server names, MOTDs and at most 20 public player names (and Java sample UUIDs). FiveM
+identifiers/endpoints are excluded. No query payload is logged by the service. If bot code saves or logs results,
+normal bot storage and log retention apply. Rate counters are in memory, bounded and reset on restart.
+
+## Public feeds
+
+`feeds` keeps normalized public URLs, conditional-request headers, the latest 50 bounded items (1 MiB source,
+4000-character summaries), up to 1000 hashed seen IDs with timestamps, and aggregate poll/failure counts.
+Seen IDs expire after 30 days; refresh prunes them. Unsubscribed/read-only cache rows are removed after 24 hours
+without a read, by the poll loop or next admission. `bot_feeds` holds bot-to-URL subscriptions, optional names,
+source (manifest/dynamic) and seeded state. They cascade on bot deletion, or are removed by unwatch/release.
+`feed_reads` keeps one counter/window per owner, pruned after a day and on account deletion. URLs must be public
+HTTPS without credentials; do not put secrets in query strings. Logs use a hash of the URL and HTTP status only.
+Feed events use the existing inbox and event payload retention above; successful deliveries strip inbox contents.
+Fetching never sends content to AI; a bot may choose to include items in its own AI calls on its usual budget.
