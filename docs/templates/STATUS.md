@@ -8,6 +8,33 @@ Paused on 2026-10-29 for the usage limit. Nothing is pushed. `docs/templates/wor
 
 Remove `docs/templates/work/` and this file before the PR.
 
+## How to resume efficiently (decided 2026-10-29)
+The first day used about 600-800k tokens per builder and 250-450k per critic, with 12 agents at once, and the lead's
+own conversation grew very long. Run it lean, without lowering the bar.
+
+- **A fresh lead session.** It reads this file and `work/findings.md`, and nothing else unless needed. It never pastes
+  finding lists into messages: it points agents at their section of `work/findings.md` and asks for reports under 300
+  words.
+- **At most 4 agents at once.**
+- **Models.**
+  - Opus: first-round critics (finding bugs takes depth), the final ship review of each module, and the PR's code
+    review.
+  - Sonnet: fix rounds from a findings list, size passes, spec and seams edits, merges and integration, and round-2
+    checks that verify each fix against the repro tests and re-read only the changed code. Pass `model: "sonnet"` to
+    the Agent tool.
+  - If a Sonnet check finds something new in safety-critical code (crisis handling, permissions), an Opus critic looks
+    again.
+- **Order, by reach:**
+  1. moderation (352 bots include it) and tickets (338): finish their loops to "ship";
+  2. the AI character (215; crisis safety);
+  3. welcome (233), games (221) and the help desk (174);
+  4. cheap wins: giveaways and voice, which only need their round-2 check.
+
+  Everything else stays parked on its branch.
+- **Ship in steps.** PR 1 is core, the platform changes, builder tooling and the templates that have passed. Later PRs
+  add the rest. Each is pushed once, after local tests.
+- **Fixers commit after each fixed item,** so a stop loses little. Critics write at most one scratch test per blocker.
+
 ## How it works
 1. Each template has a spec in `docs/templates/<id>.md`. `seams.md` says how modules meet, and `decisions.md` holds the
    founder's 16 decisions.
