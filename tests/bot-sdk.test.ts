@@ -94,14 +94,24 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
   assert.deepEqual(problems, []);
 });
 
-test("a recorder bot typechecks: its recording's files attach, transcribe and go to ctx.ai as they are", async () => {
+test("a voice bot typechecks: Discord and Voice interfaces keep speech, audio and recording files", async () => {
   const source = `
-    import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, recordVoice: true, commands: [{ name: "stop", description: "Stop recording" }] } satisfies Manifest;
+    import type { Bot, Discord, Voice, VoiceAudio, VoiceOutput, VoiceRecording, Manifest } from "camel-bots";
+    export const manifest = { listen: true, speak: true, playAudio: true, recordVoice: true, commands: [{ name: "stop", description: "Stop recording" }] } satisfies Manifest;
     export default {
       async command(event, ctx) {
+        const discord: Discord = ctx.discord;
+        const voice: Voice = ctx.voice;
+        const output: VoiceOutput = voice;
+        await discord.send(event.channel, "Recording starts now");
+        await voice.join();
+        await ctx.voice.say("Recording starts now");
+        await output.prompt("Welcome everyone");
         await ctx.voice.record.start({ tracks: "speakers", maxMinutes: 30 });
-        const rec = await ctx.voice.record.stop();
+        const rec: VoiceRecording = await ctx.voice.record.stop();
+        await voice.play(rec.files[0]!);
+        const audio: VoiceAudio = await voice.audio.state();
+        await voice.audio.volume(audio.volume);
         const { text } = await ctx.transcribe(rec.files[0]!);
         await ctx.ai({ prompt: "Summarize", audio: rec.files });
         await ctx.reply({ content: text, files: rec.files });

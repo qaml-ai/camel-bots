@@ -340,6 +340,7 @@ test("the bot SDK's types are read_sdk_reference's answer, in parts that fit cam
   const reference = listed.result.tools.find((entry: { name: string }) => entry.name === "read_sdk_reference");
   assert.match(reference.description, /"camel-bots" module/);
   assert.match(reference.description, new RegExp(`in ${SDK_PARTS} parts.*Read every part \\(part: 1 to ${SDK_PARTS}\\)`));
+  assert.match(reference.description, /ctx\.discord \(the Discord interface\) and ctx\.voice \(Voice\)/);
   assert.deepEqual(reference.inputSchema.required ?? [], []);
   const read = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", {}, asAna());
   assert.deepEqual(read, { content: [{ type: "text", text: sdkReference(1) }] });
