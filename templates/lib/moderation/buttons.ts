@@ -31,7 +31,8 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
 export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; learned: boolean; lost: string[] } | null> {
-  const cases = options.merged ? await cardCases(ctx, server.guild, c.case_id) : [c];
+  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
+  const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
   if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
   const done = { back: false, learned: false, lost: [] as string[] };
@@ -118,7 +119,8 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
   const rule = server.rules.find(found => found.id === c.rule_id);
   const simple = ANSWERS[action];
   if (simple) {
-    if (!(await handle(ctx, server.guild, [c.case_id], simple.from, simple.to, by.id))) return already;
+    const onCard = (await cardCases(ctx, server.guild, c.card_case || c.case_id)).map(one => one.case_id);
+    if (!(await handle(ctx, server.guild, onCard, simple.from, simple.to, by.id))) return already;
     if (simple.learn) await learn(ctx, server, rule, simple.learn);
     await markCard(ctx, c, simple.prefix, handled, simple.rows);
     return privately(simple.reply);

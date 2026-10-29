@@ -91,7 +91,52 @@ test("B3: a text is skipped for the day only when its first pass stayed below ev
   } finally { failing.close(); }
 });
 
-const RAID_LINE ="free robux for the first 100 members https://robux-free.example/join";
+const CLOSED_DMS = "Discord won't deliver a DM to that user: they turned off DMs from this server's members, blocked the app, or share no server with it";
+
+/** Nine quick messages from Bo: three flooding cases on one card, with a DM each waiting. */
+async function floodedCard(rig: TemplateRig) {
+  decideWith(rig, {});
+  for (let i = 1; i <= 9; i++) await message(rig, `msg ${i} about the game tonight`, { channel: i % 2 ? A : B });
+  const mine = cases(rig, IDS.bo);
+  assert.equal(mine.length, 3);
+  assert.deepEqual([...new Set(mine.map(c => c.card_id))].length, 1, "one card");
+  return mine;
+}
+
+test("B4: a closed DM noted on a merged card redraws the whole card (its first case's buttons), and Undo on it undoes every case", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const [first, , third] = await floodedCard(rig);
+    rig.refusals.set("dm", CLOSED_DMS);
+    const drained = all(await fireTimers(rig, "queue"));
+    rig.refusals.delete("dm");
+    const redrawn = edits(drained).at(-1);
+    assert.match(redrawn?.embeds?.[0]?.title ?? "", /^3 messages removed/, "still the merged card");
+    assert.match(field(redrawn, "Done"), /DM/, "the note is on the card");
+    const buttons = components(redrawn).map(found => String(found.customId));
+    assert.ok(buttons.includes(`moderation:undo:${first!.case_id}`) && buttons.every(id => !id.endsWith(`:${third!.case_id}`)), `buttons of the card's first case only: ${buttons}`);
+    ok(await rig.click(`moderation:undo:${first!.case_id}`, { messageId: first!.card_id, user: ADA }));
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.status), ["undone", "undone", "undone"]);
+  } finally { rig.close(); }
+});
+
+test("B4: a button left from a merged case undoes the whole card, and once a card is handled a later note on it (a DM that didn't go) keeps it handled", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const [first, , third] = await floodedCard(rig);
+    ok(await rig.click(`moderation:undo:${third!.case_id}`, { messageId: first!.card_id, user: ADA }));
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.status), ["undone", "undone", "undone"]);
+    rig.refusals.set("dm", CLOSED_DMS);
+    const drained = all(await fireTimers(rig, "queue"));
+    rig.refusals.delete("dm");
+    const redrawn = edits(drained).filter(sent => /DM/.test(field(sent, "Done"))).at(-1);
+    assert.ok(redrawn, "the note was added");
+    assert.match(redrawn.embeds?.[0]?.title ?? "", /^Undone · /);
+    assert.deepEqual(components(redrawn).map(found => found.label), ["History"], "only History: no live Undo on an undone card");
+  } finally { rig.close(); }
+});
+
+const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 
 test("B2: five established members greeting someone with the same mention start no raid, and nothing is deleted or timed out", { skip, timeout: 60_000 }, async () => {

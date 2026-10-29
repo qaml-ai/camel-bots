@@ -247,14 +247,25 @@ export async function noteOnCard(ctx: Ctx, guild: string, caseId: number, line: 
   if (c) await redraw(ctx, c, embed => ({ ...embed, fields: (embed.fields ?? []).map(field => (field.name === "Done" ? { ...field, value: `${field.value} ${line}` } : field)) }));
 }
 
-/** Draw a case's card again after a change to its embed (kept on the case, so it can be drawn again later). */
+/** The case a card belongs to: itself, or (for one merged onto another's card) the case the card was posted for. */
+export async function cardOwner(ctx: Ctx, c: Case): Promise<Case> {
+  return c.card_case ? ((await getCase(ctx, c.guild_id, c.card_case)) ?? c) : c;
+}
+
+/**
+ * Draw a card again after a change to its embed (kept on the case it was posted for, so it can be drawn again later).
+ * A case merged onto a card draws that card, never one of its own; a card whose case was handled keeps its handled
+ * buttons (`rows` is for a case whose status was just changed, so not yet read back).
+ */
 async function redraw(ctx: Ctx, c: Case, change: (embed: Embed) => Embed, rows?: "right" | "done"): Promise<void> {
-  if (!c.card_id || !c.notes) return;
-  const notes = JSON.parse(c.notes) as CardNotes;
+  const owner = await cardOwner(ctx, c);
+  if (!owner.card_id || !owner.notes) return;
+  const notes = JSON.parse(owner.notes) as CardNotes;
   notes.embed = change(notes.embed);
-  await setCaseNotes(ctx, c.guild_id, c.case_id, notes);
-  try { await ctx.discord.edit(c.card_id, { embeds: [notes.embed], components: cardRows(notes.kind, c, notes.link, rows) }, c.card_channel || undefined); }
-  catch (error) { console.log(`[moderation] couldn't edit card ${c.card_id}: ${(error as Error).message}`); }
+  await setCaseNotes(ctx, owner.guild_id, owner.case_id, notes);
+  const shown = rows ?? (owner.status === "open" ? undefined : owner.status === "right" ? "right" : "done");
+  try { await ctx.discord.edit(owner.card_id, { embeds: [notes.embed], components: cardRows(notes.kind, owner, notes.link, shown) }, owner.card_channel || undefined); }
+  catch (error) { console.log(`[moderation] couldn't edit card ${owner.card_id}: ${(error as Error).message}`); }
 }
 
 /** A plain staff-facing name: "Ann", escaped. */
