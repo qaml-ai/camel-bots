@@ -18,7 +18,7 @@ export async function earnXp(event: MessageEvent, ctx: Ctx, core: LevelingCore):
   let roles: string[] | undefined;
   if (settings.ignoredRoles.length || settings.bonusRoles.length) {
     if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-    roles = (await ctx.discord.fetchMember(guild, event.user.id))?.roles ?? [];
+    roles = (await core.member(guild, event.user.id))?.roles ?? [];
     if (hasAnyRole(roles, settings.ignoredRoles)) return;
   }
   const multiplier = roles && hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;

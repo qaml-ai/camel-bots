@@ -468,7 +468,7 @@ const MODERATES = /\.discord\.(delete|deleteMessage|deleteMessages|timeout|ban|k
 /** Calls that act on members or wipe messages: whoever triggers them must be allowed to (unless the bot acts on its own). */
 const PUNISHES = /\.discord\.(ban|kick|timeout|unban|addRole|removeRole|setNickname|deleteMessages)\s*\(/;
 /** A check of who asked: a command's `requires`, a look at the member's roles, or a composed bot's staff check (lib/core). */
-const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(|\bisStaff\s*\(/;
+const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(|\b(isStaff|mayActOn)\s*\(/;
 
 /**
  * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its

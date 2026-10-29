@@ -21,6 +21,7 @@ import { DRAIN, JOB_TRIES, drainQueue, type JobOutcome } from "./queue.ts";
 import { RAID_TIMER, raidTimer } from "./raid.ts";
 import { BUSY, countFailure, isBusy, isolated } from "./guard.ts";
 import { errorText } from "./text.ts";
+import { saveProblem } from "./post.ts";
 import { privately } from "./ui.ts";
 
 export interface Composed {
@@ -45,6 +46,8 @@ const SWEEP = { name: "core:sweep", every: "17 * * * *" } as const;
 const SWEEP_REST = "sweep";
 /** A busy timer (Discord or camel said wait) runs again this much later. */
 const BUSY_RETRY_MS = 30_000;
+/** A timer whose handler throws runs again (30 s, 1, 2, 4 minutes later), this many runs in all, then shows a problem. */
+const TIMER_TRIES = 5;
 
 /** Core's own tables. Like any module's: append only. */
 const CORE_MIGRATIONS = [
@@ -58,6 +61,7 @@ const CORE_MIGRATIONS = [
   "create table if not exists core_lanes (lane text primary key not null, recent text not null)",
   "create table if not exists core_cooldowns (guild text not null, module text not null, name text not null, user_id text not null, until integer not null, primary key (guild, module, name, user_id))",
   "create table if not exists core_failures (guild text not null, module text not null, day text not null, count integer not null, what text not null, detail text not null, at integer not null, primary key (guild, module))",
+  "alter table core_timers add column tries integer not null default 0",
 ];
 
 /** The handlers every event of their kind goes to, in each module that has one. */
@@ -329,9 +333,15 @@ async function runTimer(scope: Scope, module: AnyModule, timer: Timer): Promise<
     console.warn(`[${module.id}] a timer (${timer.kind}:${timer.key}) came due, but the module has no timer handler: dropped`);
     return;
   }
-  const ran = await isolated(scope, module, `timer ${timer.kind}:${timer.key}`, timer.guild, () => call(module, "timer", timer, scope.ctx, coreFor(scope, module)));
+  const again = (when: number, tries: number) => setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when, data: timer.data, sooner: true }, tries);
+  const ran = await isolated(scope, module, `timer ${timer.kind}:${timer.key}`, timer.guild, () => call(module, "timer", timer, scope.ctx, coreFor(scope, module)), async error => {
+    // Its writes were undone (its own retry with them): core runs it again, later each time, then gives up and says so.
+    const tries = timer.tries + 1;
+    if (tries < TIMER_TRIES) await again(BUSY_RETRY_MS * 2 ** (tries - 1), tries);
+    else await saveProblem(scope, timer.guild, module.id, `timer:${timer.kind}`, { failures: tries, kind: "other", detail: `Its ${timer.kind} timer (${timer.key}) failed ${tries} times and was dropped: ${errorText(error)}` });
+  });
   // Discord or camel said wait (a backlog's fail-fast): its writes were undone, so it all runs again in a moment.
-  if (ran === BUSY) await setTimer(scope, module.id, { guild: timer.guild, kind: timer.kind, key: timer.key, when: BUSY_RETRY_MS, data: timer.data, sooner: true });
+  if (ran === BUSY) await again(BUSY_RETRY_MS, timer.tries);
 }
 
 async function runJob(scope: Scope, module: AnyModule, job: Job): Promise<JobOutcome> {

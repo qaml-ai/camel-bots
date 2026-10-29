@@ -61,8 +61,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    for the rest, and the whole bot asks for only those when every such module does); a passive one (XP, logs) says in a
    comment why it reads them all.
 9. **Who may**: commands use `requires`; staff buttons and selects (which have no `requires`) check
-   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module. `fetchMember` needs no manifest flag, so a
-   staff check asks servers for nothing; pass the roles when the module fetched the member anyway.
+   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module; acting on a member checks
+   `core.mayActOn(guild, actor, target, verb)` first. Read members with `core.member(guild, user)` (once per event for
+   every module; no manifest flag), not ctx.discord.fetchMember.
 10. **Flags** the module uses in its `manifest` (`roles`, `messages`, `moderation`, …). compose ORs them and sets the
     flags a handler needs (`reactions` for a `reaction` handler). On the module: `staff`, `timezone` (it reads
     `core.timezone`: General shows the server's zone) and `firstAgent` (its agent is the voice persona; one module).
@@ -75,7 +76,7 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 13. **README.md**: what it does, its commands, settings and tables, and where to change what. The builder reads it.
 14. **catalog.json**: its entry, with `order` (moderation and filters early, since they can STOP; leveling 50; AI chat
     late).
-15. **Size**: a module's bundle is 40 KB at most of its own (its bot's bundle less core alone's 72 KB), so seven
+15. **Size**: a module's bundle is 40 KB at most of its own (its bot's bundle less core alone's 77 KB), so seven
     modules and core fit in 360 KB of the 512 KB limit. `tests/templates.test.ts` checks it and prints each.
 16. **Tests** in `tests/templates-<id>.test.ts`, with `tests/template-harness.ts` (below). `tests/templates.test.ts`
     already checks every catalog entry (bundle, typecheck, draft-lint: no problems and no warnings; command limits;
@@ -125,14 +126,14 @@ Measured on this machine (tests/templates.test.ts prints them): typecheck in a w
 
 | Bot | Files | Code | Bundle | Typecheck cold / warm | Command characters |
 |---|---|---|---|---|---|
-| core alone | 24 | 131 KB | 72 KB | 0.54 s / 0.15 s | 156 of 8,000 |
+| core alone | 24 | 145 KB | 77 KB | 0.57 s / 0.17 s | 156 of 8,000 |
 | core + leveling | 33 | 159 KB | 94 KB | 0.58 s / 0.17 s | 592 of 8,000 |
 | core + tickets | 34 | 171 KB | 101 KB | 0.59 s / 0.18 s | 394 of 8,000 |
 | core + welcome | 32 | 157 KB | 90 KB | 0.59 s / 0.17 s | 389 of 8,000 |
 | core + moderation | 36 | 189 KB | 112 KB | 0.60 s / 0.19 s | 721 of 8,000 |
-| every module at once | | | 179 KB (34% of 512 KB) | 0.15 s warm | |
+| every module at once | | | 184 KB (35% of 512 KB) | 0.15 s warm | |
 
-Core v2 (the bus, raid mode, the time helpers, failures, the General page) added 15 KB to every bot's bundle and no
+Core v2 (the bus, raid mode, the time helpers, failures, the General page) added 20 KB to every bot's bundle and no
 measurable typecheck time (warm, before and after: core 0.12/0.09 s, the four modules at once 0.16/0.15 s). A bundle
 is parsed again by every event, at about 1.5 ms of CPU per 100 KB on this machine: a 400 KB bot spends about 12 ms of
 its 2 s.

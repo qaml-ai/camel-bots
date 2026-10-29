@@ -56,7 +56,9 @@ export async function settingsPanel(scope: Scope, guild: string, options: { modu
   // rows below the card are in: pages need their own row of buttons.
   const used = 2 + top.reduce((sum, part) => sum + (part.type === "section" ? 3 : 1), 0) + (modules.length > 1 ? 2 : 0);
   const chars = 3_400 - top.reduce((sum, part) => sum + textOf(part).length, 0);
-  const blocks = blocksFor(module, values as Record<string, unknown>);
+  // What the module leaves out in this server (a setting another module makes unused).
+  const hiding = module.hidden ? await isolated(scope, module, "hidden", guild, () => module.hidden!(guild, scope.ctx, coreFor(scope, module))) : [];
+  const blocks = blocksFor(module, values as Record<string, unknown>, new Set(Array.isArray(hiding) ? hiding : []));
   let pages = paginate(blocks, 40 - used, chars);
   if (pages.length > 1) pages = paginate(blocks, 40 - used - 3, chars);
   const keyPage = options.key === undefined ? -1 : pages.findIndex(page => page.some(block => block.keys.includes(options.key!)));
@@ -95,7 +97,7 @@ function heading(module: AnyModule, page: number, pages: number, notice?: string
 }
 
 /** A block per picker or choice, and the rest (toggles, numbers, times, text) as buttons, five to a row. */
-function blocksFor(module: AnyModule, values: Record<string, unknown>): Block[] {
+function blocksFor(module: AnyModule, values: Record<string, unknown>, hidden: ReadonlySet<string>): Block[] {
   const blocks: Block[] = [];
   let buttons: Array<[string, Setting]> = [];
   const flush = () => {
@@ -103,7 +105,13 @@ function blocksFor(module: AnyModule, values: Record<string, unknown>): Block[] 
     buttons = [];
   };
   for (const [key, setting] of Object.entries(module.settings ?? {}) as Array<[string, Setting]>) {
-    if (setting.kind === "toggle" || setting.kind === "number" || setting.kind === "duration" || setting.kind === "text" || setting.kind === "timezone") {
+    if (hidden.has(key)) continue;
+    if (setting.kind === "timezone") {
+      flush();
+      blocks.push(zoneBlock(module, key, setting, String(values[key] ?? "UTC")));
+      continue;
+    }
+    if (setting.kind === "toggle" || setting.kind === "number" || setting.kind === "duration" || setting.kind === "text") {
       buttons.push([key, setting]);
       if (buttons.length === 5) flush();
       continue;
@@ -113,6 +121,32 @@ function blocksFor(module: AnyModule, values: Record<string, unknown>): Block[] 
   }
   flush();
   return blocks;
+}
+
+/** Common time zones for the picker (a select takes 25): the rest are typed. */
+const ZONES: ReadonlyArray<[string, string]> = [
+  ["UTC", "UTC"], ["America/Los_Angeles", "Los Angeles (US Pacific)"], ["America/Denver", "Denver (US Mountain)"], ["America/Chicago", "Chicago (US Central)"],
+  ["America/New_York", "New York (US Eastern)"], ["America/Mexico_City", "Mexico City"], ["America/Bogota", "Bogotá, Lima"], ["America/Sao_Paulo", "São Paulo"],
+  ["America/Argentina/Buenos_Aires", "Buenos Aires"], ["Europe/London", "London, Lisbon"], ["Europe/Paris", "Paris, Berlin, Madrid"], ["Europe/Athens", "Athens, Kyiv"],
+  ["Europe/Istanbul", "Istanbul"], ["Europe/Moscow", "Moscow"], ["Africa/Lagos", "Lagos"], ["Africa/Johannesburg", "Johannesburg"], ["Asia/Dubai", "Dubai"],
+  ["Asia/Kolkata", "India"], ["Asia/Jakarta", "Jakarta, Bangkok"], ["Asia/Manila", "Manila, Singapore"], ["Asia/Shanghai", "China"], ["Asia/Tokyo", "Tokyo, Seoul"],
+  ["Australia/Sydney", "Sydney"], ["Pacific/Auckland", "Auckland"],
+];
+
+/** A time zone: a select of common ones, each with its time now, and a button to type any other (or a city). */
+function zoneBlock(module: AnyModule, key: string, setting: Setting, zone: string): Block {
+  const now = (timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(Date.now());
+  const options = (ZONES.some(([id]) => id === zone) ? ZONES : [[zone, zone] as [string, string], ...ZONES.slice(0, 24)])
+    .map(([id, label]) => ({ label: fitText(`${label} · ${now(id)} now`, 100), value: id }));
+  const text = fitText(`**${setting.label}**: ${zone} (${now(zone)} there now)${setting.help ? `\n-# ${setting.help}` : ""}`, 500);
+  return {
+    keys: [key],
+    components: [
+      { type: "section", text, accessory: { type: "button", customId: `core:s:ask:${module.id}:${key}`, label: "Type another", style: "secondary", modal: "core-value" } },
+      { type: "row", components: [{ type: "select", customId: `core:s:set:${module.id}:${key}`, placeholder: fitText(`${setting.label}: ${zone}`, 150), options }] },
+    ],
+    cost: 5,
+  };
 }
 
 function pickerBlock(module: AnyModule, key: string, setting: Setting, value: unknown): Block {
@@ -225,12 +259,25 @@ async function change(scope: Scope, module: AnyModule, guild: string, key: strin
  * Tell the modules a setting changed: its own module, or every module for General's (core's). Each hook runs alone
  * (guard.ts): one that throws is logged and counted, and the setting stays saved.
  */
-async function changed(scope: Scope, module: AnyModule, guild: string, key: string): Promise<void> {
+async function changed(scope: Scope, module: AnyModule, guild: string, key: string, except?: AnyModule): Promise<void> {
   const keys = module.id === "core" ? [`core.${key}` as GeneralKey] : [key];
   for (const listener of module.id === "core" ? scope.modules : [module]) {
-    if (!listener.settingsChanged || scope.broken.has(listener.id)) continue;
+    if (!listener.settingsChanged || listener === except || scope.broken.has(listener.id)) continue;
     await isolated(scope, listener, "settingsChanged", guild, () => listener.settingsChanged!(guild, keys, scope.ctx, coreFor(scope, listener)));
   }
+}
+
+/**
+ * A module's own setup sets a General setting (core.setGeneral): checked as /settings checks it, and every other
+ * module's settingsChanged hears it (the caller made the change).
+ */
+export async function setGeneral(scope: Scope, caller: AnyModule, guild: string, key: "timezone" | "staffRoles", value: unknown): Promise<void> {
+  const core = scope.modules.find(found => found.id === "core");
+  if (!core || !(core.settings as Record<string, Setting> | undefined)?.[key]) {
+    throw new Error(`[${caller.id}] setGeneral: no module uses the server's ${key === "timezone" ? "time zone (set timezone: true on the module)" : "staff roles (set staff: true on the module)"}`);
+  }
+  await writeSetting(scope, core, guild, key, value);
+  await changed(scope, core, guild, key, caller);
 }
 
 /** Recheck: post()'s stop on that purpose is cleared, then the module's own `recheck` resumes what it paused. */

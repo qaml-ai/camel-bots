@@ -82,7 +82,12 @@ channel and role ones may say what `empty` means.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
-  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set).
+  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 24
+  common zones, each with its time now, or type any zone or city). A module's own setup may set them with
+  `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
+  module's settingsChanged hears it): call it only for staff.
+- `hidden(guild, ctx, core)` on a module: the keys of its settings /settings leaves out in that server, unused there
+  (tickets' FAQ channel while the help desk is in the bot: `core.module("helpdesk") ? ["faqChannel"] : []`).
 - `settingsChanged(guild, changed, ctx, core)` runs after staff change settings in /settings: `changed` is the keys of
   its own that changed, or General's (`"core.timezone"`, `"core.staffRoles"`), which every module hears. Re-arm a
   daily timer for the new time zone, edit a posted panel, let new staff into a channel. Not after `core.setSetting`
@@ -109,8 +114,10 @@ core)`: resume what it paused (a post schedule). The text it returns is shown.
 a stream of changes can't keep pushing back, or arming a daily timer once). `core.timers.cancel({ guild, kind, key })`.
 
 - Any number, across servers, on one alarm (`core:timer`): never use `ctx.schedule` in a module.
-- A timer runs once. One that throws isn't run again (its writes are undone): set your own retry first if it must
-  happen. One that hits Discord's or camel's "wait" (busy) runs again 30 s later, uncounted.
+- A timer runs once. One whose handler throws has its writes undone (a retry it set too) and runs again 30 s, 1, 2
+  and 4 minutes later (`timer.tries` says how many failed), then is dropped with a problem on the module's /settings
+  page. So make a handler safe to run twice: check the state it acts on first. One that hits Discord's or camel's
+  "wait" (busy) runs again 30 s later, uncounted.
 - An alarm starts due timers for 8 s, oldest first, then the rest go on a second later: keep each handler to one
   thing (well under a second or two), so a burst never holds the bot's other events up. Judge by `timer.due`, not
   `Date.now()`: in a preview, fire the `core:timer` schedule by hand and timers due by its time run early.
@@ -156,9 +163,11 @@ saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.t
 
 ## Helpers (from `../core/index.ts`)
 
-- People: `core.isStaff(guild, user, roles?)` (a staff role or the owner; pass the roles of a fetchMember you made, and
-  it costs no Discord call when they have one), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
-  `core.cooldown(guild, user, name, ms)` (0: go; else ms left). `ctx.discord.fetchMember` needs no manifest flag.
+- People: `core.member(guild, user)` (fetchMember, read once per event however many modules ask; `{ fresh: true }`
+  after changing their roles), `core.isStaff(guild, user, roles?)` (a staff role or the owner),
+  `core.mayActOn(guild, actor, target, verb)` (null, or why not: not themselves, never the owner, else by the order of
+  roles; needs `roles` or `moderation`), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
+  `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.

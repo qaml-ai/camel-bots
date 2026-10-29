@@ -381,6 +381,96 @@ export default defineModule({ id: "clock", title: "Clock", manifest: { commands:
   } finally { rig.close(); }
 });
 
+// people: members read once per event, mayActOn, setGeneral, a hidden setting, a timer that keeps failing.
+const PEOPLE = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "people", title: "People", timezone: true, staff: true,
+  settings: { faq: { kind: "channel", label: "FAQ channel" }, shown: { kind: "toggle", label: "Shown", default: true } },
+  manifest: { roles: true, commands: [
+    { name: "twice", group: "people", description: "Read Bo twice" },
+    { name: "may", group: "people", description: "May Ada act on", options: [{ name: "target", description: "Who", type: "user", required: true }] },
+    { name: "zone", group: "people", description: "Set the zone", options: [{ name: "to", description: "Zone", type: "string", required: true }] },
+    { name: "fail", group: "people", description: "A failing timer" },
+  ] },
+  hidden: () => ["faq"],
+  async command(event, ctx, core) {
+    const guild = event.guild!;
+    const say = (text: string) => ctx.reply({ content: text, ephemeral: true });
+    if (event.name === "twice") {
+      const first = await core.member(guild, "${IDS.bo}");
+      const again = await core.member(guild, "${IDS.bo}");
+      return say("same " + (first === again) + " staff " + await core.isStaff(guild, "${IDS.bo}") + " fresh " + ((await core.member(guild, "${IDS.bo}", { fresh: true })) !== first));
+    }
+    if (event.name === "may") return say("may " + (await core.mayActOn(guild, event.user.id, String(event.options.target), "kick") ?? "yes"));
+    if (event.name === "zone") {
+      try { await core.setGeneral(guild, "timezone", String(event.options.to)); return say("zone " + await core.timezone(guild)); }
+      catch (error) { return say("refused " + (error as Error).message); }
+    }
+    if (event.name === "fail") { await core.timers.set({ guild, kind: "flaky", key: "k", when: -1 }); return say("set"); }
+  },
+  async timer(timer, ctx, core) {
+    await ctx.sql.exec("create table if not exists people_tries (n integer primary key, tries integer not null)");
+    await ctx.sql.exec("insert into people_tries (tries) values (?)", timer.tries);
+    throw new Error("flaky on purpose, try " + timer.tries);
+  },
+  settingsChanged(guild, changed, ctx, core) { core.log("people heard", changed.join(",")); },
+});`;
+
+test("core.member reads a member once per event; mayActOn by owner and role order; setGeneral checked and heard by the others; a hidden setting; the zone picker", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA, people: PEOPLE }), pool);
+  const reply = (run: Run) => textOf(lastMessage(run));
+  try {
+    const twice = await rig.command("people twice");
+    assert.equal(reply(twice), "same true staff false fresh true");
+    assert.deepEqual(twice.calls.map(call => call.method), ["fetchMember", "getServer", "fetchMember", "reply"], "Bo read once (then fresh), the server once");
+    // Ada owns the server: she may act on anyone but herself. Bo (a Member) may not act on Cy (a Moderator), and Cy may on Bo.
+    assert.equal(reply(await rig.command("people may", { target: IDS.bo })), "may yes");
+    assert.equal(reply(await rig.command("people may", { target: IDS.ada })), "may You can't kick yourself.");
+    rig.roles.set(IDS.bo, new Set(["100000000000000012"]));
+    rig.roles.set(IDS.cy, new Set(["100000000000000011"]));
+    assert.equal(reply(await rig.command("people may", { target: IDS.cy }, { user: bo })), "may You can only kick members whose highest role is below yours.");
+    assert.equal(reply(await rig.command("people may", { target: IDS.ada }, { user: bo })), "may Nobody can kick the server's owner.");
+    assert.equal(reply(await rig.command("people may", { target: IDS.bo }, { user: { id: IDS.cy, name: "Cy" } })), "may yes");
+    // setGeneral: checked as /settings is, and alpha (not people, which made the change) hears it.
+    assert.match(reply(await rig.command("people zone", { to: "Narnia" })), /^refused Time zone: that value doesn't fit/);
+    const set = await rig.command("people zone", { to: "tokyo" });
+    assert.equal(reply(set), "zone Asia/Tokyo");
+    assert.deepEqual(logged(set, /heard|changed/), ["info: [alpha] changed core.timezone"]);
+    // /settings: people's FAQ channel is hidden there; General's zone is a select of common zones and a typed one.
+    const general = await rig.command("settings");
+    const picker = components(lastMessage(general)).find(component => component.customId === "core:s:set:core:timezone")!;
+    assert.equal((picker.options as unknown[]).length, 24);
+    assert.match(textOf(lastMessage(general)), /Time zone\*\*: Asia\/Tokyo \(\d{1,2}:\d{2} [AP]M there now\)[\s\S]*Type another[\s\S]*New York \(US Eastern\) · \d{1,2}:\d{2} [AP]M now/);
+    const chosen = await rig.click("core:s:set:core:timezone", { messageId: rig.lastMessageId(general), values: ["America/Sao_Paulo"] });
+    assert.match(reply(chosen), /Saved: Time zone[\s\S]*Time zone\*\*: America\/Sao_Paulo/);
+    assert.deepEqual(logged(chosen, /heard|changed/), ["info: [alpha] changed core.timezone", "info: [people] people heard core.timezone"]);
+    const page = await rig.click("core:s:go", { messageId: rig.lastMessageId(general), values: ["people"] });
+    assert.match(textOf(lastMessage(page)), /Shown/);
+    assert.doesNotMatch(textOf(lastMessage(page)), /FAQ channel/);
+  } finally { rig.close(); }
+});
+
+test("a timer whose handler throws runs again (its writes undone each time), later each time, 5 runs, then a problem in /settings", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { people: PEOPLE }), pool);
+  const timer = () => rig.query<{ due: number; tries: number }>("select due, tries from core_timers where module = 'people'")[0];
+  try {
+    await rig.command("people fail");
+    const waits: number[] = [];
+    for (let run = 1; run <= 5; run++) {
+      rig.exec("update core_timers set due = ? where module = 'people'", Date.now() - 1);
+      const fired = (await rig.alarm()) ?? (await rig.schedule("core:timer"));
+      assert.equal(logged(fired, new RegExp(`flaky on purpose, try ${run - 1}`)).length, 1, `run ${run}`);
+      if (run < 5) waits.push(Math.round((timer()!.due - Date.now()) / 1000));
+    }
+    assert.deepEqual(waits.map(wait => Math.round(wait / 30) * 30), [30, 60, 120, 240]);
+    assert.equal(timer(), undefined, "dropped after 5");
+    assert.deepEqual(rig.query("select name from sqlite_schema where name = 'people_tries'"), [], "each run's writes undone");
+    const [problem] = rig.query<{ purpose: string; detail: string }>("select purpose, detail from core_problems where module = 'people'");
+    assert.equal(problem!.purpose, "timer:flaky");
+    assert.match(problem!.detail, /Its flaky timer \(k\) failed 5 times and was dropped: flaky on purpose, try 4/);
+  } finally { rig.close(); }
+});
+
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */
 const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
 

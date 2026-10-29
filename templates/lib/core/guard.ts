@@ -19,7 +19,7 @@ export function isBusy(error: unknown): boolean {
 }
 
 /** Run `run` as `module`'s part of the event: its result, or BUSY or FAILED (its writes undone, logged, counted). */
-export async function isolated<T>(scope: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>): Promise<T | typeof BUSY | typeof FAILED> {
+export async function isolated<T>(scope: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>, failed?: (error: unknown) => Promise<void>): Promise<T | typeof BUSY | typeof FAILED> {
   try {
     return await scope.ctx.sql.transaction(async () => await run());
   } catch (error) {
@@ -30,6 +30,7 @@ export async function isolated<T>(scope: Scope, module: AnyModule, what: string,
     }
     const count = await countFailure(scope, module.id, guild ?? "", what, error).catch(() => 0);
     console.error(`[${module.id}] ${what} failed${count > 1 ? ` (${count} times today in this server)` : ""}:`, error);
+    if (failed) await failed(error);
     return FAILED;
   }
 }

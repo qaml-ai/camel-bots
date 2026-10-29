@@ -1,7 +1,7 @@
 // The shapes every module is written against: Module (what a feature declares and handles), Core (the helpers its
 // handlers get as their third argument) and Setting (what /settings shows). compose.ts puts modules together.
 import type {
-  AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, InteractionEvent, Json, Manifest,
+  AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, GuildMember, InteractionEvent, Json, Manifest,
   MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReactionEvent, ScheduleEvent, SpeechEvent,
   ToolCall, VoiceEvent,
 } from "camel-bots";
@@ -41,8 +41,11 @@ export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: Sett
 /** The General page's settings (core's), as settingsChanged names them to every module. */
 export type GeneralKey = "core.timezone" | "core.staffRoles";
 
-/** What a module waits for: its kind and key name it within the module and server (setting it again moves it). */
-export interface Timer { guild: string; kind: string; key: string; due: number; data: Json | null }
+/**
+ * What a module waits for: its kind and key name it within the module and server (setting it again moves it). `tries`:
+ * how many times its handler threw before (core runs it again: 30 s, 1, 2 and 4 minutes later, then shows a problem).
+ */
+export interface Timer { guild: string; kind: string; key: string; due: number; data: Json | null; tries: number }
 /**
  * `when`: a Date, or a delay in ms (as ctx.schedule.at takes: a delay over a year throws, since that is a deadline
  * passed as a number). `guild` "" for a timer of no server. `data`: JSON. `sooner`: it only ever moves earlier (a
@@ -81,6 +84,12 @@ export interface Core<S extends Settings = Settings> {
   timezone(guild: string): Promise<string>;
   /** The server's staff roles (General page). */
   staffRoles(guild: string): Promise<string[]>;
+  /**
+   * Change a General setting from a module's own setup (moderation's setup step picks staff roles, events' composer a
+   * time zone): checked as /settings checks it (it throws, saying why), only one some module uses, and every other
+   * module's settingsChanged hears it. Call it only for staff (a command with `requires`, or core.isStaff).
+   */
+  setGeneral(guild: string, key: "timezone" | "staffRoles", value: string | string[]): Promise<void>;
   /**
    * Send to a channel a server chose: never throws for Discord's refusals. After 3 in a row to the same channel it stops
    * trying (once every 6 hours) and shows the problem in /settings with a Recheck button. "busy" (Discord or camel said
@@ -130,6 +139,17 @@ export interface Core<S extends Settings = Settings> {
   isStaff(guild: string, user: string, roles?: readonly string[]): Promise<boolean>;
   /** 0 when `user` may go now (and the cooldown starts), else the ms they still wait. */
   cooldown(guild: string, user: string, name: string, ms: number): Promise<number>;
+  /**
+   * A member (their roles, when they joined), read once per event however many modules ask: null when they aren't in
+   * the server. `fresh`: read again (after giving or taking a role in this event).
+   */
+  member(guild: string, user: string, options?: { fresh?: boolean }): Promise<GuildMember | null>;
+  /**
+   * Whether `actor` may `verb` `target` (kick, time out, give a role to): null when they may, else why not, in words
+   * for them ("You can only kick members whose highest role is below yours."). Not themselves, never the owner, else
+   * by the order of roles. Reads roles: `roles` or `moderation` in the manifest.
+   */
+  mayActOn(guild: string, actor: string, target: string, verb: string): Promise<string | null>;
   /** Into the bot's logs, starting with the module's id. */
   log(...values: unknown[]): void;
 }
@@ -176,6 +196,8 @@ export interface Module<S extends Settings = Settings> {
   firstAgent?: boolean;
   /** Extra lines on its /settings page (its role rewards, say). */
   panelText?(guild: string, ctx: Ctx, core: Core<S>): Result<string>;
+  /** Its settings /settings leaves out in a server, unused there (tickets' FAQ channel while the help desk is in the bot). */
+  hidden?(guild: string, ctx: Ctx, core: Core<S>): Result<ReadonlyArray<Extract<keyof S, string>>>;
   /**
    * After staff changed settings in /settings: the keys of its own that changed, or General's (`core.timezone`,
    * `core.staffRoles`), which every module hears. Not after core.setSetting (the module made that change itself).

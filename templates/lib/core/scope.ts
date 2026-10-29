@@ -1,6 +1,6 @@
 // One event's state. Each event runs in a fresh sandbox, so nothing lasts in memory from one to the next: compose makes
 // a Scope as a handler starts, and what it caches (settings, the timer alarm's time) is this event's only.
-import type { Ctx, Json } from "camel-bots";
+import type { Ctx, GuildMember, Json, ServerInfo } from "camel-bots";
 import type { AnyModule } from "./module.ts";
 
 /** An event's time limit (camel-bots': 30 s), and what is kept back of it to answer and save. */
@@ -28,10 +28,13 @@ export interface Scope {
   apis: Map<string, unknown>;
   /** How deep the bus is: a listener that emits (bus.ts). */
   depth: number;
+  /** Members and servers read this event (people.ts): each read once. */
+  members: Map<string, Promise<GuildMember | null>>;
+  servers: Map<string, Promise<ServerInfo>>;
 }
 
 export function newScope(ctx: Ctx, modules: readonly AnyModule[]): Scope {
-  return { ctx, modules, started: Date.now(), broken: new Set(), settings: new Map(), timerDue: undefined, cores: new Map(), apis: new Map(), depth: 0 };
+  return { ctx, modules, started: Date.now(), broken: new Set(), settings: new Map(), timerDue: undefined, cores: new Map(), apis: new Map(), depth: 0, members: new Map(), servers: new Map() };
 }
 
 /** Milliseconds left before the event should stop working, with KEEP_MS kept to answer. */

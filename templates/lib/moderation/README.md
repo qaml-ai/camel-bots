@@ -73,7 +73,7 @@ at 0.9, AI: log at 0.6). The Moderation page also shows the ladder.
   reason in `RULE_REASONS`). Its thresholds: `aiActAt` and `aiLogAt`; short messages skipped: `AI_MIN_LENGTH`.
 - Scam links: `BRANDS`, `BAIT_WORDS` and `SCAM_PHRASES` in `config.ts`.
 - What members are told by DM: `MESSAGES` in `config.ts`. Command replies: `commands.ts`. The mod log's look: `log.ts`.
-- Who may act on whom: `mayActOn` in `actions.ts`. Who automod lets be: `letBe` in `automod.ts`.
+- Who may act on whom: core's `core.mayActOn` (lib/core/people.ts). Who automod lets be: `letBe` in `automod.ts`.
 - Commands: `COMMANDS` in `index.ts`; what they do: `commands.ts`.
 - Tables (`store.ts`, `MIGRATIONS`): `moderation_warnings` (guild_id, id: the warning's number in its server, user_id,
   moderator_id: "" for automod, reason, rule: the automod rule or "", at) and `moderation_recent` (guild_id, user_id,

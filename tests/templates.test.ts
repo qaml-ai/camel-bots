@@ -91,7 +91,7 @@ test("migrations run once each; a new one runs once on the next event; one that 
   const rig = await TemplateRig.start(await withProbe(["leveling"], probe(v1)), pool);
   try {
     await rig.message("one");
-    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 10 }, { module: "leveling", count: 3 }, { module: "probe", count: 1 }]);
+    assert.deepEqual(rig.query("select module, count from core_migrations order by module"), [{ module: "core", count: 11 }, { module: "leveling", count: 3 }, { module: "probe", count: 1 }]);
     const again = await rig.message("two");
     assert.ok(!again.sql.some(sql => /^\s*(create|alter)/i.test(sql)), "nothing made twice");
     // Released with a migration added: it runs on the next event, once.

@@ -7,7 +7,8 @@ import { readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
-import { cooldown, isStaff, serverZone, staffRoles } from "./people.ts";
+import { cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
+import { setGeneral } from "./panel.ts";
 import { emit } from "./bus.ts";
 import { endRaid, getRaid, startRaid } from "./raid.ts";
 
@@ -21,6 +22,7 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     setSetting: (guild, key, value) => writeSetting(scope, module, guild, key, value),
     timezone: guild => serverZone(scope, guild),
     staffRoles: guild => staffRoles(scope, guild),
+    setGeneral: (guild, key, value) => setGeneral(scope, module, guild, key, value),
     post: (to, message) => post(scope, id, to, message),
     problem: (guild, purpose, text) => (text === null ? clearProblem(scope, guild, id, purpose) : saveProblem(scope, guild, id, purpose, { failures: 1, kind: "other", detail: text })),
     timers: {
@@ -41,6 +43,8 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     timeLeft: () => timeLeft(scope),
     isStaff: (guild, user, roles) => isStaff(scope, guild, user, roles),
     cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
+    member: (guild, user, options) => member(scope, guild, user, options?.fresh === true),
+    mayActOn: (guild, actor, target, verb) => mayActOn(scope, guild, actor, target, verb),
     log: (...values) => console.log(`[${id}]`, ...values),
   };
   scope.cores.set(id, core);

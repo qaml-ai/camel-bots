@@ -1,4 +1,4 @@
-// Acting on members: who may (mayActOn), doing it with the reason in the server's audit log (punish), saying Discord's
+// Acting on members (who may is core.mayActOn), doing it with the reason in the server's audit log (punish), saying Discord's
 // refusals in plain words (refusalText), and telling the member by DM (tell). Commands and the strike ladder use these.
 import type { Ctx } from "camel-bots";
 import { errorText, fitText } from "../core/index.ts";
@@ -20,24 +20,6 @@ const ACTIONS: Readonly<Record<Punishment["action"] | "delete", { verb: string; 
   unban: { verb: "unban", permission: "Ban Members", roles: false },
   delete: { verb: "delete messages in", permission: "Manage Messages", roles: false },
 };
-
-/**
- * Whether `actor` may act on `target`: null when they may, else why not. Never on themselves or the server's owner;
- * the owner may act on anyone; anyone else only on members whose highest role is below their own (as Discord's own
- * moderation works). Someone not in the server (a ban by id) has no role to compare.
- */
-export async function mayActOn(ctx: Ctx, guild: string, actor: string, target: string, verb: string): Promise<string | null> {
-  if (actor === target) return `You can't ${verb} yourself.`;
-  const server = await ctx.discord.getServer(guild);
-  if (target === server.owner) return `Nobody can ${verb} the server's owner.`;
-  if (actor === server.owner) return null;
-  const roles = await ctx.discord.listRoles(guild);
-  const top = (held: readonly string[]) => Math.max(0, ...held.map(id => roles.find(role => role.id === id)?.position ?? 0));
-  const theirs = await ctx.discord.fetchMember(guild, target);
-  if (!theirs) return null;
-  const mine = await ctx.discord.fetchMember(guild, actor);
-  return top(mine?.roles ?? []) > top(theirs.roles) ? null : `You can only ${verb} members whose highest role is below yours.`;
-}
 
 /** Do it, with `reason` in the server's audit log: null when done, else why Discord refused (refusalText). */
 export async function punish(ctx: Ctx, guild: string, member: Person, what: Punishment, reason: string): Promise<string | null> {

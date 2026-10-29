@@ -7,7 +7,7 @@ import { MESSAGES, NO_REASON } from "./config.ts";
 import type { ModerationCore, ModerationSettings } from "./settings.ts";
 import { clearWarnings, countActive, listActive, removeWarning } from "./store.ts";
 import { activeSince, stepText, strike, strikeNote } from "./strikes.ts";
-import { auditReason, mayActOn, punish, refusalText, serverName, tell, type Person, type Punishment } from "./actions.ts";
+import { auditReason, punish, refusalText, serverName, tell, type Person, type Punishment } from "./actions.ts";
 import { modLog } from "./log.ts";
 
 /** Discord's longest timeout. */
@@ -42,7 +42,7 @@ async function begin(event: CommandEvent, ctx: Ctx, core: ModerationCore, verb?:
     await ctx.reply(privately(guild ? "Pick a member." : "Moderation is per server: use this in one."));
     return null;
   }
-  const refused = verb ? await mayActOn(ctx, guild, event.user.id, member.id, verb) : null;
+  const refused = verb ? await core.mayActOn(guild, event.user.id, member.id, verb) : null;
   if (refused) {
     await ctx.reply(privately(refused));
     return null;

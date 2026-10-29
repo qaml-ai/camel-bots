@@ -82,9 +82,9 @@ async function aiCheck(text: string, ctx: Ctx, core: ModerationCore, settings: M
 /** Whether to leave a caught member be: a bot, a trusted role, staff (General page) or the server's owner. */
 async function letBe(event: MessageEvent, ctx: Ctx, core: ModerationCore, settings: ModerationSettings): Promise<boolean> {
   const guild = event.guild!;
-  const member = await ctx.discord.fetchMember(guild, event.user.id);
+  const member = await core.member(guild, event.user.id);
   if (member?.bot || (member && hasAnyRole(member.roles, settings.trustedRoles))) return true;
-  return core.isStaff(guild, event.user.id);
+  return core.isStaff(guild, event.user.id, member?.roles ?? []);
 }
 
 /** Do what the rule's setting says: log it, delete it, or delete it and warn them. */

@@ -18,7 +18,7 @@ const ROOM_MS = 4_000;
 /** The furthest a delay in ms may reach: past it, a number is a deadline passed as a delay (Date.now() + ms). */
 const YEAR_MS = 366 * 86_400_000;
 
-type Row = { module: string; guild: string; kind: string; key: string; due: number; data: string | null };
+type Row = { module: string; guild: string; kind: string; key: string; due: number; data: string | null; tries: number };
 
 /** When `when` is, in epoch ms: a Date, or a delay in ms from now. */
 export function dueTime(when: Date | number): number {
@@ -29,16 +29,16 @@ export function dueTime(when: Date | number): number {
  * Run the timer at `when`; set again, it moves. `sooner`: it only ever moves earlier (the queue's drain, a debounce,
  * which a stream of changes would otherwise keep pushing back).
  */
-export async function setTimer(scope: Scope, module: string, timer: TimerInput): Promise<void> {
+export async function setTimer(scope: Scope, module: string, timer: TimerInput, tries = 0): Promise<void> {
   if (typeof timer.when === "number" && Math.abs(timer.when) > YEAR_MS) {
     throw new Error(`[${module}] timer ${timer.kind}:${timer.key}: when is ${timer.when} ms, over a year from now. A number is a delay; a deadline (Date.now() + ms, a stored time) goes in as new Date(deadline)`);
   }
   const due = dueTime(timer.when);
   if (!Number.isFinite(due)) throw new Error(`[${module}] timer ${timer.kind}:${timer.key}: when isn't a time`);
   await scope.ctx.sql.exec(
-    `insert into core_timers (module, guild, kind, key, due, data) values (?, ?, ?, ?, ?, ?)
-     on conflict (module, guild, kind, key) do update set due = case when ? then min(core_timers.due, excluded.due) else excluded.due end, data = excluded.data`,
-    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data), timer.sooner ? 1 : 0,
+    `insert into core_timers (module, guild, kind, key, due, data, tries) values (?, ?, ?, ?, ?, ?, ?)
+     on conflict (module, guild, kind, key) do update set due = case when ? then min(core_timers.due, excluded.due) else excluded.due end, data = excluded.data, tries = excluded.tries`,
+    module, timer.guild, timer.kind, timer.key, due, timer.data === undefined ? null : JSON.stringify(timer.data), tries, timer.sooner ? 1 : 0,
   );
   // Armed for `due`, the timer's time or later: an alarm then runs it either way.
   await armFor(scope, due);
@@ -79,7 +79,7 @@ export async function runTimers(scope: Scope, event: ScheduleEvent, run: (module
   await schedule.at(TIMER_ALARM, 60_000);
   scope.timerDue = Date.now() + 60_000;
   const now = Math.max(Date.now(), event.scheduledAt || 0);
-  const due = await sql.query<Row>("select module, guild, kind, key, due, data from core_timers where due <= ? order by due, module, guild, kind, key limit ?", now, BATCH);
+  const due = await sql.query<Row>("select module, guild, kind, key, due, data, tries from core_timers where due <= ? order by due, module, guild, kind, key limit ?", now, BATCH);
   let ran = 0;
   for (const row of due) {
     if (runOver(scope, ROOM_MS)) break;
@@ -90,7 +90,7 @@ export async function runTimers(scope: Scope, event: ScheduleEvent, run: (module
       console.warn(`[core] a ${row.module} timer (${row.kind}:${row.key}) has no module to run it: dropped`);
       continue;
     }
-    await run(module, { guild: row.guild, kind: row.kind, key: row.key, due: row.due, data: parseData(row.data) });
+    await run(module, { guild: row.guild, kind: row.kind, key: row.key, due: row.due, data: parseData(row.data), tries: row.tries });
     ran++;
   }
   const [next] = await sql.query<{ due: number | null }>("select min(due) as due from core_timers");
