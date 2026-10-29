@@ -1031,9 +1031,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   edit("bot.ts", draftBot);
   const releasedBefore = await node.directory.manifest(bot.id);
   const appsListed = async () => (await tool("list_apps", {})).value.apps.find((entry: { id: string }) => entry.id === own.id);
-  assert.equal((await appsListed()).userInstallUrl, undefined, "no release with a userInstall command yet");
+  const appPage = async () => (await call(ana, "GET", `/api/apps/${own.id}`)).body.userInstallUrl;
+  assert.deepEqual([(await appsListed()).userInstallUrl, await appPage()], [undefined, undefined], "no release with a userInstall command yet");
   await node.directory.setManifest(bot.id, { commands: [{ name: "add", description: "Add one", userInstall: true }] });
-  assert.equal((await appsListed()).userInstallUrl, `https://discord.com/oauth2/authorize?client_id=${own.id}&integration_type=1&scope=applications.commands`);
+  const addToMyApps = `https://discord.com/oauth2/authorize?client_id=${own.id}&integration_type=1&scope=applications.commands`;
+  assert.deepEqual([(await appsListed()).userInstallUrl, await appPage()], [addToMyApps, addToMyApps]);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((entry: { userInstallUrl?: string }) => entry.userInstallUrl), [addToMyApps]);
   await node.directory.setManifest(bot.id, releasedBefore);
   // Its channels and servers, as its own app sees them.
   const before = discord.requests.length;

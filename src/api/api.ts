@@ -148,8 +148,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw error;
     }
   };
-  /** An app's view: its install link asks for what its bot needs. */
-  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot, "own") : undefined);
+  /** An app's view: its install link asks for what its bot needs; "Add to my apps" when its release has a userInstall command. */
+  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl,
+    record.bot ? await bots.permissions(record.bot, "own") : undefined, record.bot && record.status === "ready" ? await bots.userInstallLink(record.bot) : null);
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**

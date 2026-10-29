@@ -6162,6 +6162,10 @@
             "type": "string",
             "description": "Adds its bot to a server"
           },
+          "userInstallUrl": {
+            "description": "\"Add to my apps\": adds the app to someone's own account, when its bot's live release has a userInstall command",
+            "type": "string"
+          },
           "portalUrl": {
             "type": "string",
             "description": "Its Bot page in Discord's developer portal"

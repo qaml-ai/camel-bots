@@ -529,6 +529,8 @@ export const discordAppSchema = z.object({
   serverMembers: z.boolean().optional(),
   interactionsUrl: z.string(),
   installUrl: z.string(),
+  /** "Add to my apps" (its commands in someone's own account), when its bot's live release has a userInstall command. */
+  userInstallUrl: z.string().optional(),
   portalUrl: z.string(),
   /** Whether its client secret is set (Add to Discord is then one Discord screen for its bot). */
   clientSecret: z.boolean(),

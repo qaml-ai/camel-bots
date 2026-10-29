@@ -452,6 +452,7 @@ export const DiscordApp = z.object({
   serverMembers: z.boolean().describe("Whether the Server Members intent is on (members joining and leaving, for bots with `members`)"),
   interactionsUrl: z.string().describe("Its Interactions Endpoint URL, which camel set"),
   installUrl: z.string().describe("Adds its bot to a server"),
+  userInstallUrl: z.string().optional().describe("\"Add to my apps\": adds the app to someone's own account, when its bot's live release has a userInstall command"),
   portalUrl: z.string().describe("Its Bot page in Discord's developer portal"),
   clientSecret: z.boolean().describe("Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot"),
   oauthPortalUrl: z.string().describe("Its OAuth2 page in Discord's developer portal (the client secret, and Redirects)"),

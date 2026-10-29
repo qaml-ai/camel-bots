@@ -2058,6 +2058,8 @@ export interface components {
             interactionsUrl: string;
             /** @description Adds its bot to a server */
             installUrl: string;
+            /** @description "Add to my apps": adds the app to someone's own account, when its bot's live release has a userInstall command */
+            userInstallUrl?: string;
             /** @description Its Bot page in Discord's developer portal */
             portalUrl: string;
             /** @description Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot */
