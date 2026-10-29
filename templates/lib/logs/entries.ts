@@ -1,10 +1,14 @@
 // The log's entries: each is buffered (logs_buffer) and posted within 5 seconds, 10 embeds a message, a bulk delete's
 // .txt on its own. Deleted and edited messages come from moderation's message cache when moderation is in the bot
 // (its `moderation:deleted` and `moderation:edited`), else from this module's own (store.ts).
-import type { AuditEvent, Ctx, Embed, MemberEvent } from "camel-bots";
-import { COLORS, channelMention, fitText, timestamp, userMention } from "../core/index.ts";
+import type { AuditEvent, Ctx, Embed, MemberEvent, Message } from "camel-bots";
+import { COLORS, LIMITS, channelMention, fitText, timestamp, userMention } from "../core/index.ts";
 import { LOG, SERVER_CHANGES, STAFF_ACTIONS, quoted } from "./copy.ts";
 import type { LogsCore, LogsSettings } from "./settings.ts";
+
+/** Entries posted by one flush, and the characters one message may hold (Discord's 6,000, with room for what it counts we don't). */
+const FLUSH_ROWS = 50;
+const EMBED_ROOM = LIMITS.embedTotal - 200;
 
 /** Accounts younger than this are "new" for "Only new accounts". */
 const NEW_ACCOUNT_MS = 7 * 86_400_000;
@@ -82,21 +86,58 @@ export async function logAudit(event: AuditEvent, ctx: Ctx, core: LogsCore): Pro
   await entry(ctx, core, guild, { title: what, color: COLORS.muted, description: LOG.server(what, String(name?.new ?? name?.old ?? (channel ? channelMention(found.channel ?? target) : target)), by) });
 }
 
-/** The flush timer: buffered entries, 10 embeds a message (a bulk delete's file on its own). */
-export async function flush(ctx: Ctx, core: LogsCore, guild: string): Promise<void> {
-  const rows = await ctx.sql.query<{ id: number; data: string }>("select id, data from logs_buffer where guild_id = ? order by id limit 50", guild);
-  if (!rows.length) return;
-  await ctx.sql.exec("delete from logs_buffer where guild_id = ? and id <= ?", guild, rows.at(-1)!.id);
-  const to = { guild, channel: (await core.settings(guild)).logChannel, purpose: "log" };
-  let embeds: Embed[] = [];
+/** The characters Discord counts in an embed: its title, description, footer and fields (6,000 across a message's embeds). */
+const embedChars = (embed: Embed) => (embed.title?.length ?? 0) + (embed.description?.length ?? 0) + (embed.footer?.text.length ?? 0)
+  + (embed.fields ?? []).reduce((sum, field) => sum + field.name.length + field.value.length, 0);
+
+/** One message of the log, and the buffer rows it carries. */
+type Packed = { ids: number[]; message: Message };
+
+/** Buffered entries as messages, in order: embeds together up to 10 and under 6,000 characters, a bulk delete's file on its own. */
+function pack(rows: ReadonlyArray<{ id: number; data: string }>): Packed[] {
+  const packed: Packed[] = [];
+  let open: { ids: number[]; embeds: Embed[]; chars: number } | null = null;
+  const close = () => { if (open) packed.push({ ids: open.ids, message: { embeds: open.embeds } }); open = null; };
   for (const row of rows) {
     const data = JSON.parse(row.data) as { embed: Embed; file?: string };
-    if (data.file === undefined) embeds.push(data.embed);
-    else await core.post(to, { embeds: [data.embed], files: [{ name: "deleted-messages.txt", data: utf8(data.file), contentType: "text/plain" }] });
-    if (embeds.length === 10) { await core.post(to, { embeds }); embeds = []; }
+    if (data.file !== undefined) {
+      close();
+      packed.push({ ids: [row.id], message: { embeds: [data.embed], files: [{ name: "deleted-messages.txt", data: utf8(data.file), contentType: "text/plain" }] } });
+      continue;
+    }
+    const chars = embedChars(data.embed);
+    if (open && (open.embeds.length === LIMITS.embeds || open.chars + chars > EMBED_ROOM)) close();
+    open ??= { ids: [], embeds: [], chars: 0 };
+    open.ids.push(row.id);
+    open.embeds.push(data.embed);
+    open.chars += chars;
   }
-  if (embeds.length) await core.post(to, { embeds });
-  if (rows.length === 50) await core.timers.set({ guild, kind: "flush", key: guild, when: 1_000 });
+  close();
+  return packed;
+}
+
+/**
+ * The flush timer: buffered entries posted in order, 10 embeds a message at most and under Discord's 6,000 characters
+ * (a bulk delete's file on its own). A row leaves the buffer only after its message was posted. A busy Discord means
+ * a try again in 30 seconds. A log that can't be posted to (no permission, a deleted channel) keeps its rows for the
+ * hour they live and tries again with the next entry; core stops asking Discord after 3 refusals. A message Discord
+ * calls invalid is dropped and isn't counted against the log.
+ */
+export async function flush(ctx: Ctx, core: LogsCore, guild: string): Promise<void> {
+  const channel = (await core.settings(guild)).logChannel;
+  if (!channel) return void (await ctx.sql.exec("delete from logs_buffer where guild_id = ?", guild));
+  const rows = await ctx.sql.query<{ id: number; data: string }>("select id, data from logs_buffer where guild_id = ? order by id limit ?", guild, FLUSH_ROWS);
+  if (!rows.length) return;
+  for (const { ids, message } of pack(rows)) {
+    const sent = await core.post({ guild, channel, purpose: "log" }, message);
+    if (!sent.ok && sent.problem === "busy") return core.timers.set({ guild, kind: "flush", key: guild, when: 30_000 });
+    if (!sent.ok && sent.problem === "invalid") {
+      console.warn(`[logs] dropped ${ids.length} entries Discord called invalid: ${sent.text}`);
+      await core.problem(guild, "log", null);
+    } else if (!sent.ok) return;
+    await ctx.sql.exec("delete from logs_buffer where guild_id = ? and id in (select value from json_each(?))", guild, JSON.stringify(ids));
+  }
+  if (rows.length === FLUSH_ROWS) await core.timers.set({ guild, kind: "flush", key: guild, when: 1_000 });
 }
 
 /** When a Discord account was made, from its id. */

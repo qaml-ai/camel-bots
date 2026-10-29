@@ -151,3 +151,88 @@ test("with moderation: the bot's own deletes aren't logged; an edit is checked a
     assert.match(String(logs.logChannel), /^\d+$/);
   } finally { rig.close(); }
 });
+
+// ── The critic's round 1 (docs/templates/work/findings.md, "moderation + logs"): B8, the flush ──
+
+/** Ten long edits are buffered, as in a busy channel. */
+async function longEdits(rig: TemplateRig, count = 10): Promise<void> {
+  const long = (n: number) => `v${n} ${"a long message about the raid boss strategy and who brings what ".repeat(16)}`;
+  for (let i = 0; i < count; i++) {
+    const id = snowflake();
+    await message(rig, long(i), { id, user: CY });
+    await edited(rig, id, `${long(i)} edited`);
+  }
+}
+const bufferRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from logs_buffer")[0]!.n;
+const chars = (sent: Sent) => (sent.embeds ?? []).reduce((sum, embed) => sum + (embed.title?.length ?? 0) + (embed.description?.length ?? 0) + (embed.fields ?? []).reduce((all, one) => all + one.name.length + one.value.length, 0), 0);
+/** Fire the flush timer: the run. */
+async function flushRun(rig: TemplateRig): Promise<Run> {
+  rig.exec("update core_timers set due = ? where kind = 'flush'", Date.now() - 1);
+  rig.alarms.set("core:timer", Date.now() - 1);
+  return (await rig.alarm())!;
+}
+const logSends = (run: Run) => calls(run, "send").filter(call => call.args[0] === LOG).map(call => call.args[1] as Sent);
+
+test("B8: ten long edits within five seconds are packed under Discord's 6,000 characters a message, all of them posted, and the buffer emptied", { skip, timeout: 60_000 }, async () => {
+  for (const ids of [["logs"], ["moderation", "logs"]]) {
+    const rig = await rigWith(ids);
+    try {
+      await longEdits(rig);
+      const run = await flushRun(rig);
+      assert.equal(run.outcome.ok, true, run.outcome.error);
+      const sent = logSends(run);
+      assert.ok(sent.length >= 4, `packed into several messages (${sent.length})`);
+      assert.ok(sent.every(one => chars(one) <= 6000 && (one.embeds?.length ?? 0) <= 10), JSON.stringify(sent.map(chars)));
+      assert.equal(sent.flatMap(one => one.embeds ?? []).length, 10, "every entry went");
+      assert.deepEqual([bufferRows(rig), rig.query("select * from core_problems")], [0, []]);
+    } finally { rig.close(); }
+  }
+});
+
+test("B8: a row leaves the buffer only after its message was posted: a busy Discord posts it later, once, in order", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    await longEdits(rig, 6);
+    rig.refusals.set("send", "slow down: Discord asked the bot to wait");
+    const waits = await flushRun(rig);
+    assert.equal(waits.outcome.ok, true, waits.outcome.error);
+    assert.equal(bufferRows(rig), 6, "nothing was lost");
+    assert.equal(rig.query("select * from core_timers where kind = 'flush'").length, 1, "and it tries again soon");
+    rig.refusals.delete("send");
+    const later = await flushRun(rig);
+    const sent = logSends(later);
+    assert.deepEqual([sent.flatMap(one => one.embeds ?? []).length, bufferRows(rig)], [6, 0]);
+    const afters = sent.flatMap(one => one.embeds ?? []).map(embed => field(embed, "After").match(/v(\d+) a long/)?.[1]);
+    assert.deepEqual(afters, ["0", "1", "2", "3", "4", "5"], "in order");
+  } finally { rig.close(); }
+});
+
+test("B8: a refusal for size is dropped and isn't counted against the log; three in a row do not stop it", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    for (let round = 1; round <= 4; round++) {
+      await longEdits(rig, 1);
+      rig.refusals.set("send", "invalid message: embeds have 7000 characters in all; the limit is 6000");
+      const refused = await flushRun(rig);
+      assert.equal(refused.outcome.ok, true, refused.outcome.error);
+      assert.deepEqual([bufferRows(rig), rig.query("select * from core_problems")], [0, []], `round ${round}: dropped, no problem kept`);
+      rig.refusals.delete("send");
+    }
+    await longEdits(rig, 1);
+    assert.equal(embeds(logSends(await flushRun(rig))).length, 1, "the log still posts");
+  } finally { rig.close(); }
+});
+
+test("B8: a log Discord won't take (no permission) keeps its entries for the hour and posts them once it can", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    await longEdits(rig, 2);
+    rig.refusals.set("send", "Missing Permissions (50013)");
+    await flushRun(rig);
+    assert.equal(bufferRows(rig), 2);
+    rig.refusals.delete("send");
+    await longEdits(rig, 1);
+    assert.equal(embeds(logSends(await flushRun(rig))).length, 3, "the next entry brings the two kept ones with it");
+    assert.equal(bufferRows(rig), 0);
+  } finally { rig.close(); }
+});
