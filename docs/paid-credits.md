@@ -194,6 +194,11 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
 5. Test with Application Test Mode (Discord's settings, Developer): the team buys each pack (free in test mode) and
    camelBot Plus (free to the app's team: a live subscription that renews until cancelled). Check grants, consumes,
    the balance and plan in the account menu, Plus's 3 bots in a bot's Settings, and the `purchases` ops tool.
+   Done 2026-10-29, after the apply that set `CREDIT_SKUS` (task definitions 520): each pack landed in the balance
+   within seconds and was consumed (`unconsumed` 0), Plus granted 1,250 and showed in the account menu, its 3 places
+   took the line off for free, a 4th bot charged 100 credits (from the plan's credits first), and a page's stale price
+   was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews monthly: the
+   `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.
 6. **Free amounts down**: `BUILDER_DAILY_USD = "1"` and `AI_DAILY_USD = "1"` in `var.app_env`'s default, merged, then
    `infra/apply.sh`. From then, people past the free amounts meet the buy buttons.
 
