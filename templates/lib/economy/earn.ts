@@ -3,21 +3,20 @@
 // here). After core's two queries a message costs one statement (the upsert that pays or doesn't), and a paid one (at
 // most one a minute a member) a second (its day row). No Discord call, no AI.
 import type { Ctx, MessageEvent } from "camel-bots";
-import { book, earnChat, MAX_AMOUNT } from "./ledger.ts";
-import { roll } from "./format.ts";
+import { earnChat, MAX_AMOUNT } from "./ledger.ts";
+import { here, roll } from "./format.ts";
 import { multiplierNow, type EconomyCore } from "./settings.ts";
 
 /** Shorter messages earn nothing. */
 export const MIN_CHARACTERS = 4;
 
 export async function chatCoins(event: MessageEvent, ctx: Ctx, core: EconomyCore): Promise<void> {
-  const guild = event.guild, text = event.message.content.trim();
-  if (!guild || event.message.fromBot || text.length < MIN_CHARACTERS) return;
-  const s = await core.settings(guild);
-  if (!s.chatCoins || s.noCoinChannels.includes(event.channel)) return;
-  const b = await book(ctx, core, guild);
-  const amount = Math.min(Math.round(roll(s.chatMin, s.chatMax) * multiplierNow(s, b.now)), s.chatDailyCap || MAX_AMOUNT);
-  if (amount >= 1) await earnChat(b, event.user.id, event.user.name, amount, s.chatCooldown, s.chatDailyCap, hashText(text));
+  const text = event.message.content.trim();
+  if (!event.guild || event.message.fromBot || text.length < MIN_CHARACTERS) return;
+  const h = await here(ctx, core, event.guild);
+  if (!h.s.chatCoins || h.s.noCoinChannels.includes(event.channel)) return;
+  const amount = Math.min(Math.round(roll(h.s.chatMin, h.s.chatMax) * multiplierNow(h.s, h.now)), h.s.chatDailyCap || MAX_AMOUNT);
+  if (amount >= 1) await earnChat(h, event.user.id, event.user.name, amount, hashText(text));
 }
 
 /** A 32-bit hash (FNV-1a) of a message's words: the last paid message is kept as this, never as text. */

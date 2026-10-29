@@ -149,7 +149,7 @@ test("daily: a first claim with its tip, not twice in 20 hours; the streak grows
   const rig = await rigWith();
   try {
     const first = ok(await rig.command("daily", {}, { user: BO }));
-    assert.match(said(first), /^☀️ You got \*\*🪙 100\*\* for your daily\.\n-# 🪙 100 daily\. Next daily <t:\d+:R>\.\n-# You also earn coins by chatting and with \/coins work\. See them with \/coins balance\.$/);
+    assert.match(said(first), /^☀️ You got \*\*🪙 100\*\* for your daily\.\n-# 🪙 100 daily\. Next daily <t:\d+:R>\.\n-# You also earn coins by chatting and with \/work\. See them with \/balance\.$/);
     assert.equal(isPrivate(first), false);
     assert.deepEqual([balance(rig, IDS.bo), wallet(rig, IDS.bo)!.streak, total(rig, IDS.bo, "daily")], [100, 1, 100]);
     const again = await rig.command("daily", {}, { user: BO });
@@ -226,8 +226,8 @@ test("work: Odd jobs pay 30 to 70 once an hour; a job's role picks the best job;
     const card = ok(await rig.command("manage"));
     const jobs = ok(await rig.click("economy:m:jobs", { messageId: rig.lastMessageId(card) }));
     assert.match(said(jobs), /## Jobs/);
-    const made = await submit(rig, "economy:mj:new:form", "economy-job", rig.lastMessageId(card), { fields: { name: "Police", min: "100", max: "150", lines: "" }, selected: { role: [MODERATOR] } });
-    assert.match(said(made), /## Police[\s\S]*🪙 100 to 🪙 150 a shift[\s\S]*You patrolled downtown and earned \{coins\}\./);
+    const made = await submit(rig, "economy:mj:new", "economy-job", rig.lastMessageId(card), { fields: { name: "Police", min: "100", max: "150", lines: "" }, selected: { role: [MODERATOR] } });
+    assert.match(said(made), /^> Saved Police\. What they do: You patrolled downtown and earned \{coins\}\.\n## Jobs\n[^\n]+\n\*\*Police\*\* · 🪙 100 to 🪙 150 · needs <@&100000000000000011> · 1 line/);
     assert.equal(asked, 1);
     rig.roles.set(IDS.bo, new Set([MODERATOR]));
     earlier(rig, IDS.bo, 2 * HOUR);
@@ -235,6 +235,13 @@ test("work: Odd jobs pay 30 to 70 once an hour; a job's role picks the best job;
     assert.match(police, /^💼 You patrolled downtown and earned \*\*🪙 1[0-5]\d\*\*\.\n-# Police\./);
     assert.match(said(await rig.command("work", {}, { user: CY })), /\n-# Odd jobs\./, "without the role: Odd jobs");
     assert.equal(asked, 1, "the lines were written once");
+    // The select changes a job (empty fields keep what it had); none as its name deletes it.
+    const changed = await raw(rig, { kind: "interaction", customId: "economy:mj:pick", modal: "economy-job", values: ["1"], message: { id: rig.lastMessageId(card) }, fields: { name: "", min: "", max: "200", lines: "" } });
+    assert.match(said(changed), /\*\*Police\*\* · 🪙 100 to 🪙 200 · needs/);
+    assert.equal(asked, 1, "kept lines aren't written again");
+    const gone = await raw(rig, { kind: "interaction", customId: "economy:mj:pick", modal: "economy-job", values: ["1"], message: { id: rig.lastMessageId(card) }, fields: { name: "none" } });
+    assert.match(said(gone), /^> Deleted Police\./);
+    assert.deepEqual(rig.query("select * from economy_jobs"), []);
     assertBalances(rig);
   } finally {
     rig.close();
@@ -392,7 +399,7 @@ test("the shop on day one: two collectibles; staff delete them for good; members
       assert.match(said(await rig.click(`economy:mi:${shown}:delete`, { messageId: id })), /It leaves the shop for good\. Members keep what they bought\./);
       ok(await rig.click(`economy:mi:${shown}:gone`, { messageId: id }));
     }
-    assert.match(said(await rig.command("shop", {}, { user: BO })), /The shop is empty for now\. Staff can fill it with \/coins manage\./);
+    assert.match(said(await rig.command("shop", {}, { user: BO })), /The shop is empty for now\. Staff can fill it with \/manage\./);
     ok(await rig.command("manage"));
     assert.match(said(await rig.command("shop", {}, { user: CY })), /The shop is empty for now/, "they don't come back");
     assert.equal(said(await rig.command("items", {}, { user: BO })), "## Your items\n🎖️ Medal");
@@ -507,7 +514,7 @@ test("Starter shop; request items: used, posted with Done for staff; a refused p
     assert.match(said(card), /> \*\*Get started\*\*/);
     const started = await rig.click("economy:m:starter", { messageId: rig.lastMessageId(card) });
     assert.deepEqual(calls(started, "createRole").map(call => (call.args[0] as { name: string }).name), ["VIP ⭐"]);
-    assert.match(said(started), /^> Added VIP for a week and Shout-out to the shop, and made the <@&\d+> role\./);
+    assert.match(said(started), /^> Added VIP for a week and Shout-out to the shop, and made the VIP ⭐ role\./);
     assert.ok(!customIds(started).includes("economy:m:starter"), "Starter shop goes once it was used");
     assert.doesNotMatch(said(started), /Get started/);
 
@@ -669,7 +676,7 @@ test("the casino: a flip pays 1.95×, its day row; slots; every refusal changes 
     const card = rig.lastMessageId(won), again = idLike(won, /^economy:again:/);
     assert.equal(again, `economy:again:flip:100:heads:${IDS.bo}`);
     const other = await rig.click(again, { messageId: card, user: CY });
-    assert.equal(said(other), `This is <@${IDS.bo}>'s game. Start your own with /coins flip.`);
+    assert.equal(said(other), `This is <@${IDS.bo}>'s game. Start your own with /flip.`);
     assert.ok(isPrivate(other));
     const tooSoon = await rig.click(again, { messageId: card, user: BO });
     assert.match(said(tooSoon), /^Next game in [1-3] seconds?\.$/);

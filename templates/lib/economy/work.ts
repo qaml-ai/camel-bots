@@ -3,10 +3,10 @@
 // Choosing a job, or promotions after a number of shifts, go here.
 import type { Ctx } from "camel-bots";
 import { fillTemplate, privately, timestamp } from "../core/index.ts";
-import { book, earnWork } from "./ledger.ts";
-import { money, roll, safe } from "./format.ts";
+import { earnWork } from "./ledger.ts";
+import { money, roll, safe, type Here } from "./format.ts";
 import { multiplierNote } from "./daily.ts";
-import { multiplierNow, type EconomyCore } from "./settings.ts";
+import { multiplierNow } from "./settings.ts";
 import { listJobs, wallet } from "./store.ts";
 
 export const ODD_JOBS = "Odd jobs";
@@ -28,30 +28,22 @@ export const PLAIN_LINE = "You worked a shift as {job} and earned {coins}.";
 /** The most jobs a server has. */
 export const MAX_JOBS = 25;
 
-export async function work(ctx: Ctx, core: EconomyCore, guild: string, user: { id: string; name: string }, ephemeral: boolean): Promise<void> {
-  const s = await core.settings(guild);
-  const b = await book(ctx, core, guild);
-  const w = await wallet(ctx, guild, user.id);
-  if (b.now - w.work_at < s.workCooldown) {
-    await ctx.reply(privately(`You're still resting. Your next shift starts ${timestamp(w.work_at + s.workCooldown)}.`));
-    return;
-  }
-  const job = await bestJob(ctx, core, guild, user.id, s.workMin, s.workMax);
-  const amount = Math.round(roll(job.min, job.max) * multiplierNow(s, b.now));
-  await earnWork(b, w, user.name, amount);
-  const line = job.lines[Math.floor(Math.random() * job.lines.length)] ?? PLAIN_LINE;
-  const said = fillTemplate(line, { coins: `**${money(s, amount)}**`, job: safe(job.name) });
-  await ctx.reply({ content: `💼 ${said}\n-# ${safe(job.name)}. Next shift ${timestamp(b.now + s.workCooldown)}.${multiplierNote(s, b.now)}`, ephemeral });
-}
-
-/** Of the jobs they can do (no role needed, or one they have), the one with the highest top pay; else Odd jobs. */
-async function bestJob(ctx: Ctx, core: EconomyCore, guild: string, user: string, min: number, max: number): Promise<{ name: string; min: number; max: number; lines: string[] }> {
-  const jobs = await listJobs(ctx, guild);
+export async function work(h: Here, user: { id: string; name: string }, ephemeral: boolean): Promise<void> {
+  const w = await wallet(h.ctx, h.guild, user.id);
+  const ready = w.work_at + h.s.workCooldown;
+  if (h.now < ready) return void (await h.ctx.reply(privately(`You're still resting. Your next shift starts ${timestamp(ready)}.`)));
+  // The best job they can do: of the jobs needing no role or one they have, the highest top pay (listJobs' order).
   // Their roles are read from Discord only when a job needs one.
-  const roles = jobs.some(job => job.role_id) ? (await core.member(guild, user))?.roles ?? [] : [];
+  const jobs = await listJobs(h.ctx, h.guild);
+  const roles = jobs.some(job => job.role_id) ? (await h.core.member(h.guild, user.id))?.roles ?? [] : [];
   const best = jobs.find(job => !job.role_id || roles.includes(job.role_id));
-  if (!best) return { name: ODD_JOBS, min, max, lines: ODD_JOB_LINES };
-  return { name: best.name, min: best.pay_min, max: best.pay_max, lines: best.lines ? best.lines.split("\n") : [PLAIN_LINE] };
+  const job = best
+    ? { name: best.name, low: best.pay_min, high: best.pay_max, lines: best.lines ? best.lines.split("\n") : [PLAIN_LINE] }
+    : { name: ODD_JOBS, low: h.s.workMin, high: h.s.workMax, lines: ODD_JOB_LINES };
+  const amount = Math.round(roll(job.low, job.high) * multiplierNow(h.s, h.now));
+  await earnWork(h, w, user.name, amount);
+  const line = fillTemplate(job.lines[Math.floor(Math.random() * job.lines.length)]!, { coins: `**${money(h, amount)}**`, job: safe(job.name) });
+  await h.ctx.reply({ content: `💼 ${line}\n-# ${safe(job.name)}. Next shift ${timestamp(h.now + h.s.workCooldown)}.${multiplierNote(h)}`, ephemeral });
 }
 
 /** Eight lines for a new job, written once by AI when staff leave them empty; "" when AI isn't there. */
@@ -62,8 +54,7 @@ export async function writeLines(ctx: Ctx, job: string): Promise<string> {
       prompt: `Write 8 short, fun lines for a Discord bot's "work" command, for someone working as "${job}". Each line says what they did on the shift and has {coins} where the pay goes, like "You patrolled downtown and earned {coins}." Answer as JSON: {"lines": [...]}`,
     });
     const lines = (json as { lines?: unknown } | undefined)?.lines;
-    if (!Array.isArray(lines)) return "";
-    return lines.filter((line): line is string => typeof line === "string" && line.includes("{coins}") && line.length <= 200).slice(0, 8).join("\n");
+    return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string" && line.includes("{coins}") && line.length <= 200).slice(0, 8).join("\n") : "";
   } catch {
     return "";
   }

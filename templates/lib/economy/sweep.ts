@@ -9,7 +9,7 @@ import type { EconomyCore } from "./settings.ts";
 
 /** How long rows are kept: day totals, log lines, and requests after they're done. */
 export const KEEP = { days: 35, logMs: 180 * DAY, requestsMs: 30 * DAY } as const;
-/** Rows one statement deletes. */
+/** Rows one statement deletes (each statement's LIMIT). */
 const BATCH = 2_000;
 
 export async function sweep(run: Sweep, ctx: Ctx, core: EconomyCore): Promise<void> {
@@ -31,6 +31,6 @@ export async function sweep(run: Sweep, ctx: Ctx, core: EconomyCore): Promise<vo
     ["delete from economy_requests where rowid in (select rowid from economy_requests where status = 'done' and done_at < ? limit 2000)", now - KEEP.requestsMs],
   ];
   for (const [statement, before] of prunes) {
-    while (core.timeLeft() > 3_000 && (await ctx.sql.exec(statement, before)).changes >= BATCH);
+    while (core.timeLeft() > 3_000 && (await ctx.sql.exec(statement, before)).changes >= BATCH) continue;
   }
 }

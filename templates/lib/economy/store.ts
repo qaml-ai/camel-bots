@@ -13,13 +13,13 @@ export const MIGRATIONS = [
   "create index if not exists economy_log_user on economy_log (guild_id, user_id, id desc)",
   "create index if not exists economy_log_at on economy_log (at)",
   "create table if not exists economy_counters (guild_id text not null, name text not null, next integer not null, primary key (guild_id, name))",
-  "create table if not exists economy_items (guild_id text not null, id integer not null, name text not null, description text not null default '', price integer not null, role_id text, duration_ms integer, stock integer, per_member integer, needs_role text, tell_staff integer not null default 0, reply text not null default '', position integer not null default 0, hidden integer not null default 0, deleted integer not null default 0, sold integer not null default 0, created_by text not null default '', created_at integer not null default 0, primary key (guild_id, id))",
+  "create table if not exists economy_items (guild_id text not null, id integer not null, name text not null, description text not null default '', price integer not null, role_id text, role_name text not null default '', duration_ms integer, stock integer, per_member integer, needs_role text, tell_staff integer not null default 0, reply text not null default '', position integer not null default 0, hidden integer not null default 0, deleted integer not null default 0, sold integer not null default 0, created_by text not null default '', created_at integer not null default 0, primary key (guild_id, id))",
   "create table if not exists economy_inventory (guild_id text not null, user_id text not null, item_id integer not null, qty integer not null default 0, bought integer not null default 0, primary key (guild_id, user_id, item_id))",
   "create table if not exists economy_roles (guild_id text not null, user_id text not null, role_id text not null, item_id integer not null, expires_at integer, primary key (guild_id, user_id, role_id))",
   "create index if not exists economy_roles_ends on economy_roles (expires_at)",
   "create table if not exists economy_requests (guild_id text not null, id integer not null, user_id text not null, item_id integer not null, channel text, message_id text, ticket integer, status text not null default 'open', done_by text, at integer not null, done_at integer, primary key (guild_id, id))",
   "create table if not exists economy_jobs (guild_id text not null, id integer not null, name text not null, role_id text, pay_min integer not null, pay_max integer not null, lines text not null default '', primary key (guild_id, id))",
-  "create table if not exists economy_pay (guild_id text not null, role_id text not null, amount integer not null, primary key (guild_id, role_id))",
+  "create table if not exists economy_pay (guild_id text not null, role_id text not null, role_name text not null default '', amount integer not null, primary key (guild_id, role_id))",
   "create table if not exists economy_pending (guild_id text not null, id integer not null, user_id text not null, kind text not null, data text not null, expires_at integer not null, primary key (guild_id, id))",
 ];
 
@@ -29,12 +29,12 @@ export interface Wallet {
   daily_at: number; work_at: number; game_at: number; got_day: number; got_today: number; frozen: number;
 }
 export interface Item {
-  id: number; name: string; description: string; price: number; role_id: string | null; duration_ms: number | null;
+  id: number; name: string; description: string; price: number; role_id: string | null; role_name: string; duration_ms: number | null;
   stock: number | null; per_member: number | null; needs_role: string | null; tell_staff: number; reply: string;
   hidden: number; deleted: number; sold: number; created_by: string;
 }
 export interface Job { id: number; name: string; role_id: string | null; pay_min: number; pay_max: number; lines: string }
-export interface ShopRole { role_id: string; item_id: number; expires_at: number | null }
+export interface ShopRole { role_id: string; item_id: number; expires_at: number | null; role_name: string }
 
 export async function wallet(ctx: Ctx, guild: string, user: string): Promise<Wallet> {
   const [row] = await ctx.sql.query<Wallet>("select * from economy_members where guild_id = ? and user_id = ?", guild, user);
@@ -83,13 +83,14 @@ export async function inventory(ctx: Ctx, guild: string, user: string): Promise<
 }
 
 export async function shopRoles(ctx: Ctx, guild: string, user: string): Promise<ShopRole[]> {
-  return ctx.sql.query<ShopRole>("select role_id, item_id, expires_at from economy_roles where guild_id = ? and user_id = ? order by role_id", guild, user);
+  return ctx.sql.query<ShopRole>("select r.role_id, r.item_id, r.expires_at, coalesce(i.role_name, '') as role_name from economy_roles r left join economy_items i on i.guild_id = r.guild_id and i.id = r.item_id where r.guild_id = ? and r.user_id = ? order by r.role_id", guild, user);
 }
 
 export async function listJobs(ctx: Ctx, guild: string): Promise<Job[]> {
   return ctx.sql.query<Job>("select * from economy_jobs where guild_id = ? order by pay_max desc, id", guild);
 }
 
-export async function listPay(ctx: Ctx, guild: string): Promise<Array<{ role_id: string; amount: number }>> {
-  return ctx.sql.query<{ role_id: string; amount: number }>("select role_id, amount from economy_pay where guild_id = ? order by amount desc, role_id", guild);
+export type Pay = { role_id: string; role_name: string; amount: number };
+export async function listPay(ctx: Ctx, guild: string): Promise<Pay[]> {
+  return ctx.sql.query<Pay>("select role_id, role_name, amount from economy_pay where guild_id = ? order by amount desc, role_id", guild);
 }
