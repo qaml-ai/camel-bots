@@ -575,3 +575,157 @@ export function lastMessage(run: Run): unknown {
   const last = shown[shown.length - 1];
   return last && "message" in last ? last.message : undefined;
 }
+
+// roblox
+
+import type { RobloxGame, RobloxGroup, RobloxUser } from "../src/app/roblox.ts";
+import type { GuildRole } from "../src/types.ts";
+
+/** A Discord user's Roblox link, as camel's link page keeps it (ctx.roblox.linked). */
+export type FakeLink = { id: number; name: string; displayName: string; via: "oauth" | "profile"; linkedAt?: string };
+
+/**
+ * ctx.roblox for a rig, in the shape of the SDK's Roblox interface (src/runtime/bot-sdk.d.ts), which the harness's host
+ * lacks: links, users, groups with their ranks, games and rank changes, as tests set them. Anyone not in `links` is
+ * linked to Roblox's own account (id 1), as previews are; `null` there is someone not linked. Optional: the server's
+ * roles (`serverRoles`: listRoles and createRole answer from it), and the bot's secrets by name (ctx.secrets holds a
+ * fixed stand-in for each, `camel-secret-<NAME>-000…`, which an HMAC uses as its key). Pass a rig's pool through
+ * `withRoblox(pool, fake)`.
+ */
+export interface FakeRoblox {
+  links: Map<string, FakeLink | null>;
+  users: Map<number, RobloxUser>;
+  /** Each Roblox user's groups: group id → rank. */
+  ranks: Map<number, Map<number, number>>;
+  groups: Map<number, RobloxGroup>;
+  /** By universe id; `game(id, { place: true })` finds one by its root place. */
+  games: Map<number, RobloxGame>;
+  /** Errors a call throws, by method ("groups", "setRank", "user") or method and its first argument ("groups:20"). */
+  fail: Map<string, string>;
+  /** Every call, in order: its method and arguments. */
+  calls: Array<{ method: string; args: Record<string, unknown> }>;
+  /** false: a rank change succeeds but groups() keeps answering the old rank (Roblox's read lagging behind). */
+  ranksApply: boolean;
+  serverRoles?: GuildRole[];
+  secrets: string[];
+}
+
+export function robloxFake(): FakeRoblox {
+  const one: RobloxUser = { id: 1, name: "Roblox", displayName: "Roblox", verified: true, description: "", created: "2006-02-27T21:06:40.300Z", banned: false };
+  return { links: new Map(), users: new Map([[1, one]]), ranks: new Map(), groups: new Map(), games: new Map(), fail: new Map(), calls: [], ranksApply: true, secrets: [] };
+}
+
+/** The stand-in ctx.secrets holds for a fake secret (fixed, so a test can compute an HMAC keyed with it). */
+export const fakeSecret = (name: string) => `camel-secret-${name}-${"0".repeat(24)}`;
+
+/** A fake Roblox user, with an account made `days` ago. */
+export function fakeUser(fake: FakeRoblox, id: number, name: string, days = 2000, extra: Partial<RobloxUser> = {}): RobloxUser {
+  const user: RobloxUser = { id, name, displayName: name, verified: false, description: "", created: new Date(Date.now() - days * 86_400_000).toISOString(), banned: false, ...extra };
+  fake.users.set(id, user);
+  return user;
+}
+
+/** Answers for the roblox_* tools (and listRoles and createRole with `serverRoles`), or undefined for any other. */
+function robloxAnswer(fake: FakeRoblox, name: string, args: Record<string, unknown>): Promise<unknown> | undefined {
+  const method = name === "discord_list_roles" ? "listRoles" : name === "discord_create_role" ? "createRole"
+    : name.startsWith("roblox_") ? name.slice(7).replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) : null;
+  if (!method || method === "erlc" || method === "erlcCommand" || ((method === "listRoles" || method === "createRole") && !fake.serverRoles)) return undefined;
+  return (async () => {
+    fake.calls.push({ method, args });
+    const first = String(args.user ?? args.group ?? args.game ?? "");
+    const failure = fake.fail.get(`${method}:${first}`) ?? fake.fail.get(method);
+    if (failure) throw new Error(failure);
+    const membershipsOf = (user: number) => [...(fake.ranks.get(user) ?? new Map<number, number>())].flatMap(([groupId, rank]) => {
+      const group = fake.groups.get(groupId);
+      const role = group?.roles.find(entry => entry.rank === rank);
+      return group && role ? [{ group: { id: group.id, name: group.name, memberCount: 100, verified: false }, role: { id: role.id, name: role.name, rank: role.rank } }] : [];
+    });
+    switch (method) {
+      case "user": {
+        const asked = String(args.user).replace(/^@/, "").toLowerCase();
+        return [...fake.users.values()].find(user => String(user.id) === asked || user.name.toLowerCase() === asked) ?? null;
+      }
+      case "users": return (args.ids as number[]).flatMap(id => (fake.users.has(id) ? [(({ description: _d, created: _c, banned: _b, ...rest }) => rest)(fake.users.get(id)!)] : []));
+      case "avatar": return `https://tr.rbxcdn.com/headshot-${args.user}.png`;
+      case "groups": return membershipsOf(Number(args.user));
+      case "group": return fake.groups.get(Number(args.group)) ?? null;
+      case "game": {
+        const id = Number(args.game);
+        return (args.options as { place?: boolean })?.place ? [...fake.games.values()].find(game => game.rootPlaceId === id) ?? null : fake.games.get(id) ?? null;
+      }
+      case "linked": return fake.links.has(String(args.user)) ? fake.links.get(String(args.user)) : { id: 1, name: "Roblox", displayName: "Roblox", via: "oauth", linkedAt: "2026-01-01T00:00:00.000Z" };
+      case "linkUrl": return "https://bots.camelai.com/roblox/link";
+      case "setRank": {
+        const options = (args.options ?? {}) as { secret?: string };
+        const secret = options.secret ?? "ROBLOX_API_KEY";
+        if (!fake.secrets.includes(secret)) throw new Error(`ctx.roblox.setRank needs the group's Open Cloud API key in the bot's secret ${secret}: its owner makes one at create.roblox.com and adds it on the bot's page`);
+        const group = fake.groups.get(Number(args.group));
+        if (!group) throw new Error(`there is no Roblox group ${args.group}`);
+        const to = group.roles.find(role => (typeof args.role === "number" ? role.rank === args.role : role.name.toLowerCase() === String(args.role).toLowerCase()));
+        if (!to) throw new Error(`group ${group.id} has no role ${String(args.role)}`);
+        if (to.rank <= 0 || to.rank >= 255) throw new Error("a bot can't give the guest (0) or owner (255) rank");
+        const user = Number(args.user);
+        const now = fake.ranks.get(user)?.get(group.id);
+        if (now === undefined) throw new Error(`Roblox user ${user} isn't in group ${group.id}: they join it first`);
+        const from = group.roles.find(role => role.rank === now)!;
+        if (from.rank >= 255) throw new Error("a bot can't change the group owner's rank");
+        if (from.id === to.id) return { group: group.id, user, from, to, changed: false };
+        if (fake.ranksApply) fake.ranks.get(user)!.set(group.id, to.rank);
+        return { group: group.id, user, from, to, changed: true };
+      }
+      case "listRoles": {
+        const everyone: GuildRole = { id: String(args.guild), name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [] };
+        return [...fake.serverRoles!, everyone].sort((a, b) => b.position - a.position);
+      }
+      case "createRole": {
+        const options = args.options as { name: string; permissions?: GuildRole["permissions"] };
+        // Discord puts a new role just above @everyone.
+        for (const role of fake.serverRoles!) role.position++;
+        const made: GuildRole = { id: String(800000000000000000n + BigInt(fake.calls.length)), name: options.name, color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: options.permissions ?? [] };
+        fake.serverRoles!.push(made);
+        return { id: made.id };
+      }
+    }
+    return undefined;
+  })();
+}
+
+/**
+ * A rig's pool with `fake` as ctx.roblox: its tool calls are answered by the fake, and ctx.secrets holds the fake's
+ * secrets' stand-ins. Everything else goes to the pool as before: `TemplateRig.start(files, withRoblox(pool, fake))`.
+ */
+export function withRoblox(pool: V8Exec, fake: FakeRoblox): V8Exec {
+  const open = () => {
+    const guest = pool.open();
+    return {
+      get dispatched() { return guest.dispatched; },
+      end: () => guest.end(),
+      send(message: Parameters<typeof guest.send>[0]) {
+        const params = message.type === "request" && message.method === "execute" ? message.params as { code?: string } : undefined;
+        if (params?.code?.endsWith(", {});") && fake.secrets.length) {
+          const standIns = Object.fromEntries(fake.secrets.map(name => [name, fakeSecret(name)]));
+          message = { ...message, params: { ...params, code: `${params.code.slice(0, -", {});".length)}, ${JSON.stringify(standIns)});` } } as typeof message;
+        }
+        guest.send(message);
+      },
+      listen(onMessage: (message: unknown) => void, onClose: (reason: string) => void) {
+        guest.listen(message => {
+          const request = message as { type?: string; id?: string; method?: string; params?: { name?: string; args?: Record<string, unknown> } };
+          const answer = request?.type === "request" && request.method === "tool" ? robloxAnswer(fake, request.params?.name ?? "", request.params?.args ?? {}) : undefined;
+          if (!answer) return onMessage(message);
+          answer.then(
+            result => guest.send({ type: "response", id: request.id!, result: JSON.stringify(result ?? null) }),
+            error => guest.send({ type: "response", id: request.id!, error: error instanceof Error ? error.message : String(error) }),
+          );
+        }, onClose);
+      },
+    };
+  };
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property === "open") return open;
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}

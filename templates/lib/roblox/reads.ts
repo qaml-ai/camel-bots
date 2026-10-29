@@ -1,0 +1,52 @@
+// Small shared reads: whether ctx.roblox said "busy", the ranking key, the group's name, and the log channels. Roblox
+// reads go through ctx.roblox only (cached by camel and shared by every bot on its nodes), never ctx.fetch.
+import type { Ctx, RobloxGroup } from "camel-bots";
+import { COLORS, errorText, userMention } from "../core/index.ts";
+import { RANKING, TEXT } from "./config.ts";
+import type { RobloxCore, Values } from "./settings.ts";
+import { getServer, updateServer } from "./store.ts";
+
+/** ctx.roblox's "Roblox's limit is used up: try again in N s" (and Roblox down): never a failure, tried again later. */
+export function isRobloxBusy(error: unknown): boolean {
+  return /try again in|rate limit|didn't answer|answered 5\d\d/i.test(errorText(error));
+}
+
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** The bot secret holding this server's ranking key, when ranking is on and the owner saved it; else null. */
+export function rankingKey(ctx: Ctx, settings: Values): string | null {
+  const name = settings.keyName.trim();
+  return RANKING && SECRET_NAME.test(name) && ctx.secrets[name] !== undefined ? name : null;
+}
+
+/** The server's group as Roblox has it now (cached by camel 10 minutes): its name kept for texts; gone, a problem. */
+export async function readGroup(ctx: Ctx, core: RobloxCore, guild: string, id: number): Promise<RobloxGroup | null> {
+  if (id <= 0) return null;
+  const group = await ctx.roblox.group(id);
+  if (!group) {
+    await core.problem(guild, "roblox-group", TEXT.problemGroup(id, core.command("setup")));
+    return null;
+  }
+  const server = await getServer(ctx, guild);
+  if (server.group_name !== group.name) await updateServer(ctx, guild, { group_name: group.name });
+  return group;
+}
+
+/** The server's group's name for texts, without a Roblox read: as setup or the last read saw it. */
+export async function groupName(ctx: Ctx, guild: string, id: number): Promise<string> {
+  return (await getServer(ctx, guild)).group_name || `group ${id}`;
+}
+
+/** One line in the log or rank log: an embed, so its mentions name people without pinging them. */
+export async function logLine(core: RobloxCore, guild: string, channel: string | null, text: string, purpose: "log" | "ranks" = "log"): Promise<void> {
+  if (channel) await core.post({ guild, channel, purpose }, { embeds: [{ description: text, color: purpose === "ranks" ? COLORS.brand : COLORS.muted }] });
+}
+
+/** A member's mention, or a Roblox name for someone not in Discord. */
+export const who = (user: string | null | undefined, fallback: string) => (user ? userMention(user) : fallback);
+
+/** A group's id from what someone typed: a roblox.com group or community link, or the number. */
+export function groupIdFrom(text: string): number | null {
+  const found = /(?:groups|communities)\/(\d+)/i.exec(text) ?? /^\s*(\d+)\s*$/.exec(text);
+  return found ? Number(found[1]) : null;
+}

@@ -32,6 +32,11 @@ export interface TicketOpen {
   answer: boolean;
 }
 
+/** A member's Roblox account as the roblox module knows it (roblox.md 8.5). `rank` 0: not in the server's group. */
+export interface RobloxAccount {
+  id: number; name: string; displayName: string; via: string; inGroup: boolean; rank: number; rankName: string; checkedAt: number;
+}
+
 /** The bus's events and their data (seams.md, section 3). */
 export interface Events {
   // core (core.raid): raid mode started or ended in a server. `by` is a module's id or a person's.
@@ -93,6 +98,19 @@ export interface Events {
   "character:remember": { guild: string; user: string; name: string; text: string; from: string };
   "character:forget": { guild: string; user: string; contains?: string; from: string };
 
+  // roblox (roblox.md 8.5). `account.id` and `group.id` are Roblox's (numbers). `user` null: someone not in Discord.
+  "roblox:linked": { guild: string; user: Person; account: { id: number; name: string; displayName: string }; /** Never linked here before. */ first: boolean };
+  "roblox:rank-changed": {
+    guild: string; user: string | null; account: { id: number; name: string }; group: { id: number; name: string };
+    from: { rank: number; name: string }; to: { rank: number; name: string };
+    /** A staff member's id, `applications:<n>`, a module's id, or "" when a check saw it on Roblox. */
+    by: string; reason: string;
+  };
+  /** Set someone's group rank (the bot's `custom`): `rank` a number or a rank's name; `from` the asking module's id. */
+  "roblox:set-rank": { guild: string; user: string; rank: number | string; by: string; reason: string; from: string };
+  /** Check someone's Roblox roles now. */
+  "roblox:sync": { guild: string; user: string };
+
   // rp-community (rp-community.md 8)
   "roster:changed": { guild: string; user: string; dept: string; kind: string };
   "roster:left": { guild: string; user: string; at: number };
@@ -125,6 +143,9 @@ export interface Answers {
   "character:remember": { saved: true } | { saved: false; why: string };
   /** How many notes it forgot. */
   "character:forget": number;
+  "roblox:set-rank": { ok: true; from: { rank: number; name: string }; to: { rank: number; name: string } } | { ok: false; text: string };
+  /** What the check changed, in words. */
+  "roblox:sync": { text: string };
   /** A line for the member's service record, or null. */
   "roster:profile": string | null;
   "roster:suspend": { taken: boolean; text: string };
@@ -177,6 +198,27 @@ export interface Apis {
     notesFor(guild: string, text: string, maxChars: number): Promise<string>;
     handoffFor(guild: string, user: string): Promise<{ question: string; answer: string; link: string } | null>;
     noteCount(guild: string): Promise<number>;
+  };
+  roblox: {
+    /** Their linked account as this server knows it, or null (not linked). `live`: read camel's link and their groups now. */
+    account(guild: string, user: string, options?: { live?: boolean }): Promise<RobloxAccount | null>;
+    /** Roblox usernames of those of `users` linked here (one query): `{ [user]: name }`. */
+    namesOf(guild: string, users: readonly string[]): Promise<Record<string, string>>;
+    /** Whether their account passes this server's requirements (verification's gate). It refreshes roblox's row, nothing in Discord. */
+    check(guild: string, user: string): Promise<{ ok: true; account: RobloxAccount } | { ok: false; why: "unlinked" | "young" | "group" | "banned" | "shared" | "busy"; text: string; staffText: string }>;
+    /** The member linked to that Roblox account here, or null. */
+    discordOf(guild: string, robloxId: number): Promise<string | null>;
+    /** Every role it keeps in sync (binds and the Role for linked members), so others don't hand them out. */
+    boundRoles(guild: string): Promise<string[]>;
+    group(guild: string): Promise<{ id: number; name: string; url: string } | null>;
+    /** True when Rank from accepted applications is on and a ranking key is saved. */
+    ranksFromDiscord(guild: string): Promise<boolean>;
+  };
+  roster: {
+    /** Every department's rank roles, with the department's name (roblox refuses them as binds). */
+    rankRoles(guild: string): Promise<Array<{ role: string; dept: string }>>;
+    /** Their callsign in their first department, or null (roblox's {callsign}). */
+    callsignOf(guild: string, user: string): Promise<string | null>;
   };
   character: {
     /** Who the character is (ai-character.md 12). Voice reads the persona file at load; nothing reads this in v1. */

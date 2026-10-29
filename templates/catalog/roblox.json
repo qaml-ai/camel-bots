@@ -1,0 +1,8 @@
+{
+  "id": "roblox",
+  "title": "Roblox",
+  "summary": "Roblox accounts linked on camel's page (Link with Roblox), a verify panel, roles from group ranks that keep themselves up to date, account-age and group requirements, /whois, staff rank changes with an Open Cloud key and a rank log, nicknames from the Roblox name or rank (in code), and a live game status post.",
+  "needs": [],
+  "kind": "module",
+  "order": 25
+}
