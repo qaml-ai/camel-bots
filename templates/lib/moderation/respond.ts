@@ -122,7 +122,8 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   if (timedOutUntil) await ctx.sql.exec("update moderation_cases set timed_out_until = ?, step = ? where guild_id = ? and case_id = ?", timedOutUntil, step ? JSON.stringify(step) : "", guild, caseId);
   if (plan.card === "minorsHeld") await core.timers.set({ guild, kind: "minors", key: String(caseId), when: 10 * 60_000 });
   const quiet = raid !== null;
-  const noted = plan.delete && settings.notice && !quiet && (await notice(ctx, core, guild, hit, plan, timedOutUntil));
+  // Protect minors is told to staff alone: the channel gets no note naming it (a wrong call would be a public accusation).
+  const noted = plan.delete && rule.id !== "minors" && settings.notice && !quiet && (await notice(ctx, core, guild, hit, plan, timedOutUntil));
   const dms = settings.dm && !quiet && plan.delete && !plan.warned && (plan.strikes > 0 || plan.timeoutMs > 0) && rule.id !== "minors";
   if (dms) await queueDm(ctx, core, server, settings, caseId, hit, { strikes: active, step, timedOutUntil, steps });
   if (plan.delete || plan.unsure) done.push(DONE.told(Boolean(noted), dms));

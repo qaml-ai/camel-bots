@@ -136,6 +136,20 @@ test("B4: a button left from a merged case undoes the whole card, and once a car
   } finally { rig.close(); }
 });
 
+test("B7: Protect minors says nothing in the channel and nothing by DM; the member is timed out a day and staff get the urgent card", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { minors: 0.97 });
+    const run = await message(rig, "something about a kid that's really wrong", { user: CY });
+    assert.equal(deletedIds(run).length, 1);
+    assert.deepEqual(notes(run), [], "no note in the channel naming the rule");
+    assert.deepEqual(jobs(rig, "dm"), []);
+    assert.deepEqual(calls(run, "timeout").map(call => call.args.slice(1, 3)), [[IDS.cy, 86_400]]);
+    assert.equal(cards(run)[0]?.embeds?.[0]?.title, "Urgent · Protect minors");
+    assert.match(field(cards(run)[0], "Done"), /^Deleted\. Timed them out for 1 day\.$/, "and the card doesn't claim they were told");
+  } finally { rig.close(); }
+});
+
 const dms = (run: Run) => calls(run, "dm").map(call => (call.args[1] as Sent).embeds?.[0]);
 const BOT_BELOW = "Discord won't let the bot ban that member: its app's highest role must be above the member's";
 
