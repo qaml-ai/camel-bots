@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import type { GuildMember } from "../src/types.ts";
-import { BOT, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { payout, REEL, slotsPays, slotsReturn } from "../templates/lib/economy/casino/odds.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -131,7 +131,17 @@ async function alarmsUntil(rig: TemplateRig, ms: number): Promise<Run[]> {
   return ran;
 }
 
+/** A bot of these modules with every export of lib/core kept, bundled: its bytes (as tests/templates.test.ts measures). */
+async function withAllOfCore(ids: string[]): Promise<number> {
+  const { files } = await assembleTemplate(ids);
+  const bot = `${files["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n`;
+  return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
+}
+
 test("the catalog entry checks clean, alone and with moderation and leveling: no problems, no warnings; its size and typecheck time", { skip, timeout: 180_000 }, async () => {
+  const own = (await withAllOfCore(["economy"])) - (await withAllOfCore([]));
+  console.log(JSON.stringify({ module: "economy", ownBytes: own, target: BUNDLE_BUDGET.target("economy"), ceiling: BUNDLE_BUDGET.module("economy") }));
+  assert.ok(own <= BUNDLE_BUDGET.module("economy"));
   const core = (await checkBot((await assembleTemplate([])).files, { pool })).bundleBytes;
   for (const ids of [["economy"], ["moderation", "leveling", "economy"]]) {
     const { files, problems, modules } = await assembleTemplate(ids);

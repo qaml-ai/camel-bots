@@ -59,7 +59,7 @@ const picked = (event: InteractionEvent, id: string) => {
 const notice = (text: string) => text && `> ${text}`;
 
 /** One emoji, or one of a server's (`<:taco:123…>`). */
-const EMOJI = /^(<a?:\w{2,32}:\d{17,20}>|(\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]️?⃣)[️‍\p{Extended_Pictographic}\p{Emoji_Modifier}]*)$/u;
+const EMOJI = /^(<a?:\w{2,32}:\d{17,20}>|(\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)[\uFE0F\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}]*)$/u;
 
 /** `/coins manage [name] [emoji]`: renames the money first, then the staff card. */
 export async function manageCommand(h: Here, name: unknown, emoji: unknown): Promise<LayoutMessage> {

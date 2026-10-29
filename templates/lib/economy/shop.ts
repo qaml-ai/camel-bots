@@ -2,7 +2,7 @@
 // every new item, the private shop card, and buying: the confirm, the charge, and the role. A role item gives its role
 // at once (timed ones end by a timer, and buying again adds time); a request item is kept until used (items.ts); any
 // other item is a collectible, shown on the balance card. Categories, sales and selling back go here too.
-import type { InteractionEvent, LayoutMessage } from "camel-bots";
+import type { Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { errorText, timestamp, type Job, type Timer } from "../core/index.ts";
 import { IN_GAME_ITEMS_OK } from "./config.ts";
 import { refund, spend } from "./ledger.ts";
@@ -200,7 +200,7 @@ async function giveShopRole(h: Here, user: string, item: Item, had: ShopRole | u
 }
 
 /** Take a shop role now; if Discord says wait or no, the queue tries again (roleJob). */
-export async function takeShopRole(ctx: Here["ctx"], core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
+export async function takeShopRole(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
   try {
     await ctx.discord.removeRole(guild, user, role, { reason: "Economy: shop role ended" });
   } catch (error) {
@@ -209,7 +209,7 @@ export async function takeShopRole(ctx: Here["ctx"], core: EconomyCore, guild: s
 }
 
 /** A timed shop role's end: safe to run twice (a role already gone is done). */
-export async function roleTimer(timer: Timer, ctx: Here["ctx"], core: EconomyCore): Promise<void> {
+export async function roleTimer(timer: Timer, ctx: Ctx, core: EconomyCore): Promise<void> {
   const { user, role } = timer.data as { user: string; role: string };
   const [row] = await ctx.sql.query<{ expires_at: number | null }>("select expires_at from economy_roles where guild_id = ? and user_id = ? and role_id = ?", timer.guild, user, role);
   if (!row || row.expires_at === null) return;
@@ -219,7 +219,7 @@ export async function roleTimer(timer: Timer, ctx: Here["ctx"], core: EconomyCor
 }
 
 /** A queued role change (a grant that hit the rate limit, a take-back). Three tries; a grant that never goes is refunded. */
-export async function roleJob(job: Job, ctx: Here["ctx"], core: EconomyCore): Promise<void> {
+export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<void> {
   const change = job.data as { user: string; role: string; add: boolean; item?: number; price?: number };
   try {
     if (change.add) await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });

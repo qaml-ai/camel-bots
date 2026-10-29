@@ -36,7 +36,7 @@ export const money = (h: { s: Values }, amount: number) => `${h.s.currencyEmoji}
 /** Text someone typed (a note, a name), shown as written: markdown escaped, and an @ that can never ping. */
 export const safe = (text: string) => noPing(escapeMarkdown(text));
 /** Staff's own words (an item's message): markdown kept, but no pings. */
-export const noPing = (text: string) => text.replace(/@/g, "@​");
+export const noPing = (text: string) => text.replace(/@/g, "@\u200b");
 /** A note in quotes, after a space. */
 export const quote = (note: string | null | undefined) => (note ? ` "${safe(note)}"` : "");
 /** Lines with the empty ones left out. */
