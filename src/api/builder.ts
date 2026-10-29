@@ -2565,6 +2565,12 @@ export class Builder {
           // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
           // owner's lock (its Discord calls take a while); only opening it takes the lock.
           return this.once(context, caller, "create_bot", async () => {
+            // An app that runs a bot already: "move that one back first" was resent to create_bot (24 times by 2 people in a
+            // week to 10-28), so the answer names that bot and what to do instead.
+            if (app !== undefined) {
+              const { rows: [running] } = await db.query("select d.bot, d.name, a.name as app_name from discord_apps a join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [app, caller.owner]);
+              if (running) throw new Error(`${running.app_name} runs @${running.name} (${running.bot}) already, and an app runs one bot. To change @${running.name}, open_bot it. For a new bot, leave app out (camel's app), or use another of their apps (list_apps); switch_app moves @${running.name} off this one, if the person wants that. Don't call create_bot with this app again.`);
+            }
             const created = await bots.create(caller.owner, input);
             return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
           }, async kept => {

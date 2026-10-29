@@ -209,9 +209,11 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
   assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
-  assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, /already runs another bot/);
+  // The bot it runs is named, with what to do instead: "move that one back first" was resent to create_bot (#361's kin).
+  const runs = new RegExp(`^Error: Pebble runs @pebble \\(${pebble}\\) already, and an app runs one bot\\. To change @pebble, open_bot it\\. .*Don't call create_bot with this app again\\.$`);
+  assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, runs);
   // The app's name in `app` is that app.
-  assert.match((await tool("create_bot", { description: "x", app: "pebble" })).value, /already runs another bot/);
+  assert.match((await tool("create_bot", { description: "x", app: "pebble" })).value, runs);
   const bosApp = apps.add({ username: "Bo App", owner: USERS.bo.id });
   assert.equal((await api(bo, "POST", "/api/apps", { token: bosApp.token })).status, 200);
   assert.match((await tool("create_bot", { description: "x", app: bosApp.id })).value, /No such Discord application/);
