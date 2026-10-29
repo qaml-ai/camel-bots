@@ -480,7 +480,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off */
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
         put: operations["putApiBotsBy_idMadewith"];
         post?: never;
         delete?: never;
@@ -1492,6 +1492,8 @@ export interface components {
         SetMadeWith: {
             /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
             shown: boolean;
+            /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
+            expect?: 0 | 100;
         };
         Bot: {
             id: string;

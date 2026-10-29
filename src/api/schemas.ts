@@ -182,6 +182,7 @@ export const MadeWith = z.object({
 }).meta({ id: "MadeWith" });
 export const SetMadeWith = z.object({
   shown: z.boolean().describe("false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
+  expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
 }).meta({ id: "SetMadeWith" });
 
 export const Bot = z.object({

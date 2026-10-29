@@ -132,7 +132,11 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   it shows, why: `plan`, `paid` until a date, `short`, or `shown`; with the plan, how many of its 3 bots are used; and
   the store link). Off with the plan takes one of its 3 places while one is free (`plan_at`), at no charge; places are
   taken under a lock per person, only while the plan kept there lasts, so two clicks can't both take the last and
-  none is taken after the plan's end; a bot whose spend is under way takes none. Otherwise off spends 100
+  none is taken after the plan's end; a bot whose spend is under way (kept start under 5 minutes old) takes none, and
+  one whose spend's answer was lost longer ago can, keeping its key for a later charge. A click that is the first to
+  find the plan started gets its bot the first place. The page sends the price it showed (`expect`: 0 or 100); if
+  off costs otherwise now (the plan started or ended, or another tab took the last place), nothing is charged or
+  changed: 409 `price_changed`, whose words say the price now, and the page reads the bot again. Otherwise off spends 100
   credits at once with the key `made-with:<bot>:<period start>`; too few is 402 `credits_short`, nothing taken. The
   period's start is kept before the spend, so a retry or a second click spends the same key, with the same words
   (they name the bot by its id: camelRun refuses a key used again with other words, so a rename must not change
@@ -143,7 +147,8 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   the end of this one. Too few, and it's switched back on and its Settings say so. Only clicks and these renewals
   charge, and a renewal pays only for a bot still due, decided in the statement that keeps its period's start: a
   stale list, two rounds, or a plan's end found mid-round never pay twice. A place the plan no longer backs is let go
-  there (no paid days left: the line comes back, free).
+  there (no paid days left: the line comes back, free). A refused renewal switches the bot back on only if it still
+  needs that period: a click that paid meanwhile keeps its days.
 - **The plan starts** (the wallet had no plan and now has one; never at a month's renewal, so a bot switched back on
   stays on): its 3 places go first to bots switched off and paid for (the longest off first; their paid days stay),
   then to live bots that still show the line (a look on Camel's app, or an own app), the ones in the most servers

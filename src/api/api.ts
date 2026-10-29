@@ -927,8 +927,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Bot, await oneBot(user, await bots.update(user, params.id, await body(request, S.UpdateBot))));
   });
   // Its "Made with camelAI" line, on or off (paid credits: src/app/made-with-off.ts).
-  route("PUT", "/api/bots/:id/made-with", async (request, params, context) =>
-    ok(S.Bot, await bots.setMadeWith(signedIn(context).user.id, params.id, (await body(request, S.SetMadeWith)).shown)));
+  route("PUT", "/api/bots/:id/made-with", async (request, params, context) => {
+    const { shown, expect } = await body(request, S.SetMadeWith);
+    return ok(S.Bot, await bots.setMadeWith(signedIn(context).user.id, params.id, shown, expect));
+  });
   route("DELETE", "/api/bots/:id", async (_request, params, context) => {
     await bots.remove(signedIn(context).user.id, params.id, "page");
     return new Response(null, { status: 204 });
@@ -1299,7 +1301,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
-  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
+  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },

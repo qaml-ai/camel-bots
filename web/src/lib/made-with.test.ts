@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MadeWith } from "@/api/types";
-import { madeWithNote, madeWithShown, withoutStoreAddress } from "./made-with";
+import { madeWithNote, madeWithPrice, madeWithShown, withoutStoreAddress } from "./made-with";
 
 const store = "https://discord.com/application-directory/1000000000000000001/store";
 const line = (madeWith: Omit<MadeWith, "storeUrl">) => madeWithNote({ ...madeWith, storeUrl: store }, "UTC");
@@ -28,6 +28,18 @@ describe("the Made with camelAI switch's line", () => {
   });
   it("back on with paid days left: off again is free until they end", () => {
     expect(line({ shown: true, why: "shown", until: "2026-11-28T21:35:20.918Z" })).toBe("Turning it off is free until Nov 28, then 100 credits every 30 days.");
+  });
+});
+
+describe("madeWithPrice: what turning it off costs, as the note says (sent as expect)", () => {
+  const price = (madeWith: Omit<MadeWith, "storeUrl">) => madeWithPrice({ ...madeWith, storeUrl: store });
+  it("free with a free place in camelBot Plus, or paid days left; else 100", () => {
+    expect(price({ shown: true, why: "shown", until: null })).toBe(100);
+    expect(price({ shown: true, why: "shown", until: null, plan: { used: 2, of: 3 } })).toBe(0);
+    expect(price({ shown: true, why: "shown", until: null, plan: { used: 3, of: 3 } })).toBe(100);
+    expect(price({ shown: true, why: "shown", until: "2026-11-28T21:35:20.918Z", plan: { used: 3, of: 3 } })).toBe(0);
+    expect(price({ shown: true, why: "short", until: null, plan: null })).toBe(100);
+    expect(price({ shown: true, why: "short", until: null, plan: { used: 0, of: 3 } })).toBe(0);
   });
 });
 

@@ -449,10 +449,10 @@ export const mockApi: Api = {
     await latency();
     return botView(state, find(id).bot);
   },
-  async setMadeWith(id, shown) {
+  async setMadeWith(id, shown, expect) {
     await latency();
     const entry = find(id);
-    mockSetMadeWith(id, shown);
+    mockSetMadeWith(id, shown, expect);
     return botView(state, entry.bot);
   },
   async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {

@@ -24,6 +24,15 @@ export function madeWithNote(madeWith: MadeWith, timeZone?: string): string {
   return "Turning it off costs 100 credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.";
 }
 
+/**
+ * What turning the line off costs, as the note says it (the switch sends it as `expect`, so the server never charges
+ * another price): free with a free place in camelBot Plus or paid days left, else 100 credits.
+ */
+export function madeWithPrice(madeWith: MadeWith): 0 | 100 {
+  const plan = madeWith.plan ?? null;
+  return (plan !== null && plan.used < plan.of) || madeWith.until ? 0 : 100;
+}
+
 /** Whether Discord shows the line at the end of this bot's About me: always without paid credits (no `madeWith`). */
 export const madeWithShown = (bot: { madeWith?: MadeWith | undefined }) => bot.madeWith?.shown !== false;
 

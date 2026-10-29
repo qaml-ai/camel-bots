@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_PLAN_BOTS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
-import { MadeWithCreditsShort, MadeWithOff, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
+import { MadeWithCreditsShort, MadeWithOff, MadeWithPriceChanged, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import { BUILDER_INSTRUCTIONS, MADE_WITH_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
 import { readGuide } from "../src/api/guides.ts";
@@ -45,6 +45,8 @@ class FakeCredits implements PaidCredits {
   failNext: { posted: boolean } | null = null;
   /** When set, answers a wallet read in its place (a slow or out-of-order camelRun); undefined: the usual answer. */
   onWallet?: (owner: string) => Promise<Wallet> | undefined;
+  /** Run once when a spend is refused, before its answer: what happens meanwhile. */
+  onShort?: () => Promise<void>;
   /** Each key spent, and its words. */
   readonly #paid = new Map<string, string>();
   async wallet(owner: string): Promise<Wallet> {
@@ -63,7 +65,12 @@ class FakeCredits implements PaidCredits {
     this.failNext = null;
     if (failing && !failing.posted) throw new Error("camelRun didn't answer");
     const have = this.balance.get(owner) ?? 0;
-    if (have < credits) return false;
+    if (have < credits) {
+      const meanwhile = this.onShort;
+      this.onShort = undefined;
+      if (meanwhile) await meanwhile();
+      return false;
+    }
     this.balance.set(owner, have - credits);
     this.#paid.set(key, reference);
     if (failing) throw new Error("camelRun didn't answer");
@@ -770,9 +777,16 @@ test("a click that finds the plan starting sends every bot the start changed, ev
   const k2 = await w.lookBot("b00000000000000b3", BO, "k2", G2, "K2.");
   const crumb = await w.lookBot("b00000000000000b4", BO, "crumb", G3, "Crumbs.");
   for (const bot of [roll.id, k1, k2]) await w.release(bot);
+  // crumb's last click got no answer a moment ago (nothing taken): its spend is under way, so it gets no place.
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    w.credits.failNext = { posted: false };
+    await assert.rejects(w.madeWith.set(BO, crumb, false), /didn't answer/);
+  } finally { console.error = quiet; }
   w.credits.plans.set(BO, PLAN());
-  // The plan unread until the click: its start takes the 3 live bots, and crumb, the 4th, is short.
-  await assert.rejects(w.madeWith.set(BO, crumb, false), (error: unknown) => error instanceof MadeWithCreditsShort);
+  // The plan unread until the click: its start takes the 3 live bots, and crumb's spend, asked again, is short.
+  await assert.rejects(w.madeWith.set(BO, crumb, false), (error: unknown) => error instanceof MadeWithCreditsShort && error.message.startsWith("camelBot Plus covers 3 bots, and all 3 are in use."));
   assert.deepEqual(await w.covered(BO), [roll.id, k1, k2].sort());
   assert.equal(roll.app.description, "Rolls.");
   await w.run();
@@ -815,4 +829,119 @@ test("a bot whose spend is under way gets no place in the plan: its spend goes o
   assert.equal(new Set(w.credits.asked.map(entry => entry.key)).size, 1);
   assert.equal((await w.madeWith.view(ANA, x)).why, "paid");
   assert.deepEqual(await w.covered(ANA), [y]);
+});
+
+test("a click that is the first to find Plus started gets its bot the first place, free, though its page showed 100", { timeout: 60_000 }, async () => {
+  const w = await world();
+  // Two bots paid for and two live bots in more servers: without the click's bot first, they'd fill the 3 places.
+  const [p1, p2, wide, click] = [
+    await w.lookBot("b00000000000000e1", BO, "p1", G1, "P1."),
+    await w.lookBot("b00000000000000e2", BO, "p2", G2, "P2."),
+    await w.lookBot("b00000000000000e3", BO, "wide", G3, "Wide."),
+    await w.lookBot("b00000000000000e4", BO, "click", G4, "Click."),
+  ] as const;
+  for (const bot of [p1, p2, wide, click]) await w.release(bot);
+  for (const guild of [G1, G2, G5]) await w.directory.bind(wide, guild, ["200000000000000001"]);
+  w.credits.balance.set(BO, 300);
+  for (const bot of [p1, p2]) await w.madeWith.set(BO, bot, false, 100);
+  const asked = w.credits.asked.length;
+  w.credits.plans.set(BO, PLAN());
+  await w.madeWith.set(BO, click, false, 100);
+  assert.equal(w.credits.asked.length, asked, "nothing charged");
+  assert.deepEqual(await w.covered(BO), [p1, p2, click].sort());
+  assert.equal((await w.madeWith.view(BO, wide)).why, "shown");
+});
+
+test("the price the page showed: another price now charges nothing and says the new one (409 price_changed); none sent, the price now", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const [a, b, c, d, e] = [
+    await w.lookBot("b00000000000000f1", ANA, "a", G1, "A."),
+    await w.lookBot("b00000000000000f2", ANA, "b", G2, "B."),
+    await w.lookBot("b00000000000000f3", ANA, "c", G3, "C."),
+    await w.lookBot("b00000000000000f4", ANA, "d", G4, "D."),
+    await w.lookBot("b00000000000000f5", ANA, "e", G5, "E."),
+  ] as const;
+  const changedTo = (price: 0 | 100, words: string) => (error: unknown) => error instanceof MadeWithPriceChanged && error.price === price && error.message === words;
+  const NOW_FREE = "This changed since the page loaded. It's free now with camelBot Plus.";
+  const NOW_100 = "This changed since the page loaded. It now costs 100 credits every 30 days. Turn it off again to pay.";
+  w.credits.balance.set(ANA, 500);
+  w.credits.plans.set(ANA, PLAN());
+  // A page from before Plus showed 100, but a place is free: nothing taken, nothing charged, the words say it's free.
+  await w.madeWith.refreshOwner(ANA);
+  await assert.rejects(w.madeWith.set(ANA, a, false, 100), changedTo(0, NOW_FREE));
+  assert.deepEqual([await w.covered(ANA), w.credits.balance.get(ANA)], [[], 500]);
+  await w.madeWith.set(ANA, a, false, 0);
+  // Another tab took the last place since this page showed "free": 100 now, nothing charged.
+  await w.madeWith.set(ANA, b, false, 0);
+  await w.madeWith.set(ANA, c, false, 0);
+  await assert.rejects(w.madeWith.set(ANA, d, false, 0), changedTo(100, NOW_100));
+  assert.deepEqual([(await w.madeWith.view(ANA, d)).why, w.credits.balance.get(ANA)], ["shown", 500]);
+  await w.madeWith.set(ANA, d, false, 100);
+  assert.equal(w.credits.balance.get(ANA), 400);
+  // Paid days left, and the page showed 100: free now, for the days already paid.
+  await w.madeWith.set(ANA, d, true);
+  await assert.rejects(w.madeWith.set(ANA, d, false, 100), changedTo(0, "This changed since the page loaded. It's free now, for the days already paid."));
+  // Plus ended since the page showed "free, 2 of 3": 100 now, nothing charged; e stays as it was.
+  await w.madeWith.set(ANA, c, true);
+  w.credits.plans.delete(ANA);
+  await w.madeWith.refreshOwner(ANA);
+  await assert.rejects(w.madeWith.set(ANA, e, false, 0), changedTo(100, NOW_100));
+  assert.deepEqual([(await w.madeWith.view(ANA, e)).why, w.credits.balance.get(ANA)], ["shown", 400]);
+  // Already off as asked: nothing to do, whatever the page showed.
+  await w.madeWith.set(ANA, d, false);
+  await w.madeWith.set(ANA, d, false, 0);
+  assert.equal(w.credits.balance.get(ANA), 400);
+  // No price sent: the price now (the old way).
+  await w.madeWith.set(ANA, e, false);
+  assert.deepEqual([(await w.madeWith.view(ANA, e)).why, w.credits.balance.get(ANA)], ["paid", 300]);
+
+  // The API: 409 price_changed with the words.
+  const bots = new Bots({ db: w.db, admin: { directory: w.directory }, rest: new DiscordRest({ token: "bot-token", baseUrl: w.discord.url }), madeWith: w.madeWith } as unknown as BotsDeps);
+  await assert.rejects(bots.setMadeWith(ANA, c, false, 0), (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === "price_changed" && error.message === NOW_100);
+  assert.equal(w.credits.balance.get(ANA), 300);
+});
+
+test("a spend whose answer was lost long ago doesn't keep its bot out of the plan: it takes a free place and keeps the key", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const x = await w.lookBot("b0000000000000101", ANA, "x", G1, "X.");
+  w.credits.balance.set(ANA, 100);
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    w.credits.failNext = { posted: false };
+    await assert.rejects(w.madeWith.set(ANA, x, false), /didn't answer/);
+  } finally { console.error = quiet; }
+  const { rows: [{ start }] } = await w.db.query("update made_with_off set renewing_from = renewing_from - interval '1 hour' where bot = $1 returning renewing_from as start", [x]);
+  w.credits.plans.set(ANA, PLAN());
+  await w.madeWith.set(ANA, x, false, 0);
+  assert.deepEqual(await w.covered(ANA), [x]);
+  assert.equal(w.credits.balance.get(ANA), 100, "nothing charged");
+  assert.equal(((await w.db.query("select renewing_from from made_with_off where bot = $1", [x])).rows[0].renewing_from as Date).getTime(), (start as Date).getTime(), "its key kept");
+  // The plan ends; switched off again, the charge asks with the kept key.
+  w.credits.plans.delete(ANA);
+  await w.madeWith.refreshOwner(ANA);
+  await w.madeWith.set(ANA, x, false, 100);
+  assert.equal(w.credits.asked.at(-1)!.key, `made-with:${x}:${(start as Date).toISOString()}`);
+  assert.equal((await w.madeWith.view(ANA, x)).why, "paid");
+  assert.equal(w.credits.balance.get(ANA), 0);
+});
+
+test("a renewal refused while a click pays for the bot keeps the period the click paid for", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const x = await w.lookBot("b0000000000000111", ANA, "x", G1, "X.");
+  w.credits.balance.set(ANA, 100);
+  await w.madeWith.set(ANA, x, false);
+  // Its period ended a minute ago and the round is late; with no credits, the renewal is refused, and before it
+  // answers the person buys credits and clicks off again: that click pays.
+  await w.db.query("update made_with_off set paid_through = now() - interval '1 minute' where bot = $1", [x]);
+  w.credits.onShort = async () => {
+    w.credits.balance.set(ANA, 100);
+    await w.madeWith.set(ANA, x, false);
+  };
+  const round = await w.madeWith.round();
+  assert.deepEqual([round.renewed, round.short], [0, 0]);
+  assert.equal(w.credits.balance.get(ANA), 0);
+  const view = await w.madeWith.view(ANA, x);
+  assert.equal(view.why, "paid");
+  assert.ok(Date.parse(view.until!) > Date.now() + 29 * DAY_MS, view.until!);
 });

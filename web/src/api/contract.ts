@@ -151,9 +151,10 @@ export interface Api {
   /**
    * Show its "Made with camelAI" line, or take it off (paid credits): off is free on up to 3 bots with camelBot Plus,
    * else 100 credits every 30 days, the first now (402 credits_short when there aren't enough); 503
-   * credits_unavailable while they're off.
+   * credits_unavailable while they're off. `expect`: the price the page showed for off (madeWithPrice); another price
+   * now is 409 price_changed, with nothing charged.
    */
-  setMadeWith(id: string, shown: boolean): Promise<Bot>;
+  setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   /** Out of a channel, or (`channelId` "all") out of the server where it hears every channel. */

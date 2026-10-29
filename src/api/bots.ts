@@ -22,7 +22,7 @@ import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
-import { MadeWithCreditsShort, type MadeWithOff, type MadeWithView } from "../app/made-with-off.ts";
+import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
@@ -656,14 +656,16 @@ export class Bots {
   /**
    * Show its "Made with camelAI" line, or take it off (paid credits: src/app/made-with-off.ts). Off charges the first
    * 30 days without the plan (402 credits_short, nothing taken, when there aren't enough); on stops renewing. 503
-   * while paid credits are off.
+   * while paid credits are off. `expect`: the price the page showed for off; another price now is 409 price_changed,
+   * nothing charged.
    */
-  async setMadeWith(user: string, bot: string, shown: boolean) {
+  async setMadeWith(user: string, bot: string, shown: boolean, expect?: MadeWithPrice) {
     await this.owned(user, bot);
     if (!this.deps.madeWith) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
-    try { await this.deps.madeWith.set(user, bot, shown); }
+    try { await this.deps.madeWith.set(user, bot, shown, expect); }
     catch (error) {
       if (error instanceof MadeWithCreditsShort) throw new ApiError(402, "credits_short", error.message);
+      if (error instanceof MadeWithPriceChanged) throw new ApiError(409, "price_changed", error.message);
       throw error;
     }
     void opsEvent(this.deps.db, "bot_made_with_set", bot, { by: user, shown });

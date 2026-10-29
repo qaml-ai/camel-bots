@@ -28,23 +28,34 @@ export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefine
   return { shown: true, why: "shown", until, plan, storeUrl: STORE };
 }
 
-/** Its switch: off takes a place in the plan while there's one, else pays the first 30 days (unless some are left); on stops renewing. */
-export function mockSetMadeWith(bot: string, shown: boolean, now = Date.now()): void {
+/** The server's words when off costs another price than the page showed (409 price_changed): nothing is charged. */
+const priceChanged = (why: "plan" | "paid" | null) => new ApiError(409, "price_changed", why === "plan" ? "This changed since the page loaded. It's free now with camelBot Plus."
+  : why === "paid" ? "This changed since the page loaded. It's free now, for the days already paid."
+  : `This changed since the page loaded. It now costs ${COST} credits every ${DAYS} days. Turn it off again to pay.`);
+
+/**
+ * Its switch: off takes a place in the plan while there's one, else pays the first 30 days (unless some are left); on
+ * stops renewing. `expect`: the price the page showed for off; another price now is 409 price_changed.
+ */
+export function mockSetMadeWith(bot: string, shown: boolean, expect?: 0 | 100, now = Date.now()): void {
   if (!mode) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
   const entry = bots.get(bot);
   if (shown) {
     if (entry) Object.assign(entry, { off: false, plan: false });
     return;
   }
-  if (entry?.off && entry.plan) return;
+  if (entry?.off && (entry.plan || entry.until > now)) return;
   if (mode === "plan" && planned() < PLAN_BOTS) {
+    if (expect === COST) throw priceChanged("plan");
     bots.set(bot, { until: entry?.until ?? 0, off: true, plan: true });
     return;
   }
   if (entry && entry.until > now) {
+    if (expect === COST) throw priceChanged("paid");
     entry.off = true;
     return;
   }
+  if (expect === 0) throw priceChanged(null);
   if (credits < COST) {
     throw new ApiError(402, "credits_short", mode === "plan"
       ? `camelBot Plus covers ${PLAN_BOTS} bots, and all ${PLAN_BOTS} are in use. Turning off “Made with camelAI” on this one costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits in our store: ${STORE}`
