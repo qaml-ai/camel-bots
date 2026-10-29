@@ -11,6 +11,7 @@ import { cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./p
 import { setGeneral } from "./panel.ts";
 import { emit } from "./bus.ts";
 import { endRaid, getRaid, startRaid } from "./raid.ts";
+import { commandText } from "./names.ts";
 
 export function coreFor(scope: Scope, module: AnyModule): Core<any> {
   const made = scope.cores.get(module.id);
@@ -45,6 +46,7 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
     member: (guild, user, options) => member(scope, guild, user, options?.fresh === true),
     mayActOn: (guild, actor, target, verb) => mayActOn(scope, guild, actor, target, verb),
+    command: (name, group) => commandText(scope.modules, module, name, group),
     log: (...values) => console.log(`[${id}]`, ...values),
   };
   scope.cores.set(id, core);
