@@ -337,4 +337,102 @@ test("blocker 2: crisis rows stay in the turn's text when the batch passes 6,000
   } finally { rig.close(); }
 });
 
+// ---- Blocker 3: it rests only for the day's AI budget. A turn's own 10-cent limit is the same error code, `budget`.
+
+const restRow = (rig: TemplateRig) => rig.query<{ value: string }>("select value from kv where key = 'character:rest'")[0];
+
+test("blocker 3: a turn that reached its own limit rests nothing (in any server), and the day's budget rests the bot until the next midnight UTC", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi, search everything about black holes and draw one", { user: alex, channel: TRY, mentionsBot: true });
+    // The agent event of a turn stopped by its own limit: code "budget", camel's own-limit words.
+    const stopped = await rig.agent({ key: `c:${TRY}`, error: { code: "budget", message: OWN_LIMIT } });
+    assert.equal(restRow(rig), undefined);
+    assert.deepEqual(did(stopped), { replies: [], posts: [], reactions: [], sends: 0 });
+    // Another server's next message is answered; so is the same channel's.
+    const other = await rig.message("mochi, hi", { user: sam, channel: IDS.general, guild: IDS.guildB, mentionsBot: true });
+    assert.equal(other.agentSends.length, 1);
+    await rig.agent({ key: `c:${IDS.general}`, text: "hi" });
+    assert.equal((await rig.message("mochi, hi again", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1);
+    await rig.agent({ key: `c:${TRY}`, error: { code: "budget", message: OWN_LIMIT } });
+
+    // A send that is refused with the own-limit words (as a failed start) isn't a rest either: the "can't think" line.
+    rig.refusals.set("agent.send", OWN_LIMIT);
+    const refused = await rig.message("mochi, are you there", { user: jo, channel: MEMES, mentionsBot: true });
+    assert.deepEqual(replies(refused), ["I can't think straight right now. Try me again in a few minutes."]);
+    assert.equal(restRow(rig), undefined);
+    rig.refusals.delete("agent.send");
+
+    // The day's budget, from an agent event: every server rests, until the next midnight UTC.
+    await rig.message("mochi, one more", { user: alex, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, error: { code: "budget", message: BUDGET } });
+    assert.ok(Number(restRow(rig)?.value) > Date.now(), "rests");
+    const resting = await rig.message("mochi, hi", { user: sam, channel: IDS.general, guild: IDS.guildB, mentionsBot: true });
+    assert.deepEqual(did(resting), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+
+    // A turn that comes back with an answer but stopped by its own limit is an answer: no rest.
+    rig.exec("delete from kv where key = 'character:rest'");
+    await rig.message("mochi, tell me a long story", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.agent({ key: `c:${TRY}`, text: "once upon a time, and then", stopped: "budget" });
+    assert.equal(restRow(rig), undefined);
+  } finally { rig.close(); }
+});
+
+test("the rest: its line says it is back at midnight UTC and goes once a day; the hourly retry is silent, a failed retry gets 💤, a retry that works just answers", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.refusals.set("agent.send", BUDGET);
+    const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(first), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    assert.ok(Number(restRow(rig)?.value) - Date.now() <= HOUR, "it tries again within the hour");
+    // The hour passes with the budget still out: the retry costs an attempt and says nothing new, only 💤 once a minute.
+    resting(rig, Date.now() - 1);
+    const retry = await rig.message("mochi, are you back?", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(retry), { replies: [], posts: [], reactions: ["💤"], sends: 0 });
+    assert.ok(Number(restRow(rig)?.value) > Date.now(), "it rests again");
+    // Not said to it: a retry that fails says and shows nothing.
+    resting(rig, Date.now() - 1);
+    rig.exec("update character_convos set last_react_at = null");
+    setSettings(rig, { chatChannels: [TRY] });
+    const chat = await rig.message("anyone around", { user: jo, channel: TRY });
+    assert.deepEqual(replies(chat), []);
+    // Tomorrow the line comes again (the day's budget is back, then out again).
+    resting(rig, Date.now() - 1);
+    rig.exec("update character_convos set limits_told = ?", JSON.stringify({ rest: "2026-10-01" }));
+    const next = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(next), [REST_LINE()]);
+    // The budget is back at the retry: it answers, with nothing said about resting.
+    rig.refusals.delete("agent.send");
+    resting(rig, Date.now() - 1);
+    const answered = await rig.message("mochi, hello", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(answered), { replies: [], posts: [], reactions: [], sends: 1 });
+    assert.equal(restRow(rig)?.value === undefined || Number(restRow(rig)!.value) <= Date.now(), true);
+  } finally { rig.close(); }
+});
+
+// ---- Smaller fixes.
+
+test("one person past their own limit doesn't use up the server's Replies a day: their stopped messages are given back", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    setSettings(rig, { dailyReplies: 20 });
+    await rig.message("mochi hi", { user: alex, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, channel: MEMES, text: "hi" });
+    rig.exec("update character_people set hour_count = 61, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
+    const serverReplies = () => rig.query<{ replies: number }>("select replies from character_servers where guild_id = ?", IDS.guildA)[0]!.replies;
+    const before = serverReplies();
+    for (let n = 0; n < 25; n++) await rig.message(`mochi spam ${n}`, { user: alex, channel: MEMES, mentionsBot: true });
+    assert.equal(serverReplies(), before);
+    // The day's limit of a person, and a person's break line, give back too.
+    rig.exec("update character_people set hour_count = 0, day_count = 200 where user_id = ?", alex.id);
+    for (let n = 0; n < 5; n++) await rig.message(`mochi still here ${n}`, { user: alex, channel: MEMES, mentionsBot: true });
+    assert.equal(serverReplies(), before);
+    // Sam, who never talked today, is answered.
+    const answered = await rig.message("mochi, hi, first time today", { user: sam, channel: TRY, mentionsBot: true });
+    assert.equal(answered.agentSends.length, 1);
+    assert.equal(serverReplies(), before + 1);
+  } finally { rig.close(); }
+});
+
 // END OF TESTS
