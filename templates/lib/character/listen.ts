@@ -1,0 +1,124 @@
+// Who it answers, in order: bots (only with HEAR_BOTS, when they talk to it), quiet channels (never), messages that
+// address it (its name or prefix first, @mention, a reply to it, a DM), every message in a chat channel (not one meant
+// for someone else), its name anywhere and follow-ups (one ctx.decide each), then the rare join-in. Most messages stop
+// after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
+import type { Attachment, Ctx, MessageEvent } from "camel-bots";
+import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
+import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, PER_PERSON, STARTER } from "./config.ts";
+import { SAY } from "./copy.ts";
+import { CHARACTER } from "./persona.ts";
+import type { CharacterCore, CharacterSettings } from "./settings.ts";
+import { HOUR, MINUTE, convoKey, countPerson, countServer, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { answer, checksFor, flagsOf, limitLine, markRest, nouls, restLine, restingUntil, type Place } from "./converse.ts";
+import { clean, type Heard } from "./turn.ts";
+import { joinIn } from "./chime.ts";
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** One of its names as a whole word, in any script. */
+const NAME = new RegExp(`(?<![\\p{L}\\p{N}_])(${CHARACTER.names.map(escape).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
+
+export const TO_IT = {
+  type: "noul",
+  instructions: "message is said to the character (it asks, answers, greets or tells the character something, or reacts to last_message), rather than talking about the character, or to other people in the channel.",
+} as const;
+
+export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore): Promise<void> {
+  const message = event.message;
+  if (message.forOtherBot) return;
+  if (message.fromBot && !(HEAR_BOTS && message.fromBot.camelBot && message.mentionsBot)) return;
+  const guild = event.guild ?? "";
+  const settings = await core.settings(guild);
+  if (guild && settings.quietChannels.includes(event.channel)) return;
+  const now = Date.now();
+  const convo = await noteMessage(ctx, guild, convoKey(event.guild, event.channel, event.user.id), event.channel,
+    [message.id, event.user.name, clean(message.content, 200), now], message.mentionsBot);
+  const place: Place = { guild, convo, settings, tell: async text => { await ctx.reply(text); } };
+  const heard = heardOf(event, now);
+  const quieted = (convo.quiet_until ?? 0) > now;
+  const chat = guild !== "" && !quieted && settings.chatChannels.includes(event.channel) && !forSomeoneElse(event);
+  if (message.mentionsBot || chat) return reply(event, ctx, core, place, heard, false);
+  const named = NAME_ANYWHERE && NAME.test(message.content);
+  if (named || (FOLLOW_UPS && !quieted && followsUp(event, convo, now))) return judge(event, ctx, core, place, heard, named);
+  if (guild) await joinIn(event, ctx, core, place, now);
+}
+
+/** A reply to someone else, or a message mentioning another person: not for it, even in a chat channel. */
+function forSomeoneElse(event: MessageEvent): boolean {
+  return (event.message.replyTo !== undefined && !event.message.mentionsBot) || /<@!?\d+>/.test(event.message.content);
+}
+
+/** The person it just answered (3 minutes), going on with a few words for nobody else. */
+function followsUp(event: MessageEvent, convo: Convo, now: number): boolean {
+  if ((convo.last_reply_at ?? 0) < now - 3 * MINUTE) return false;
+  if (!jsonOf<string[]>(convo.last_reply_to, []).includes(event.user.id)) return false;
+  return !forSomeoneElse(event) && event.message.content.trim().split(/\s+/).length >= 2;
+}
+
+function heardOf(event: MessageEvent, now: number): Heard {
+  const files = event.message.attachments ?? [];
+  const images = files.filter(file => IMAGE.test(file.contentType ?? "")).slice(0, 4);
+  const audio = files.filter((file: Attachment) => file.voice || /^audio\//.test(file.contentType ?? "")).slice(0, 5);
+  return { id: event.message.id, user: { id: event.user.id, name: event.user.name }, text: event.message.content, images, audio, flags: null, at: now };
+}
+
+/**
+ * Its name anywhere, or a follow-up: one decision says whether it's said to it (and asks the safety, picture and hush
+ * checks along). Talked about rather than to: its emoji, at most once per conversation every 10 minutes.
+ */
+async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, named: boolean): Promise<void> {
+  const { convo, guild, settings } = place;
+  if (await restingUntil(ctx, heard.at)) return;
+  const lastReply = (convo.last_reply_at ?? 0) > heard.at - 3 * MINUTE ? convo.last_reply : null;
+  const state = {
+    character: `${CHARACTER.name}, ${CHARACTER.oneLine}`,
+    ...(lastReply ? { last_message: lastReply } : {}),
+    message: { from: event.user.name, text: clean(heard.text, 2000) },
+  };
+  const answers = await nouls(ctx, state, { to_it: TO_IT, ...checksFor(guild, settings) }).catch(async (error: unknown) => {
+    if (/budget/i.test(String(error))) await markRest(ctx, heard.at);
+    return null;
+  });
+  if (!answers) return;
+  const toIt = answers.to_it ?? 0;
+  if (named ? toIt >= DECIDE.name : toIt > DECIDE.followUp) {
+    await reply(event, ctx, core, place, { ...heard, flags: flagsOf(answers) }, true);
+    return;
+  }
+  if (!named || (convo.last_react_at ?? 0) > heard.at - 10 * MINUTE) return;
+  convo.last_react_at = heard.at;
+  await saveConvo(ctx, convo);
+  await ctx.discord.react(CHARACTER.emoji);
+}
+
+/** A message it will answer: the allowance, the person's and the server's limits, then the turn. */
+async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, restChecked: boolean): Promise<void> {
+  const { guild, settings } = place;
+  const now = heard.at;
+  const until = restChecked ? null : await restingUntil(ctx, now);
+  if (until) return restLine(ctx, place, now, until, event.message.mentionsBot);
+  const person = await countPerson(ctx, guild, event.user.id, now);
+  const name = escapeMarkdown(event.user.name);
+  if (person.hour_count > PER_PERSON.hour) {
+    if (person.hour_count === PER_PERSON.hour + 1) await ctx.reply(fillTemplate(SAY.hourBreak, { name, time: timestamp(person.hour_at + HOUR) }));
+    return;
+  }
+  if (person.day_count > PER_PERSON.day) {
+    if (person.day_count === PER_PERSON.day + 1) await ctx.reply(fillTemplate(SAY.dayBreak, { name, time: timestamp(nextMidnight(now)) }));
+    return;
+  }
+  const server = await countServer(ctx, guild, now, 1, 0);
+  if (server.replies > settings.dailyReplies) {
+    return limitLine(ctx, place, "cap", fillTemplate(SAY.serverBreak, { time: timestamp(nextMidnight(now)) }), event.message.mentionsBot, now);
+  }
+  if (guild) await armStarter(core, ctx, guild, settings, server, now);
+  await answer(ctx, core, place, heard, true, "reply", person);
+}
+
+/** The starter's timer, every few hours, while it has a chat channel and Starts conversations is on. */
+export async function armStarter(core: CharacterCore, ctx: Ctx, guild: string, settings: CharacterSettings, server: Server | null, now: number): Promise<void> {
+  if (!settings.starter || !settings.chatChannels.length || (server?.starter_next ?? 0) > now) return;
+  const next = now + STARTER.everyHours * HOUR;
+  await core.timers.set({ guild, kind: "starter", key: guild, when: new Date(next) });
+  await setStarterNext(ctx, guild, next);
+}

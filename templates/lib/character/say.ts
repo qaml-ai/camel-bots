@@ -1,0 +1,29 @@
+// say(): the character tells a channel something in its own words, streamed there: staff's `chat say`, the starter,
+// and other modules' events through this module's listeners (welcome's welcome:welcomed). It counts as a reply. The
+// answers: "sent"; "queued" (a turn was running there: it goes with the next one); "quiet" (a quiet or quieted
+// channel); "resting" (the day's replies or the AI allowance are used, with `until`); "refused" (camel couldn't post
+// there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
+import type { Ctx } from "camel-bots";
+import type { CharacterCore } from "./settings.ts";
+import { countServer, loadConvo, nextMidnight } from "./store.ts";
+import { answer, restingUntil, type Kind, type Sent } from "./converse.ts";
+
+export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
+
+export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string; channel: string; prompt: string; kind: Kind }): Promise<Said> {
+  const { guild, channel } = input;
+  const now = Date.now();
+  const settings = await core.settings(guild);
+  if (settings.quietChannels.includes(channel)) return { result: "quiet" };
+  const convo = await loadConvo(ctx, guild, `c:${channel}`, channel);
+  if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
+  const resting = await restingUntil(ctx, now);
+  if (resting) return { result: "resting", until: resting };
+  const server = await countServer(ctx, guild, now, 1, 0);
+  if (server.replies > settings.dailyReplies) return { result: "resting", until: nextMidnight(now) };
+  // Its failures are the caller's to show (staff's private answer, the starter's /settings problem), not the channel's.
+  const place = { guild, convo, settings, tell: async () => {} };
+  // The prompt is a ⟦bot⟧ line: what it fills in from people (staff's words, names) is clean()ed by the caller.
+  const heard = { id: null, user: null, text: input.prompt, images: [], audio: [], flags: null, at: now };
+  return answer(ctx, core, place, heard, { channel }, input.kind);
+}
