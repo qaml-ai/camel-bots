@@ -525,4 +525,28 @@ test("the crisis question names indirect phrasings and the jokes to leave out", 
   } finally { rig.close(); }
 });
 
+test("a turn's text stays under camel's 16,000 characters with the longest server notes, 20 people's notes and 20 long messages; what it left out comes next time", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const people = Array.from({ length: 20 }, (_, n) => ({ id: `3100000000000000${String(n).padStart(2, "0")}`, name: `Person${n}` }));
+    for (const [n, person] of people.entries()) {
+      for (let note = 1; note <= 10; note++) rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, ?, ?, ?)", IDS.guildA, person.id, note, `${person.name} note ${note} ${"x".repeat(100)}`.slice(0, 120), n * 100 + note);
+    }
+    setSettings(rig, { chatChannels: [HANGOUT], serverNotes: "The server is about ducks. ".repeat(40).slice(0, 1000) });
+    decisions(rig);
+    await rig.message("hello all", { user: sam, channel: HANGOUT });
+    for (const person of people) await rig.message(`${person.name} says ${"word ".repeat(450)}`.slice(0, 2000), { user: person, channel: HANGOUT });
+    const text = (await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ducks!" })).agentSends[0]!.text;
+    assert.ok(text.length < 16_000, String(text.length));
+    assert.ok(text.startsWith("⟦bot⟧ Content here."), "the content line first");
+    assert.match(text, /Person19 says word word/, "the newest message");
+    assert.doesNotMatch(text, /⟦bot⟧ About Person/, "20 people's notes didn't fit");
+    // Too long with the notes: they were told to no one, so the next, short turn carries them.
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ok" });
+    const next = await rig.message("Person3 here again", { user: people[3]!, channel: HANGOUT });
+    assert.match(next.agentSends[0]!.text, /⟦bot⟧ About Person3\. .*Person3 note 10/);
+  } finally { rig.close(); }
+});
+
 // END OF TESTS
