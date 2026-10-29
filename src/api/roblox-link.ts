@@ -89,7 +89,7 @@ function page(content: Page, status = 200, headers: Record<string, string> | Arr
 <title>Link Roblox · camel bots</title>
 <style>${PAGE_STYLE}form+form{margin-top:12px}small{display:block;color:var(--muted);font-size:13px;margin-top:16px}</style></head>
 <body><main><h1>${content.ok ? "✅ " : ""}${escape(content.title)}</h1><p>${escape(content.detail)}</p>${content.notice ? `<div class="notice" role="alert">${escape(content.notice)}</div>` : ""}${content.code ? `<div class="code">${escape(content.code)}</div>` : ""}${forms}${links}${content.small ? `<small>${escape(content.small)}</small>` : ""}</main></body></html>`;
-  const response = new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  const response = new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
   for (const [name, value] of Array.isArray(headers) ? headers : Object.entries(headers)) response.headers.append(name, value);
   return response;
 }
@@ -125,8 +125,9 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   };
   /** A form of this page's own: its Origin, or without one Sec-Fetch-Site same-origin (as the install picker's). */
   const ownForm = (request: Request) => {
+    // Chrome sends Origin "null" from an opaque origin (a no-referrer page, a cross-site redirect chain): judge it as none.
     const from = request.headers.get("origin");
-    return from === null ? request.headers.get("sec-fetch-site") === "same-origin" : from === origin;
+    return from === null || from === "null" ? request.headers.get("sec-fetch-site") === "same-origin" : from === origin;
   };
   /** PKCE's verifier for a Roblox sign-in, from its state's nonce: nothing to keep between the two requests. */
   const verifier = (nonce: string) => createHash("sha256").update(config.seal(`roblox-pkce\0${nonce}`)).digest("base64url");

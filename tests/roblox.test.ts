@@ -257,7 +257,7 @@ function browser(pages: ReturnType<typeof robloxLinkPages>) {
   return {
     jar,
     get: async (path: string) => keep((await pages.handle(new Request(SITE + path, { headers: headers() })))!),
-    post: async (path: string, form: Record<string, string> = {}, origin = SITE) => keep((await pages.handle(new Request(SITE + path, { method: "POST", body: new URLSearchParams(form), headers: headers({ origin, "content-type": "application/x-www-form-urlencoded" }) })))!),
+    post: async (path: string, form: Record<string, string> = {}, origin = SITE, site?: string) => keep((await pages.handle(new Request(SITE + path, { method: "POST", body: new URLSearchParams(form), headers: headers({ origin, ...(site ? { "sec-fetch-site": site } : {}), "content-type": "application/x-www-form-urlencoded" }) })))!),
     discordBack: async (location: string, code = "dcode") => {
       const state = new URL(location).searchParams.get("state")!;
       const claim = JSON.parse(Buffer.from(unseal(state)!, "base64url").toString("utf8"));
@@ -301,6 +301,12 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.equal(links.rows.size, 0);
   // A form from another site is refused.
   assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "https://evil.example")).status, 403);
+  // A browser that sends Origin "null" (a no-referrer page, a redirect chain) is judged by Sec-Fetch-Site.
+  assert.match(await (await ana.post(`${LINK_PATH}/unlink`, {}, "null", "same-origin")).text(), /nothing to unlink/);
+  assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "null", "cross-site")).status, 403);
+  assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "null")).status, 403);
+  // The page keeps its Origin on the forms it posts: not no-referrer, which makes Chrome send "null".
+  assert.equal((await ana.get(LINK_PATH)).headers.get("referrer-policy"), "same-origin");
 });
 
 test("without camel's Roblox app the page links by a code in the profile's About, which it reads back", async () => {
