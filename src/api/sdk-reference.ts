@@ -8,8 +8,12 @@
 
 import { BOT_SDK } from "../runtime/typecheck.ts";
 
-/** A part's text at most, its header included: under camelRun's 32,000-character cut, with room. */
-export const SDK_PART_CHARACTERS = 28_000;
+/**
+ * A part's text at most, its header included: under camelRun's 32,000-character cut, with room. 30,000 since
+ * 2026-10-29: Ctx alone, a part of its own, is about 27,000 with its header's 1,500 (ctx.discord most of it). Past this,
+ * move ctx.discord into an interface of its own rather than raise it again.
+ */
+export const SDK_PART_CHARACTERS = 30_000;
 /** What a part's declarations are packed to, leaving the rest for its header. */
 const BODY_CHARACTERS = 24_000;
 
