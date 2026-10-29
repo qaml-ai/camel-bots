@@ -8,7 +8,7 @@ import { COLORS, button, callout, heading, join, link, paragraph, userEmail, typ
 import { askUrl, commandText, type FirstUsers, type HelloBot, type HelloDraft } from "../api/first-users.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { AI_RUN_RETENTION_S } from "../app/ai.ts";
-import { BUILDER, ButtonStyle, ComponentType, MessageFlags, escapeMarkdown, openDm, type DiscordRest } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, MessageFlags, commandPath, escapeMarkdown, findCommand, openDm, type DiscordRest } from "../discord/index.ts";
 import { dmUnreachable, maskEmail, type Notice } from "./owner-notices.ts";
 import { USAGE_SQL } from "./queries.ts";
 import { clip, opsEvent } from "./events.ts";
@@ -114,7 +114,7 @@ export function followUpDue(liveAt: Date, usual: number): Date {
 }
 
 /** A bot as the idea's model call sees it: its name, what its owner said it does, and its commands. */
-export interface IdeaBot { name: string; description: string | null; commands: Array<{ name: string; description: string }> }
+export interface IdeaBot { name: string; description: string | null; commands: Array<{ name: string; group?: string; description: string }> }
 
 export const IDEA_INSTRUCTIONS = [
   "You suggest one small next feature for a Discord bot that someone made and that just got its first user.",
@@ -124,7 +124,7 @@ export const IDEA_INSTRUCTIONS = [
 
 /** What the idea's model call is given: the bot (its owner's words and its commands, as data). */
 export function ideaInput(bot: IdeaBot): string {
-  const commands = bot.commands.slice(0, 15).map(command => `- /${command.name}: ${clip(command.description, 100)}`).join("\n");
+  const commands = bot.commands.slice(0, 15).map(command => `- /${commandPath(command)}: ${clip(command.description, 100)}`).join("\n");
   return [`The bot: ${bot.name}`, `What it's for: ${clip(bot.description ?? "", 400) || "(not said)"}`, `Its commands:\n${commands || "(none)"}`].join("\n");
 }
 
@@ -168,16 +168,6 @@ export function camelRunIdeas(options: { url: string; apiKey: string; fetch?: ty
  * "Someone in Dice Goblins just used /pip roll.": what the first user did, as its owner would put it; not `just` (it
  * waited for their quiet hours, or their day), "Someone in Dice Goblins used /pip roll earlier.".
  */
-/**
- * A command event's name and group from bot_events.name: "mod setup" for a grouped one (since 2026-10-28); before, the
- * name alone, its group found in the manifest.
- */
-export function eventCommand(name: string | null, commands: ReadonlyArray<{ name: string; group?: string }>): { name: string | null; group: string | null } {
-  const [first, second] = (name ?? "").split(" ");
-  if (second) return { name: second, group: first! };
-  return { name, group: commands.find(command => command.name === name)?.group ?? null };
-}
-
 export function firstUseLine(bot: HelloBot, use: { kind: string; name: string | null; group?: string | null }, guild: string | null, just = true): string {
   const who = guild ? `Someone in ${guild}` : "Someone";
   const did = use.kind === "command" && use.name ? `used ${commandText(bot, { name: use.name, ...(use.group ? { group: use.group } : {}) })}`
@@ -481,11 +471,14 @@ export class FirstUserNotices {
       order by l.first_user_due_at`, [until, now]);
     return rows.map(row => {
       const hello: HelloBot = { name: row.bot_name, appName: row.app ? row.app_name : null };
-      const named = eventCommand(row.event_name ?? null, row.manifest?.commands ?? []);
+      // A command's event is recorded by its group and name (`giveaway create`); before groups could share names, by name alone.
+      const commands: Array<{ name: string; group?: string }> = row.manifest?.commands ?? [];
+      const command = row.kind === "command" && row.event_name
+        ? commands.find(entry => commandPath(entry) === row.event_name) ?? findCommand(commands, row.event_name, undefined, true) : undefined;
       const just = now.getTime() - (row.first_other_at as Date).getTime() <= FIRST_USER_LIMITS.justMinutes * 60_000;
       return {
         bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,
-        due: row.first_user_due_at as Date, line: firstUseLine(hello, { kind: row.kind ?? "", name: named.name, group: named.group }, row.guild_name ?? null, just),
+        due: row.first_user_due_at as Date, line: firstUseLine(hello, { kind: row.kind ?? "", name: command?.name ?? row.event_name ?? null, group: command?.group ?? null }, row.guild_name ?? null, just),
       };
     });
   }

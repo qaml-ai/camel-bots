@@ -35,6 +35,11 @@ describe("eventLine", () => {
     expect(eventLine(mochi, event({ kind: "message", name: null }))).toMatchObject({ who: "kit", action: "sent a message", code: null });
     expect(eventLine(mochi, event({ kind: "message", name: null, user: null }))).toMatchObject({ who: null, action: "A message" });
   });
+  it("reads a Twitch alert: which channel went live or offline", () => {
+    expect(eventLine(mochi, event({ kind: "twitch", name: "online shroud", user: null, channelName: null }))).toEqual({ who: null, action: "Twitch: shroud went live", code: null, forWhom: null, where: null });
+    expect(eventLine(mochi, event({ kind: "twitch", name: "offline shroud", user: null, channelName: null })).action).toBe("Twitch: shroud went offline");
+    expect(eventSubject(mochi, { kind: "twitch", name: "online shroud" })).toBe("a Twitch alert");
+  });
   it("reads reactions and members joining and leaving", () => {
     expect(eventLine(mochi, event({ kind: "reaction", name: "add ✅" }))).toEqual({ who: "kit", action: "reacted", code: "✅", forWhom: null, where: "#dice-tower" });
     expect(eventLine(mochi, event({ kind: "reaction", name: "remove ✅" }))).toMatchObject({ action: "removed a reaction", code: "✅" });

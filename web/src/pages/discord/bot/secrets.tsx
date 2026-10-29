@@ -1,0 +1,171 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { toast } from "sonner";
+import { api, type Bot, type BotSecrets } from "@/api";
+import { errorText, keys, useBotSecrets } from "@/api/queries";
+import { Button } from "@/components/ui/button";
+import { secretName } from "@/lib/secrets";
+import { ago } from "@/lib/time";
+import { small } from "./problems";
+
+const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground";
+
+/**
+ * Its secrets (Settings → Secrets; src/app/bot-secrets.ts): API keys and tokens for the services its code calls, which
+ * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name camel-builder
+ * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
+ */
+export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefined }) {
+  const secrets = useBotSecrets(bot.id);
+  const [editing, setEditing] = useState<{ name: string; fixed: boolean } | null>(asked ? { name: secretName(asked), fixed: true } : null);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asked) row.current?.scrollIntoView({ block: "center" });
+  }, [asked]);
+  if (secrets.data && !secrets.data.available) return null;
+  const list = secrets.data?.secrets ?? [];
+  const full = !!secrets.data && list.length >= secrets.data.max;
+  return (
+    <div ref={row} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+      <div className="grid gap-0.5 text-sm">
+        <b className="font-semibold text-dc-strong">Secrets</b>
+        <span className="text-[13px] text-muted-foreground">
+          API keys and tokens for services {bot.name} calls. Its code reads each as <code className="font-mono text-foreground">ctx.secrets.NAME</code> and can only send it to those
+          services.
+        </span>
+      </div>
+      {secrets.isError ? (
+        <p role="alert" className="text-[13px] text-dc-red-text">
+          {errorText(secrets.error)}
+        </p>
+      ) : null}
+      {list.length ? (
+        <ul className="grid gap-1.5">
+          {list.map((secret) => (
+            <SecretItem key={secret.name} bot={bot} name={secret.name} updatedAt={secret.updatedAt} onReplace={() => setEditing({ name: secret.name, fixed: true })} />
+          ))}
+        </ul>
+      ) : null}
+      {editing ? (
+        <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
+      ) : (
+        <div>
+          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? `${bot.name} has ${secrets.data?.max} secrets, the most a bot can have` : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
+            <Plus aria-hidden />
+            Add a secret
+          </Button>
+        </div>
+      )}
+      <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
+        <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+        <span>
+          Kept encrypted. Nobody sees a value again: not you, not <span className="whitespace-nowrap">camel-builder</span>, not its code.
+        </span>
+      </p>
+    </div>
+  );
+}
+
+function SecretItem({ bot, name, updatedAt, onReplace }: { bot: Bot; name: string; updatedAt: string; onReplace: () => void }) {
+  const client = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => api.removeBotSecret(bot.id, name),
+    onSuccess: () => {
+      client.setQueryData<BotSecrets>(keys.secrets(bot.id), (old) => (old ? { ...old, secrets: old.secrets.filter((secret) => secret.name !== name) } : old));
+      toast.success(`${name} is removed`);
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md bg-dc-field px-3 py-2">
+      <KeyRound aria-hidden className="size-4 text-muted-foreground" />
+      <code className="font-mono text-[13px] text-dc-strong">{name}</code>
+      <span className="text-xs text-muted-foreground">Set {ago(Date.parse(updatedAt))}</span>
+      <div className="flex-1" />
+      <Button variant="ghost" className={small} onClick={onReplace}>
+        Replace<span className="sr-only"> {name}</span>
+      </Button>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Remove ${name}`} disabled={remove.isPending} onClick={() => remove.mutate()}>
+        <Trash2 />
+      </Button>
+    </li>
+  );
+}
+
+function SecretForm({ bot, name: given, fixed, replacing, onDone }: { bot: Bot; name: string; fixed: boolean; replacing: boolean; onDone: () => void }) {
+  const client = useQueryClient();
+  const nameId = useId();
+  const valueId = useId();
+  const [name, setName] = useState(given);
+  const [value, setValue] = useState("");
+  const valueRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => (fixed ? valueRef.current : nameRef.current)?.focus(), [fixed]);
+  const save = useMutation({
+    mutationFn: () => api.setBotSecret(bot.id, name, value),
+    onSuccess: (saved) => {
+      void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
+      setValue("");
+      toast.success(`${saved.name} is saved for ${bot.name}`);
+      onDone();
+    },
+  });
+  return (
+    <form
+      className="grid gap-2 rounded-md border px-3 py-3"
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name && value.trim()) save.mutate();
+      }}
+    >
+      <div className="grid gap-1">
+        <label htmlFor={nameId} className="text-xs font-semibold text-muted-foreground uppercase">
+          Name
+        </label>
+        <input
+          ref={nameRef}
+          id={nameId}
+          className={`${field} font-mono`}
+          value={name}
+          readOnly={fixed}
+          maxLength={40}
+          placeholder="STRIPE_KEY"
+          spellCheck={false}
+          onChange={(event) => setName(secretName(event.target.value))}
+        />
+      </div>
+      <div className="grid gap-1">
+        <label htmlFor={valueId} className="text-xs font-semibold text-muted-foreground uppercase">
+          {replacing ? "New value" : "Value"}
+        </label>
+        <input
+          ref={valueRef}
+          id={valueId}
+          type="password"
+          className={`${field} font-mono`}
+          value={value}
+          maxLength={2000}
+          autoComplete="new-password"
+          spellCheck={false}
+          placeholder="Paste the key or token"
+          onChange={(event) => setValue(event.target.value)}
+        />
+      </div>
+      {save.isError ? (
+        <p role="alert" className="text-[13px] text-dc-red-text">
+          {errorText(save.error)}
+        </p>
+      ) : null}
+      <div className="flex items-center gap-2">
+        <Button type="submit" variant="blurple" className={small} disabled={!name || !value.trim() || save.isPending}>
+          Save
+        </Button>
+        <Button type="button" variant="grey" className={small} onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}

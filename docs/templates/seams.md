@@ -315,8 +315,9 @@ group and name (`COMMAND_NAMES = "grouped"`, the policy now). Previews name a gr
   column change; everything else is already unique. (`"single-flat"` drops the group only for a bot of one module,
   where nothing can clash.)
 
-A command with a form of its own (`modal:` on the command) keeps a name unique bot-wide in both cases, since its form's
-submit carries only the name: events' `post` and `plan`, the help desk's `note`.
+A command with a form of its own (`modal:` on the command) needed a name unique bot-wide while its form's submit carried
+only the name (events' `post` and `plan`, the help desk's `note`). Since 2026-10-29 the submit carries the group too
+(`event.group`), so it doesn't.
 
 The names below are the same in both cases unless the Fallback column says otherwise. Names renamed earlier for a
 clash stay renamed (`trivia play`, `trivia scores`, `count stats`, `fun coinflip`, `apply post-panel`,

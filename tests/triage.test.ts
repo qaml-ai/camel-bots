@@ -884,6 +884,11 @@ test("30 feature reports in 3 themes from 12 people: three issues, each person c
   assert.deepEqual({ did: back.data.did, issue: back.data.issue }, { did: "reopen", issue: voice.number });
   assert.equal(w.github.issues.size, 3);
   assert.ok(voice.body.includes(`Requested by ${voices.length + 2} people.`));
+  // A theme asking to connect an outside service is labelled integration by its key; no other theme is.
+  const twitch = await w.call("upsert_issue", { key: "feature:integration-twitch", title: "Twitch live alerts", body: "Asked for.", requesters: ["300000000000000197"] }, { run: "run-6" });
+  assert.equal(twitch.data.did, "open");
+  assert.deepEqual(w.github.issues.get(twitch.data.issue)!.labels, ["triage", "feature-request", "integration"]);
+  assert.ok(!voice.labels.includes("integration"));
 });
 
 test("tick: a run is started only when there is something new to decide, once per change", async () => {
@@ -1677,7 +1682,7 @@ test("reports waiting an hour for the team get one draft reply each: listed, in 
   assert.deepEqual((await w.triage.written(3600)).replies.map(entry => entry.report), ["rep_gone", "HR-AB12"], "rep_bug is answered now");
 });
 
-test("abuse and safety are ops only: moderation breakers, provider refusals and flagged bots in the digest and the operator's view, never an issue", async () => {
+test("abuse and safety are ops only: moderation breakers, provider refusals, flagged bots and raised safety limits in the digest and the operator's view, never an issue", async () => {
   const sent: Array<{ text: string }> = [];
   const w = await world({ writes: "on", digest: { mailer: { send: async mail => { sent.push(mail); } }, from: "alerts@camelai.com", to: ["team@camelai.com"] } });
   await w.db.query("insert into users (id, name) values ('300000000000000501', 'owner')");
@@ -1688,12 +1693,16 @@ test("abuse and safety are ops only: moderation breakers, provider refusals and 
   await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('moderation_breaker:b5a0000000000001', 'moderation_breaker', 'warn', 'platform_fault', '@nuker: breaker tripped (bans)', '{\"bot\":\"b5a0000000000001\",\"kind\":\"bans\"}')");
   await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('builder_refusals:300000000000000501:2026-10-15', 'builder_refusals', 'warn', 'product_signal', 'camel-builder: the model provider blocked 4 of owner''s requests today (safety filter)', '{\"user\":\"300000000000000501\",\"blocked\":4}')");
   await w.db.query("insert into bot_insights (bot, status, risk, risk_reasons, profiled_at) values ('b5a0000000000002', 'done', 'review', '{spam}', now())");
+  // Its owner raised nuker's limits (the watcher's quiet raised_safety_limits finding, and the row it reads).
+  await w.db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ('b5a0000000000001', '{"moderationPerMinute": 30, "queue": false, "breaker": {"channels": 25}}', '300000000000000501', '2026-10-29T12:00:00Z')`);
+  await w.db.query("insert into ops_findings (key, \"check\", severity, class, summary, detail) values ('raised_safety_limits:b5a0000000000001', 'raised_safety_limits', 'warn', 'quiet', '@nuker: its owner raised its safety limits', '{\"bot\":\"b5a0000000000001\"}')");
 
   // On the shared app a breaker is ours, and still no issue: the problem is recorded, and the safety section has it.
   const rows = (await w.call("list_problems")).data.rows;
   assert.deepEqual(rows.map((row: any) => [row.key, row.next]), [
     ["builder_refusals", "nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"],
     ["moderation_breaker:bans:platform", "nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"],
+    ["raised_safety_limits", "nothing: not filed on GitHub (abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage)"],
   ]);
   assert.match((await w.call("upsert_issue", { key: "moderation_breaker:bans:platform", title: "A bot nuked a server", body: "Its breaker tripped." })).text, /not filed on GitHub: abuse and safety/);
   assert.deepEqual((await w.call("tick")).data, { changed: false });
@@ -1702,8 +1711,9 @@ test("abuse and safety are ops only: moderation breakers, provider refusals and 
   const view = await w.triage.written(3600);
   assert.deepEqual([view.safety.breakers.map((row: any) => row.bot), view.safety.refusals.length, view.safety.flagged.map((row: any) => [row.bot, row.reasons]), view.safety.flaggedTotal],
     [["b5a0000000000001"], 1, [["b5a0000000000002", ["spam"]]], 1]);
+  assert.deepEqual(view.safety.raised.map((row: any) => [row.bot, row.set_by, row.raised]), [["b5a0000000000001", "300000000000000501", "25 channels deleted in 10 minutes"]]);
   assert.equal((await w.call("send_digest", { subject: "One breaker tripped", body: "A bot on the shared app tripped its breaker; nothing filed." })).ok, true);
-  assert.ok(sent[0]!.text.includes("Abuse and safety (ops only, never on GitHub; scripts/ops.ts triage):\n- moderation breaker: nuker (b5a0000000000001), bans on the shared camel app, tripped (1 time)\n- provider refusal: camel-builder: the model provider blocked 4 of owner's requests today (safety filter)\n- 1 published bot flagged for a look by the profiler: spammer (spam)\n\nOpen now"), sent[0]!.text);
+  assert.ok(sent[0]!.text.includes("Abuse and safety (ops only, never on GitHub; scripts/ops.ts triage):\n- moderation breaker: nuker (b5a0000000000001), bans on the shared camel app, tripped (1 time)\n- provider refusal: camel-builder: the model provider blocked 4 of owner's requests today (safety filter)\n- raised safety limits: nuker (b5a0000000000001), by its owner 2026-10-29: 25 channels deleted in 10 minutes\n- 1 published bot flagged for a look by the profiler: spammer (spam)\n\nOpen now"), sent[0]!.text);
 });
 
 test("builder_mistakes: tool calls refused for what they asked, as a share of the messages people sent, are their own product signal", async () => {

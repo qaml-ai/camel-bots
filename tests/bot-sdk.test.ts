@@ -37,6 +37,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"voice">, Sdk.VoiceEvent>,
       Same<Visible<"boost">, Sdk.BoostEvent>,
       Same<Visible<"audit">, Sdk.AuditEvent>,
+      Same<Visible<"recording">, Sdk.RecordingEvent>,
+      Same<Host.VoiceRecording, Awaited<ReturnType<Sdk.Ctx["voice"]["record"]["stop"]>>>,
       Same<Host.AuditEntry, Sdk.AuditEntry>,
       Same<Host.ServerInfo, Awaited<ReturnType<Sdk.Ctx["discord"]["getServer"]>>>,
       Same<Host.Invite[], Awaited<ReturnType<Sdk.Ctx["discord"]["listInvites"]>>>,
@@ -50,7 +52,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // A Date crosses as its ISO string.
       Same<Parameters<Host.BotHost["schedule"]["at"]>, [string, Exclude<Parameters<Sdk.Ctx["schedule"]["at"]>[1], Date>, Sdk.Json?]>,
       Same<Host.Json, Sdk.Json>,
-      Same<Host.ThreadOptions, Sdk.ThreadOptions>,
+      Same<Omit<Host.ThreadOptions, "post">, Omit<Sdk.ThreadOptions, "post">>,
+      Same<WithoutFiles<Exclude<NonNullable<Host.ThreadOptions["post"]>, string>>, WithoutFiles<Exclude<NonNullable<Sdk.ThreadOptions["post"]>, string>>>,
       Same<Host.ChannelOptions, Sdk.ChannelOptions>,
       Same<Host.FetchedMessage, Sdk.FetchedMessage>,
       Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
@@ -63,6 +66,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.RoleEdit, Parameters<Sdk.Ctx["discord"]["editRole"]>[1]>,
       Same<Host.GuildRole, Sdk.GuildRole>,
       Same<Host.GuildMember | null, Awaited<ReturnType<Sdk.Ctx["discord"]["fetchMember"]>>>,
+      Same<Awaited<ReturnType<Host.BotHost["discord"]["memberPermissions"]>>, Awaited<ReturnType<Sdk.Ctx["discord"]["memberPermissions"]>>>,
+      Same<Host.ChannelInfo[], Awaited<ReturnType<Sdk.Ctx["discord"]["listChannels"]>>>,
       Same<Host.ModerationOptions, Sdk.ModerationOptions>,
       Same<Host.BanOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["ban"]>[2]>>,
       // A Date crosses as its ISO string.
@@ -71,8 +76,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
@@ -87,6 +92,33 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
   const problems = ts.getPreEmitDiagnostics(program).filter(diagnostic => diagnostic.file?.fileName === probe)
     .map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
   assert.deepEqual(problems, []);
+});
+
+test("a voice bot typechecks: Discord and Voice interfaces keep speech, audio and recording files", async () => {
+  const source = `
+    import type { Bot, Discord, Voice, VoiceAudio, VoiceOutput, VoiceRecording, Manifest } from "camel-bots";
+    export const manifest = { listen: true, speak: true, playAudio: true, recordVoice: true, commands: [{ name: "stop", description: "Stop recording" }] } satisfies Manifest;
+    export default {
+      async command(event, ctx) {
+        const discord: Discord = ctx.discord;
+        const voice: Voice = ctx.voice;
+        const output: VoiceOutput = voice;
+        await discord.send(event.channel, "Recording starts now");
+        await voice.join();
+        await ctx.voice.say("Recording starts now");
+        await output.prompt("Welcome everyone");
+        await ctx.voice.record.start({ tracks: "speakers", maxMinutes: 30 });
+        const rec: VoiceRecording = await ctx.voice.record.stop();
+        await voice.play(rec.files[0]!);
+        const audio: VoiceAudio = await voice.audio.state();
+        await voice.audio.volume(audio.volume);
+        const { text } = await ctx.transcribe(rec.files[0]!);
+        await ctx.ai({ prompt: "Summarize", audio: rec.files });
+        await ctx.reply({ content: text, files: rec.files });
+      },
+      async recording(event, ctx) { await ctx.reply({ content: event.recording.endedBy, files: event.recording.files }); },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
 });
 
 test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", async () => {

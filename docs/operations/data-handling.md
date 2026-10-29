@@ -1,7 +1,8 @@
-# Data handling: message content
+# Data handling: message content and presences
 
 What camel-bots keeps of what people write in Discord, where, for how long, who can read it, and how it is deleted.
 This is the basis of our answer to Discord's Message Content intent review; keep it true when any of it changes.
+Members' presences (the Presence intent) have their own section below.
 
 ## Where message content comes in
 
@@ -28,12 +29,27 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
 | camelRun: `ctx.decide` decisions (src/app/ai.ts) | The states the bot's code asks about (often message text) and its questions | Not kept: camelRun logs neither states nor answers (only counts, sizes and costs), and TypeSafe, the decision model's provider, is zero data retention | n/a |
 | camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
+| camelRun: voice recordings (`ctx.voice.record`, src/app/voice.ts) | The audio of a voice call, everyone in it and the bot (only for a bot whose manifest has `recordVoice`, only while its code records, after camel's notice in the voice channel's chat) | camelRun keeps the audio in its object storage while it records, then the Ogg Opus files for **30 days** after it ends (`RECORDING.retentionDays`, camelRun's `retentionHours`; its hourly prune deletes them), sooner when the bot's code deletes one (`ctx.voice.record.delete`). Where the bot's code puts a file (a Discord message, an agent, a transcript in its database) it is kept as that place keeps things. `voice_recordings` here: ids, bot, server, channel, times; no audio | Yes (camelRun's files and the rows) |
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
+| `roblox_links` (src/app/roblox-links.ts, [roblox.md](roblox.md)) | No: a Discord user's id and the Roblox account they linked on camel's link page (its id, name, display name), how they proved it and when. No Discord or Roblox token: both are revoked as soon as they said who the person is | Until the person unlinks it on the page (or links another, which replaces it). Read by bots in servers they share with them | n/a (no bot owns a row) |
 | CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
 versioned, so a deleted snapshot is recoverable for **30 days**. After those windows deleted data is gone.
+
+## Voice recordings
+
+A bot records a voice call only when its manifest has `recordVoice: true` (its owner sees that on the publish card)
+and its code calls `ctx.voice.record.start`. camel posts in the voice channel's chat before the recording starts (a
+recording whose notice can't be posted never starts), tells people who come into the channel while it records (once a
+minute at most), and says when it stops. A recording lasts `maxMinutes` (default 60, at most 240) and 24 MiB of audio at
+most, and ends when the bot leaves the call. Its files go only where the bot's code puts them: the code gets them
+(`ctx.voice.record.stop`, the `recording` handler) and may post them, transcribe them or give them to an agent.
+camelRun keeps them 30 days so the code can fetch them again (`ctx.voice.record.get`), then deletes them; deleting the
+bot deletes them at once. Nobody on the team listens to them; operators could read them in camelRun's object storage
+(`recordings/<tenant>/…`) with production access. Asking the people recorded for their consent, where the law asks for
+it, is the bot owner's responsibility: the publish card says so.
 
 ## Who can read it
 
@@ -69,6 +85,50 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   answers (confirmed by Miguel, 2026-10-28), and camelRun caches, logs and keeps none of them either.
 - **Nobody** uses message content for training, advertising or analytics. Usage tables hold counts only.
 
+## Members' presences (the Presence intent)
+
+What camel-bots does with members' statuses, custom statuses and activities (Discord's Presence intent). This is the
+basis of our answer to Discord's Presence intent review; keep it true when any of it changes. Code:
+`src/discord/presences.ts`, `src/discord/app-gateways.ts`, `src/app/presence.ts`.
+
+**Why bots need it.** Server owners build bots that react to what members show: a role for members whose custom status
+carries the server's invite or vanity link ("rep" or vanity roles), a welcome when someone comes online, an "online
+staff" list. Discord only gives presences over the gateway, so a bot can't ask for them any other way.
+
+**Where it comes in.**
+
+- A bot asks for presences in its manifest (`presence: true`). Its owner sees "see members' statuses and custom
+  statuses, and when they change" on the publish card, and approves it by publishing. Without it, no presence reaches
+  the bot.
+- A bot on its own Discord app: its gateway asks Discord for `GUILD_PRESENCES` only while its released manifest asks
+  for presences and its owner switched Presence Intent on in that app's Developer Portal (`appIntents`). Any other own
+  app never receives presences.
+- The shared camel app asks for it only when `SHARED_PRESENCE=on` (off until Discord grants the intent), and then keeps
+  presences only in servers where a bot with `presence` is added. Updates for every other server are dropped as they
+  arrive, without being read past their server id.
+
+**What is kept, and for how long.**
+
+| Where | What | Kept |
+|---|---|---|
+| The gateway node's memory (`Presences`) | Per member online now: status, custom status text, up to 5 activities (type, name, state, details, stream link, emoji), each text cut at 128 characters. No usernames, avatars, devices or timestamps | While the member stays online in a server the connection serves; dropped when they go offline, the server is removed, a new session starts, the connection moves to another node or the node stops. At most 20,000 members a connection. Never written to Postgres, S3 or logs; no history |
+| `event_inbox`, `bot_events`, `bot_event_payloads` | A `presence` event (the member's id, their presence before and after; no name) is an event like any other: as in the table above | As above. A successful presence event's payload sample, which holds a custom status, is kept 24 hours like a message's (`MESSAGE_KINDS`); `bot_events` has its member id for 30 days and a word for the change (online, offline, status) |
+| The bot's own database | Only what the owner's code saves (a role given, say) | As above: the owner's data, deleted with the bot |
+
+A read (`ctx.discord.getPresence`) returns one member's current presence to the bot's code. When the bot runs on
+another node than the gateway's, the read goes to it over `/internal/presence` (inside the VPC, with the internal
+secret) and the answer is not stored. Where a server isn't known whole (just after a deploy), the gateway node asks
+Discord for that one member (Request Guild Members, op 8, with `presences`).
+
+**Limits.** Events come only for a custom status change or coming online or going offline (not idle/do-not-disturb
+switches or activity changes), a member's changes within 10 seconds are one, and a bot gets at most 60 a minute
+(`PRESENCE_EVENTS_PER_MINUTE`); reads count toward its Discord action limits (200 an event, 200 per 10 s).
+
+**Who can read it.** The bot's code, as above. Its owner sees only what their code does with it (its logs, its
+database), and their Activity shows "Someone changed their status" without the text. The team sees counts only.
+Presences are never sent to a model by camel-bots (a bot's own code could include them in a `ctx.ai` prompt, which is
+the owner's choice, as with messages), and are never used for training, advertising or analytics.
+
 ## Deletion
 
 - Deleting a bot (web app or camel-builder) deletes its database (live and preview, S3 snapshots included), its
@@ -83,3 +143,21 @@ versioned, so a deleted snapshot is recoverable for **30 days**. After those win
   own copy is up to its code.
 - Removing the app from a server does not delete what bots saved: that is the owner's data, deleted with the bot.
 - Account erasure on request is done by an operator by hand (camelRun: its tenant-deletion runbook).
+- A Roblox link is its person's to remove: Unlink on https://bots.camelai.com/roblox/link. An erasure request for
+  someone who can't (they lost the Discord account) is `delete from roblox_links where discord_user = '<id>'`, by an
+  operator.
+
+## Inbound webhooks
+
+`bot_webhooks` keeps names and 256-bit capability tokens for the owner's active hooks, deleted with the bot.
+Only the owner, their builder, and that bot's code can retrieve URLs. Rotation replaces the token.
+`webhook_budgets` keeps counts by owner, bot and hook name, never content or tokens; rows last until the hourly
+cleanup after two UTC date boundaries. Admission is serialized per owner across nodes.
+
+Webhook bodies (raw bytes, base64), bounded headers and query parameters use `event_inbox` only while delivering; proxy headers (the sender's address) are dropped first.
+Successful and given-up webhook rows lose their payload immediately. Normal retries last 14 minutes;
+a held claim from an interrupted live node expires after at most 56 minutes, plus a sweep interval.
+The remaining random inbox key, bot and kind last at most 24 hours. The receiver logs no body, query,
+signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The load balancer's access logs (S3, 90 days, operators only: infra/terraform/alb.tf) do record request paths, URL tokens included; a URL seen there is rotated. Self-heal samples contain metadata only.
+Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
+save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.

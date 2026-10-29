@@ -1,0 +1,332 @@
+// ctx.roblox (src/app/roblox.ts, src/app/roblox-host.ts) and camel's Roblox link page (src/api/roblox-link.ts):
+// Roblox's APIs faked at fetch; Discord's REST with FakeRest for the ledger and the breaker.
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import type { MessageEvent } from "../src/types.ts";
+import { Roblox, MAX_WAIT_MS } from "../src/app/roblox.ts";
+import { PREVIEW_LINK, ROBLOXRANKS_NEEDED, robloxHost, type RobloxHostOptions } from "../src/app/roblox-host.ts";
+import type { RobloxLink, RobloxLinks } from "../src/app/roblox-links.ts";
+import { LINK_PATH, ROBLOX_CALLBACK_PATH, robloxLinkPages, type RobloxLinkConfig } from "../src/api/roblox-link.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import type { BreakerLimits } from "../src/discord/breaker.ts";
+import { FakeRest, snowflake } from "./discord/fakes.ts";
+
+type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
+/** Roblox (and Discord's OAuth) faked at fetch: each request recorded, answered by `answer`. */
+function fakeFetch(answer: (method: string, url: URL, body: string, headers: Headers) => Reply | undefined) {
+  const requests: Array<{ method: string; url: URL; body: string; headers: Headers }> = [];
+  const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? init.body : init.body instanceof URLSearchParams ? init.body.toString() : "";
+    const headers = new Headers(init.headers);
+    requests.push({ method, url, body, headers });
+    const reply = answer(method, url, body, headers) ?? { status: 404, body: { errors: [{ message: "not found" }] } };
+    return new Response(reply.body === undefined ? "" : JSON.stringify(reply.body), { status: reply.status ?? 200, headers: reply.headers ?? {} });
+  }) as typeof globalThis.fetch;
+  return { fetch, requests };
+}
+
+const BASE = "https://roblox.test";
+const ROLES = [{ id: 1, name: "Guest", rank: 0, memberCount: 0 }, { id: 10, name: "Member", rank: 1, memberCount: 50 }, { id: 20, name: "Officer", rank: 100, memberCount: 5 }, { id: 99, name: "Owner", rank: 255, memberCount: 1 }];
+const builderman = { id: 156, name: "builderman", displayName: "Builder", description: "hello", created: "2006-03-08T00:00:00Z", isBanned: false, hasVerifiedBadge: true };
+
+/** A fake Roblox: one user (156, builderman, in group 7 as Member), group 7, game 13058 (place 1818). */
+function fakeRoblox(extra?: (method: string, url: URL, body: string, headers: Headers) => Reply | undefined) {
+  let groupRole = ROLES[1]!;
+  const fake = fakeFetch((method, url, body, headers) => {
+    const found = extra?.(method, url, body, headers);
+    if (found) return found;
+    const path = url.pathname;
+    if (path === "/users/v1/users/156") return { body: builderman };
+    if (path.startsWith("/users/v1/users/")) return { status: 404, body: { errors: [{ code: 3, message: "The user id is invalid." }] } };
+    if (path === "/users/v1/usernames/users") return { body: { data: JSON.parse(body).usernames[0].toLowerCase() === "builderman" ? [{ id: 156, name: "builderman" }] : [] } };
+    if (path === "/users/v1/users" && method === "POST") return { body: { data: JSON.parse(body).userIds.filter((id: number) => id === 156).map(() => ({ id: 156, name: "builderman", displayName: "Builder", hasVerifiedBadge: true })) } };
+    if (path === "/thumbnails/v1/users/avatar-headshot") return { body: { data: [{ targetId: 156, state: "Completed", imageUrl: "https://tr.rbxcdn.com/head.png" }] } };
+    if (path === "/groups/v2/users/156/groups/roles") return { body: { data: [{ group: { id: 7, name: "Police", memberCount: 56, hasVerifiedBadge: false }, role: groupRole }] } };
+    if (path === "/groups/v2/groups" && url.searchParams.get("groupIds") === "7") return { body: { data: [{ id: 7, name: "Police", description: "", owner: { id: 1, type: "User" }, created: "2020-01-01T00:00:00Z", hasVerifiedBadge: false }] } };
+    if (path === "/groups/v1/groups/7/roles") return { body: { groupId: 7, roles: ROLES } };
+    if (path === "/apis/universes/v1/places/1818/universe") return { body: { universeId: 13058 } };
+    if (path === "/games/v1/games" && url.searchParams.get("universeIds") === "13058") return { body: { data: [{ id: 13058, rootPlaceId: 1818, name: "Crossroads", description: "", creator: { id: 1, name: "Roblox", type: "User" }, playing: 12, visits: 1000, maxPlayers: 10, favoritedCount: 3, created: "", updated: "" }] } };
+    if (path === "/apis/cloud/v2/groups/7/memberships/156" && method === "PATCH") {
+      if (headers.get("x-api-key") !== "key-7") return { status: 403, body: { code: "PERMISSION_DENIED", message: "Insufficient scope." } };
+      groupRole = ROLES.find(role => `groups/7/roles/${role.id}` === JSON.parse(body).role)!;
+      return { body: { path: "groups/7/memberships/156", role: JSON.parse(body).role } };
+    }
+    return undefined;
+  });
+  return fake;
+}
+
+test("reads are cached, made once when asked at once, and found by name, place and type", async () => {
+  const fake = fakeRoblox();
+  const roblox = new Roblox({ base: BASE, fetch: fake.fetch });
+  const [a, b] = await Promise.all([roblox.user(156), roblox.user("156")]);
+  assert.deepEqual(a, { id: 156, name: "builderman", displayName: "Builder", verified: true, description: "hello", created: "2006-03-08T00:00:00Z", banned: false });
+  assert.deepEqual(a, b);
+  assert.deepEqual(await roblox.user("@BuilderMan"), a, "by username, any case, @ allowed");
+  assert.equal(await roblox.user("nobody_here"), null);
+  assert.equal(await roblox.user(999), null);
+  assert.equal(fake.requests.filter(r => r.url.pathname === "/users/v1/users/156").length, 1, "one read for all of them");
+  assert.deepEqual((await roblox.users([156, 999])).map(user => user.name), ["builderman"]);
+  assert.equal(await roblox.avatar(156), "https://tr.rbxcdn.com/head.png");
+  assert.equal(fake.requests.find(r => r.url.pathname.includes("avatar-headshot"))!.url.searchParams.get("size"), "150x150");
+  await assert.rejects(roblox.avatar(156, { size: 151 }), /size is one of 48, 60/);
+  assert.deepEqual(await roblox.groups(156), [{ group: { id: 7, name: "Police", memberCount: 56, verified: false }, role: { id: 10, name: "Member", rank: 1 } }]);
+  assert.deepEqual((await roblox.group(7))?.roles.map(role => role.name), ["Guest", "Member", "Officer", "Owner"]);
+  assert.equal((await roblox.game(1818, { place: true }))?.playing, 12);
+  assert.equal((await roblox.game(13058))?.name, "Crossroads");
+  await assert.rejects(roblox.user(-3 as never), (error: unknown) => error instanceof HostError && /must be a Roblox id/.test(error.message));
+});
+
+test("Roblox's rate limit: a spent window waits when it turns soon, else fails saying when; a 429 the same", async () => {
+  let now = 1_000_000;
+  const slept: number[] = [];
+  let remaining = 0, reset = 2;
+  const fake = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156"
+    ? { body: builderman, headers: { "x-ratelimit-remaining": String(remaining), "x-ratelimit-reset": String(reset) } } : undefined);
+  const roblox = new Roblox({ base: BASE, fetch: fake.fetch, now: () => now, sleep: async ms => { slept.push(ms); now += ms; } });
+  await roblox.descriptionNow(156);
+  // The window is spent and turns in 2 s: the next read waits for it.
+  await roblox.descriptionNow(156);
+  assert.deepEqual(slept, [2_000]);
+  // Spent for 40 s: it fails at once, and Roblox isn't asked.
+  reset = 40;
+  await roblox.descriptionNow(156);
+  const asked = fake.requests.length;
+  await assert.rejects(roblox.descriptionNow(156), /Roblox's rate limit for a user is used up: try again in 40 s/);
+  assert.equal(fake.requests.length, asked);
+  // A 429 with a short wait is asked again once; a long one fails.
+  now += 60_000;
+  let limited = 1;
+  const r429 = new Roblox({ base: BASE, now: () => now, sleep: async ms => { now += ms; }, fetch: fakeRoblox((_m, url) => url.pathname === "/groups/v2/users/156/groups/roles" && limited-- > 0
+    ? { status: 429, body: { errors: [{ message: "Too many requests" }] }, headers: { "x-ratelimit-reset": "1" } } : undefined).fetch });
+  assert.equal((await r429.groups(156)).length, 1);
+  const slow = new Roblox({ base: BASE, now: () => now, sleep: async () => {}, fetch: fakeRoblox((_m, url) => url.pathname === "/groups/v1/groups/7/roles"
+    ? { status: 429, headers: { "retry-after": String(MAX_WAIT_MS / 1000 + 30) } } : undefined).fetch });
+  await assert.rejects(slow.group(7), /rate limit for a group's roles is used up: try again in 33 s/);
+});
+
+test("setRank: by rank or role name, through Open Cloud with the key, its current role read first; refusals say what to fix", async () => {
+  const fake = fakeRoblox();
+  const roblox = new Roblox({ base: BASE, fetch: fake.fetch });
+  const change = await roblox.setRank("key-7", "ROBLOX_API_KEY", 7, 156, "officer");
+  assert.deepEqual([change.from.name, change.to.name, change.changed], ["Member", "Officer", true]);
+  const patch = fake.requests.find(r => r.method === "PATCH")!;
+  assert.equal(patch.url.pathname, "/apis/cloud/v2/groups/7/memberships/156");
+  assert.deepEqual(JSON.parse(patch.body), { role: "groups/7/roles/20" });
+  assert.equal(patch.headers.get("x-api-key"), "key-7");
+  assert.equal((await roblox.groups(156)).find(entry => entry.group.id === 7)?.role.rank, 100, "their groups are read again after a change");
+  assert.equal((await roblox.setRank("key-7", "ROBLOX_API_KEY", 7, 156, 100)).changed, false, "they have it already");
+  await assert.rejects(roblox.setRank("key-7", "K", 7, 156, 255), /can't give the guest \(0\) or owner \(255\) rank/);
+  await assert.rejects(roblox.setRank("key-7", "K", 7, 156, "Captain"), /group 7 has no role “Captain”: its roles are Member \(1\), Officer \(100\), Owner \(255\)/);
+  await assert.rejects(roblox.setRank("wrong", "ROBLOX_API_KEY", 7, 156, 1), /the API key in ROBLOX_API_KEY may not change ranks in group 7: it needs the group:write permission/);
+  await assert.rejects(roblox.setRank("key-7", "K", 7, 999, 1), /Roblox user 999 isn't in group 7/);
+});
+
+/** Links in memory, as RobloxLinks keeps them. */
+class MemoryLinks {
+  rows = new Map<string, RobloxLink>();
+  async get(user: string) { return this.rows.get(user) ?? null; }
+  async set(user: string, account: { id: number; name: string; displayName: string }, via: RobloxLink["via"]) {
+    const link = { ...account, via, linkedAt: new Date().toISOString() };
+    this.rows.set(user, link);
+    return link;
+  }
+  async remove(user: string) { return this.rows.delete(user); }
+}
+
+const ANA = "300000000000000001", BEN = "300000000000000002";
+
+test("ctx.roblox's host: linked only for the event's person or members; setRank needs robloxRanks and the key secret, and is ledgered", async () => {
+  const links = new MemoryLinks();
+  await links.set(ANA, { id: 156, name: "builderman", displayName: "Builder" }, "oauth");
+  const acted: unknown[][] = [];
+  const options = (more: Partial<RobloxHostOptions> = {}): RobloxHostOptions => ({
+    roblox: new Roblox({ base: BASE, fetch: fakeRoblox().fetch }), links: links as unknown as RobloxLinks, publicUrl: "https://bots.example", manifest: { robloxRanks: true },
+    sharesServer: async user => user === ANA, secret: async name => name === "ROBLOX_API_KEY" ? "key-7" : undefined,
+    act: async (...args) => { acted.push(args.slice(0, 6)); await args[6](); }, ...more,
+  });
+  const host = robloxHost(options());
+  assert.equal((await host.linked(ANA))?.name, "builderman");
+  await assert.rejects(host.linked(BEN), /reads only the event's person or members of the bot's servers/);
+  await assert.rejects(host.linked("ana" as never), /takes a Discord user/);
+  assert.equal(await host.linkUrl(), "https://bots.example/roblox/link");
+  const change = await host.setRank(7, 156, "Officer", { reason: "promoted", guild: "100000000000000001" });
+  assert.equal(change.to.rank, 100);
+  assert.deepEqual(acted, [["ctx.roblox.setRank", "robloxRank", "100000000000000001", "7:156", "promoted", "set Roblox user 156's rank in group 7"]]);
+  await assert.rejects(robloxHost(options({ manifest: {} })).setRank(7, 156, 1, {}), new RegExp(ROBLOXRANKS_NEEDED.replace(/[()`]/g, ".")));
+  await assert.rejects(host.setRank(7, 156, 1, { secret: "OTHER_KEY" }), /needs the group's Open Cloud API key in the bot's secret OTHER_KEY/);
+  await assert.rejects(host.setRank(7, 156, 1, { secret: "bad name" }), /secret is the name of one of the bot's secrets/);
+  await assert.rejects(robloxHost(options({ secret: undefined })).setRank(7, 156, 1, {}), /needs the bot's secrets .* which this server doesn't have yet/);
+  // A preview: everyone linked to the sample; a rank change described, never made.
+  const logs: string[] = [];
+  const preview = robloxHost(options({ preview: { log: message => logs.push(message) }, act: async () => { throw new Error("never") } }));
+  assert.deepEqual(await preview.linked(BEN), PREVIEW_LINK);
+  assert.equal((await preview.setRank(7, 156, 100, {})).to.name, "Officer");
+  assert.deepEqual(logs, ["would set Roblox user 156's rank in group 7 to Officer (100); a preview never changes ranks"]);
+});
+
+// Discord's side: actOutside ledgers the change and the breaker's `ranks` kind stops a bot demoting a whole group.
+const discord = await new FakeRest().start();
+after(() => discord.stop());
+const rest = new DiscordRest({ token: "t", baseUrl: discord.url, timeoutMs: 10_000, maxRetries: 0 });
+const GUILD = "100000000000000001", BOUND = "200000000000000001";
+discord.handler = req => {
+  const path = req.path.split("?")[0]!;
+  if (req.method === "GET" && path === "/users/@me") return { body: { id: "500000000000000009", username: "camel", bot: true } };
+  if (req.method === "GET" && path === `/guilds/${GUILD}/members/${ANA}`) return { body: { user: { id: ANA }, roles: [] } };
+  if (req.method === "GET" && /^\/guilds\/\d+\/members\/\d+/.test(path)) return { status: 404, body: { code: 10007, message: "Unknown Member" } };
+  return undefined;
+};
+let directory: MemoryBotDirectory;
+beforeEach(async () => {
+  directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "rank1", name: "ranker" });
+  await directory.bind("rank1", GUILD, [BOUND]);
+});
+const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 2 } };
+const discordHost = (user = ANA, logs: string[] = []) => {
+  const event: MessageEvent = { kind: "message", bot: "rank1", guild: GUILD, channel: BOUND, user: { id: user, name: "x" }, at: Date.now(), delivery: snowflake(), message: { id: snowflake(), content: "!promote", mentionsBot: true } };
+  return new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, breaker,
+    capabilities: {}, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), log: message => logs.push(message) });
+};
+
+test("rank changes are in the ledger and the bot's logs, and past the breaker's ranks limit they stop", async () => {
+  const logs: string[] = [];
+  let made = 0;
+  const change = () => discordHost(ANA, logs).actOutside("ctx.roblox.setRank", "robloxRank", null, "7:156", "promoted", "set Roblox user 156's rank in group 7", async () => { made++; });
+  await change();
+  await change();
+  await assert.rejects(change(), (error: unknown) => error instanceof HostError && /stopped this bot's .*Roblox rank changes.* more than 2 Roblox ranks changed in 10 minutes/.test(error.message));
+  assert.equal(made, 2, "the third is refused before Roblox is asked");
+  assert.equal(logs[0], `set Roblox user 156's rank in group 7 (for server ${GUILD}) (reason: promoted)`);
+  await assert.rejects(discordHost().actOutside("ctx.roblox.setRank", "robloxRank", "100000000000000099", "7:1", undefined, "x", async () => {}), /acts only for servers the bot is added to/);
+  // Membership: the event's person at once; anyone else asked of Discord.
+  assert.equal(await discordHost(BEN).sharesServer(BEN), true);
+  assert.equal(await discordHost(BEN).sharesServer(ANA), true);
+  assert.equal(await discordHost(ANA).sharesServer("300000000000000003"), false);
+});
+
+// The link page.
+const SECRET = "s";
+const sign = (value: string) => createHmac("sha256", SECRET).update(value).digest("base64url");
+const seal = (value: string) => `${value}.${sign(value)}`;
+const unseal = (sealed: string | undefined) => {
+  if (!sealed) return null;
+  const at = sealed.lastIndexOf(".");
+  return at > 0 && sign(sealed.slice(0, at)) === sealed.slice(at + 1) ? sealed.slice(0, at) : null;
+};
+const SITE = "https://bots.example";
+
+function linkSetup(withOAuth: boolean, description = "hello") {
+  const links = new MemoryLinks();
+  const roblox = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156" ? { body: { ...builderman, description } } : undefined);
+  const outside = fakeFetch((method, url, body) => {
+    if (url.host === "discord.test" && url.pathname === "/api/oauth2/token" && method === "POST") return new URLSearchParams(body).get("code") === "dcode" ? { body: { access_token: "dtoken" } } : { status: 400, body: {} };
+    if (url.host === "discord.test" && url.pathname === "/api/users/@me") return { body: { id: ANA, username: "ana", global_name: "Ana" } };
+    if (url.host === "discord.test" && url.pathname === "/api/oauth2/token/revoke") return { body: {} };
+    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token") return new URLSearchParams(body).get("code") === "rcode" ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
+    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return { body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } };
+    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token/revoke") return { body: {} };
+    return undefined;
+  });
+  const config: RobloxLinkConfig = {
+    links: links as unknown as RobloxLinks, roblox: new Roblox({ base: BASE, fetch: roblox.fetch }), publicUrl: SITE, seal, unseal, fetch: outside.fetch,
+    discord: { clientId: "camel", clientSecret: "dsecret", apiBase: "https://discord.test/api", oauthBase: "https://discord.test" },
+    ...(withOAuth ? { oauth: { clientId: "rbx", clientSecret: "rsecret", base: "https://roblox-oauth.test/oauth" } } : {}),
+  };
+  return { links, pages: robloxLinkPages(config), outside };
+}
+
+/** A browser: keeps the page's cookies, and sends its forms from the site. */
+function browser(pages: ReturnType<typeof robloxLinkPages>) {
+  const jar = new Map<string, string>();
+  const keep = (response: Response) => {
+    for (const line of response.headers.getSetCookie()) {
+      const [pair] = line.split(";");
+      const [name, value] = pair!.split("=");
+      if (/Max-Age=0/.test(line)) jar.delete(name!); else jar.set(name!, value!);
+    }
+    return response;
+  };
+  const headers = (more: Record<string, string> = {}) => ({ ...more, ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } : {}) });
+  return {
+    jar,
+    get: async (path: string) => keep((await pages.handle(new Request(SITE + path, { headers: headers() })))!),
+    post: async (path: string, form: Record<string, string> = {}, origin = SITE, site?: string) => keep((await pages.handle(new Request(SITE + path, { method: "POST", body: new URLSearchParams(form), headers: headers({ origin, ...(site ? { "sec-fetch-site": site } : {}), "content-type": "application/x-www-form-urlencoded" }) })))!),
+    discordBack: async (location: string, code = "dcode") => {
+      const state = new URL(location).searchParams.get("state")!;
+      const claim = JSON.parse(Buffer.from(unseal(state)!, "base64url").toString("utf8"));
+      return keep(await pages.discordBack(new URL(`${SITE}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}`), claim));
+    },
+  };
+}
+
+test("the link page: Discord says who, Roblox's sign-in says which account, and the link replaces any; nothing of theirs is kept", async () => {
+  const { links, pages, outside } = linkSetup(true);
+  const ana = browser(pages);
+  const start = await ana.get(LINK_PATH);
+  assert.equal(start.status, 302);
+  const toDiscord = new URL(start.headers.get("location")!);
+  assert.equal(toDiscord.origin + toDiscord.pathname, "https://discord.test/oauth2/authorize");
+  assert.deepEqual([toDiscord.searchParams.get("scope"), toDiscord.searchParams.get("redirect_uri")], ["identify", `${SITE}/auth/install/callback`]);
+  assert.equal((await ana.discordBack(start.headers.get("location")!)).headers.get("location"), LINK_PATH);
+  assert.ok(outside.requests.some(r => r.url.pathname === "/api/oauth2/token/revoke"), "Discord's token revoked");
+  const home = await (await ana.get(LINK_PATH)).text();
+  assert.match(home, /You&#39;re @Ana on Discord/);
+  assert.match(home, /can see the Roblox account you link/);
+  // To Roblox, with PKCE, and back.
+  const go = await ana.post(`${LINK_PATH}/roblox`);
+  const toRoblox = new URL(go.headers.get("location")!);
+  assert.equal(toRoblox.origin + toRoblox.pathname, "https://roblox-oauth.test/oauth/v1/authorize");
+  assert.deepEqual([toRoblox.searchParams.get("scope"), toRoblox.searchParams.get("redirect_uri"), toRoblox.searchParams.get("code_challenge_method")], ["openid profile", `${SITE}${ROBLOX_CALLBACK_PATH}`, "S256"]);
+  const state = toRoblox.searchParams.get("state")!;
+  // Someone else's browser can't finish it.
+  const ben = browser(pages);
+  ben.jar.set("__Host-camel_rblx", seal(Buffer.from(JSON.stringify({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 })).toString("base64url")));
+  assert.match(await (await ben.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`)).text(), /started for another Discord account/);
+  assert.equal(links.rows.size, 0);
+  const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
+  assert.match(await back.text(), /Linked to Builder/);
+  assert.deepEqual({ ...links.rows.get(ANA), linkedAt: "" }, { id: 156, name: "builderman", displayName: "Builder", via: "oauth", linkedAt: "" });
+  const exchange = outside.requests.find(r => r.url.pathname === "/oauth/v1/token")!;
+  assert.ok(new URLSearchParams(exchange.body).get("code_verifier"), "PKCE's verifier sent");
+  assert.equal(new URLSearchParams(outside.requests.find(r => r.url.pathname === "/oauth/v1/token/revoke")!.body).get("token"), "rrefresh", "Roblox's grant revoked");
+  // Unlink.
+  assert.match(await (await ana.post(`${LINK_PATH}/unlink`)).text(), /Unlinked/);
+  assert.equal(links.rows.size, 0);
+  // A form from another site is refused.
+  assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "https://evil.example")).status, 403);
+  // A browser that sends Origin "null" (a no-referrer page, a redirect chain) is judged by Sec-Fetch-Site.
+  assert.match(await (await ana.post(`${LINK_PATH}/unlink`, {}, "null", "same-origin")).text(), /nothing to unlink/);
+  assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "null", "cross-site")).status, 403);
+  assert.equal((await ana.post(`${LINK_PATH}/unlink`, {}, "null")).status, 403);
+  // The page keeps its Origin on the forms it posts: not no-referrer, which makes Chrome send "null".
+  assert.equal((await ana.get(LINK_PATH)).headers.get("referrer-policy"), "same-origin");
+});
+
+test("without camel's Roblox app the page links by a code in the profile's About, which it reads back", async () => {
+  const { links, pages } = linkSetup(false);
+  const ana = browser(pages);
+  await ana.discordBack((await ana.get(LINK_PATH)).headers.get("location")!);
+  const home = await (await ana.get(LINK_PATH)).text();
+  assert.doesNotMatch(home, /Link with Roblox/);
+  assert.equal((await ana.post(`${LINK_PATH}/roblox`)).status, 404);
+  assert.match(await (await ana.post(`${LINK_PATH}/code`, { username: "nobody_here" })).text(), /no Roblox account named/);
+  const codePage = await (await ana.post(`${LINK_PATH}/code`, { username: "builderman" })).text();
+  const code = /<div class="code">([a-z ]+)<\/div>/.exec(codePage)![1]!;
+  assert.equal(code.split(" ").length, 5);
+  // Not in the profile yet ("hello").
+  assert.match(await (await ana.post(`${LINK_PATH}/check`)).text(), /isn&#39;t in that profile&#39;s About yet/);
+  assert.equal(links.rows.size, 0);
+  // In it now, among other words and punctuation.
+  const { pages: later } = linkSetup(false, `Hi! ${code.toUpperCase()}. bye`);
+  const again = browser(later);
+  for (const [name, value] of ana.jar) again.jar.set(name, value);
+  const done = await again.post(`${LINK_PATH}/check`);
+  assert.match(await done.text(), /Linked to Builder.*take the code out/s);
+});

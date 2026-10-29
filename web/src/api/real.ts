@@ -8,7 +8,7 @@ import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, helloSchema, helloResultSchema,
+  emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -86,7 +86,10 @@ export const realApi: Api = {
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
   createBot: (input) => json(botSchema, "POST", "/api/bots", input),
+  webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
+  rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
+  setSafetyLimits: (id, limits) => json(botSchema, "PUT", `/api/bots/${enc(id)}/safety-limits`, limits),
   async deleteBot(id) {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },
@@ -150,7 +153,8 @@ export const realApi: Api = {
   nextSteps: (id) => json(nextStepsSchema, "GET", `/api/bots/${enc(id)}/next-steps`),
   hello: async (id) => (await json(helloSchema, "GET", `/api/bots/${enc(id)}/hello`)).offer,
   helloAction: async (id, action) => (await json(helloResultSchema, "POST", `/api/bots/${enc(id)}/hello`, { action })).url,
-  release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
+  release: (id, version, label) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, { ...(version === undefined ? {} : { version }), ...(label === undefined ? {} : { label }) }),
+  labelVersion: (id, version, label) => json(versionSchema, "PATCH", `/api/bots/${enc(id)}/versions/${version}`, { label }),
   rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
   versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),
   async versionFile(id, version, path) {
@@ -234,6 +238,11 @@ export const realApi: Api = {
     await request("DELETE", `/api/apps/${enc(appId)}`);
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
+  botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
+  setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),
+  async removeBotSecret(id, name) {
+    await request("DELETE", `/api/bots/${enc(id)}/secrets/${enc(name)}`);
+  },
   saveServerProfile: (id, patch) =>
     patch === null ? json(serverProfileSchema, "DELETE", `/api/bots/${enc(id)}/profile`) : json(serverProfileSchema, "PUT", `/api/bots/${enc(id)}/profile`, patch),
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),

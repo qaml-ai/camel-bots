@@ -18,13 +18,13 @@ import { ERROR_KIND_SQL, TEAM_SQL } from "./queries.ts";
 /** How long captured payloads are kept: a failed event's, for a fix to reproduce it. */
 export const PAYLOAD_RETENTION_DAYS = 3;
 /**
- * A successful message's (or edit's) payload, a sample holding what someone said that nothing failed on, is kept a day
+ * A successful message's (or edit's, or presence event's) payload, a sample holding what someone said that nothing failed on, is kept a day
  * (docs/operations/data-handling.md). It stays in the sample, not stripped of its text: a message handler's replay
  * without its content would check nothing, and a fix is attempted within hours of its failures (HEAL_RULES).
  */
 export const MESSAGE_SAMPLE_RETENTION_HOURS = 24;
-/** The kinds whose payload is what someone wrote (message content). */
-export const MESSAGE_KINDS = ["message", "messageEdited"] as const;
+/** The kinds whose payload is what someone wrote: message content, and a custom status (a presence event's). */
+export const MESSAGE_KINDS = ["message", "messageEdited", "presence"] as const;
 /** Successful events kept per bot, kind and name a UTC day: the regression check's sample. */
 export const SUCCESS_SAMPLE_PER_DAY = 2;
 
@@ -39,6 +39,7 @@ const LIMITS = { chars: 2_000, items: 50, depth: 8, bytes: 32_000 } as const;
  * it is kept (`truncated`).
  */
 export function capturePayload(event: BotEvent): Json {
+  if (event.kind === "webhook") return { kind: event.kind, bot: event.bot, name: event.name, at: event.at, truncated: true };
   const visible: Record<string, unknown> = { ...event };
   delete visible.delivery;
   delete visible.claim;
@@ -312,7 +313,7 @@ const isFile = (value: unknown) => !!value && typeof value === "object" && "size
 /**
  * A captured event's input as its bot's owner and their agents may see it (the `failures` tool;
  * docs/operations/data-handling.md): what the bot was asked, never who asked or what a message said.
- * - a command: its name and options (an attachment option as its file's name, type and size);
+ * - a command: its group and name (`giveaway create`) and options (an attachment option as its file's name, type and size);
  * - a button, select or form: its customId, the values chosen, the form's fields and choices, files as metadata;
  * - a schedule: its name and data; a reaction: its emoji; a member event: its action;
  * - a message (or an edit): its length, whether it mentioned the bot, came from a bot or replied, and its attachments'
@@ -329,7 +330,7 @@ export function safeInput(payload: Json): Record<string, Json> {
       return { kind: "command", command: event.group ? `${event.group} ${event.name}` : event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
     case "interaction":
       return {
-        kind: "interaction", customId: event.customId ?? null,
+        kind: "interaction", customId: event.group && event.customId ? `${event.group} ${event.customId}` : event.customId ?? null,
         ...(event.values ? { values: event.values } : {}), ...(event.modal ? { modal: event.modal } : {}), ...(event.fields ? { fields: event.fields } : {}),
         ...(event.selected ? { selected: event.selected } : {}), ...(event.checked ? { checked: event.checked } : {}),
         ...(event.files ? { files: Object.fromEntries(Object.entries(event.files as Record<string, unknown[]>).map(([key, files]) => [key, (files ?? []).map(fileMeta)])) } : {}),

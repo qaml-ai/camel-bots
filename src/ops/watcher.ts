@@ -13,6 +13,7 @@ import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 
 /**
@@ -75,6 +76,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   mass_moderation: "user_fault",
   /** On the shared camel app, a platform_fault: what it did was done as camel, which Discord holds the app to. */
   moderation_breaker: "user_fault",
+  /** A bot whose owner raised its safety limits (src/shared/safety-limits.ts): listed for the team, never emailed or filed. */
+  raised_safety_limits: "quiet",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
   /** Bots' spoken answers slow across bots (speech end to first audio): the pipeline's, not one bot's. */
@@ -349,7 +352,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
   return results.flat();
 }
 
@@ -483,6 +486,12 @@ async function botFailures(db: Db): Promise<Finding[]> {
  * outage. The 2-hour gap keeps an outage from aging itself out into the baseline.
  * No baseline events means a quiet bot, which still counts. Each bot's own finding stays as it is.
  */
+/**
+ * Refusals that are each bot's own doing however many hit them at once, never an outage: a schedule joining again a
+ * voice channel whose last call nobody used (src/app/voice.ts idleHeld; they start together as the rule ships).
+ */
+const OWN_REFUSALS = /camel ended the bot's last call in that voice channel because/;
+
 async function botsFailingWide(db: Db): Promise<Finding[]> {
   const { windowMin, baselineFromMin, baselineToMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
   const { rows } = await db.query(`
@@ -509,6 +518,7 @@ async function botsFailingWide(db: Db): Promise<Finding[]> {
   for (const row of rows) {
     const counts = new Map<string, number>();
     for (const error of row.errors as Array<{ error: string | null; n: number }>) {
+      if (OWN_REFUSALS.test(error.error ?? "")) continue;
       const signature = failureSignature(error.error);
       if (signature) counts.set(signature, (counts.get(signature) ?? 0) + error.n);
     }
@@ -628,12 +638,28 @@ async function massModeration(db: Db): Promise<Finding[]> {
  */
 async function moderationBreakers(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips
-    from moderation_breakers m left join discord_bots d using (bot) where m.until > now()`);
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, s.limits is not null as raised
+    from moderation_breakers m left join discord_bots d using (bot) left join bot_safety_limits s using (bot) where m.until > now()`);
   return rows.map(row => ({
     key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
-    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.app ? "" : "; on the camel app"})`,
-    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips },
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips, raised: row.raised },
+  }));
+}
+
+/**
+ * Bots whose owners raised their safety limits (src/shared/safety-limits.ts; bot_safety_limits): open while raised, so
+ * the team sees which bots may moderate and delete faster than everyone's defaults, by whom and since when. Quiet:
+ * never emailed, and triage keeps it to the safety section (never an issue).
+ */
+async function raisedSafetyLimits(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select s.bot, d.name, d.app, s.limits, s.set_by, s.set_at, b.owner
+    from bot_safety_limits s left join discord_bots d using (bot) left join app_bots b using (bot)`);
+  return rows.map(row => ({
+    key: `raised_safety_limits:${row.bot}`, check: "raised_safety_limits", severity: "warn",
+    summary: `@${row.name ?? row.bot}: its owner raised its safety limits ${(row.set_at as Date).toISOString().slice(0, 10)} (${raisedText(safetyLimitsFrom(row.limits))}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, owner: row.owner, limits: safetyLimitsFrom(row.limits), set_by: row.set_by, set_at: (row.set_at as Date).toISOString() },
   }));
 }
 
@@ -660,7 +686,8 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
  * live and unpaused, with its own app (if any) connected, silent for `activeGapFactor` times its usual daily lull while
  * other bots had events from people in its servers (messages, commands, buttons, reactions, members, by bot_channels;
  * schedules say nothing of a server), or else for `gapFactor` times it, and `quietHours` at least. A quiet server makes
- * no finding: its other bots are quiet too, and its nights are in the lull.
+ * no finding: its other bots are quiet too, and its nights are in the lull. Nor does an own app that has left every
+ * server its bot is added to (app_guilds): nothing reaches it there, and that is its owner's doing.
  */
 async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
@@ -674,6 +701,11 @@ async function silentBots(db: Db): Promise<Finding[]> {
       select r.bot, d.name, max(e.at) as last_at from counted e join bot_releases r using (bot) join discord_bots d using (bot)
         left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
       where e.at > now() - interval '9 days' and not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+        -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
+        -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
+        and (d.app is null or exists (
+          select 1 from discord_bindings g where g.bot = d.bot
+            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))
       group by 1, 2 having max(e.at) < now() - make_interval(hours => $2)),
     week as (
       select e.bot, floor(extract(epoch from c.last_at - e.at) / 86400)::int as day,
@@ -1344,7 +1376,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "raised_safety_limits": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;

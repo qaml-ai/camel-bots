@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames) {
+(async function (event, source, handlerName, limits, handlerNames, secrets) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -142,6 +142,19 @@
     for (let at = 0; at === 0 || base64.length > at; at += CHUNK) handle = await call("file_put", { handle, data: base64.slice(at, at + CHUNK) });
     return handle;
   };
+  // A file to read on the host (ctx.files): its handle; an attachment fetched first (kept as a file, even text);
+  // bytes the bot has already, as they are.
+  const opened = async (file, name) => {
+    if (file && typeof file === "object" && typeof file.handle === "string") return { handle: file.handle };
+    if (file && typeof file === "object" && file.data instanceof Uint8Array) return { bytes: file.data };
+    if (file && typeof file === "object" && typeof file.data === "string") return { bytes: Uint8Array.fromBase64(file.data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")) };
+    if (file && typeof file === "object" && typeof file.url === "string") {
+      const response = await call("fetch", { url: file.url, init: {}, file: true });
+      if (!(response.status >= 200 && 300 > response.status)) throw new Error(`${name}: fetching ${file.name ?? file.url} answered HTTP ${response.status}`);
+      return { handle: response.file.handle };
+    }
+    throw new TypeError(`${name} takes an attachment, or a file of this event (ctx.fetch's \`file\`, an image ctx.images made)`);
+  };
   // A file as the bridge takes it: by handle (an image the bot made, or bytes uploaded first), with its name and type.
   const fileRef = async file => {
     if (!file || typeof file !== "object") return file;
@@ -163,6 +176,18 @@
     return sent;
   };
 
+  if (event?.kind === "webhook") {
+    event.rawBody = Uint8Array.fromBase64(event.rawBody);
+    event.body = "";
+    let offset = 0;
+    while (true) {
+      const part = await call("webhook_body", { offset });
+      event.body += part;
+      if (part.length !== 16384) break;
+      offset += 16384;
+    }
+  }
+  let hmacId = 0;
   const ctx = Object.freeze({
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
@@ -173,7 +198,14 @@
       deleteMessages: (messageIds, channel, options) => call("discord_delete_messages", { messageIds, channel, options }),
       dm: (user, message) => withMessage("discord_dm", { user }, message),
       react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
-      createThread: (channel, options) => call("discord_create_thread", { channel, options }),
+      // A forum post's first message may have files: uploaded first, as a message's.
+      createThread: (channel, options) => {
+        const post = options && typeof options === "object" ? options.post : undefined;
+        if (!post || typeof post !== "object" || post.files === undefined) return call("discord_create_thread", { channel, options });
+        const made = fileRefs(post.files).then(files => call("discord_create_thread", { channel, options: { ...options, post: { ...post, files } } }));
+        calls.push(made);
+        return made;
+      },
       createChannel: options => call("discord_create_channel", { options }),
       addMember: (channel, user) => call("discord_add_member", { channel, user }),
       removeMember: (channel, user) => call("discord_remove_member", { channel, user }),
@@ -200,12 +232,17 @@
       deleteRole: role => call("discord_delete_role", { role }),
       listRoles: guild => call("discord_list_roles", { guild }),
       fetchMember: (guild, user) => call("discord_fetch_member", { guild, user }),
+      memberPermissions: (guild, user, channel) => call("discord_member_permissions", { guild, user, channel }),
+      listChannels: guild => call("discord_list_channels", { guild }),
       getServer: guild => call("discord_get_server", { guild }),
       listMembers: (guild, options) => call("discord_list_members", { guild, options }),
+      getPresence: (user, guild) => call("discord_get_presence", { user, guild }),
       listInvites: guild => call("discord_list_invites", { guild }),
       fetchAuditLog: (guild, options) => call("discord_fetch_audit_log", { guild, options }),
       authorizeLink: options => call("discord_authorize_link", { options }),
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
+      leaveServer: guild => call("discord_leave_server", { guild }),
+      moveMember: (guild, user, channel, options) => call("discord_move_member", { guild, user, channel: channel ?? null, options }),
     }),
     sql,
     kv,
@@ -243,6 +280,35 @@
       calls.push(answered);
       return answered;
     },
+    // A file's bytes in the bot's code, and a picture's size: read on the host, by handle. An attachment is fetched
+    // first (as ctx.fetch: its rate, its 20 MiB), its bytes kept as a file of the event.
+    files: Object.freeze({
+      read: file => {
+        const read = opened(file, "ctx.files.read").then(async ({ handle, bytes }) => {
+          if (bytes) return bytes;
+          let all = null;
+          for (let at = 0; ;) {
+            const chunk = await call("file_read", { handle, at });
+            all ??= new Uint8Array(chunk.size);
+            const part = Uint8Array.fromBase64(chunk.data);
+            all.set(part, at);
+            at += part.length;
+            if (at >= chunk.size || part.length === 0) return all;
+          }
+        });
+        calls.push(read);
+        return read;
+      },
+      info: file => {
+        // Bytes the bot has go up first.
+        const info = opened(file, "ctx.files.info").then(async ({ handle, bytes }) => {
+          const found = await call("file_info", { handle: handle ?? await upload(bytes) });
+          return Object.freeze({ ...found, name: found.name ?? file.name ?? null, contentType: found.contentType ?? file.contentType ?? null });
+        });
+        calls.push(info);
+        return info;
+      },
+    }),
     images: Object.freeze({
       generate: (request = {}) => {
         // Its images' bytes upload first, as ctx.ai's do: the event waits for both, awaited or not. Bad input (null) is a
@@ -254,11 +320,44 @@
         return made;
       },
     }),
+    webhooks: Object.freeze({
+      create: name => call("webhook_create", { name }),
+      list: () => call("webhook_list", {}),
+      rotate: name => call("webhook_rotate", { name }),
+      remove: name => call("webhook_remove", { name }),
+    }),
+    crypto: Object.freeze({
+      hmac: async (algorithm, key, data) => {
+        if (typeof data !== "string" && !(data instanceof Uint8Array)) throw new TypeError("HMAC data must be text or Uint8Array");
+        const id = String(++hmacId);
+        await call("crypto_hmac", { id, algorithm, key: encode(key) });
+        let offset = 0;
+        while (data.length > offset) {
+          let end = Math.min(data.length, offset + 8192);
+          // Keep a UTF-16 surrogate pair in one UTF-8 chunk.
+          if (typeof data === "string" && end !== data.length && data.charCodeAt(end - 1) >= 0xd800 && 0xdc00 > data.charCodeAt(end - 1)) end--;
+          await call("crypto_hmac", { id, data: encode(data.slice(offset, end)) });
+          offset = end;
+        }
+        return call("crypto_hmac", { id, finish: true });
+      },
+      timingSafeEqual: (a, b) => call("crypto_equal", { a: encode(a), b: encode(b) }),
+    }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
       // A Date crosses as its ISO string (an invalid one throws here).
       at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
+    }),
+    // Twitch through camel's Twitch app: reads, and the channels whose going live and offline its twitch handler hears.
+    twitch: Object.freeze({
+      channel: login => call("twitch_channel", { login }),
+      stream: login => call("twitch_stream", { login }),
+      clips: (login, options) => call("twitch_clips", { login, options: options ?? {} }),
+      videos: (login, options) => call("twitch_videos", { login, options: options ?? {} }),
+      follow: login => call("twitch_follow", { login }),
+      unfollow: login => call("twitch_unfollow", { login }),
+      following: () => call("twitch_following", {}),
     }),
     // Voice channels it talks in (`listen: true`), through a realtime voice model: what people say there comes as `speech` events, transcripts.
     voice: Object.freeze({
@@ -269,9 +368,50 @@
       // Cuts off what its realtime voice model is saying.
       stop: guild => call("voice_stop", { guild: guild ?? null }),
       list: () => call("voice_list", {}),
-      // Removed with realtime voice (the model talks and asks the agent itself): they fail, saying what to do instead.
-      say: () => call("voice_removed", { api: "say" }),
+      // Recording the call (`recordVoice: true`): camel tells the channel; the files are this event's (attach, transcribe).
+      record: Object.freeze({
+        start: options => call("voice_record_start", options === undefined ? {} : { options }),
+        stop: guild => call("voice_record_stop", { guild: guild ?? null }),
+        get: id => call("voice_record_get", { id }),
+        delete: id => call("voice_record_delete", { id }),
+      }),
+      // Words said in its voice, word for word; or its voice model speaking up on its own.
+      say: (text, options) => call("voice_say", { text, ...(options === undefined ? {} : { options }) }),
+      prompt: (instructions, options) => call("voice_prompt", { instructions, ...(options === undefined ? {} : { options }) }),
+      // Audio played in its call (`playAudio`): an https URL, an attachment, or a file (its bytes uploaded first).
+      play: (source, options) => {
+        const sent = fileRef(source).then(ref => call("voice_play", { source: ref, ...(options === undefined ? {} : { options }) }));
+        calls.push(sent);
+        return sent;
+      },
+      audio: Object.freeze({
+        state: guild => call("voice_audio", { action: "state", guild: guild ?? null }),
+        pause: guild => call("voice_audio", { action: "pause", guild: guild ?? null }),
+        resume: guild => call("voice_audio", { action: "resume", guild: guild ?? null }),
+        skip: guild => call("voice_audio", { action: "skip", guild: guild ?? null }),
+        stop: guild => call("voice_audio", { action: "stop", guild: guild ?? null }),
+        volume: (volume, guild) => call("voice_audio", { action: "volume", volume, guild: guild ?? null }),
+      }),
+      // Removed with realtime voice (the model asks the agent itself): it fails, saying what to do instead.
       converse: () => call("voice_removed", { api: "converse" }),
+    }),
+    // Roblox's public data (cached by camel), the Roblox accounts people linked on camel's page, and rank changes.
+    roblox: Object.freeze({
+      user: idOrName => call("roblox_user", { user: idOrName }),
+      users: ids => call("roblox_users", { ids }),
+      avatar: (user, options) => call("roblox_avatar", { user, options: options ?? {} }),
+      groups: user => call("roblox_groups", { user }),
+      // Their role in one group, from their groups: null when they aren't in it.
+      rank: async (user, group) => {
+        const found = (await call("roblox_groups", { user })).find(entry => entry.group.id === Number(group));
+        return found ? found.role : null;
+      },
+      group: group => call("roblox_group", { group }),
+      game: (game, options) => call("roblox_game", { game, options: options ?? {} }),
+      // A Discord user: an id, or event.user or a member (anything with an id).
+      linked: user => call("roblox_linked", { user: user && typeof user === "object" ? user.id : user }),
+      linkUrl: () => call("roblox_link_url", {}),
+      setRank: (group, user, role, options) => call("roblox_set_rank", { group, user, role, options: options ?? {} }),
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({
@@ -286,6 +426,8 @@
       reset: () => call("agent_reset", { key, name }),
     }),
     log: (...values) => log("info", values),
+    // The bot's secrets, by name: stand-ins that ctx.fetch alone turns into their values (src/runtime/secrets.ts).
+    secrets: Object.freeze({ ...secrets }),
   });
 
   // The tools export as data: each tool's description, input schema and limits, never its function.

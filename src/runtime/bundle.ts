@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { modalProblems } from "../discord/modals.ts";
-import { MODAL_NAME } from "../discord/validate.ts";
+import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validate.ts";
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
 import { commandLayoutProblems, commandSizeProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
@@ -14,6 +14,8 @@ import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 export { BUNDLE_LIMITS, BundleError };
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
+/** A command's, group's or option's name, as Discord takes it (any script). */
+const commandName = z.string().refine(isCommandName, COMMAND_NAME_RULE);
 const description = z.string().min(1).max(100);
 const MODAL_LIMIT = Limits.modals;
 /** An attachment option's file type: one of Discord's groups, or a dot-prefixed extension. */
@@ -34,10 +36,10 @@ const form = z.custom<BotModal>().superRefine((value, ctx) => {
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
 export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   commands: z.array(z.strictObject({
-    name,
+    name: commandName,
     description,
     options: z.array(z.strictObject({
-      name,
+      name: commandName,
       description,
       type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]),
       required: z.boolean().optional(),
@@ -46,7 +48,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       channelTypes: z.array(z.enum(Object.keys(CHANNEL_KINDS) as [keyof typeof CHANNEL_KINDS, ...Array<keyof typeof CHANNEL_KINDS>])).min(1).max(Object.keys(CHANNEL_KINDS).length).optional(),
     }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")
       .refine(option => !option.channelTypes || option.type === "channel", "only channel options have channelTypes")).max(25).optional(),
-    group: name.optional(),
+    group: commandName.optional(),
     ephemeral: z.boolean().optional(),
     dms: z.boolean().optional(),
     userInstall: z.boolean().optional(),
@@ -54,14 +56,12 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
   }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")
     .refine(command => !(command.userInstall && command.requires), "a command with requires can't be user-installed (userInstall)"))
-    .refine(commands => new Set(commands.map(command => `${command.group ?? ""} ${command.name}`)).size === commands.length, "a command's name must be unique within its group")
-    .refine(commands => commands.every(command => !command.modal || commands.filter(other => other.name === command.name).length === 1),
-      "a command that opens a form needs a name no other command has (its form's submit carries only its name)")
-    .superRefine((commands, ctx) => {
+    .refine(commands => new Set(commands.map(command => `${command.group ?? ""} ${command.name}`)).size === commands.length, "two commands in one group (or two outside groups) can't share a name; in different groups they can").superRefine((commands, ctx) => {
       for (const message of [...commandLayoutProblems(commands), ...commandSizeProblems(commands)]) ctx.addIssue({ code: "custom", message });
     }).optional(),
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
     .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),
+  webhooks: z.array(z.strictObject({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) })).max(10).refine(unique, "webhook names must be unique").optional(),
   schedules: z.array(z.strictObject({
     name: z.string().min(1).max(64),
     every: z.union([
@@ -85,8 +85,14 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   moderation: z.boolean().optional(),
   roles: z.boolean().optional(),
   manageChannels: z.boolean().optional(),
+  manageRoles: z.boolean().optional(),
+  mentionEveryone: z.boolean().optional(),
+  mentionRoles: z.boolean().optional(),
+  moveMembers: z.boolean().optional(),
+  robloxRanks: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
+  presence: z.boolean().optional(),
   messages: z.boolean().optional(),
   edits: z.boolean().optional(),
   hearBots: z.union([z.boolean(), z.literal("camel")]).optional(),
@@ -95,7 +101,9 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   voice: z.boolean().optional(),
   boosts: z.boolean().optional(),
   listen: z.boolean().optional(),
+  recordVoice: z.boolean().optional(),
   speak: z.boolean().optional(),
+  playAudio: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
   voiceCharacter: VoiceCharacterSchema.optional(),
   wakeWords: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
@@ -105,6 +113,11 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   audit: z.boolean().optional(),
   invites: z.boolean().optional(),
   joinServers: z.boolean().optional(),
+  // Twitch channels by login (src/app/twitch.ts): TWITCH_LIMITS.channelsPerBot, with those its code follows.
+  twitch: z.strictObject({
+    channels: z.array(z.string().regex(/^[A-Za-z0-9_]{1,25}$/, "a Twitch login: letters, digits and _, as in twitch.tv/<login>")).max(100).optional(),
+    events: z.array(z.enum(["online", "offline"])).min(1).max(2).optional(),
+  }).optional(),
 }).superRefine((manifest, ctx) => {
   for (const [i, command] of (manifest.commands ?? []).entries()) {
     if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
@@ -200,9 +213,14 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
       : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
   // Members, audit entries and speech too, but their flags also do more (listMembers, fetchAuditLog, joining voice
   // calls, where a voice model does the talking): one alone is fine.
-  // And `authorized` (ctx.discord.addToServer can run from a command too, so `joinServers` alone is fine).
-  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"]] as const) {
+  // And `authorized` (ctx.discord.addToServer can run from a command too, so `joinServers` alone is fine), and
+  // `presence` (getPresence reads without it).
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"], ["presence", "presence"], ["recording", "recordVoice"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
+  }
+  // Twitch channels going live reach the twitch handler: `twitch` with it, or neither.
+  if (handlers.includes("twitch") !== (manifest.data.twitch !== undefined)) {
+    paired.push(handlers.includes("twitch") ? "the twitch handler needs `twitch` in the manifest (`twitch: { channels: [\"shroud\"], events: [\"online\"] }`)" : "manifest.twitch needs a twitch handler");
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.
   const hearsEdits = handlers.includes("messageEdited") || handlers.includes("messageDeleted");
@@ -214,12 +232,17 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   for (const key of ["voiceReplies", "speechEvents", "followUpSeconds"] as const) {
     if (manifest.data[key] !== undefined) paired.push(`manifest.${key} was removed: ${REALTIME_ONLY}. Delete \`${key}\``);
   }
-  // Listening only, what is heard goes nowhere but its speech handler; talking, the voice model answers.
-  if (manifest.data.listen === true && manifest.data.speak !== true && !handlers.includes("speech")) paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model)");
+  // Listening only, what is heard goes nowhere but its speech handler (or its recordings); talking, the voice model answers.
+  if (manifest.data.listen === true && manifest.data.speak !== true && manifest.data.recordVoice !== true && !handlers.includes("speech")) {
+    paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model, or `recordVoice: true`, to record the call)");
+  }
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined)");
+  if (manifest.data.playAudio === true && manifest.data.speak !== true) paired.push("manifest.playAudio: true needs `speak: true` (a bot plays audio in a call it talks in)");
   if (manifest.data.autoJoin !== undefined && manifest.data.listen !== true) paired.push("manifest.autoJoin needs `listen: true` (it is about joining voice calls)");
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
+  if (manifest.data.recordVoice === true && manifest.data.listen !== true) paired.push("manifest.recordVoice: true needs `listen: true` (it records the calls it joins)");
   // Bots' messages reach only the message handler.
+  if (manifest.data.webhooks?.length && !handlers.includes("webhook")) paired.push("manifest.webhooks needs a webhook handler");
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
   // So do people's DMs with the shared app.
   if (manifest.data.dmChat && !handlers.includes("message")) paired.push("manifest.dmChat needs a message handler (it is people's DMs to the bot)");

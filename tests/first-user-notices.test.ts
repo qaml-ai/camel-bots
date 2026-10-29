@@ -18,7 +18,7 @@ import { firstUsersArm, type HelloDraft } from "../src/api/first-users.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import {
-  FIRST_USER_LIMITS, IDEA_INSTRUCTIONS, camelRunIdeas, eventCommand, firstUseLine, firstUserNotice, followUpDue, followUpNotice, ideaInput, ideaOf, quiet, untilAwake, usualHour,
+  FIRST_USER_LIMITS, IDEA_INSTRUCTIONS, camelRunIdeas, firstUseLine, firstUserNotice, followUpDue, followUpNotice, ideaInput, ideaOf, quiet, untilAwake, usualHour,
 } from "../src/ops/first-user-notices.ts";
 import { signIn } from "./signin.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -88,11 +88,6 @@ test("the tips' words: the follow-up's and the first user's, by DM with their bu
   const line = firstUseLine({ name: "pip" }, { kind: "command", name: "roll" }, "Dice Goblins");
   assert.equal(line, "Someone in Dice Goblins just used /pip roll.");
   assert.equal(firstUseLine({ name: "pip", appName: "Pip" }, { kind: "command", name: "ban", group: "mod" }, null), "Someone just used /mod ban.");
-  // bot_events.name says a grouped command's group ("verify setup"); older rows, the name alone, found in the manifest.
-  const commands = [{ name: "setup", group: "mod" }, { name: "setup", group: "verify" }, { name: "roll" }];
-  assert.deepEqual(eventCommand("verify setup", commands), { name: "setup", group: "verify" });
-  assert.deepEqual(eventCommand("roll", commands), { name: "roll", group: null });
-  assert.deepEqual(eventCommand("setup", commands), { name: "setup", group: "mod" });
   assert.equal(firstUseLine({ name: "pip" }, { kind: "interaction", name: "roll-again" }, "Dice Goblins"), "Someone in Dice Goblins just used one of pip's buttons.");
   assert.equal(firstUseLine({ name: "pip" }, { kind: "message", name: null }, "Dice Goblins"), "Someone in Dice Goblins just used pip.");
   // Held through quiet hours (or the day's one tip): "earlier", not "just".

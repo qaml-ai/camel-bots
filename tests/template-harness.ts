@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
-import { commandCharacters, commandNamed, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand } from "../src/discord/commands.ts";
+import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
@@ -212,14 +212,16 @@ export class TemplateRig {
   }
 
   /**
-   * A slash command, by name or by group and name ("verify setup", needed when two groups have one of that name). As
-   * Discord does, one with `requires` is refused someone without those permissions: Ada (the owner) has them all,
-   * Bo and Cy only the `permissions` given.
+   * A slash command, by group and name ("verify setup"), or by name when only one command has it (the ungrouped one when
+   * one is), as a preview takes it. As Discord does, one with `requires` is refused someone without those permissions:
+   * Ada (the owner) has them all, Bo and Cy only the `permissions` given.
    */
   command(name: string, options: Record<string, string | number | boolean> = {}, at: At & { permissions?: CommandPermission[] } = {}): Promise<Run> {
-    const named = commandNamed(this.version.manifest.commands ?? [], name);
-    if (typeof named === "string") throw new Error(named);
-    const command = named;
+    const commands = this.version.manifest.commands ?? [];
+    const [first = "", second] = name.trim().split(/\s+/);
+    const command = second !== undefined ? findCommand(commands, second, first) : findCommand(commands, first, undefined, true);
+    const groups = commands.filter(entry => entry.name === first && entry.group !== undefined).map(entry => `/${commandPath(entry)}`);
+    if (!command && second === undefined && groups.length > 1) throw new Error(`/${first} is in more than one group (${groups.join(", ")}): name it with its group`);
     const user = at.user ?? { id: IDS.ada, name: "Ada" };
     if (command && user.id !== OWNER) {
       const bits = (at.permissions ?? []).reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
@@ -444,6 +446,10 @@ export class TemplateRig {
         leave: async guild => { voiceCalls.push({ method: "leave", args: [guild] }); return { left: inCalls.delete(guild ?? event.guild ?? IDS.guildA) }; },
         stop: async guild => { voiceCalls.push({ method: "stop", args: [guild] }); return { stopped: inCalls.has(guild ?? event.guild ?? IDS.guildA) }; },
         list: async () => { voiceCalls.push({ method: "list", args: [] }); return [...inCalls].map(([guild, call]) => ({ guild, ...call })); },
+        say: async (text, options) => { voiceCalls.push({ method: "say", args: [text, options] }); return { queued: 0 }; },
+        prompt: async (instructions, options) => { voiceCalls.push({ method: "prompt", args: [instructions, options] }); return { queued: 0 }; },
+        play: async (source, options) => { voiceCalls.push({ method: "play", args: [source, options] }); return { track: "au_1", position: 0 }; },
+        audio: async options => { voiceCalls.push({ method: "audio", args: [options] }); return { playing: null, queue: [], volume: 0.5, paused: false }; },
       },
       // The outcome has the event's logs.
       log: () => {},

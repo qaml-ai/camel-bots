@@ -9,7 +9,9 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, USER_CONTEXT_ONLY } from "../src/discord/host.ts";
 import { NOT_AVAILABLE, byUserInstall, route, routeApp } from "../src/discord/interactions.ts";
 import { appCommands, manifestProblems as validateManifest } from "../src/discord/commands.ts";
-import { BOT_PERMISSIONS, installLinkUpdate } from "../src/discord/index.ts";
+import { BOT_PERMISSIONS, installLinkUpdate, userInstallUrl } from "../src/discord/index.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { sharedAppWarnings } from "../src/api/bots.ts";
 import { InteractionType, type RawInteraction } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
@@ -179,4 +181,48 @@ test("where its app is installed (no context) the same command's host is unrestr
   const h = host(commandEvent());
   await h.send(CHANNEL, "hi");
   assert.equal(fake.find("POST", `/channels/${CHANNEL}/messages`).length, 1);
+});
+
+test("the \"Add to my apps\" link installs the app to the person: integration type 1, its commands only", () => {
+  const link = new URL(userInstallUrl(APP));
+  assert.deepEqual([link.origin + link.pathname, link.searchParams.get("client_id"), link.searchParams.get("integration_type"), link.searchParams.get("scope"), link.searchParams.get("permissions")],
+    ["https://discord.com/oauth2/authorize", APP, "1", "applications.commands", null]);
+});
+
+test("on the camel app, userInstall and dms do nothing: check and save warn and point to the bot's own app", () => {
+  const [user, dms] = sharedAppWarnings(manifest, false);
+  assert.match(user!, /^\/card, \/mod ban, \/info stats, \/info who: userInstall \("Add to my apps"\) does nothing on the camel app.*request_bot_token, then switch_app/);
+  assert.match(dms!, /^\/roll: dms does nothing on the camel app/);
+  assert.deepEqual(sharedAppWarnings(manifest, true), [], "its own app registers them");
+  assert.deepEqual(sharedAppWarnings({ commands: [{ name: "setup", description: "Set it up" }] }, false), []);
+});
+
+test("a preview through someone's own install: the recording host lets the bot only answer, as live", async () => {
+  const command = commandEvent("user");
+  const recorded = new RecordingDiscordHost(command, { ownApp: true });
+  await recorded.reply(command, "your card");
+  for (const [call, run] of [["send", () => recorded.send(CHANNEL, "hi")], ["dm", () => recorded.dm(USER.id, "hi")], ["react", () => recorded.react(CHANNEL, "200000000000000009", "👍")],
+    ["kick", () => recorded.kick(ELSEWHERE, "300000000000000002", { reason: "x" })], ["fetchMessages", () => recorded.fetchMessages(CHANNEL, {})], ["getServer", () => recorded.getServer(ELSEWHERE)]] as const) {
+    await assert.rejects((run as () => Promise<unknown>)(), (e: unknown) => e instanceof HostError && e.message.startsWith(`${call}: `) && e.message.includes(USER_CONTEXT_ONLY), call);
+  }
+  // Its own reply is still not the button's message: live it can't edit that one either.
+  const replied = recorded.actions[0] as { id: string };
+  await assert.rejects(recorded.edit(CHANNEL, replied.id, "changed"), (e: unknown) => e instanceof HostError && e.message.includes(USER_CONTEXT_ONLY));
+  assert.deepEqual(recorded.actions.map(action => action.type), ["reply"]);
+  await recorded.keep(async () => "https://files.example/x");
+
+  const click: InteractionEvent = {
+    kind: "interaction", bot: "mochi", guild: ELSEWHERE, channel: CHANNEL, user: command.user, at: Date.now(),
+    interaction: { id: snowflake(), token: "tok3" }, customId: "next", message: { id: "200000000000000042" }, context: "user",
+  };
+  const clicked = new RecordingDiscordHost(click, { ownApp: true });
+  await clicked.edit(CHANNEL, "200000000000000042", "page 2");
+  await assert.rejects(clicked.delete(CHANNEL, "200000000000000043"), (e: unknown) => e instanceof HostError && e.message.includes(USER_CONTEXT_ONLY));
+  await clicked.delete(CHANNEL, "200000000000000042");
+  assert.deepEqual(clicked.actions.map(action => action.type), ["edit", "delete"]);
+
+  // Where its app is installed (no context), the preview is as before.
+  const there = new RecordingDiscordHost(commandEvent(), { ownApp: true });
+  await there.send(CHANNEL, "hi");
+  assert.equal(there.actions[0]!.type, "send");
 });

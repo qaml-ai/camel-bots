@@ -3,14 +3,18 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, addressedOnly, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
+import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
-import { joinOptions, type VoiceJoinOptions } from "./voice-options.ts";
+import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
+import type { BotSecrets } from "./bot-secrets.ts";
 import type { Outbound } from "./outbound.ts";
+import type { Roblox } from "./roblox.ts";
+import { robloxHost } from "./roblox-host.ts";
+import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
@@ -18,10 +22,12 @@ import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
+import { previewTwitchHost, type Twitch } from "./twitch.ts";
 import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
+import type { Webhooks } from "./webhooks.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -96,8 +102,13 @@ export interface DispatcherOptions {
   store: BotStore;
   versions: Versions;
   schedules: Schedules;
+  webhooks?: Webhooks;
   outbound: Outbound;
+  /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
+  roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string };
   ai: Ai;
+  /** Bots' secrets (ctx.secrets); without them (no vault), ctx.secrets is empty. */
+  secrets?: BotSecrets;
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
@@ -110,9 +121,15 @@ export interface DispatcherOptions {
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
+    /** `pingLimiter`: its @everyone and @here pings, per channel. */
+    pingLimiter?: SendLimiter;
+    /** Members' presences (getPresence; src/app/presence.ts), and whether the shared app reads them (SHARED_PRESENCE). */
+    presence?: DiscordHostOptions["presence"]; sharedPresence?: boolean;
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
     /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
     personas?: Personas;
+    /** Takes a bot out of a server (ctx.discord.leaveServer; src/discord/admin.ts leaveGuild). */
+    leave?: DiscordHostOptions["leave"];
   };
   internalSecret: string;
   /**
@@ -127,13 +144,24 @@ export interface DispatcherOptions {
   pool?: CodeExecutor;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
+  /** Twitch for bots (src/app/twitch.ts); without it, ctx.twitch says it isn't set up. */
+  twitch?: Twitch;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
-    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[] }): Promise<{ channel: string; guild: string }>;
+    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
+    recordStart(bot: string, guild: string | null, options: unknown): Promise<{ id: string; guild: string; channel: string; tracks: "mixed" | "speakers"; maxMinutes: number }>;
+    recordStop(bot: string, guild: string | null): Promise<VoiceRecording>;
+    recording(bot: string, id: string): Promise<VoiceRecording>;
+    deleteRecording(bot: string, id: string): Promise<{ deleted: boolean }>;
+    recordingFile(bot: string, id: string, name: string, maxBytes: number): Promise<Uint8Array>;
+    say(bot: string, guild: string | null, text: string, options?: { interrupt?: boolean }): Promise<{ queued: number }>;
+    prompt(bot: string, guild: string | null, instructions: string, options?: { interrupt?: boolean }): Promise<{ queued: number }>;
+    play(bot: string, guild: string | null, source: { url: string } | { bytes: Uint8Array }, options?: { title?: string; next?: boolean; volume?: number }): Promise<{ track: string; position: number }>;
+    audio(bot: string, guild: string | null, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState>;
   };
 }
 
@@ -149,8 +177,16 @@ function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string 
 }
 
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest";
+const RECORD_NEEDED = "ctx.voice.record needs `recordVoice: true` in the manifest (with `listen: true`)";
+/** A preview's recording: it records nothing, and answers one second of silence as its file. */
+const PREVIEW_RECORDING = "vr_000000000000000000000000";
+const PREVIEW_RECORDING_FILE = Buffer.from("T2dnUwACAAAAAAAAAAA7B+W4AAAAAPFOz3ABE09wdXNIZWFkAQEAAIC7AAAAAABPZ2dTAAAAAAAAAAAAADsH5bgBAAAAvrU1mQEeT3B1c1RhZ3MOAAAAY2FtZWxSdW4gdm9pY2UAAAAAT2dnUwAEgLsAAAAAAAA7B+W4AgAAAC6yip0yAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwP4//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//4=", "base64");
 /** ctx.voice.join() without a channel, in an event without a person in a server (a schedule, a DM). */
 const JOIN_WHO = "ctx.voice.join() without a channel joins the voice channel of the person who used the command, and this event has none: pass a voice channel's id";
+/** ctx.voice.say, prompt and play without `speak`: they need a call it talks in. */
+const SPEAK_NEEDED = "ctx.voice.say, prompt and play need `speak: true` in the manifest (a bot talks in the calls it joins)";
+/** ctx.voice.play without `playAudio`. */
+const PLAY_AUDIO_NEEDED = "ctx.voice.play needs `playAudio: true` in the manifest (with `speak: true`): its owner sees that it plays audio when publishing it";
 /** ctx.voice.stop outside a call: as live (src/app/voice.ts). */
 const NOT_IN_CALL = "The bot isn't in a voice channel there: ctx.voice.join first";
 /** "Join me", but they aren't in voice: said to them by the bot's reply, usually. */
@@ -415,7 +451,8 @@ export class Dispatcher {
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
-      joinServers: manifest.joinServers === true,
+      joinServers: manifest.joinServers === true, manageRoles: manifest.manageRoles === true, mentionEveryone: manifest.mentionEveryone === true,
+      mentionRoles: manifest.mentionRoles === true, moveMembers: manifest.moveMembers === true, presence: manifest.presence === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);
@@ -432,6 +469,17 @@ export class Dispatcher {
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
     return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}) }), shared: false };
+  }
+
+  /** A live event's ctx.roblox: each call that answers counts as work done (bot_events.worked), as ctx.fetch does. */
+  private liveRoblox(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, working: <T>(call: Promise<T>) => Promise<T>): RobloxHost {
+    const { client, links, publicUrl } = this.options.roblox!;
+    const host = robloxHost({
+      roblox: client, links, publicUrl, manifest,
+      sharesServer: user => discord.sharesServer(user),
+      act: (call, action, guild, target, reason, said, act) => discord.actOutside(call, action, guild, target, reason, said, act),
+    });
+    return Object.fromEntries(Object.entries(host).map(([name, method]) => [name, (...args: unknown[]) => working((method as (...args: unknown[]) => Promise<unknown>)(...args))])) as unknown as RobloxHost;
   }
 
   /** A shared-app bot's host options for DMs: its name line, and its button there (src/discord/dm-chat.ts). */
@@ -524,11 +572,17 @@ export class Dispatcher {
     const working = <T>(call: Promise<T>): Promise<T> => call.then(value => { worked = true; return value; });
     const host: BotHost = {
       discord,
+      ...(this.options.webhooks ? { webhooks: {
+        create: name => working(this.options.webhooks!.create(event.bot, name)),
+        list: () => this.options.webhooks!.list(event.bot),
+        rotate: name => working(this.options.webhooks!.rotate(event.bot, name)),
+        remove: name => working(this.options.webhooks!.remove(event.bot, name)),
+      } } : {}),
       sql: database.sql,
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => working(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
-      images: { generate: request => working(ai.image(event.bot, request)) },
+      images: { generate: (request, options) => working(ai.image(event.bot, request, options)) },
       decide: (request, options) => working(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data)),
@@ -538,8 +592,11 @@ export class Dispatcher {
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
       ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
+      ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
+      ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
+      ...(this.options.secrets ? { secrets: this.options.secrets.host(event.bot) } : {}),
     };
     // Its bot's events take their turns in the order they came (bot-order.ts): once those before it have queued, so does
     // it, and the next may.
@@ -673,6 +730,8 @@ export class Dispatcher {
   private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
+    const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
+    const talks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
     return {
       join: async (channel, options) => {
         listens();
@@ -684,7 +743,7 @@ export class Dispatcher {
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
         await progress(`Joining <#${channel}>…`);
-        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [] });
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event), records: manifest.recordVoice === true });
         acted();
         return result;
       },
@@ -705,6 +764,47 @@ export class Dispatcher {
       stop: async guild => {
         listens();
         return voice.stop(event.bot, guild ?? event.guild ?? null);
+      },
+      record: {
+        start: async (guild, options) => {
+          records();
+          // Starting posts camel's notice in the voice channel's chat: people see it, so it has acted.
+          const started = await voice.recordStart(event.bot, guild ?? event.guild ?? null, options);
+          acted();
+          return started;
+        },
+        stop: async guild => {
+          records();
+          const stopped = await voice.recordStop(event.bot, guild ?? event.guild ?? null);
+          acted();
+          return stopped;
+        },
+        get: async id => { records(); return voice.recording(event.bot, id); },
+        delete: async id => { records(); return voice.deleteRecording(event.bot, id); },
+        file: async (id, name) => { records(); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
+      },
+      say: async (text, options) => {
+        talks();
+        const said = await voice.say(event.bot, options.guild ?? event.guild ?? null, text, options.interrupt ? { interrupt: true } : {});
+        acted();
+        return said;
+      },
+      prompt: async (instructions, options) => {
+        talks();
+        const said = await voice.prompt(event.bot, options.guild ?? event.guild ?? null, instructions, options.interrupt ? { interrupt: true } : {});
+        acted();
+        return said;
+      },
+      play: async (source, { guild, ...options }) => {
+        talks();
+        if (manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+        const played = await voice.play(event.bot, guild ?? event.guild ?? null, source, options);
+        acted();
+        return played;
+      },
+      audio: async ({ guild, ...control }) => {
+        talks();
+        return voice.audio(event.bot, guild ?? event.guild ?? null, Object.keys(control).length ? control : undefined);
       },
     };
   }
@@ -752,6 +852,14 @@ export class Dispatcher {
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
+    // Audio a preview "plays": described, and kept for ctx.voice.audio within the run.
+    const previewTracks: Array<{ id: string; title: string | null }> = [];
+    let previewVolume = 0.5;
+    const previewTalks = () => {
+      if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+      if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
+      if (!inVoice) throw new HostError(NOT_IN_CALL);
+    };
     // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line, which
     // says when it can't read replies: the draft's `dmChat`, else as the live bot.
     const profile = await directory.bot(bot).catch(() => null);
@@ -773,9 +881,11 @@ export class Dispatcher {
       discord,
       sql: database.sql,
       fetch: (url, init) => outbound.fetch(bot, url, init),
+      // The live bot's secrets: a test channel tries the code with what it will run with.
+      ...(this.options.secrets ? { secrets: this.options.secrets.host(bot) } : {}),
       ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
-      images: { generate: request => ai.image(payer, request) },
+      images: { generate: (request, options) => ai.image(payer, request, options) },
       // Each answer's probabilities in the preview's logs, so the builder (and the person) can tune the bot's thresholds.
       decide: async (req, options) => {
         const decided = await ai.decide(payer, req, options);
@@ -788,6 +898,15 @@ export class Dispatcher {
         : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
       agent: this.previewAgents(request, discord, previewLogs),
+      // Roblox's data for real; links and rank changes as samples (src/app/roblox-host.ts).
+      ...(this.options.roblox ? { roblox: robloxHost({
+        roblox: this.options.roblox.client, links: this.options.roblox.links, publicUrl: this.options.roblox.publicUrl, manifest: request.manifest,
+        sharesServer: async () => true,
+        act: async () => { throw new HostError("previews never change ranks"); },
+        preview: { log: message => { previewLogs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); } },
+      }) } : {}),
+      // Real reads; follows are noted, never made (src/app/twitch.ts).
+      ...(this.options.twitch ? { twitch: previewTwitchHost(this.options.twitch, bot, request.manifest, note => discord.twitchNote(note)) } : {}),
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {
@@ -831,6 +950,71 @@ export class Dispatcher {
           if (!inVoice) throw new HostError(NOT_IN_CALL);
           discord.voiceNote("Stopped talking in voice");
           return { stopped: true };
+        },
+        // As live, but nothing is recorded: its file is a second of silence.
+        record: (() => {
+          const records = () => {
+            if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+            if (request.manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED);
+          };
+          let recording: { channel: string; tracks: "mixed" | "speakers"; maxMinutes: number; startedAt: number } | null = null;
+          const made = (channel: string, startedAt: number): VoiceRecording => ({
+            id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel, tracks: "mixed", seconds: 1, endedBy: "stopped", startedAt, expiresAt: startedAt + RECORDING.retentionDays * 86_400_000,
+            files: [{ name: "recording.ogg", contentType: "audio/ogg", size: PREVIEW_RECORDING_FILE.byteLength, seconds: 1 }],
+          });
+          return {
+            start: async (_guild, given) => {
+              records();
+              if (!inVoice) throw new HostError(NOT_IN_CALL);
+              const { tracks, maxMinutes } = recordOptions(given);
+              recording = { channel: inVoice, tracks, maxMinutes, startedAt: Date.now() };
+              discord.voiceNote(`Started recording ${(labels as Record<string, string>)[inVoice] ?? `channel ${inVoice}`} (${tracks === "speakers" ? "a file each speaker" : "one file"}, up to ${maxMinutes} minutes); live, camel first posts in its chat that the bot is recording, and tells people who join. Nothing is recorded in a preview: stopping gives a second of silence`, inVoice);
+              return { id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel: inVoice, tracks, maxMinutes };
+            },
+            stop: async () => {
+              records();
+              if (!recording) throw new HostError("The bot isn't recording there: ctx.voice.record.start() first");
+              const { channel, startedAt } = recording;
+              recording = null;
+              discord.voiceNote("Stopped recording; live, camel posts in the voice channel's chat that it stopped", channel);
+              return made(channel, startedAt);
+            },
+            get: async id => {
+              records();
+              if (id !== PREVIEW_RECORDING) throw new HostError("That isn't one of the bot's recordings");
+              return made(inVoice ?? PREVIEW_VOICE.lounge, Date.now());
+            },
+            delete: async id => { records(); return { deleted: id === PREVIEW_RECORDING }; },
+            file: async () => { records(); return new Uint8Array(PREVIEW_RECORDING_FILE); },
+          } satisfies NonNullable<NonNullable<BotHost["voice"]>["record"]>;
+        })(),
+        // What it would say or play is described: a typed preview has no call to hear it in.
+        say: async (text, options) => {
+          previewTalks();
+          discord.voiceNote(`Says in voice${options.interrupt ? " now, cutting off what it is saying" : ""}: "${text.slice(0, 300)}${text.length > 300 ? "…" : ""}"; live, in its voice, once its turn comes`);
+          return { queued: 0 };
+        },
+        prompt: async (instructions, options) => {
+          previewTalks();
+          discord.voiceNote(`Asks its voice model to speak up${options.interrupt ? " now" : ""}: "${instructions.slice(0, 300)}${instructions.length > 300 ? "…" : ""}"; live, it says that in its own words`);
+          return { queued: 0 };
+        },
+        play: async (source, options) => {
+          previewTalks();
+          if (request.manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+          const what = options.title ? `"${options.title.slice(0, 100)}"` : "url" in source ? source.url.slice(0, 200) : `a file of ${Math.ceil(source.bytes.byteLength / 1024)} KB`;
+          discord.voiceNote(`Queues audio in voice: ${what}${options.volume !== undefined ? ` at volume ${options.volume}` : ""}; live, it plays after what plays, and nothing plays in a preview`);
+          previewTracks.push({ id: `preview-${previewTracks.length + 1}`, title: options.title ?? null });
+          return { track: previewTracks.at(-1)!.id, position: previewTracks.length - 1 };
+        },
+        audio: async options => {
+          previewTalks();
+          if (options.action) discord.voiceNote(`Audio in voice: ${options.action}`);
+          if (options.action === "stop") previewTracks.splice(0);
+          if (options.action === "skip") previewTracks.shift();
+          if (options.volume !== undefined) previewVolume = options.volume;
+          const [playing, ...queue] = previewTracks;
+          return { playing: playing ? { ...playing, positionMs: 0 } : null, queue, volume: previewVolume, paused: options.action === "pause" };
         },
       } } : {}),
       log: () => {},
@@ -916,11 +1100,13 @@ export class Dispatcher {
       )
       select id from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
-        // A command in a group by its group too ("mod setup"), as two groups may each have a `setup`.
-        event.kind === "command" ? (event.group ? `${event.group} ${event.name}` : event.name)
-          : event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
+        // A command by its group and name (`giveaway create`): two groups may each have one of the same name.
+        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
-          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
+          // A presence event's: "offline", "online", or "status" (its custom status changed).
+          : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online")
+          : event.kind === "twitch" ? `${event.action} ${event.streamer.login}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
         JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;

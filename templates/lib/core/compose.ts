@@ -215,7 +215,9 @@ async function answer(ctx: Ctx, module: AnyModule, what: string, run: () => unkn
 function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot {
   const having = (name: HandlerName) => all.filter(module => typeof module[name] === "function");
   const scheduleOwner = (name: string) => all.find(module => module.manifest?.schedules?.some(entry => entry.name === name));
-  const formOwner = (name: string) => [...routes.values()].find(route => route.registered.name === name && route.registered.modal);
+  // A command's form: by its name and the group its submit carries (none on a form opened before submits had it).
+  const formOwner = (name: string, group: string | undefined) =>
+    [...routes.values()].find(route => route.registered.name === name && route.registered.modal && (group === undefined || route.registered.group === group));
   const core = all[0]!;
   const handlers: Bot = {};
   /** The command an event names: by group and name; an event without its group (from before groups came), by name. */
@@ -253,9 +255,9 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
       await answer(ctx, core, "settings", () => settingsClick(scope, event));
       return;
     }
-    // A command's form submits with the command's name as its customId; the Chat in DMs button ("dm" unless it was given
-    // one) goes to the module that chats in DMs.
-    const module = all.find(found => found.id === prefix && found !== core) ?? formOwner(event.customId)?.module
+    // A command's form submits with the command's name as its customId, and its group; the Chat in DMs button ("dm"
+    // unless it was given one) goes to the module that chats in DMs.
+    const module = all.find(found => found.id === prefix && found !== core) ?? formOwner(event.customId, event.group)?.module
       ?? (event.dmOpened || event.customId === "dm" ? all.find(found => found.manifest?.dmChat && found.interaction) : undefined);
     if (!module?.interaction) {
       await ctx.reply(privately("This button isn't used any more."));

@@ -47,7 +47,7 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; templates?: boolean; prompt?: "full" | "lean" } = {}) => new Builder({
+const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; twitch?: boolean; templates?: boolean; prompt?: "full" | "lean" } = {}) => new Builder({
   db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
@@ -56,6 +56,7 @@ const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publ
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
   ...(options.thinking ? { thinking: options.thinking } : {}),
   ...(options.web !== undefined ? { web: options.web } : {}),
+  ...(options.twitch !== undefined ? { twitch: options.twitch } : {}),
   ...(options.templates !== undefined ? { templates: options.templates } : {}),
   ...(options.prompt ? { prompt: options.prompt } : {}),
 });
@@ -155,6 +156,12 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
   assert.equal(sizeText(1536 * 1024), "1536 KB");
 });
 
+test("a worker that ended aborted was stopped, which camel-builder doesn't report as a fault (#518)", () => {
+  // The person's Stop on a worker's line (Stop on camel-builder's reply leaves its workers running) ends it "Request was
+  // aborted" with no reason: camel-builder took that for a platform failure and filed it.
+  assert.match(BUILDER_INSTRUCTIONS, /`aborted`: stopped,\s+no fault to report/);
+});
+
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
@@ -176,14 +183,25 @@ test("BUILDER_WEB: web_search and web_fetch, and the prompt's line on them, unle
   assert.equal(builderInstructions(false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 1);
 });
 
+test("the prompt's Twitch line is there only where Twitch is set up", async () => {
+  assert.match(BUILDER_INSTRUCTIONS, /^- Twitch: manifest `twitch` and `ctx.twitch` \(`read_guide` twitch\)\.$/m);
+  assert.equal(builderInstructions(true, true), BUILDER_INSTRUCTIONS);
+  assert.doesNotMatch(builderInstructions(true, false), /Twitch|twitch/);
+  assert.equal(builderInstructions(false, false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 2);
+  camelRun.bodies.length = 0;
+  await builder().definitionId();
+  await builder({ twitch: true }).definitionId();
+  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false), BUILDER_INSTRUCTIONS]);
+});
+
 test("the definition has web_search and web_fetch by default; BUILDER_WEB=off leaves them and their line out", async () => {
   camelRun.bodies.length = 0;
   await builder().definitionId();
   await builder({ web: false }).definitionId();
   const [on, off] = camelRun.bodies;
   assert.deepEqual([on.builtins, off.builtins], [["ask_user", "web_search", "web_fetch"], ["ask_user"]]);
-  assert.equal(on.systemPrompt, BUILDER_INSTRUCTIONS);
-  assert.equal(off.systemPrompt, builderInstructions(false));
+  assert.equal(on.systemPrompt, builderInstructions(true, false));
+  assert.equal(off.systemPrompt, builderInstructions(false, false));
 });
 
 test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line and the templates guide, unless off", async () => {
@@ -194,17 +212,17 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   // The prompt's one line, under "The bot module" (so its workers have it too).
   const line = "- Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.\n";
   for (const prompt of [BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS]) assert.equal(prompt.split(line).length, 2);
-  assert.equal(builderInstructions(true, false), BUILDER_INSTRUCTIONS.replace(line, ""));
-  assert.equal(builderInstructions(false, false), builderInstructions(false).replace(line, ""));
-  for (const prompt of [builderInstructions(true, false), workerInstructions(undefined, false), workerInstructions("lean", false), leanBuilderInstructions(false)]) {
+  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, ""));
+  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, ""));
+  for (const prompt of [builderInstructions(true, true, false), workerInstructions(undefined, false), workerInstructions("lean", false), leanBuilderInstructions(false)]) {
     assert.doesNotMatch(prompt, /use_template|`templates`|read_guide` templates/);
   }
   assert.equal(workerInstructions(undefined), WORKER_INSTRUCTIONS);
-  // The definitions: off, the prompts without them (full and lean).
+  // The definitions: off, the prompts without them (full and lean; Twitch isn't set up in these).
   camelRun.bodies.length = 0;
   await builder({ templates: false }).definitionId();
   await builder({ templates: false, prompt: "lean" }).definitionId();
-  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false), leanBuilderInstructions(false)]);
+  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false, false), leanBuilderInstructions(false)]);
   // The tools: off, no use_template, and create_bot takes no templates; read_guide doesn't name the topic.
   const on = builder().toolset() as unknown as Record<string, { description: string; input: { properties: Record<string, unknown> } }>;
   const off = builder({ templates: false }).toolset() as unknown as typeof on;

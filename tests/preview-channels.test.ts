@@ -239,6 +239,18 @@ test("a preview refuses what live refuses of channels and roles the bot didn't m
   assert.match((host.actions[5] as Extract<PreviewAction, { type: "discord" }>).note, /^Edited role Gold: position 1/);
 });
 
+test("a preview edits and deletes the test server's roles with manageRoles, as live; never @everyone", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { manageRoles: true }, labels });
+  await host.editRole(PREVIEW_ROLES[0]!.id, { name: "Mods" });
+  await host.deleteRole(PREVIEW_ROLES[1]!.id);
+  await assert.rejects(host.deleteRole(event.guild!), refused(/@everyone can't be edited or deleted by a bot/));
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note), [
+    `Edited role ${PREVIEW_ROLES[0]!.name}: name (a preview changes nothing in Discord)`, `Deleted role ${PREVIEW_ROLES[1]!.name} (a preview changes nothing in Discord)`,
+  ]);
+  const plain = new RecordingDiscordHost(event, { manifest: { roles: true }, labels });
+  await assert.rejects(plain.deleteRole(PREVIEW_ROLES[1]!.id), refused(/any role in its servers needs `manageRoles: true`/));
+});
+
 test("a preview's ephemeral reply to a message is a DM to its author, as live, with the warning; never in the channel", async () => {
   const warnings: string[] = [];
   const host = new RecordingDiscordHost(event, { labels, warn: message => warnings.push(message) });

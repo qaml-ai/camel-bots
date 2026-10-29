@@ -519,8 +519,10 @@ The dry run's would-be issues (`dry` rows of `triage_issues`; `scripts/ops.ts tr
 
 ### Labels
 
-The fixed list (`TRIAGE_LABELS`: triage, platform-fault, user-code, funnel, quiet, feature-request, severity-critical,
-needs-reply, flapping). Before its first write that sets labels, the app reads the repository's labels and makes each
+The fixed list (`TRIAGE_LABELS`: triage, platform-fault, user-code, funnel, quiet, feature-request, integration,
+severity-critical, needs-reply, flapping). `integration` marks a feature theme asking to connect an outside service
+(`feature:integration-<service>`, one per service): the open ones, by requesters, are the demand list for native
+integrations. Before its first write that sets labels, the app reads the repository's labels and makes each
 one missing (GitHub's "create a label" takes Issues: write, which the App has; as `ededed`, "Set by camel-triage"). If
 GitHub refuses (a 403 or 404: the installation may not), the issue is filed with the labels the repository has, never
 not at all. The rest are kept in `triage_state.labels_missing`, logged (`triage_labels_missing`), named in the digest

@@ -18,10 +18,12 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
 | [gateway-leases.md](gateway-leases.md) | Running more than one gateway task (`DISCORD_SHARDS=leased`): who holds which Discord connection, what moves on a deploy or crash, turning it on and back off |
 | [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
+| [twitch.md](twitch.md) | Twitch for bots: camel's Twitch app, its EventSub subscriptions and webhook, limits, turning it on |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
+| [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
-| [data-handling.md](data-handling.md) | What we keep of Discord message content, where, how long, who reads it, and deletion (the Message Content intent answer) |
+| [data-handling.md](data-handling.md) | What we keep of Discord message content and members' presences, where, how long, who reads it, and deletion (the Message Content and Presence intent answers) |
 | [self-heal.md](self-heal.md) | Self-healing bots: the payloads captured with failed events, the fixable-error classes, `scripts/ops.ts heal --dry`; attempts in shadow mode (`HEAL_MODE`), `heal --attempts` |
 | [byob-token-resets.md](byob-token-resets.md) | Many own apps suddenly `needs_token`: why Discord resets tokens |
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
@@ -201,6 +203,8 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | camelRun tenant's busy agents | camelRun's `maxAgents` for the tenant (`AGENT_MAX_AGENTS_PER_TENANT` without one): agents running at once | The watcher warns at 80% and alerts at 95% of the day's peak (`camelrun_busy`), and on its refusals (`camelrun_busy_refused`); turns are refused as busy |
 | triage agent | $10 a UTC day, $0.75 a run | triage-agent.md, "Spend" |
 | A node's Postgres connections | 10, `DATABASE_POOL_SIZE` | Per process. All nodes together must stay under the RDS instance's `max_connections` (about 190 on db.t4g.small); through RDS Proxy the proxy may use 90% of it |
+| Inbound webhooks | 10/bot, 100/owner; 256 KB body; 30/hook, 60/bot, 120/owner per minute, and 120 a minute per sender address per node (before the URL is looked up); 2,000/bot and 5,000/owner per UTC day; 20/bot and 100/owner pending | src/app/webhooks.ts. Shared Postgres counters across nodes. 202 after durable acceptance; 429 with Retry-After when full. Normal runtime and AI budgets apply; no outgoing webhook fetches or extra provider charges |
+| `ctx.fetch` a bot | 60 requests and 200 MiB a minute per node; text 1 MiB, a file 20 MiB (Discord's upload limit), 48 MiB of files an event, 10 s a request | src/app/outbound.ts. Files stay in the node's memory for their event, never in V8; `ctx.files.read` gives code 8 MiB of one. The bytes come in through the NAT gateway ($0.045/GB): a bot at its cap costs about $0.01 a minute, re-posting a 20 MiB video about $0.003 (in, and out to Discord) |
 | A node's V8 processes at once | 64, `AGENT_V8_MAX` (`AGENT_V8_PRESPAWN` started ahead: 2) | Each may map up to 512 MB; more wait their turn. On a 2 GB task, lower it before memory runs out |
 | Discord REST with the shared app's token | 50 a second for the token (Discord's global limit), shared by the live nodes by what they send: each publishes its rate every 5 s (`app_nodes.rest_per_second`) and may use what the others leave less a fifth, never less than an even split among the nodes sending; nodes sending nothing (quiet gateway tasks) take none | src/discord/rest.ts `globalAllowance`. Interaction responses don't count. Own apps' tokens keep 50 a second per node |
 
@@ -236,15 +240,19 @@ session that only transcribes (`brain: "listen"`; camelRun before its listen bra
 `speak`). With `speak` too it talks there through camelRun's realtime brain (src/app/voice.ts): its call starts with
 `brain: "realtime"` (`AGENT_VOICE_REALTIME` on camelRun; OpenAI first since Gemini Live failed at setup on
 2026-10-19), its persona the bot's name, description, first agent's
-instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). There is no other voice path
-since 2026-10-19 (no text-to-speech of replies, no `ctx.voice.say`). camelRun holds the call (voice WebSocket, audio,
+instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). Bot code speaks into its call
+through camelRun since 2026-10-29: `ctx.voice.say` (POST …/say: text to speech in the call's voice, on the bot's
+bucket), `ctx.voice.prompt` (POST …/prompt: the model speaks up) and, with the manifest's `playAudio`,
+`ctx.voice.play`/`audio` (POST/GET/PATCH …/audio: MP3, Ogg Opus, WAV by URL or upload; not billed); logs
+`voice_say`, `voice_prompt`, `voice_play`, `voice_played`. camelRun holds the call (voice WebSocket, audio,
 DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the
 speakers' names to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance`
 webhooks into `speech` events (transcripts) for bots with a speech handler. What a call costs (the model's tokens,
-transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`, once per
-`voice.speech.ended` in `voice_speech_costs`). Calls in progress are `voice_calls` rows; logs say `voice_joined`,
-`voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status and code:
-`REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
+transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`: each
+`voice.utterance`'s and `voice.speech.ended`'s cost as it comes, once per event, and the rest of the call's total at
+`voice.session.ended`, once per call, in `voice_session_spend`). Calls in progress are `voice_calls` rows; logs say
+`voice_joined`, `voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status
+and code: `REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
 `voice_realtime_agent_failed`. camelRun's own logs time the model (`voice_turn_latency` `Path=realtime`) and its
 ask_agent (`voice_realtime_ask_agent`). `scripts/ops.ts voice` lists the released bots that listen and the removed
 APIs their code still calls.
@@ -255,8 +263,9 @@ To turn it on, in order:
    OpenAI key to transcribe with).
 2. A webhook endpoint on the camel-bots tenant for the voice events, made once with the tenant's API key:
    `POST /v1/webhooks {"url": "https://bots.camelai.com/webhooks/camelrun", "events": ["voice.utterance",
-   "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended"], "description":
-   "camel-bots voice"}`. Its answer's `secret`
+   "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended", "voice.audio.ended"],
+   "description": "camel-bots voice"}` (`voice.audio.ended` puts a track that couldn't be played in the bot's logs;
+   an endpoint made before it takes it with `PATCH /v1/webhooks/:id {"events": [...]}`). Its answer's `secret`
    (whsec_…, shown once) goes in `infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET`.
 3. `infra/apply.sh inject_camelrun_webhook_secret=true` with `VOICE = "on"` in `app_env`, then roll both services.
    A node with `VOICE=on` and no secret doesn't start.

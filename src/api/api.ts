@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
+import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
 import { avatarUrl } from "../discord/api.ts";
 import type { AuthorizedEvent } from "../types.ts";
@@ -51,6 +52,8 @@ export interface ApiConfig {
   authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
+  /** camel's Roblox link page (src/api/roblox-link.ts): Discord's sign-in for it comes back to the install callback. */
+  robloxLink?: Pick<RobloxLinkPages, "discordBack">;
   /**
    * The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts), with camelRun's REST calls for
    * camel-builder's turns. Absent: neither is served.
@@ -148,8 +151,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw error;
     }
   };
-  /** An app's view: its install link asks for what its bot needs. */
-  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot, "own") : undefined);
+  /** An app's view: its install link asks for what its bot needs; "Add to my apps" when its release has a userInstall command. */
+  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl,
+    record.bot ? await bots.permissions(record.bot, "own") : undefined, record.bot && record.status === "ready" ? await bots.userInstallLink(record.bot) : null);
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**
@@ -438,6 +442,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
     if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
+    // Someone on camel's Roblox link page, saying who they are on Discord (src/api/roblox-link.ts).
+    if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(url, claim as unknown as RobloxLinkClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;
@@ -877,6 +883,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Bots.
   route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
   route("POST", "/api/bots", async (request, _params, context) => ok(S.Bot, await bots.create(signedIn(context).user.id, await body(request, S.CreateBot)), 201));
+  route("GET", "/api/bots/:id/webhooks", async (_request, params, context) => ok(S.Webhook.array(), await bots.webhooks.list((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/webhooks", async (request, params, context) => {
+    const bot = (await owned(context, params)).bot;
+    return ok(S.Webhook, await bots.webhooks.create(bot, (await body(request, S.NewWebhook)).name));
+  });
+  route("POST", "/api/bots/:id/webhooks/:name/rotate", async (_request, params, context) => ok(S.Webhook, await bots.webhooks.rotate((await owned(context, params)).bot, params.name)));
+  route("DELETE", "/api/bots/:id/webhooks/:name", async (_request, params, context) => {
+    await bots.webhooks.remove((await owned(context, params)).bot, params.name);
+    return new Response(null, { status: 204 });
+  });
   route("GET", "/api/bots/:id", async (_request, params, context) => ok(S.Bot, await bots.get(signedIn(context).user.id, params.id)));
   route("PATCH", "/api/bots/:id", async (request, params, context) => ok(S.Bot, await bots.update(signedIn(context).user.id, params.id, await body(request, S.UpdateBot))));
   route("DELETE", "/api/bots/:id", async (_request, params, context) => {
@@ -885,10 +901,26 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
+  route("PUT", "/api/bots/:id/safety-limits", async (request, params, context) =>
+    ok(S.Bot, await bots.setSafetyLimits(signedIn(context).user.id, params.id, await body(request, S.SafetyLimitsInput))));
   route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
   route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
+
+  // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
+  route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
+    const owner = signedIn(context).user.id;
+    const saved = await bots.setSecret(owner, params.id, params.name, (await body(request, S.SetBotSecret)).value);
+    // camel-builder waiting on it (request_bot_secret) goes on.
+    await config.builder?.secretAdded(owner, params.id, saved.name).catch(error => console.error(JSON.stringify({ type: "builder_secret_resume_failed", bot: params.id, error: (error as Error).message })));
+    return ok(S.BotSecret, saved);
+  });
+  route("DELETE", "/api/bots/:id/secrets/:name", async (_request, params, context) => {
+    await bots.removeSecret(signedIn(context).user.id, params.id, params.name);
+    return new Response(null, { status: 204 });
+  });
 
   route("PUT", "/api/bots/:id/app", async (request, params, context) =>
     ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
@@ -945,8 +977,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.Version, await bots.release(bot, (await body(request, S.Release)).version, session.user.id));
+    const { version, label } = await body(request, S.Release);
+    return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });
+  route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
+    ok(S.Version, await bots.labelVersion((await owned(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
   route("GET", "/api/bots/:id/versions/:version/files", async (_request, params, context) =>
     json(await bots.versionFiles((await owned(context, params)).bot, versionOf(params))));
   route("GET", "/api/bots/:id/versions/:version/files/*path", async (_request, params, context) =>
@@ -1239,6 +1274,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
+  { method: "GET", path: "/api/bots/{id}/webhooks", summary: "Owner's webhook URLs", response: S.Webhook.array() },
+  { method: "POST", path: "/api/bots/{id}/webhooks", summary: "Create a webhook", body: S.NewWebhook, response: S.Webhook },
+  { method: "POST", path: "/api/bots/{id}/webhooks/{name}/rotate", summary: "Rotate a webhook URL", response: S.Webhook },
+  { method: "DELETE", path: "/api/bots/{id}/webhooks/{name}", summary: "Remove a dynamic webhook", status: 204 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/hello", summary: "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here", response: S.Hello },
   {
@@ -1247,11 +1286,18 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
+  {
+    method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,
+    summary: "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
+  },
+  { method: "DELETE", path: "/api/bots/{id}/secrets/{name}", summary: "Remove a secret", status: 204 },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
   { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest and handlers, or its problems", response: S.CheckResult },
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent", body: S.PreviewRequest, response: S.PreviewRun },
@@ -1273,6 +1319,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },
+  { method: "PATCH", path: "/api/bots/{id}/versions/{version}", summary: "Label a version (\"1.1\"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it", body: S.VersionLabel, response: S.Version },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files", summary: "A version's files, as released (404 source_not_recorded for versions released before sources were kept)", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },

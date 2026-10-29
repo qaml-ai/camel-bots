@@ -1,6 +1,7 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
+import { Agents } from "@camelai/run";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -312,7 +313,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     ["POST", `/api/bots/${bot.id}/check`], ["POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" }], ["DELETE", `/api/bots/${bot.id}/preview`],
     ["GET", `/api/bots/${bot.id}/versions`], ["POST", `/api/bots/${bot.id}/release`, {}],
     ["GET", `/api/bots/${bot.id}/versions/1/files`], ["GET", `/api/bots/${bot.id}/versions/1/files/bot.ts`], ["GET", `/api/bots/${bot.id}/versions/1/download`],
-    ["POST", `/api/bots/${bot.id}/versions/1/rollback`],
+    ["POST", `/api/bots/${bot.id}/versions/1/rollback`], ["PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0" }],
     ["GET", `/api/bots/${bot.id}/install`], ["POST", `/api/bots/${bot.id}/bindings`, { guildId: OTHER_GUILD, channelId: CHANNEL }],
     ["GET", `/api/bots/${bot.id}/events`], ["GET", `/api/bots/${bot.id}/logs`], ["GET", `/api/bots/${bot.id}/export`],
   ] as Array<[string, string, unknown?]>) {
@@ -396,7 +397,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await write("NOTES.md", "v1 notes");
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
   assert.deepEqual(released.body, {
-    version: 1, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
+    version: 1, label: null, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
@@ -478,7 +479,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       async reaction(event, ctx) {
         if (event.action === "add" && event.emoji === "✅") await ctx.discord.addRole(event.guild!, event.user.id, "100000000000000012", { reason: "verified" });
       },
-      async member(event, ctx) { await ctx.discord.send("100000000000000001", \`\${event.action} \${event.user.name}\`); },
+      async member(event, ctx) { await ctx.discord.send("100000000000000001", \`\${event.action} \${event.user.name}\${event.user.serverTag ? \` [\${event.user.serverTag.text}]\` : ""}\`); },
     } satisfies Bot;`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["roles", "reactions", "members"]);
   const reacted = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "✅", messageId: "900000000000000123", as: "alex" })).body;
@@ -486,8 +487,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([reacted.request.kind, reacted.request.emoji, reacted.request.action, reacted.actions[0].note], ["reaction", "✅", "add", "Gave role Member to Alex (reason: verified) (a preview changes nothing in Discord)"]);
   const joined = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "member", action: "leave", as: "sam" })).body;
   assert.equal(joined.outcome.ok, true, joined.outcome.error);
-  assert.equal(joined.actions[0].message.content, "leave Sam");
+  // Sam shows a server tag (PREVIEW_SERVER_TAG), as a member may.
+  assert.equal(joined.actions[0].message.content, "leave Sam [TEST]");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "not an emoji" })).status, 400);
+  // Roles it didn't make and pings past users: publishing shows those too.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { manageRoles: true, mentionEveryone: true, mentionRoles: true, moveMembers: true } satisfies Manifest;
+    export default { async message(event, ctx) { await ctx.discord.deleteRole(event.message.content); } } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities,
+    [{ name: "manageRoles", added: true }, { name: "mentionEveryone", added: true }, { name: "mentionRoles", added: true }, { name: "moveMembers", added: true }]);
+  // Playing audio in its calls: publishing shows it (#441).
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { listen: true, speak: true, playAudio: true } satisfies Manifest;
+    export default { async command(event, ctx) { await ctx.voice.play("https://example.com/theme.mp3"); } } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities,
+    [{ name: "listen", added: true }, { name: "speak", added: true }, { name: "playAudio", added: true }]);
   // A /nuke on any channel: publishing shows what it asks; previews describe it.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { manageChannels: true } satisfies Manifest;
@@ -558,14 +572,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     export default { async command(event, ctx) { await ctx.reply(event.group + " " + event.name); } } satisfies Bot;`);
   const unsure = await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "setup" });
   assert.equal(unsure.status, 400);
-  assert.match(JSON.stringify(unsure.body), /2 commands are named setup: say which with its group first/);
+  assert.match(JSON.stringify(unsure.body), /\/setup is in more than one group \(\/mod setup, \/verify setup\): name it with its group, as \\"mod setup\\"/);
   const grouped = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "verify setup" })).body;
   assert.equal(grouped.outcome.ok, true, grouped.outcome.error);
   assert.equal(grouped.actions[0].message.content, "verify setup");
-  // A grouped command's form submits with its name alone.
+  // A grouped command's form is submitted by its group and name too.
   const form = await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "mod feedback" });
   assert.equal(form.status, 400);
-  assert.match(JSON.stringify(form.body), /opens a form: submit it \(kind interaction, customId \\"feedback\\", fields\)/);
+  assert.match(JSON.stringify(form.body), /opens a form: submit it \(kind interaction, customId \\"mod feedback\\", fields\)/);
   // A bot that takes only messages addressed to it: live, no other reaches it, and its preview says so.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { messageEvents: "addressed" } satisfies Manifest;
@@ -594,6 +608,45 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const nuke = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "channelDelete", as: "alex" })).body;
   assert.equal(nuke.actions[0].message.content, `channelDelete by ${PREVIEW_PEOPLE.alex.id} on ${PREVIEW_CHANNELS.general}`);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "audit", auditAction: "nuke" })).status, 400);
+  // A vanity role bot: publishing shows it reads presences; a preview's presence change is typed, and getPresence reads it.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { presence: true } satisfies Manifest;
+    export default {
+      async presence(event, ctx) {
+        const now = await ctx.discord.getPresence(event.user.id);
+        await ctx.discord.send("${PREVIEW_CHANNEL}", event.before.status + " " + event.before.customStatus + " -> " + now.status + " " + now.customStatus);
+      },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["presence"]);
+  const vanity = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", content: "discord.gg/camel", as: "sam" })).body;
+  assert.equal(vanity.outcome.ok, true, vanity.outcome.error);
+  assert.deepEqual([vanity.request.kind, vanity.request.content, vanity.request.as], ["presence", "discord.gg/camel", "Sam"]);
+  assert.equal(vanity.actions[0].message.content, "online null -> online discord.gg/camel");
+  const gone = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "leave" })).body;
+  assert.equal(gone.actions[0].message.content, "online null -> offline null");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "presence", action: "move" })).status, 400);
+  // A go-live alert bot: a preview's twitch event is made up (no Twitch needed), its manifest's first channel by default.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { twitch: { channels: ["shroud", "pokimane"] } } satisfies Manifest;
+    export default {
+      async twitch(event, ctx) {
+        await ctx.discord.send("${PREVIEW_CHANNEL}", event.action + " " + event.streamer.login + " " + event.stream?.title + " " + event.streamer.url);
+        await ctx.reply("no");
+      },
+    } satisfies Bot;`);
+  const wentLive = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch" })).body;
+  assert.deepEqual([wentLive.request.kind, wentLive.request.action], ["twitch", "online"]);
+  assert.equal(wentLive.actions[0].message.content, "online shroud Testing my camel bot https://www.twitch.tv/shroud");
+  // It has nothing to reply to: the bot's ctx.reply fails saying where to post.
+  assert.equal(wentLive.outcome.ok, false);
+  assert.match(wentLive.outcome.error, /a twitch event has nothing to reply to/);
+  const named = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", content: "https://twitch.tv/Pokimane" })).body;
+  assert.equal(named.request.content, "pokimane");
+  assert.equal(named.actions[0].message.content, "online pokimane Testing my camel bot https://www.twitch.tv/pokimane");
+  // Offline isn't among its events; a login that isn't one; a bot without `twitch`.
+  assert.match((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", action: "offline" })).body.error.message, /hears its Twitch channels go online, not offline/);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", content: "not a login" })).status, 400);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "twitch", action: "leave" })).status, 400);
   // A bot listening in voice: publishing shows it listens; a preview's speech is typed (no voice in a test channel).
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { listen: true } satisfies Manifest;
@@ -670,8 +723,23 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await write("bot.ts", source.replace(`"add", description: "Add one"`, `"add", description: "Add one" }, { name: "show", description: "Show"`));
   // The draft's hash agrees with Postgres's however its text is spelled (bytes, not UTF-16 units).
   await write("lib/unicode.ts", "export const party = \"🎉 é ü 中\";");
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body.version, 2);
+  // A label it doesn't take, or one another version has, releases nothing (#499).
+  await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0-Beta" });
+  for (const [label, status] of [["12", 400], ["1.0 final", 400], ["1.0-beta", 409]] as const) {
+    const refused = await call(ana, "POST", `/api/bots/${bot.id}/release`, { label });
+    assert.equal(refused.status, status, `${label}: ${JSON.stringify(refused.body)}`);
+  }
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.nextVersion, 2);
+  const labelled = (await call(ana, "POST", `/api/bots/${bot.id}/release`, { label: "1.1" })).body;
+  assert.deepEqual([labelled.version, labelled.label], [2, "1.1"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.liveLabel, "1.1");
+  // Labels change and come off later; the number stays the version.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/2`, { label: "1.0-BETA" })).body.error.code, "label_taken");
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: null })).body.label, null);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/1`, { label: "1.0-beta" })).body.label, "1.0-beta");
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}/versions/9`, { label: "9.0" })).status, 404);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; label: string | null }) => [entry.version, entry.label]), [[2, "1.1"], [1, "1.0-beta"]]);
   await remove("lib/unicode.ts");
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean; manifest: unknown }) => [entry.version, entry.released, entry.manifest]),
     [[2, true, { commands: ["add", "show"], schedules: [] }], [1, false, { commands: ["add"], schedules: [] }]]);
@@ -706,7 +774,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack.body));
   assert.deepEqual(await handlersOf(3), ["command"]);
   assert.deepEqual({ ...rolledBack.body, createdAt: undefined }, {
-    version: 3, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
+    version: 3, label: null, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
   });
   const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
@@ -998,6 +1066,24 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(bo, "GET", `/api/apps/${own.id}`)).status, 404);
   assert.equal((await call(bo, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id })).status, 404);
 
+  // "Add to my apps" (userInstall) is an own app's: on the camel app, the builder's check warns and its preview is refused.
+  const userSource = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { commands: [{ name: "add", description: "Add one", userInstall: true }, { name: "setup", description: "Set it up" }] } satisfies Manifest;
+    export default {
+      async command(event, ctx) {
+        await ctx.reply("context " + (event.context ?? "none"));
+        if (event.context === "user") await ctx.discord.send(event.channel!, "elsewhere");
+      },
+    } satisfies Bot;`;
+  const draftBot = volume.files.get("/bot.ts")!.content.toString();
+  edit("bot.ts", userSource);
+  const userWarnings = async () => ((await tool("check", { bot: bot.id })).value.warnings ?? []).filter((warning: string) => /userInstall/.test(warning));
+  assert.match((await userWarnings()).join("\n"), /^\/add: userInstall \("Add to my apps"\) does nothing on the camel app/);
+  const onShared = await tool("preview", { bot: bot.id, kind: "command", command: "add", userInstall: true });
+  assert.equal(onShared.error, true);
+  assert.match(onShared.value, /userInstall: "Add to my apps" is only for a bot on its own Discord app \(request_bot_token, then switch_app\)/);
+
   const moved = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
   assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" });
@@ -1005,6 +1091,29 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(moved.body.name, "counter-deluxe");
   assert.deepEqual(own.commands.map(command => command.name), ["add"]);
   assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).body.botId, bot.id);
+  // On its own app: no warning, and a preview runs a userInstall command as from someone's own install, where the bot
+  // can only answer; a command without userInstall isn't offered there. Its "Add to my apps" link comes with a release
+  // that has one (list_apps, publish_bot).
+  assert.deepEqual(await userWarnings(), []);
+  const asUser = (await tool("preview", { bot: bot.id, kind: "command", command: "add", userInstall: true })).value;
+  assert.equal(asUser.request.userInstall, true);
+  assert.deepEqual(asUser.actions.map((action: { type: string; message?: { content?: string } }) => [action.type, action.message?.content]), [["reply", "context user"]]);
+  assert.match(asUser.outcome.error, /^Error: send: where the bot runs through someone's own install of its app/);
+  const notUser = await tool("preview", { bot: bot.id, kind: "command", command: "setup", userInstall: true });
+  assert.equal(notUser.error, true);
+  assert.match(notUser.value, /\/setup has no userInstall: live, from someone's own install \("Add to my apps"\) it isn't offered/);
+  const asInstalled = (await tool("preview", { bot: bot.id, kind: "command", command: "add" })).value;
+  assert.deepEqual(asInstalled.actions.map((action: { message?: { content?: string } }) => action.message?.content), ["context none"]);
+  edit("bot.ts", draftBot);
+  const releasedBefore = await node.directory.manifest(bot.id);
+  const appsListed = async () => (await tool("list_apps", {})).value.apps.find((entry: { id: string }) => entry.id === own.id);
+  const appPage = async () => (await call(ana, "GET", `/api/apps/${own.id}`)).body.userInstallUrl;
+  assert.deepEqual([(await appsListed()).userInstallUrl, await appPage()], [undefined, undefined], "no release with a userInstall command yet");
+  await node.directory.setManifest(bot.id, { commands: [{ name: "add", description: "Add one", userInstall: true }] });
+  const addToMyApps = `https://discord.com/oauth2/authorize?client_id=${own.id}&integration_type=1&scope=applications.commands`;
+  assert.deepEqual([(await appsListed()).userInstallUrl, await appPage()], [addToMyApps, addToMyApps]);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((entry: { userInstallUrl?: string }) => entry.userInstallUrl), [addToMyApps]);
+  await node.directory.setManifest(bot.id, releasedBefore);
   // Its channels and servers, as its own app sees them.
   const before = discord.requests.length;
   assert.equal((await call(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).body.length, 2);
@@ -1207,7 +1316,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  return { node, discord, apps, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+  return { node, discord, apps, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
 }
 
 /** An API answer's status and error code. */
@@ -1731,4 +1840,64 @@ test("a bot's Last used and uses count real use: not what it ignored, a failed m
   assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(0.4).toISOString(), 8]);
   const quiet = (await call(ana, "GET", `/api/bots/${bot}/events?ignored=hide`)).body.items[0];
   assert.deepEqual([quiet.at, quiet.kind, quiet.ignored, quiet.used], [minutesAgo(0.4).toISOString(), "message", false, true]);
+});
+
+test("inbound webhooks: owner controls, live delivery, private payloads and isolated preview", { timeout: 60_000 }, async t => {
+  const webhookPool = new V8Exec({ prespawn: 0 });
+  t.after(() => webhookPool.close());
+  const { node, db, call, create, ana, bo, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "hook-bot");
+  const prefix = `/api/bots/${bot}/webhooks`;
+  assert.equal((await call(bo, "GET", prefix)).status, 404);
+  assert.equal((await call(bo, "POST", prefix, { name: "github" })).status, 404);
+  const made = await call(ana, "POST", prefix, { name: "github" });
+  assert.equal(made.status, 200);
+  const path = new URL(made.body.url).pathname;
+  assert.equal((await fetch(node.url + path, { method: "POST", body: "{}" })).status, 410);
+  const bundled = await import("../src/runtime/index.ts").then(m => m.bundleBot({ "bot.ts": `
+    export const manifest = { webhooks: [{name: "github"}] };
+    export default { async webhook(e, ctx) {
+      const old = await ctx.kv.get("count") || 0;
+      await ctx.kv.set("count", old + 1);
+      if (e.body !== "private-payload") throw new Error("wrong payload");
+    } };
+  ` }, "bot.ts", { pool: webhookPool }));
+  const stored = await node.versions.create(bot, bundled.script, bundled.manifest, { handlers: bundled.handlers });
+  await node.release(bot, stored.version);
+  assert.equal((await call(ana, "GET", prefix)).body[0].url, made.body.url);
+  const sent = await fetch(node.url + path, { method: "POST", body: "private-payload", headers: { "x-test-signature": "private-signature" } });
+  assert.equal(sent.status, 202);
+  for (let i = 0; i < 100; i++) {
+    if ((await db.query("select 1 from bot_events where bot=$1 and kind='webhook' and ok", [bot])).rowCount) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await db.query("select 1 from bot_events where bot=$1 and kind='webhook' and ok", [bot])).rowCount, 1);
+  // The owner can fire the same handler in isolated test data, without touching live URLs.
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, stored.version, { "bot.ts": `
+    export default { async webhook(e, ctx) {
+      await ctx.kv.set("only-preview", true);
+      ctx.log(e.name + ":" + e.body);
+      try { await ctx.webhooks.rotate(e.name); } catch (error) { ctx.log(error.message); }
+    } };
+  ` });
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const preview = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "webhook", webhook: "github", content: "preview-body" });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.outcome.ok, true, preview.body.outcome.error);
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message === "github:preview-body"));
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message.includes("not available in preview")));
+  assert.deepEqual(preview.body.request, { kind: "webhook", webhook: "github" });
+  assert.equal((await call(ana, "GET", prefix)).body[0].url, made.body.url);
+  const samples = JSON.stringify((await db.query("select payload from bot_event_payloads where bot=$1", [bot])).rows);
+  assert.ok(!samples.includes("private-payload"));
+  assert.ok(!samples.includes("private-signature"));
+  assert.equal((await call(bo, "POST", `${prefix}/github/rotate`)).status, 404);
+  const rotated = await call(ana, "POST", `${prefix}/github/rotate`);
+  assert.notEqual(rotated.body.url, made.body.url);
+  assert.equal((await fetch(node.url + path, { method: "POST", body: "{}" })).status, 404);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: true })).status, 200);
+  assert.equal((await fetch(node.url + new URL(rotated.body.url).pathname, { method: "POST", body: "{}" })).status, 503);
 });

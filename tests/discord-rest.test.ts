@@ -253,6 +253,40 @@ test("a patient client fails at once on a rate-limit wait longer than it may wai
   assert.ok(Date.now() - t1 >= 750, "waited for the reset");
 });
 
+test("a request's waits end by its waitBy: a rate limit or the requests ahead past it fail at once, saying the event would end first", async () => {
+  fake.handler = () => ({ headers: { "x-ratelimit-bucket": "msg", "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "3" }, body: { id: "1" } });
+  const client = rest();
+  const bounded = client.within({ waitBy: Date.now() + 1_000 });
+  await bounded.post(`/channels/${C1}/messages`, { body: {} });
+  const t0 = Date.now();
+  await assert.rejects(bounded.post(`/channels/${C1}/messages`, { body: {} }),
+    (e: unknown) => e instanceof RateLimitedError && e.impatient && /rate limited for \d+ ms: not waited for, as the event would end first/.test(e.message));
+  assert.ok(Date.now() - t0 < 200, "failed at once");
+  assert.equal(fake.requests.length, 1, "never sent");
+  // A request that says otherwise waits.
+  const t1 = Date.now();
+  await bounded.post(`/channels/${C1}/messages`, { body: {}, waitBy: undefined });
+  assert.ok(Date.now() - t1 >= 2_500, "waited for the reset");
+
+  // Behind a request that hangs in its route: it gives up at its waitBy, and the route keeps its order.
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  fake.requests.length = 0;
+  fake.handler = async (r) => {
+    if ((r.body as { n: number }).n === 1) await held;
+    return { body: {} };
+  };
+  const first = client.post(`/channels/${C2}/messages`, { body: { n: 1 } });
+  const t2 = Date.now();
+  const second = client.within({ waitBy: Date.now() + 300 }).post(`/channels/${C2}/messages`, { body: { n: 2 } });
+  await assert.rejects(second, (e: unknown) => e instanceof RateLimitedError && /the event would end first/.test((e as Error).message));
+  const took = Date.now() - t2;
+  assert.ok(took >= 250 && took < 800, `${took} ms`);
+  release();
+  await first;
+  assert.deepEqual(fake.requests.map(r => (r.body as { n: number }).n), [1]);
+});
+
 test("a patient request behind others in its route gives up past its patience, and the route keeps its order", async () => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

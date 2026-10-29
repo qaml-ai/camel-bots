@@ -87,6 +87,24 @@ test("handoff closes resumably and saves the session; the next process resumes i
   assert.equal(state.sessions.size, 0, "a saved session is taken once");
 });
 
+test("a session resumed from another process is given this process's presence: it may have changed during the handoff (#517)", async () => {
+  const state = new MemoryGatewayState();
+  const rest = new DiscordRest({ token: "gw-token", baseUrl: fakeRest.url });
+  const a = new Gateway({ token: "gw-token", intents: EDGE_INTENTS, rest, identifyIntervalMs: 10, reconnectBaseMs: 20, sessions: state, sessionKey: "app", presence: { activity: null, status: "online" } });
+  gateways.push(a);
+  await a.start();
+  await until(() => a.live);
+  await a.handoff();
+  // Its owner set dnd while the app was handed over: the next process reads it, and resumes the session.
+  const b = new Gateway({ token: "gw-token", intents: EDGE_INTENTS, rest, identifyIntervalMs: 10, reconnectBaseMs: 20, sessions: state, sessionKey: "app", presence: { status: "dnd", activity: "Napping" } });
+  gateways.push(b);
+  await b.start();
+  await gw.until(() => gw.connections[1]?.received.some((p) => p.op === 3) ?? false);
+  const sent = gw.connections[1]!.received;
+  assert.ok(sent.some((p) => p.op === 6) && !sent.some((p) => p.op === 2), "resumed, not identified");
+  assert.deepEqual(sent.find((p) => p.op === 3)!.d, { since: null, status: "dnd", afk: false, activities: [{ name: "Custom Status", type: 4, state: "Napping" }] });
+});
+
 test("a stale saved session is not resumed: the shard identifies", async () => {
   const state = new MemoryGatewayState();
   await state.save("shared", 0, 1, { sessionId: "session-old", seq: 5, resumeUrl: `${gw.url}/resume` });

@@ -69,7 +69,7 @@ export const TRIAGE_INSTRUCTIONS = `You are camel-triage, the alert-triage agent
 
 # Reports and feature requests
 Reports (the reports tool, 7 days) have no key, so you match them by meaning. Search list_problems first (closed included): a report of a problem or theme with an issue belongs there.
-- Feature requests (kind feedback): one issue per theme, key \`feature:<theme-slug>\` (lowercase, hyphens), \`requesters\` the user ids of everyone who asked, each once. Another request of the theme is upsert_issue on that key with its requester added.
+- Feature requests (kind feedback): one issue per theme, key \`feature:<theme-slug>\` (lowercase, hyphens; \`integration-<service>\` for outside services), \`requesters\` user ids of everyone who asked. Another request of the theme is upsert_issue on that key with its requester added.
 - Bug reports (kind bug) no issue covers: one issue per bug, key \`report:<bug-slug>\`, requesters as for a theme; the same bug in other words is one bug. Say what fails and where to look first.
 - Help requests, tests and nonsense: never an issue.
 - A report waiting an hour for the team's reply (list_problems' reports_awaiting_reply): one draft_report_reply each.

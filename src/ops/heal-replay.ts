@@ -44,6 +44,8 @@ export interface ReplayInput {
   /** ctx.decide, real as ctx.ai is, paid by the attempt; without it, it fails. */
   decide?: BotHost["decide"];
   fetch?: BotHost["fetch"];
+  /** The bot's secrets, for the GET and HEAD its code sends them in. */
+  secrets?: BotHost["secrets"];
   /** Stops between events. */
   signal?: AbortSignal;
 }
@@ -118,5 +120,6 @@ function replayHost(input: ReplayInput, event: BotEvent, slot: ReturnType<Sqlite
     schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
     agent: { send: async () => ({ turn: "replay" }), stop: async () => {}, reset: async () => {} },
     log: () => {},
+    ...(input.secrets ? { secrets: input.secrets } : {}),
   };
 }

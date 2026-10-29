@@ -6,11 +6,13 @@
  */
 
 import type {
-  AuditAction, AuditEntry, AuditLogOptions, BanOptions, ChannelInfo, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
+  AuditAction, AuditEntry, AuditLogOptions, BanOptions, ChannelInfo, CommandPermission, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
-import { Permissions, avatarUrl, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
-import { attachmentsOf } from "./messages.ts";
+import { Permissions, avatarUrl, displayName, isSnowflake, serverTag, snowflakeTime, type RawMessage, type RawUser } from "./api.ts";
+import { attachmentsOf, embedsOf } from "./messages.ts";
+import { channelPermissions, type RawOverwrite } from "./reach.ts";
+import { SAFETY_DEFAULTS } from "../shared/safety-limits.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
@@ -54,9 +56,14 @@ export const MANAGE_LIMITS = Object.freeze({
   createsWindowMs: 20_000,
   fetch: { default: 50, max: 100 },
   /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
-  moderationPerMinute: 30,
+  moderationPerMinute: SAFETY_DEFAULTS.moderationPerMinute,
   /** People a bot adds to servers per minute (addToServer), besides the moderation breaker's count of them. */
   joinsPerMinute: 10,
+  /**
+   * Messages that ping @everyone or @here a bot sends per channel per hour (`mentionEveryone`); past it they go without
+   * the ping. Announcements need a few a day; more is spam.
+   */
+  everyonePingsPerHour: 3,
   /** Roles someone added to a server gets with addToServer. */
   joinRoles: 10,
   /** Roles a bot has made and not deleted, per server. */
@@ -98,11 +105,13 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 /** What hideChannel denies @everyone (and unhideChannel lifts). */
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
-export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "members" | "audit" | "invites" | "joinServers";
+export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "members" | "audit" | "invites" | "joinServers"
+  | "mentionEveryone" | "mentionRoles" | "moveMembers" | "presence";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,
- * `messages`, `manageChannels`, `members`, `audit` and `invites` when publishing. With several, any one of them will do.
+ * `messages`, `manageChannels`, `manageRoles`, `members`, `audit` and `invites` when publishing. With several, any one of
+ * them will do.
  */
 export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
   const any = Array.isArray(capability) ? capability : [capability];
@@ -135,6 +144,32 @@ export const ROLE_PERMISSION_BITS: Readonly<Record<RolePermission, bigint>> = Ob
   ban: Permissions.BAN_MEMBERS,
   timeout: Permissions.MODERATE_MEMBERS,
 });
+/** What a command's `requires` names in Discord's bits, and what listRoles and memberPermissions say: a role's permissions, Manage Server and Administrator. */
+export const COMMAND_PERMISSION_BITS: Readonly<Record<CommandPermission, bigint>> = Object.freeze({
+  ...ROLE_PERMISSION_BITS,
+  manageServer: Permissions.MANAGE_GUILD,
+  administrator: Permissions.ADMINISTRATOR,
+});
+const COMMAND_PERMISSION_NAMES = Object.keys(COMMAND_PERMISSION_BITS) as CommandPermission[];
+
+/** Discord's permission bits by the names bots use (any other bit left out), in COMMAND_PERMISSION_BITS's order. */
+export function namedPermissions(bits: bigint): CommandPermission[] {
+  return COMMAND_PERMISSION_NAMES.filter(name => (bits & COMMAND_PERMISSION_BITS[name]) === COMMAND_PERMISSION_BITS[name]);
+}
+
+/**
+ * A member's permissions by name, as memberPermissions gives them: the server's owner and an Administrator have every
+ * one; otherwise their roles' (@everyone's too), then in a channel its overwrites (reach.ts channelPermissions). In a
+ * channel they can't view they have none (Discord's rule: View Channel comes first).
+ */
+export function memberPermissions(guild: { id: Snowflake; owner: Snowflake }, roles: Array<{ id: Snowflake; permissions?: string }>,
+  member: { id: Snowflake; roles: Snowflake[] }, overwrites: RawOverwrite[] | null): CommandPermission[] {
+  if (member.id === guild.owner) return [...COMMAND_PERMISSION_NAMES];
+  const bits = channelPermissions(guild.id, roles.map(role => ({ id: role.id, permissions: role.permissions ?? "0" })), member, overwrites ?? []);
+  if (bits & Permissions.ADMINISTRATOR) return [...COMMAND_PERMISSION_NAMES];
+  if (overwrites && !(bits & Permissions.VIEW_CHANNEL)) return [];
+  return namedPermissions(bits);
+}
 /** The ones a channel's overwrite takes (the rest are the server's). */
 export const CHANNEL_PERMISSION_NAMES: readonly ChannelPermission[] = Object.freeze([
   "view", "send", "history", "react", "attach", "embed", "threads", "createThreads", "externalEmojis", "useCommands", "connect", "speak",
@@ -178,6 +213,8 @@ export function checkThreadOptions(value: unknown): ThreadOptions & { private: b
   return {
     name: text(given.name, "name", MANAGE_LIMITS.name), private: privately, members: ids(given.members, "members", MANAGE_LIMITS.threadMembers),
     ...(message ? { message } : {}), ...(autoArchive !== undefined ? { autoArchive: autoArchive as ThreadOptions["autoArchive"] } : {}),
+    // A forum post's first message: checked as a message where the thread is made.
+    ...(given.post !== undefined && given.post !== null ? { post: given.post as NonNullable<ThreadOptions["post"]> } : {}),
   };
 }
 
@@ -406,6 +443,25 @@ export function channelInfo(raw: {
   };
 }
 
+/**
+ * A server's channels as listChannels gives them, in the order Discord's channel list shows them: those in no category
+ * first, then each category followed by its channels (text before voice), each by position.
+ */
+export function channelListing<T extends ChannelInfo>(channels: T[]): T[] {
+  const categories = new Map(channels.filter(c => c.type === "category").map(c => [c.id, c]));
+  const spoken = (c: ChannelInfo) => (c.type === "voice" || c.type === "stage" ? 1 : 0);
+  const key = (c: ChannelInfo): number[] => {
+    if (c.type === "category") return [1, c.position, 0, 0];
+    const category = c.category ? categories.get(c.category) : undefined;
+    return category ? [1, category.position, 1, spoken(c), c.position] : [0, 0, 0, spoken(c), c.position];
+  };
+  return [...channels].sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+    return BigInt(a.id) < BigInt(b.id) ? -1 : 1;
+  });
+}
+
 /** A moderation call's options: its reason, trimmed. */
 export function checkModeration(value: unknown): ModerationOptions {
   const given = value === undefined || value === null ? {} : record(value, "options");
@@ -503,33 +559,41 @@ export function checkRoleEdit(value: RoleEdit | unknown): { body: RoleBody; posi
 }
 
 /** A role from Discord's REST API as `listRoles` gives it. */
-export const guildRole = (raw: { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }): GuildRole => ({
+export const guildRole = (raw: { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }): GuildRole => ({
   id: raw.id, name: raw.name, color: raw.color ?? 0, position: raw.position ?? 0, hoist: raw.hoist === true, mentionable: raw.mentionable === true, managed: raw.managed === true,
+  permissions: namedPermissions(bitsFrom(raw.permissions)),
 });
+
+/** Discord's permission bits from its string (none when absent or not a number). */
+function bitsFrom(value: string | undefined): bigint {
+  try { return BigInt(value || "0"); } catch { return 0n; }
+}
 
 /** A member from Discord's REST API as `fetchMember` gives it. */
 export function guildMember(raw: {
-  user: { id: Snowflake; username: string; global_name?: string | null; avatar?: string | null; bot?: boolean }; nick?: string | null; avatar?: string | null; roles?: Snowflake[]; joined_at?: string;
+  user: RawUser; nick?: string | null; avatar?: string | null; roles?: Snowflake[]; joined_at?: string;
   communication_disabled_until?: string | null;
 }, guild: Snowflake): GuildMember {
   const joined = raw.joined_at ? Date.parse(raw.joined_at) : NaN;
   const until = raw.communication_disabled_until ? Date.parse(raw.communication_disabled_until) : NaN;
+  const tag = serverTag(raw.user);
   return {
     id: raw.user.id, name: raw.nick || raw.user.global_name || raw.user.username, avatar: avatarUrl(raw.user, raw, guild), bot: raw.user.bot === true, roles: raw.roles ?? [],
-    joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}),
+    joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}), ...(tag ? { serverTag: tag } : {}),
   };
 }
 
 /** A message from Discord's REST API as `fetchMessages` gives it. */
 export function fetchedMessage(raw: RawMessage & { timestamp?: string; edited_timestamp?: string | null }): FetchedMessage {
   const attachments = attachmentsOf(raw);
+  const embeds = embedsOf(raw);
   const at = raw.timestamp ? Date.parse(raw.timestamp) : NaN;
   const edited = raw.edited_timestamp ? Date.parse(raw.edited_timestamp) : NaN;
   const replyTo = raw.message_reference?.message_id;
   return {
     id: raw.id, content: raw.content ?? "", author: { id: raw.author.id, name: displayName(raw.author, raw.member), avatar: avatarUrl(raw.author, raw.member, raw.guild_id), bot: raw.author.bot === true },
     at: Number.isFinite(at) ? at : 0, ...(Number.isFinite(edited) ? { editedAt: edited } : {}), ...(replyTo ? { replyTo } : {}),
-    ...(attachments.length ? { attachments } : {}),
+    ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}),
   };
 }
 

@@ -211,9 +211,11 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
   assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
-  assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, /already runs another bot/);
+  // The bot it runs is named, with what to do instead: "move that one back first" was resent to create_bot (#361's kin).
+  const runs = new RegExp(`^Error: Pebble runs @pebble \\(${pebble}\\) already, and an app runs one bot\\. To change @pebble, open_bot it\\. .*Don't call create_bot with this app again\\.$`);
+  assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, runs);
   // The app's name in `app` is that app.
-  assert.match((await tool("create_bot", { description: "x", app: "pebble" })).value, /already runs another bot/);
+  assert.match((await tool("create_bot", { description: "x", app: "pebble" })).value, runs);
   const bosApp = apps.add({ username: "Bo App", owner: USERS.bo.id });
   assert.equal((await api(bo, "POST", "/api/apps", { token: bosApp.token })).status, 200);
   assert.match((await tool("create_bot", { description: "x", app: bosApp.id })).value, /No such Discord application/);
@@ -380,9 +382,11 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   assert.match((await tool("publish_bot", { bot: "dicey-bot", version: version.version }, { key: "pub-2", approvedBy: byAna })).value, /Pass the bot's id/);
 
   // Approved by the person: released, once, however often camelRun calls with that key.
-  const published = await tool("publish_bot", { bot: dice, version: version.version, summary: "First release" }, { key: "pub-1", approvedBy: byAna });
+  const published = await tool("publish_bot", { bot: dice, version: version.version, summary: "First release", label: "1.0" }, { key: "pub-1", approvedBy: byAna });
   assert.equal(published.error, false, published.value);
   assert.deepEqual([published.value.bot, published.value.version.version, published.value.version.released, published.value.unsavedDraft], [{ id: dice, name: "dicey-bot" }, version.version, true, false]);
+  // Its label, given with the release (#499).
+  assert.equal(published.value.version.label, "1.0");
   assert.equal((await named(dice)).releasedVersion, version.version);
   assert.deepEqual([published.value.channels, published.value.nowhere], [1, undefined]);
   // In no channel: it answers nobody yet, which the result says, and that the app's card adds it.
@@ -433,6 +437,11 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
   // Kept once, and small: the bot and the version's number.
   assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
+  // Changed and taken off later, without a card; a bad one is the tool's error.
+  assert.equal((await tool("label_version", { bot: dice, version: version.version, label: "1.0-rc" })).value.version.label, "1.0-rc");
+  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "10" })).value, /isn't only digits/);
+  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "1.0" }, { as: asBo })).value, /No bot/);
+  assert.equal((await tool("label_version", { bot: dice, version: version.version, label: null })).value.version.label, null);
   // An actor's approval is the person's too; the draft has changes it leaves out.
   const draft = camelRun.volumes.get(await draftVolume(dice))!;
   draft.files.set("/bot.ts", { content: Buffer.from("// changed"), version: ++draft.seq });

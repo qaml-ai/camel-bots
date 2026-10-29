@@ -1,4 +1,5 @@
 import type { Snowflake } from "../types.ts";
+import { SAFETY_DEFAULTS, type SafetyLimits } from "../shared/safety-limits.ts";
 
 /**
  * The moderation breaker: a hard stop on a bot's destructive actions, in the host at call time (host.ts `#act`). A bot
@@ -10,15 +11,20 @@ import type { Snowflake } from "../types.ts";
  * It counts the ledger (discord_actions, summing `n`), from before Discord is asked. What a kind costs:
  *   members: each member banned or kicked;
  *   channels: each channel deleted that the bot didn't make;
+ *   roles: each role deleted that the bot didn't make (deleteRole with `manageRoles`);
  *   messages: each of other people's messages deleted (a bulk delete counts every message);
  *   joins: each person added to a server (addToServer): not destructive, but pulling people into servers en masse is
- *     the abuse the feature invites, so it trips the same way.
+ *     the abuse the feature invites, so it trips the same way;
+ *   voice: each member moved to another voice channel or disconnected (moveMember with `moveMembers`): emptying calls
+ *     over and over is that feature's abuse;
+ *   ranks: each Roblox group rank changed (ctx.roblox.setRank with `robloxRanks`): demoting a whole group is its abuse.
  * An action counts once its name is in DESTRUCTIVE.
  *
  * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
- * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _MESSAGES and _COOLOFF_MIN.
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE, _RANKS and _COOLOFF_MIN. A bot's
+ * owner can raise a kind's limit for that bot (src/shared/safety-limits.ts; `withOwnerLimits`).
  */
-export type DestructiveKind = "members" | "channels" | "messages" | "joins";
+export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins" | "voice" | "ranks";
 
 /** The ledger's actions that destroy something, and what kind. */
 export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
@@ -27,7 +33,11 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   deleteMessage: "messages",
   deleteMessages: "messages",
   deleteChannel: "channels",
+  deleteServerRole: "roles",
   addToServer: "joins",
+  moveMember: "voice",
+  disconnectMember: "voice",
+  robloxRank: "ranks",
 });
 
 export interface BreakerLimits {
@@ -42,7 +52,7 @@ export interface BreakerLimits {
 export const BREAKER_DEFAULTS: BreakerLimits = Object.freeze({
   windowMin: 10,
   cooloffMin: 30,
-  max: Object.freeze({ members: 20, channels: 5, messages: 500, joins: 50 }),
+  max: SAFETY_DEFAULTS.breaker,
 });
 
 /** The limits, with the environment's overrides (positive whole numbers; anything else keeps the default). */
@@ -58,10 +68,27 @@ export function breakerLimits(env: Record<string, string | undefined> = {}): Bre
     max: {
       members: over("MODERATION_BREAKER_MEMBERS", max.members),
       channels: over("MODERATION_BREAKER_CHANNELS", max.channels),
+      roles: over("MODERATION_BREAKER_ROLES", max.roles),
       messages: over("MODERATION_BREAKER_MESSAGES", max.messages),
       joins: over("MODERATION_BREAKER_JOINS", max.joins),
+      voice: over("MODERATION_BREAKER_VOICE", max.voice),
+      ranks: over("MODERATION_BREAKER_RANKS", max.ranks),
     },
   };
+}
+
+/**
+ * The node's limits with a bot's own (its owner's, src/shared/safety-limits.ts): for each kind its owner raised above
+ * the default, the higher of the two; the others stay the node's (an env override lowering one holds for every bot).
+ */
+export function withOwnerLimits(limits: BreakerLimits, own: SafetyLimits | null): BreakerLimits {
+  if (!own) return limits;
+  const max = { ...limits.max };
+  for (const kind of Object.keys(max) as DestructiveKind[]) {
+    const raised = own.breaker[kind] ?? 0;
+    if (raised > SAFETY_DEFAULTS.breaker[kind]) max[kind] = Math.max(max[kind], raised);
+  }
+  return { ...limits, max };
 }
 
 /** A tripped breaker: what tripped it, and until when the bot's destructive actions are refused. */
@@ -77,8 +104,8 @@ export interface BreakerTrip {
 /** The ledger's actions of one kind. */
 export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
 
-const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", messages: "deletes of other people's messages", joins: "adding people to servers" };
-const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", messages: "messages deleted", joins: "people added to servers" };
+const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice", ranks: "Roblox rank changes" };
+const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice", ranks: "Roblox ranks changed" };
 
 /** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
 export function stoppedActions(): string {
@@ -93,5 +120,5 @@ export const tripReason = (trip: Pick<BreakerTrip, "kind" | "max">, windowMin: n
 export function breakerMessage(trip: BreakerTrip, limits: BreakerLimits, now = Date.now()): string {
   const minutes = Math.max(1, Math.ceil((trip.until.getTime() - now) / 60_000));
   return `camel bots stopped this bot's ${stoppedActions()} for ${minutes} more min (until ${trip.until.toISOString()}): ${tripReason(trip, limits.windowMin)}, ` +
-    "its limit against runaway bots. Everything else still works (messages, timeouts, roles)";
+    "its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)";
 }

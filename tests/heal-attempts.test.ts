@@ -451,8 +451,6 @@ test("safeInput: what a bot was asked, never who asked or a message's text", () 
   const file = { id: "400000000000000005", name: "map.png", url: "https://cdn.discordapp.com/x", contentType: "image/png", size: 2048 };
   const cmd: CommandEvent = { ...base, kind: "command", name: "roll", options: { sides: 20, file }, interaction: { id: "1", token: "t" } };
   assert.deepEqual(safeInput(capturePayload(cmd)), { kind: "command", command: "roll", options: { sides: 20, file: { file: "map.png", contentType: "image/png", size: 2048 } } });
-  // A grouped one with its group, as a preview takes it (two groups may each have a `setup`).
-  assert.deepEqual(safeInput(capturePayload({ ...cmd, name: "setup", group: "verify", options: {} })), { kind: "command", command: "verify setup", options: {} });
   const form: InteractionEvent = { ...base, kind: "interaction", customId: "signup", modal: "join", fields: { why: "fun" }, values: ["a"], interaction: { id: "2", token: "t" } };
   assert.deepEqual(safeInput(capturePayload(form)), { kind: "interaction", customId: "signup", values: ["a"], modal: "join", fields: { why: "fun" } });
   const message: MessageEvent = { ...base, kind: "message", message: { id: "3", content: "my secret plan", mentionsBot: true, attachments: [{ ...file, voice: { seconds: 4 } }] } };
@@ -462,6 +460,10 @@ test("safeInput: what a bot was asked, never who asked or a message's text", () 
   const alarm: ScheduleEvent = { bot: "b1", at: 1, kind: "schedule", name: "daily", guild: null, channel: null, user: null, scheduledAt: 1, firedAt: 1, data: { n: 1 } };
   assert.deepEqual(safeInput(capturePayload(alarm)), { kind: "schedule", schedule: "daily", data: { n: 1 } });
   assert.deepEqual(safeInput({ kind: "command", bot: "b1", at: 1, truncated: 40_000 }), { kind: "command", truncated: true });
+  // A grouped command (and its form) by group and name, as a preview takes it again: /giveaway create isn't /ember create.
+  assert.deepEqual(safeInput(capturePayload({ ...cmd, name: "create", group: "giveaway", options: {} })), { kind: "command", command: "giveaway create", options: {} });
+  assert.deepEqual(safeInput(capturePayload({ ...base, kind: "interaction", customId: "create", group: "ember", fields: { n: "x" }, interaction: { id: "2", token: "t" } })),
+    { kind: "interaction", customId: "ember create", fields: { n: "x" } });
 });
 
 test("failureGroups: a bot's failures by version, event and error shape, most first, with up to 2 safe example inputs", async () => {

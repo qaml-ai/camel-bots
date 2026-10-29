@@ -34,7 +34,7 @@ test("Versions: roll back to an older one after a confirm", { tag: "@smoke" }, a
   await expect(rows.nth(0)).toContainText("Version 3Live");
   await expect(rows.nth(0)).toContainText("/quizzy trivia, /quizzy score, /quizzy help");
   // The first predates kept code: nothing to roll back to.
-  await expect(rows.nth(2).getByRole("button")).toHaveCount(0);
+  await expect(rows.nth(2).getByRole("button", { name: "Roll back" })).toHaveCount(0);
 
   await rows.nth(1).getByRole("button", { name: "Roll back" }).click();
   const confirm = page.getByRole("group", { name: "Roll back to version 2?" });
@@ -52,6 +52,34 @@ test("Versions: roll back to an older one after a confirm", { tag: "@smoke" }, a
   await expect(page.getByText("quizzy is back on version 2's code, as version 4")).toBeVisible();
   await expect(rows.nth(0)).toContainText("Version 4Live");
   await expect(rows.nth(0)).toContainText("from version 2's code");
+});
+
+test("Versions: a label beside a version's number, unique per bot, changed or taken off later (#499)", async ({ page }) => {
+  const panel = await open(page, "bot_quizzy", "seeded", "Versions");
+  const rows = panel.getByRole("listitem");
+  await rows.nth(0).getByRole("button", { name: "Add label" }).click();
+  const form = page.getByRole("form", { name: "Label version 3" });
+  const input = form.getByRole("textbox", { name: "Label" });
+  await expect(input).toBeFocused();
+  // Only digits would read as a version's number.
+  await input.fill("2");
+  await expect(form.getByRole("alert")).toContainText("isn't only digits");
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+  await input.fill("2.0");
+  await page.keyboard.press("Enter");
+  await expect(form).toHaveCount(0);
+  await expect(rows.nth(0)).toContainText("Version 32.0Live");
+
+  await rows.nth(1).getByRole("button", { name: "Add label" }).click();
+  const second = page.getByRole("form", { name: "Label version 2" });
+  await second.getByRole("textbox", { name: "Label" }).fill("2.0");
+  await second.getByRole("button", { name: "Save" }).click();
+  await expect(second.getByRole("alert")).toContainText("Version 3 of this bot is labelled 2.0 already");
+  await second.getByRole("button", { name: "Cancel" }).click();
+
+  await rows.nth(0).getByRole("button", { name: "Edit label" }).click();
+  await page.getByRole("form", { name: "Label version 3" }).getByRole("button", { name: "Remove" }).click();
+  await expect(rows.nth(0)).toContainText("Version 3LiveAdd label");
 });
 
 test("Versions: publish a newer one", async ({ page }) => {

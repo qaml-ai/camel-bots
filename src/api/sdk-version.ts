@@ -31,8 +31,11 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-10-29", what: "Twitch: the manifest's `twitch`, the `twitch` event (go-live alerts), `ctx.twitch` (follow, stream, clips, videos; `read_guide` twitch)" },
+  { date: "2026-10-29", what: "voice from code: `ctx.voice.say`, `prompt`; `playAudio` with `ctx.voice.play` and `audio` (MP3, Ogg Opus, WAV) (`read_guide` voice)" },
+  { date: "2026-10-29", what: "`ctx.files.read`/`info`: a file's bytes (8 MiB) and a picture's size; ctx.fetch files to 20 MiB; mov and mkv attach (`read_sdk_reference`)" },
+  { date: "2026-10-29", what: "`event.group` on commands and their forms' submits: two groups may share a command name (`giveaway create`, `ember create`) (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`ctx.sql.transaction` nests: one inside another is a savepoint, whose throw undoes only its writes (`read_sdk_reference`)" },
-  { date: "2026-10-28", what: "`event.group` on commands: two groups may each have a command of one name (`mod setup`, `verify setup`) (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`ctx.discord.fetchMember` needs no manifest flag: a staff check by role asks servers for nothing (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
   { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },

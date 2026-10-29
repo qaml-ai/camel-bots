@@ -16,9 +16,9 @@ import {
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
-import { ROLE_PERMISSION_BITS } from "./manage.ts";
+import { COMMAND_PERMISSION_BITS } from "./manage.ts";
 import { modalProblems } from "./modals.ts";
-import { MODAL_NAME } from "./validate.ts";
+import { COMMAND_NAME_CHARS, COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "./validate.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 import { discordFailure } from "./apps.ts";
 
@@ -34,8 +34,6 @@ export class ManifestError extends Error {
 type ManifestCommand = NonNullable<BotManifest["commands"]>[number];
 type ManifestOption = NonNullable<ManifestCommand["options"]>[number];
 
-/** Discord's rule for chat-input names, as the runtime's manifest schema has it: lowercase letters (any script), digits, - and _. */
-const COMMAND_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
 const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   string: OptionType.STRING,
   integer: OptionType.INTEGER,
@@ -48,12 +46,7 @@ const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   attachment: OptionType.ATTACHMENT,
 };
 
-/** What a command's `requires` names, in Discord's bits: a role's permissions, Manage Server and Administrator. */
-export const COMMAND_PERMISSION_BITS: Readonly<Record<CommandPermission, bigint>> = Object.freeze({
-  ...ROLE_PERMISSION_BITS,
-  manageServer: Permissions.MANAGE_GUILD,
-  administrator: Permissions.ADMINISTRATOR,
-});
+export { COMMAND_PERMISSION_BITS };
 
 /** Each as Discord's apps say it, for "You need … to use it". */
 const PERMISSION_LABELS: Readonly<Record<CommandPermission, string>> = Object.freeze({
@@ -170,24 +163,17 @@ export function manifestProblems(manifest: BotManifest): string[] {
   const commands = manifest.commands ?? [];
   if (!Array.isArray(commands)) return ["commands must be an array"];
   problems.push(...commandLayoutProblems(commands));
-  // A name is unique within its group (`mod setup` and `verify setup` are two); a command's form submits with its name
-  // alone, so one with a form has a name no other command has.
-  const names = new Set<string>();
-  const counts = new Map<string, number>();
-  for (const command of commands) if (typeof command?.name === "string") counts.set(command.name, (counts.get(command.name) ?? 0) + 1);
+  const paths = new Set<string>();
   for (const [i, command] of commands.entries()) {
     const at = `commands[${i}]${typeof command?.name === "string" ? ` (${command.name})` : ""}`;
-    const key = `${typeof command?.group === "string" ? command.group : ""} ${command?.name}`;
-    if (typeof command?.name !== "string" || !COMMAND_NAME.test(command.name)) problems.push(`${at}: the name must be 1-32 lowercase letters, digits, - or _`);
-    else if (names.has(key)) problems.push(`${at}: the name is used twice${typeof command.group === "string" ? ` in group ${command.group}` : ""}`);
-    else {
-      names.add(key);
-      if (command.modal !== undefined && counts.get(command.name)! > 1) problems.push(`${at}: it opens a form, whose submit carries only its name, and another command has that name too: rename one`);
-    }
+    // A command is its group and name: /giveaway create and /ember create are two, as on Discord.
+    if (!isCommandName(command?.name)) problems.push(`${at}: the name must be ${COMMAND_NAME_RULE}`);
+    else if (paths.has(commandPath(command))) problems.push(`${at}: /${commandPath(command)} is used twice`);
+    else paths.add(commandPath(command));
     if (typeof command?.description !== "string" || command.description.length < 1 || command.description.length > Limits.commandDescription) {
       problems.push(`${at}: the description must be 1-${Limits.commandDescription} characters`);
     }
-    if (command?.group !== undefined && (typeof command.group !== "string" || !COMMAND_NAME.test(command.group))) problems.push(`${at}: the group must be 1-32 lowercase letters, digits, - or _`);
+    if (command?.group !== undefined && !isCommandName(command.group)) problems.push(`${at}: the group must be ${COMMAND_NAME_RULE}`);
     const options = command?.options ?? [];
     if (!Array.isArray(options)) {
       problems.push(`${at}: options must be an array`);
@@ -197,7 +183,7 @@ export function manifestProblems(manifest: BotManifest): string[] {
     const optionNames = new Set<string>();
     for (const [j, option] of options.entries()) {
       const oat = `${at}.options[${j}]`;
-      if (typeof option?.name !== "string" || !COMMAND_NAME.test(option.name)) problems.push(`${oat}: the name must be 1-32 lowercase letters, digits, - or _`);
+      if (!isCommandName(option?.name)) problems.push(`${oat}: the name must be ${COMMAND_NAME_RULE}`);
       else if (optionNames.has(option.name)) problems.push(`${oat}: the name ${option.name} is used twice`);
       else optionNames.add(option.name);
       if (typeof option?.description !== "string" || option.description.length < 1 || option.description.length > Limits.commandDescription) {
@@ -270,14 +256,34 @@ export function manifestProblems(manifest: BotManifest): string[] {
   return problems;
 }
 
-/** The custom id of a manifest modal: `m:` so a bot's own component ids (`b:`) can never produce one. */
-export function modalCustomId(bot: string, command: string): string {
-  return `m:${bot}:${command}`;
+/** A command as people type it after the bot's: its group first when it has one (`giveaway create`). Its identity in a manifest. */
+export const commandPath = (command: { name: string; group?: string }) => command.group ? `${command.group} ${command.name}` : command.name;
+
+/**
+ * The command `name` names, and `group` when given (one with no group when it is undefined). Lenient where only a name
+ * is known (`lenient`: a form opened before commands could share a name, a preview's shorthand): the ungrouped command
+ * so named, else the only one.
+ */
+export function findCommand<C extends { name: string; group?: string }>(commands: readonly C[] | undefined, name: string, group?: string, lenient = false): C | undefined {
+  const named = (commands ?? []).filter((command) => command.name === name);
+  const exact = named.find((command) => command.group === group);
+  return exact ?? (lenient && group === undefined && named.length === 1 ? named[0] : undefined);
 }
 
-export function parseModalCustomId(customId: string): { bot: string; command: string } | null {
-  const m = /^m:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32})$/u.exec(customId);
-  return m ? { bot: m[1]!, command: m[2]! } : null;
+/**
+ * The custom id of a manifest modal: `m:` so a bot's own component ids (`b:`) can never produce one; a grouped
+ * command's has its group (`m:<bot>:<group>:<command>`), as two groups may have a command of the same name.
+ */
+export function modalCustomId(bot: string, command: string, group?: string): string {
+  return group === undefined ? `m:${bot}:${command}` : `m:${bot}:${group}:${command}`;
+}
+
+const MODAL_CUSTOM_ID = new RegExp(`^m:([A-Za-z0-9_-]{1,64}):(?:([${COMMAND_NAME_CHARS}]{1,32}):)?([${COMMAND_NAME_CHARS}]{1,32})$`, "u");
+
+/** A modal's custom id read back: `group` when the id has one (a form opened before ids had it has none). */
+export function parseModalCustomId(customId: string): { bot: string; command: string; group?: string } | null {
+  const m = MODAL_CUSTOM_ID.exec(customId);
+  return m ? { bot: m[1]!, command: m[3]!, ...(m[2] ? { group: m[2] } : {}) } : null;
 }
 
 function optionDef(option: ManifestOption): RawCommandOptionDef {
@@ -532,21 +538,6 @@ export function registrationDetail(bot: string, error: unknown, app?: Snowflake)
     : discordFailure("Discord refused them", error, app);
   return `Discord didn't take ${bot}'s slash commands (${why}), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.`;
 }
-
-/**
- * The manifest command `typed` names: its name, or its group and name ("mod setup"), which a name two groups have needs.
- * Undefined when none has it; a sentence saying how to name it when several do.
- */
-export function commandNamed<C extends { name: string; group?: string }>(commands: readonly C[], typed: string): C | string | undefined {
-  const [first, second] = typed.trim().split(/\s+/);
-  if (second !== undefined) return commands.find((c) => c.group === first && c.name === second);
-  const named = commands.filter((c) => c.name === first);
-  if (named.length <= 1) return named[0];
-  return `${named.length} commands are named ${first}: say which with its group first (${named.map((c) => JSON.stringify(commandLabel(c))).join(", ")})`;
-}
-
-/** How a command is named with its group: "mod setup", or "roll". */
-export const commandLabel = (command: { name: string; group?: string }) => (command.group ? `${command.group} ${command.name}` : command.name);
 
 /**
  * A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries, and

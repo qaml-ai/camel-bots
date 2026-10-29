@@ -4,10 +4,11 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
+import { TWITCH_OFF_RELEASE, TWITCH_WEBHOOK_PATH, Twitch, TwitchApi } from "./twitch.ts";
 import type { AgentEvent, AuthorizedEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
-  createInteractionHandler, gatewayHandler, globalAllowance, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
+  AppGateways, ASK_PREFIX, BotChatBreaker, CommandRegistrar, DiscordApps, DiscordRest, DmAsks, DmChat, DmCounts, DM_PREFIX, Gateway, GatewayLeases, SHARED_UNIT, PgBotDirectory, PgGatewayState, Personas, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, joinLimiter, pingLimiter, botCommand, createAppInteractionHandler, sharedIntents, withoutRefusedIntent,
+  HostError, Intents, PresenceBudget, PresenceFeed, Presences, routePresence, createInteractionHandler, gatewayHandler, globalAllowance, leaveGuild, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type BuilderVia, type RawMessage, type TokenVault, appInstallUrl,
   InteractionType, MessageFlags, ResponseType, shardOf,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
@@ -33,9 +34,13 @@ import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
+import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
+import { PresenceReader } from "./presence.ts";
+import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
+import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { createApi } from "../api/api.ts";
 import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -69,6 +74,9 @@ import { channelAs, postAsBot } from "../discord/post-as.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
+import { Roblox } from "./roblox.ts";
+import { RobloxLinks } from "./roblox-links.ts";
+import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
 import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
 
@@ -217,6 +225,12 @@ export interface NodeConfig {
    */
   bioTest?: boolean;
   /**
+   * The shared app's gateway asks for the Presence intent (when its flags say Discord granted it), so its bots with
+   * `presence` read members' presences and hear them change (src/discord/presences.ts). Off unless true
+   * (SHARED_PRESENCE=on): asking without Discord's grant would close the gateway (4014).
+   */
+  sharedPresence?: boolean;
+  /**
    * The alert-triage agent's tool server at /ops/triage/mcp (src/ops/triage.ts; docs/operations/triage-agent.md), with
    * `web`: off without it, and then the route is a 404. `github`: the camel-triage GitHub App's credentials and the one
    * repository it files issues in. `writes` is dry-run unless set (TRIAGE_WRITES): nothing reaches GitHub. `digest`:
@@ -235,9 +249,21 @@ export interface NodeConfig {
    * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
    */
   voice?: { webhookSecret: string; joinTimeoutMs?: number };
+  /**
+   * Twitch for bots (src/app/twitch.ts; TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, TWITCH_EVENTSUB_SECRET): ctx.twitch,
+   * and the manifest's `twitch` through EventSub webhooks at /webhooks/twitch (needs `web`, for its public URL). Off
+   * without it: ctx.twitch says so, a release with `twitch` is refused, and the webhook route is a 404.
+   */
+  twitch?: { clientId: string; clientSecret: string; eventsubSecret: string; apiBase?: string; authBase?: string; fetch?: typeof globalThis.fetch; intervalMs?: number };
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
+  /**
+   * ctx.roblox and camel's Roblox link page (src/app/roblox.ts, src/api/roblox-link.ts), on with `web`. `oauth`: camel's
+   * Roblox OAuth app (ROBLOX_CLIENT_ID, ROBLOX_CLIENT_SECRET): without it the page links by a profile code only. The
+   * bases point Roblox's hosts at fakes (tests).
+   */
+  roblox?: { oauth?: { clientId: string; clientSecret: string }; apiBase?: string; oauthBase?: string };
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
@@ -386,11 +412,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const threads = new ThreadMap({ rest });
   // Shared-app bots' webhook personas in servers with other camel bots (src/discord/personas.ts): they need the token
   // vault (for the webhooks' tokens) and the public URL (Discord fetches bots' pictures from it).
+  // Bots' secrets (ctx.secrets), sealed by the apps' vault: without one, there are none.
+  const secrets = config.apps ? new BotSecrets({ db, vault: config.apps.vault }) : undefined;
   const personas = directory instanceof PgBotDirectory && config.apps && config.web
     ? new Personas({ db, rest, applicationId: config.discord.applicationId, vault: config.apps.vault, publicUrl: config.web.publicUrl, threads })
     : undefined;
   const versions = new Versions(db);
   const schedules = new Schedules(db);
+  const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? 1;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
@@ -419,6 +448,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
   const outbound = new Outbound(config.outbound);
+  // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
+  const roblox = config.web
+    ? { client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl }
+    : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
   const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
@@ -432,6 +465,24 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
   }) : undefined;
+  // Members' presences (src/discord/presences.ts): kept by the gateway node holding the connection (the shared app's
+  // shard's, with SHARED_PRESENCE, or an own app's: AppGateways, made below), and read from any node.
+  const presenceBudget = new PresenceBudget();
+  const sharedPresences = new WeakMap<Gateway, Presences>();
+  const presenceReader = new PresenceReader({
+    db, node: config.node, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId,
+    local: (app, guild, user) => {
+      if (app !== config.discord.applicationId) return appGateways?.presence(app, guild, user) ?? null;
+      for (const shared of sharedGateways.values()) {
+        const shard = shared.shardFor(guild);
+        if (!shard?.live) continue;
+        const presences = sharedPresences.get(shared);
+        if (!presences) return Promise.reject(new HostError("Discord hasn't given camel's shared app its Presence intent yet: connect the bot's own app to read statuses"));
+        return presences.read(guild, user, (op, d) => shard.command(op, d));
+      }
+      return null;
+    },
+  });
   // What happens in people's DMs with the shared app, by day: where they went, and what bots sent there.
   const dms = new DmCounts(db);
   // Who they talk to there, the bots' buttons and the switch box (src/discord/dm-chat.ts). A bot's Chat in DMs click goes
@@ -440,14 +491,23 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     rest, directory, db, dms, applicationId: config.discord.applicationId, dispatch: (event: InteractionEvent): Promise<void> => interactionInbox(event),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
   });
+  // Twitch for bots: its alerts run through the inbox (made below, before Twitch can post).
+  const twitch: Twitch | undefined = config.twitch && config.web ? new Twitch({
+    db, node: config.node, api: new TwitchApi(config.twitch), eventsubSecret: config.twitch.eventsubSecret,
+    callbackUrl: new URL(TWITCH_WEBHOOK_PATH, config.web.publicUrl).toString(), dispatch: (key, events): Promise<boolean> => inbox.accept(key, events),
+    ...(config.twitch.intervalMs ? { intervalMs: config.twitch.intervalMs } : {}),
+  }) : undefined;
   const dispatcher = new Dispatcher({
-    node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
-    outbound,
+    node: config.node, db, store, versions, schedules, webhooks, internalSecret: config.internalSecret, pool, dms, dmChat,
+    ...(twitch ? { twitch } : {}),
+    outbound, ...(secrets ? { secrets } : {}),
     ai,
+    ...(roblox ? { roblox } : {}),
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
+      presence: (app, guild, user) => presenceReader.read(app, guild, user), ...(config.sharedPresence ? { sharedPresence: true } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
@@ -483,10 +543,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     botCommand(profile, stored.manifest);
     // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
     const prepared = await agents.prepare(bot, profile.name, stored.manifest);
+    if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
     await transaction(db, async sql => {
       await versions.release(bot, version, sql, healBase);
       await schedules.sync(bot, stored.manifest, sql);
+      // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
+      if (twitch) await twitch.sync(bot, stored.manifest, sql);
+      else await sql.query("delete from twitch_follows where bot = $1", [bot]);
+      await webhooks.sync(bot, stored.manifest, sql);
     });
+    twitch?.kick();
     await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
     // Its calls follow the new manifest (one that stops listening leaves): in the background, as the release is done.
@@ -539,6 +605,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
     if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
+    if (path === "/internal/presence") return json(await presenceReader.handle(body));
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
@@ -554,6 +621,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     return new Response("not found", { status: 404 });
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let robloxLink: RobloxLinkPages | undefined;
   let reports: IssueReports | undefined;
   let help: Help | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
@@ -593,7 +661,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     firstUsers = hellos;
     const bots: Bots = new Bots({
       voiceLibrary: new CamelRun(camelRun),
-      db, journey, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
+      db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
@@ -605,6 +673,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       },
       drafts,
       ...(voice ? { voice } : {}),
+      ...(secrets ? { secrets } : {}),
       firstUsers: hellos,
     });
     builder = new Builder({
@@ -618,6 +687,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.bioTest ? { bioTest: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderTemplates === false ? { templates: false } : {}),
+      ...(twitch ? { twitch: true } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       credits,
@@ -698,9 +768,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         check: files => bots.checkDraft({ files, problems: [], ignored: [] }),
         exportDatabase: async bot => new Uint8Array(await dispatcher.exportDatabase(bot)),
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
+        ...(secrets ? { secrets: (bot: string) => secrets.host(bot) } : {}),
       });
     }
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
+    robloxLink = roblox && robloxLinkPages({
+      links: roblox.links, roblox: roblox.client, publicUrl: config.web.publicUrl, seal: value => auth.seal(value), unseal: value => auth.unseal(value),
+      discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
+      ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
+    });
+    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -743,15 +819,21 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/hooks/")) return accepting ? webhooks.receive(request, (key, events, sql) => inbox.prepare(key, events, sql)) : new Response("draining", { status: 503 });
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     if (path === "/webhooks/camelrun") return voice ? voice.webhook(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    if (path === TWITCH_WEBHOOK_PATH) return twitch && accepting ? twitch.webhook(request) : new Response(twitch ? "draining" : "not found", { status: twitch ? 503 : 404, headers: { "cache-control": "no-store" } });
     if (path === GITHUB_TOKEN_PATH) return triage ? triage.exchange(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);
     if (answered) return answered;
+    if (robloxLink && path.startsWith(LINK_PATH)) {
+      const linking = await robloxLink.handle(request);
+      if (linking) return linking;
+    }
     if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) return previewFiles.serve(path.slice("/preview-files/".length));
     const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
     if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });
@@ -790,8 +872,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (response.status >= 500 && accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: response.status }, config.node);
     return response;
   };
-  // A test channel's file uploads take up to a file's limit; everything else a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20, closing: () => !accepting }));
+  // A test channel's file uploads take up to a file's limit, a webhook its body's; everything else a megabyte.
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -828,6 +910,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const leaseTickMs = config.gatewayLeases?.tickMs ?? 2_000;
   // The shared app's connections here, by unit: "all" (static shards: one Gateway for them all), or each leased shard's.
   const sharedGateways = new Map<string, Gateway>();
+  // Members' presence changes on the shared app's shards, gathered into `presence` events (SHARED_PRESENCE).
+  let sharedFeed: PresenceFeed | undefined;
+  let presenceWatch: NodeJS.Timeout | undefined;
   const gateway = {
     get shards() { return [...sharedGateways.values()].flatMap(shared => shared.shards); },
     shardFor: (guild: string) => {
@@ -843,6 +928,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   started.push(() => {
     accepting = false;
     clearTimeout(sharedTimer);
+    clearInterval(presenceWatch);
+    sharedFeed?.stop();
     for (const shared of sharedGateways.values()) shared.stop();
   });
   if (config.discord.gateway !== false) {
@@ -859,14 +946,38 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
       ...(builderDm ? { builder: (message: RawMessage, via: BuilderVia) => builderDm!.receive(message, via) } : {}), ...(asks ? { asks } : {}),
+      // Bots bound to a server before camel was in it (their sync was skipped: Missing Access) get their commands now.
+      joined: async guild => {
+        const { created, updated, deleted, errors } = await registrar.syncGuild(guild);
+        console.log(JSON.stringify({ type: "guild_joined_sync", guild, created, updated, deleted, errors: errors.length }));
+      },
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;
-    voice?.attachShared({
-      gateway: () => gateway, rest,
-      botUserId: () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; }),
-    });
-    let intents = sharedIntents(await readFlags());
+    const sharedBotUser = () => sharedUser ??= rest.get<{ id: string }>("/users/@me").then(user => user.id, error => { sharedUser = undefined; throw error; });
+    voice?.attachShared({ gateway: () => gateway, rest, botUserId: sharedBotUser });
+    // SHARED_PRESENCE: presences only in the servers where a shared-app bot asks for them (its released manifest's
+    // `presence`), read again every minute; the rest of what Discord sends is dropped as it comes.
+    const sharedPresence = config.sharedPresence === true;
+    let presenceGuilds = new Set<string>();
+    if (sharedPresence) {
+      const watched = async () => {
+        const { rows } = await db.query<{ guild: string }>(`select distinct g.guild from discord_bindings g join discord_bots b using (bot)
+          where b.app is null and (b.manifest->>'presence')::boolean`);
+        presenceGuilds = new Set(rows.map(row => row.guild));
+        for (const shared of sharedGateways.values()) sharedPresences.get(shared)?.prune();
+      };
+      await watched().catch(error => console.error(JSON.stringify({ type: "presence_guilds_failed", error: (error as Error).message })));
+      presenceWatch = setInterval(() => void watched().catch(error => console.error(JSON.stringify({ type: "presence_guilds_failed", error: (error as Error).message }))), 60_000);
+      sharedFeed = new PresenceFeed({
+        deliver: async (change, key) => {
+          const events = await routePresence(directory, await sharedBotUser(), change, presenceBudget);
+          if (events.length) await inbox.submit(key, events);
+        },
+        onError: error => console.error(JSON.stringify({ type: "presence_event_failed", error: (error as Error).message })),
+      });
+    }
+    let intents = sharedIntents(await readFlags(), sharedPresence);
     let dropping = false;
     // Each unit's shards, to connect it again (with fewer intents).
     const unitShards = new Map<string, { totalShards?: number; shardIds?: number[] }>();
@@ -874,7 +985,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const shared = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...options });
       sharedGateways.set(unit, shared);
       unitShards.set(unit, options);
+      const presences = (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ watch: guild => presenceGuilds.has(guild) }) : null;
+      if (presences) sharedPresences.set(shared, presences);
       shared.on("dispatch", (type: string, data: unknown) => {
+        // The busiest dispatch by far, read for presences only.
+        if (type === "PRESENCE_UPDATE") {
+          const change = presences?.observe(type, data);
+          if (change) sharedFeed?.push("shared", change, presences!);
+          return;
+        }
+        presences?.observe(type, data);
         voice?.dispatch(config.discord.applicationId, type, data);
         const done = handle(type, data);
         handling.add(done);
@@ -893,7 +1013,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         dropping = true;
         void (async () => {
           const flags = await readFlags();
-          const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags));
+          const next = withoutRefusedIntent(intents) & (flags === null ? ~0 : sharedIntents(flags, sharedPresence));
           if (next === intents) return;
           console.error(JSON.stringify({ type: "gateway_intents_dropped", from: intents, to: next }));
           intents = next;
@@ -952,7 +1072,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
             console.error(JSON.stringify({ type: "gateway_take_failed", unit, error: (error as Error).message }));
           });
         }
-        if (changed) await voice?.register();
+        if (changed) await registerGateways();
       };
       const loop = () => {
         sharedTick = tick().catch(error => console.error(JSON.stringify({ type: "gateway_lease_failed", error: (error as Error).message })))
@@ -966,6 +1086,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them; leased, each
   // gateway node holds its share.
   let appGateways: AppGateways | undefined;
+  const registerGateways = () => voice ? voice.register() : registerGateway(db, config.node, gateway.shards, Boolean(appGateways));
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (leased || (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0))))) {
     // Before any GUILD_CREATE: own-app bots in servers they aren't placed in yet get every channel there (or stay out
@@ -973,7 +1094,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     await placeUnplaced(db, directory)
       .then(placed => console.log(JSON.stringify({ type: "auto_bound_backfill", ...placed })))
       .catch(error => console.error(JSON.stringify({ type: "auto_bound_backfill_failed", error: (error as Error).message })));
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState, presenceBudget,
       unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), bots: botMessages,
       // Leased, a reconcile is also how this node takes apps another drained or gave: every lease tick.
       ...(leases ? { leases, intervalMs: leaseTickMs } : {}), ...appGatewayOptions,
@@ -982,13 +1103,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     appGateways.start();
     started.push(() => appGateways!.stop());
   }
-  // Where other nodes send their bots' joins: the Discord connections this node holds.
-  await voice?.register();
+  // Where other nodes send their bots' joins and presence reads: the Discord connections this node holds.
+  await registerGateways();
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
   serverProfiles?.start();
   inbox.start();
+  twitch?.start();
   turns.start();
   builderDm?.start();
   asks?.start();
@@ -1042,6 +1164,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
     // Done keys (and what given-up events held) last at most a day: 23 hours, plus up to this hourly tick.
+    void db.query("delete from webhook_budgets where day < current_date - 1").catch(() => {});
     void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void gatewayState.prune(24 * 3600_000)
@@ -1099,6 +1222,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     scheduler.stop();
     serverProfiles?.stop();
     inbox.stop();
+    twitch?.stop();
     asks?.stop();
   };
   return {
@@ -1119,6 +1243,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       sharedGateways.clear();
+      // The next nodes gather the presence changes Discord sends them.
+      sharedFeed?.stop();
       // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
       await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       phase("gateways_released");

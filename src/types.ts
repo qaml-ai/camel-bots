@@ -4,6 +4,9 @@
  * `BotHost`, which the storage and Discord parts implement pieces of.
  */
 
+import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
+import type { RobloxLink } from "./app/roblox-links.ts";
+
 export type Snowflake = string;
 
 /** What every event carries. */
@@ -11,8 +14,11 @@ export interface EventBase {
   bot: string;
   guild: Snowflake | null;
   channel: Snowflake;
-  /** `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who (a reaction's removal). */
-  user: { id: Snowflake; name: string; avatar?: string };
+  /**
+   * `avatar`: their picture's URL on Discord's CDN (their server avatar first); absent only where Discord doesn't say who
+   * (a reaction's removal). `serverTag`: the server tag their profile shows, when Discord sends one.
+   */
+  user: { id: Snowflake; name: string; avatar?: string; serverTag?: ServerTag };
   /** Epoch ms. */
   at: number;
   /**
@@ -30,7 +36,7 @@ export interface EventBase {
 export interface MessageEvent extends EventBase {
   kind: "message";
   message: {
-    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[];
+    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[];
     /**
      * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
      * wrote it, when one did; `webhook` when it came through one; its chain depth.
@@ -49,9 +55,13 @@ export interface Attachment {
   voice?: { seconds: number };
 }
 
-/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's own). */
+/**
+ * Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's
+ * own), or an event's file's bytes (`data`: a voice recording's).
+ */
 export interface AudioInput {
-  url: string;
+  url?: string;
+  data?: Uint8Array;
   name?: string;
   contentType?: string;
   /** Its length when Discord gave one (a voice message's): the cost is checked against the budget first. */
@@ -63,7 +73,7 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
-  /** Its group, when it is in one (`/<bot> mod ban`: "mod"): two groups may each have a command of one name. */
+  /** Its group's name when it is in one (`/giveaway create`): two groups may each have a command of the same name. */
   group?: string;
   /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
   options: Record<string, string | number | boolean | Attachment>;
@@ -93,6 +103,8 @@ export interface InteractionEvent extends EventBase {
    * the command's name.
    */
   customId: string;
+  /** A grouped command's form, submitted: the command's group (`customId` is its name). */
+  group?: string;
   /**
    * A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. A form a
    * select opened: what was chosen there (ids unnamed).
@@ -119,6 +131,30 @@ export interface InteractionEvent extends EventBase {
    * shared app, and they talk to this bot there now.
    */
   dmOpened?: true;
+}
+
+/**
+ * An inbound POST to one of the bot's webhook URLs (src/app/webhooks.ts). Its body crosses once, as `rawBody` (base64):
+ * the runtime gives code the bytes and their UTF-8 text.
+ */
+export interface WebhookEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "webhook";
+  /** The hook's name. */
+  name: string;
+  method: string;
+  /** Lowercase names; hop-by-hop, credential and proxy headers left out. */
+  headers: Record<string, string>;
+  query: Record<string, string[]>;
+  contentType: string | null;
+  rawBody: string;
+  receivedAt: number;
+  guild: null; channel: null; user: null;
+}
+export interface WebhookHost {
+  create(name: string): Promise<{ name: string; url: string }>;
+  list(): Promise<Array<{ name: string; url: string }>>;
+  rotate(name: string): Promise<{ name: string; url: string }>;
+  remove(name: string): Promise<void>;
 }
 
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
@@ -175,6 +211,45 @@ export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
   member: { bot: boolean; joinedAt?: number };
 }
 
+/** A member's status and activities as Discord shows them (ctx.discord.getPresence; the manifest's `presence`). */
+export interface MemberPresence {
+  /** "offline" also for someone invisible, or not in the server. */
+  status: "online" | "idle" | "dnd" | "offline";
+  /** Their custom status's text, null when none (its emoji is the custom activity's). */
+  customStatus: string | null;
+  /** What Discord shows they are doing, up to 5: playing, listening, the custom status (type "custom")… */
+  activities: PresenceActivity[];
+}
+
+/**
+ * A member's custom status changed, or they came online or went offline, in one of the bot's servers (the manifest's
+ * `presence`; Discord's Presence intent). Switches between online, idle and do not disturb alone, and activities alone (a
+ * new song), aren't changes: ctx.discord.getPresence reads them. A member's changes within 10 s are one event, and a bot
+ * gets at most PRESENCE_EVENTS_PER_MINUTE (more are dropped). `user.name` is "" (Discord doesn't say it here).
+ */
+export interface PresenceEvent extends Omit<EventBase, "channel" | "guild"> {
+  kind: "presence";
+  guild: Snowflake;
+  channel: null;
+  /** As it is now. */
+  presence: MemberPresence;
+  /** As it was. */
+  before: MemberPresence;
+}
+
+/** One activity: `name` is the game or app ("Custom Status" for a custom one); texts at most 128 characters. */
+export interface PresenceActivity {
+  type: "playing" | "streaming" | "listening" | "watching" | "custom" | "competing" | "other";
+  name: string;
+  /** A custom status's text; a song's artist, a game's party state. */
+  state?: string;
+  details?: string;
+  /** A stream's link. */
+  url?: string;
+  /** A custom status's emoji: Unicode as it is, a custom one as `<:name:id>`. */
+  emoji?: string;
+}
+
 /**
  * Someone edited a message in one of the bot's channels (the manifest's `edits`): its new text as Discord gives it. Its
  * text before isn't kept anywhere (a bot that wants it keeps its messages itself); edits by bots never arrive.
@@ -182,7 +257,7 @@ export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
 export interface MessageEditedEvent extends EventBase {
   kind: "messageEdited";
   /** `editedAt`: epoch ms. */
-  message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[] };
+  message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[]; embeds?: ReceivedEmbed[] };
 }
 
 /**
@@ -244,6 +319,39 @@ export interface SpeechEvent extends Omit<EventBase, "guild"> {
   startedAt?: number;
 }
 
+/**
+ * A recording of a voice call (ctx.voice.record, the manifest's `recordVoice`; src/app/voice.ts): its Ogg Opus files,
+ * kept by camelRun until `expiresAt` (RECORDING.retentionDays), each the event's file (its `handle`) where the code got it.
+ */
+export interface VoiceRecording {
+  id: string;
+  guild: Snowflake;
+  /** The voice channel recorded. */
+  channel: Snowflake;
+  /** mixed: one file, everyone mixed; speakers: a file each, the bot's own speech among them. */
+  tracks: "mixed" | "speakers";
+  seconds: number;
+  /** stopped: ctx.voice.record.stop (or a new version without recordVoice); maxMinutes, maxSize: its limits; callEnded: the bot left the call. */
+  endedBy: "stopped" | "maxMinutes" | "maxSize" | "callEnded";
+  startedAt: number;
+  /** When camelRun deletes its files (epoch ms). */
+  expiresAt: number;
+  files: RecordingFile[];
+}
+/** One of a recording's files: Ogg Opus. `speaker`: whose track (tracks speakers; the bot's own id for its speech). */
+export interface RecordingFile { name: string; contentType: "audio/ogg"; size: number; seconds: number; speaker?: Snowflake; handle?: string; error?: string }
+
+/**
+ * A recording the bot started ended without its code stopping it (its limits, or the call ended): its files, for the
+ * `recording` handler (the manifest's `recordVoice`). One stopped by ctx.voice.record.stop is that call's answer instead.
+ */
+export interface RecordingEvent extends Omit<EventBase, "user" | "guild"> {
+  kind: "recording";
+  guild: Snowflake;
+  user: null;
+  recording: VoiceRecording;
+}
+
 /** What an audit log entry did, by Discord's action type (AUDIT_ACTIONS); "other" for the rest (its `type` says which). */
 export type AuditAction =
   | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
@@ -284,6 +392,26 @@ export interface AuditEvent extends Omit<EventBase, "channel" | "guild" | "user"
   user: { id: Snowflake; name: string } | null;
   entry: AuditEntry;
 }
+
+/**
+ * A Twitch channel the bot hears went live or offline (the manifest's `twitch`, and ctx.twitch.follow; src/app/twitch.ts),
+ * from camel's Twitch app's EventSub webhooks. Not in a server or a channel: the bot posts with ctx.discord.send.
+ */
+export interface TwitchEvent extends Omit<EventBase, "channel" | "guild" | "user"> {
+  kind: "twitch";
+  guild: null;
+  channel: null;
+  user: null;
+  action: TwitchAction;
+  /** The Twitch channel: its user id, login (lowercase), display name, page and picture (when Twitch said). */
+  streamer: { id: string; login: string; name: string; url: string; avatar?: string };
+  /**
+   * online: the stream, with its title and game as the channel had them a moment after it started (absent when
+   * Twitch didn't answer in time). `type` is Twitch's: "live" for a live broadcast.
+   */
+  stream?: { id: string; type: string; startedAt: number; thumbnail: string; title?: string; game?: string };
+}
+export type TwitchAction = "online" | "offline";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -328,7 +456,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -338,14 +466,23 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook",
 };
+
+/**
+ * An embed on a message a bot received or read back (a bot's, or a link's preview), in a sent embed's shape, so it can
+ * be sent again; with its author and time (ISO 8601), which a bot's own embeds don't set.
+ */
+export interface ReceivedEmbed {
+  title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>;
+  footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string }; author?: { name: string; url?: string }; timestamp?: string;
+}
 
 /**
  * A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids):
@@ -462,6 +599,7 @@ export type SqlRow = Record<string, SqlValue>;
  * trust arguments.
  */
 export interface BotHost {
+  webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
     send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
@@ -512,10 +650,26 @@ export interface BotHost {
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+    /**
+     * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
+     * them for its owner or an Administrator, none in a channel they can't view. null when they aren't in the server.
+     * With `moderation` or `roles`.
+     */
+    memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
+    /**
+     * Any of the bot's servers' channels and categories its app can view (null: the event's server, or the bot's only
+     * one), as getChannel gives one, in Discord's order: needs nothing in the manifest. Changing them keeps its rules.
+     */
+    listChannels(guild: Snowflake | null): Promise<ChannelInfo[]>;
     /** Any of the bot's servers (null: the event's, or the bot's only one): its name, icon, owner, member and boost counts. */
     getServer(guild: Snowflake | null): Promise<ServerInfo>;
     /** Its members (the manifest's `members`: Discord's Server Members intent), by id, a page at a time. */
     listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]>;
+    /**
+     * A member's status, custom status and activities (the manifest's `presence`: Discord's Presence intent), in one of
+     * its servers (null: the event's, or the bot's only one).
+     */
+    getPresence(user: Snowflake, guild: Snowflake | null): Promise<MemberPresence>;
     /** Its invites and their uses (the manifest's `invites`: Manage Server). */
     listInvites(guild: Snowflake | null): Promise<Invite[]>;
     /** Its audit log, newest first (the manifest's `audit`: View Audit Log). */
@@ -530,6 +684,16 @@ export interface BotHost {
      * `roles` too). `added` false: they were in it already.
      */
     addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions): Promise<{ added: boolean }>;
+    /**
+     * Leave one of the bot's servers: its own app leaves it; on the shared app only this bot is removed from it (the
+     * camel app never leaves). `left` false when it wasn't in it.
+     */
+    leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /**
+     * Move a member in voice to another voice channel of the server, or (null) disconnect them (the manifest's
+     * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
+     */
+    moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options: ModerationOptions): Promise<void>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -546,8 +710,11 @@ export interface BotHost {
     commit(depth?: number): Promise<void>;
     rollback(depth?: number): Promise<void>;
   };
-  /** `bytes`: a body that isn't text (a picture, a PDF), as it was; `body` is then "". */
-  fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }>;
+  /**
+   * `bytes`: a body that isn't text (a picture, a PDF), as it was; `body` is then "". `maxBytes`: the most such a body
+   * may be, when less than the host's own cap (the room the event's files have).
+   */
+  fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: string; bytes?: Uint8Array }>;
   /**
    * `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see.
    * `deadline` (epoch ms): when the call gives up, so the handler still has time to answer within its event's.
@@ -555,8 +722,8 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }, options?: { deadline?: number }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
-  /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */
-  images: { generate(request: ImageRequest): Promise<GeneratedImage> };
+  /** An image camelRun makes (or edits), billed to the bot's daily AI budget. `deadline` (epoch ms): as `ai`'s. */
+  images: { generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage> };
   /**
    * Typed answers with probabilities from camelRun's decision model, billed to the bot's daily AI budget as `ai` is.
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.
@@ -581,16 +748,89 @@ export interface BotHost {
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
     /** Cut off what its voice model is saying: `guild` the event's, or the bot's only call, when null. */
     stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
+    /** Say `text` word for word in its call's voice (camelRun's text to speech), after what it is saying (`interrupt`: now). */
+    say(text: string, options: { guild: Snowflake | null; interrupt?: boolean }): Promise<{ queued: number }>;
+    /** Its voice model speaks up on its own about `instructions`. */
+    prompt(instructions: string, options: { guild: Snowflake | null; interrupt?: boolean }): Promise<{ queued: number }>;
+    /** Play audio in its call (the manifest's `playAudio`): an https URL camelRun reads as it plays, or a file's bytes. */
+    play(source: { url: string } | { bytes: Uint8Array }, options: { guild: Snowflake | null; title?: string; next?: boolean; volume?: number }): Promise<{ track: string; position: number }>;
+    /** What its call plays and has waiting, after `action` and `volume` when given. */
+    audio(options: { guild: Snowflake | null; action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState>;
     /** The calls the bot is in now. */
     list(): Promise<Array<{ guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }>>;
+    /**
+     * Recording its call (the manifest's `recordVoice`): `guild` the event's, or the bot's only call, when null. The
+     * files' bytes are fetched by name (`file`), into the event's files. Absent where recording is off.
+     */
+    record?: {
+      start(guild: Snowflake | null, options?: unknown): Promise<{ id: string; guild: Snowflake; channel: Snowflake; tracks: "mixed" | "speakers"; maxMinutes: number }>;
+      stop(guild: Snowflake | null): Promise<VoiceRecording>;
+      get(id: string): Promise<VoiceRecording>;
+      delete(id: string): Promise<{ deleted: boolean }>;
+      file(id: string, name: string): Promise<Uint8Array>;
+    };
   };
+  /**
+   * Roblox (ctx.roblox; src/app/roblox-host.ts): public reads cached per node, the Roblox accounts people linked on
+   * camel's link page, and rank changes (the manifest's `robloxRanks`). Absent where it isn't set up.
+   */
+  roblox?: RobloxHost;
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
     stop(name: string | null, key: string): Promise<void>;
     reset(name: string | null, key: string): Promise<void>;
   };
+  /**
+   * Twitch (src/app/twitch.ts): reads through camel's Twitch app, cached, and the channels the bot hears go live (the
+   * manifest's `twitch`). Absent where Twitch isn't set up (TWITCH_CLIENT_ID and the rest).
+   */
+  twitch?: TwitchHost;
   log(level: "info" | "warn" | "error", message: string): void;
+  /**
+   * The bot's secrets (ctx.secrets; src/app/bot-secrets.ts): their names, and the values of those a ctx.fetch carries
+   * (src/runtime/secrets.ts). Absent where secrets are off (no vault): ctx.secrets is empty.
+   */
+  secrets?: {
+    names(): Promise<string[]>;
+    values(names: readonly string[]): Promise<Record<string, string>>;
+  };
 }
+
+/** ctx.twitch: `login` is a channel's login (or its twitch.tv link). */
+export interface TwitchHost {
+  channel(login: string): Promise<TwitchChannel | null>;
+  stream(login: string): Promise<TwitchStream | null>;
+  clips(login: string, options: { days?: number; limit?: number }): Promise<TwitchClip[]>;
+  videos(login: string, options: { type?: "all" | "archive" | "highlight" | "upload"; limit?: number }): Promise<TwitchVideo[]>;
+  follow(login: string): Promise<{ followed: boolean }>;
+  unfollow(login: string): Promise<{ unfollowed: boolean }>;
+  following(): Promise<TwitchFollow[]>;
+}
+
+/** A Twitch channel: who it is, and what it streams (its title and game, live or not). */
+export interface TwitchChannel {
+  id: string; login: string; name: string; url: string; avatar: string; description: string;
+  /** "partner", "affiliate" or "". */
+  broadcasterType: string;
+  /** Epoch ms. */
+  createdAt: number;
+  title: string; game: string; tags: string[]; language: string;
+}
+
+/** A live stream: `thumbnail` a 1280x720 picture of it, refreshed every few minutes. */
+export interface TwitchStream {
+  id: string; login: string; name: string; url: string; title: string; game: string; viewers: number;
+  /** Epoch ms. */
+  startedAt: number;
+  thumbnail: string; tags: string[]; language: string; mature: boolean;
+}
+
+export interface TwitchClip { id: string; url: string; title: string; creator: string; views: number; createdAt: number; thumbnail: string; seconds: number }
+
+export interface TwitchVideo { id: string; url: string; title: string; type: string; createdAt: number; seconds: number; views: number; thumbnail: string }
+
+/** A channel the bot hears: from its manifest or its code's follow; `status` whether camel hears it yet. */
+export interface TwitchFollow { login: string; from: "manifest" | "follow"; status: "listening" | "pending" | "not_found" }
 
 /** A thread in one of the bot's channels: private (the default) or public; `message` starts a public one from a message. */
 export interface ThreadOptions {
@@ -601,6 +841,8 @@ export interface ThreadOptions {
   message?: Snowflake;
   /** Minutes without messages before it archives itself: 60, 1440 (the default), 4320 or 10080. */
   autoArchive?: 60 | 1440 | 4320 | 10080;
+  /** A forum's or media channel's post: its first message (its name when left out). */
+  post?: OutgoingMessage | string;
 }
 
 /** A channel in one of the bot's servers (text by default): private (the default) to the bot, `members` and `roles`. */
@@ -697,7 +939,12 @@ export interface GuildRole {
   mentionable: boolean;
   /** A bot's or an integration's: nobody assigns it. */
   managed: boolean;
+  /** What it allows, by name (any other bit left out): `administrator` is every permission. */
+  permissions: CommandPermission[];
 }
+
+/** A server tag someone shows on their profile (Discord's "primary guild"): its text, its server, and its badge's URL. */
+export interface ServerTag { text: string; guild: Snowflake; badge?: string }
 
 /** A server member, as fetchMember gives it. */
 export interface GuildMember {
@@ -712,6 +959,8 @@ export interface GuildMember {
   joinedAt: number;
   /** Epoch ms, while they are timed out. */
   timedOutUntil?: number;
+  /** The server tag their profile shows, when they show one. */
+  serverTag?: ServerTag;
 }
 
 /** A server, as getServer gives it: counts are Discord's estimates (`members`, `online`), as its invite screens show. */
@@ -776,6 +1025,7 @@ export interface FetchedMessage {
   editedAt?: number;
   replyTo?: Snowflake;
   attachments?: Attachment[];
+  embeds?: ReceivedEmbed[];
 }
 
 /** `agent.send`'s options, as the bridge checked them. */
@@ -822,6 +1072,9 @@ export interface BotStorage {
 }
 
 /** A bot version's manifest: what the edge registers and the scheduler runs. */
+/** What ctx.voice.audio tells: the track playing (where it is), those waiting, the volume, whether it is paused. */
+export type VoiceAudioState = { playing: { id: string; title: string | null; positionMs: number } | null; queue: Array<{ id: string; title: string | null }>; volume: number; paused: boolean };
+
 export interface BotManifest {
   commands?: Array<{
     name: string;
@@ -829,7 +1082,7 @@ export interface BotManifest {
     options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[]; channelTypes?: ChannelKind[] }>;
     /**
      * Under a group: `/<bot> <group> <name>` on the shared app, `/<group> <name>` on an own app (src/discord/commands.ts,
-     * COMMAND_LIMITS). A name is unique within its group: an event's `group` and `name` name one.
+     * COMMAND_LIMITS). Two groups may each have a command of the same name: an event's `group` and `name` name one.
      */
     group?: string;
     /** Answer privately: only the user who ran the command sees the replies. */
@@ -853,7 +1106,7 @@ export interface BotManifest {
     requires?: CommandPermission[];
     /**
      * Open this form instead of running the bot (a command with a modal has no options): its own, or one of `modals`
-     * by name. Its submit is an `InteractionEvent` with `customId` the command's name and the fields' values.
+     * by name. Its submit is an `InteractionEvent` with `customId` the command's name (`group` its group's) and the fields' values.
      */
     modal?: BotModal | string;
   }>;
@@ -864,6 +1117,7 @@ export interface BotManifest {
   modals?: Record<string, BotModal>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
+  webhooks?: Array<{ name: string }>;
   /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
   agents?: Record<string, BotAgentConfig>;
   /**
@@ -919,6 +1173,30 @@ export interface BotManifest {
    * sees that when publishing and adding it.
    */
   manageChannels?: boolean;
+  /**
+   * It edits and deletes any role in its servers below the app's own (ctx.discord.editRole, deleteRole), not only those
+   * it made: its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
+   */
+  manageRoles?: boolean;
+  /**
+   * Its messages ping @everyone and @here (validate.ts ALLOWED_MENTIONS pings users only), at most
+   * MANAGE_LIMITS.everyonePingsPerHour per channel: its servers are asked for Mention Everyone, and the owner sees that
+   * when publishing and adding it.
+   */
+  mentionEveryone?: boolean;
+  /** Its messages ping the roles they mention: those anyone may mention, or any with Mention Everyone. */
+  mentionRoles?: boolean;
+  /**
+   * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers are
+   * asked for Move Members (and Connect), and the owner sees that when publishing and adding it.
+   */
+  moveMembers?: boolean;
+  /**
+   * It changes people's ranks in Roblox groups (ctx.roblox.setRank) through Open Cloud, with an API key the group's
+   * owner saved as one of the bot's secrets: the owner sees that when publishing. Each change counts toward the
+   * moderation breaker (src/discord/breaker.ts, kind `ranks`).
+   */
+  robloxRanks?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**
@@ -927,6 +1205,12 @@ export interface BotManifest {
    * (Discord reviews apps by the users they reach); an own app switches it on in its portal.
    */
   members?: boolean;
+  /**
+   * It reads members' statuses and custom statuses (ctx.discord.getPresence) and hears them change (the `presence`
+   * handler): Discord's Presence intent, which an own app switches on in its portal; on the shared app only once
+   * Discord grants it (SHARED_PRESENCE). The owner sees that when publishing and adding it.
+   */
+  presence?: boolean;
   /** It hears members join, leave and move between voice channels in its servers (the `voice` handler). */
   voice?: boolean;
   /** The realtime voice, before the saved Voice setting; a join option overrides it. */
@@ -940,9 +1224,21 @@ export interface BotManifest {
   listen?: boolean;
   /**
    * With `listen`: it talks in its calls through a realtime voice model that hears the call and answers aloud as the
-   * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too.
+   * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too. Its code can
+   * have it say words (ctx.voice.say) or speak up (ctx.voice.prompt).
    */
   speak?: boolean;
+  /**
+   * With `listen`: it records the calls it is in when its code asks (ctx.voice.record): camel posts in the voice
+   * channel's chat when a recording starts and stops, and to people who join while it records. The owner sees it when
+   * publishing.
+   */
+  recordVoice?: boolean;
+  /**
+   * With `speak`: its code plays audio in its calls (ctx.voice.play: music, sounds, from URLs or files), which the owner
+   * sees when publishing it (it is noisy, and only audio the owner has the rights to may be played).
+   */
+  playAudio?: boolean;
   /**
    * Removed with realtime voice: refused when a version is saved (src/runtime/voice-removed.ts), ignored in a version
    * released before.
@@ -976,6 +1272,11 @@ export interface BotManifest {
    * for Create Invite. Own app only, with its client secret and camel's redirect.
    */
   joinServers?: boolean;
+  /**
+   * The Twitch channels it hears go live and offline (the `twitch` handler; src/app/twitch.ts): their logins (100 at
+   * most, with those its code follows), and which events (`online` alone by default). ctx.twitch.follow adds more.
+   */
+  twitch?: { channels?: string[]; events?: TwitchAction[] };
 }
 
 export interface BotAgentConfig {
@@ -1055,4 +1356,19 @@ export interface EventOutcome {
   /** A tool event's result: what its `run` returned. */
   result?: unknown;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
+}
+
+/** The host's side of ctx.roblox (src/app/roblox-host.ts). Ids are Roblox's; `user` in `linked` is a Discord user. */
+export interface RobloxHost {
+  user(idOrName: number | string): Promise<RobloxUser | null>;
+  users(ids: Array<number | string>): Promise<RobloxUser[]>;
+  avatar(user: number | string, options: { type?: AvatarType; size?: number }): Promise<string | null>;
+  groups(user: number | string): Promise<RobloxMembership[]>;
+  group(group: number | string): Promise<RobloxGroup | null>;
+  game(game: number | string, options: { place?: boolean }): Promise<RobloxGame | null>;
+  /** The Roblox account `user` (a Discord user: the event's, or a member of a server the bot shares with them) linked. */
+  linked(user: Snowflake): Promise<RobloxLink | null>;
+  /** camel's link page. */
+  linkUrl(): Promise<string>;
+  setRank(group: number | string, user: number | string, role: number | string, options: { reason?: string; secret?: string; guild?: Snowflake }): Promise<RankChange>;
 }

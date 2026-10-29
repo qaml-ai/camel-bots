@@ -1,4 +1,5 @@
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
+import { labelProblem } from "@shared/version-label";
 import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
@@ -15,6 +16,7 @@ import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
+import { safetyLimitsProblem, safetyLimitsRaised } from "@shared/safety-limits";
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
 function chime(hz: number): Blob {
@@ -104,9 +106,16 @@ function statusOf(entry: MockBot): Bot["status"] {
 }
 function versionView(entry: MockBot, version: MockVersion): Version {
   return {
-    version: version.version, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] },
+    version: version.version, label: version.label ?? null, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] },
     releasedBy: version.files ? { id: ME.id, name: ME.name } : null, hasSources: !!version.files, rolledBackFrom: version.rolledBackFrom ?? null,
   };
+}
+/** As the server's: a bad label is 400, one another version has (ignoring case) 409 label_taken. */
+function checkLabel(entry: MockBot, label: string, version?: number) {
+  const problem = labelProblem(label);
+  if (problem) throw new ApiError(400, "invalid_request", problem);
+  const taken = entry.versions.find((other) => other.version !== version && other.label?.toLowerCase() === label.toLowerCase());
+  if (taken) throw new ApiError(409, "label_taken", `Version ${taken.version} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
 }
 function versionSources(entry: MockBot, number: number): Record<string, string> {
   const version = entry.versions.find((candidate) => candidate.version === number);
@@ -299,6 +308,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
       actions: named ? [{ type: "reply", message: { content: answer } }] : [],
     }, named ? 0.0012 : 0);
   }
+  if (asked.kind === "webhook") return finish({ outcome: { ok: false, error: "Webhook handlers are not available in this mock", wallMs: 0, logs: [] }, actions: [] });
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
@@ -490,6 +500,8 @@ export const mockApi: Api = {
     idea.botId = bot.id;
     return { bot, created: true };
   },
+  async webhooks() { return []; },
+  async rotateWebhook(_id, name) { return { name, url: "https://bots.example/hooks/test/" + name + "/preview" }; },
   async updateBot(id, patch) {
     await latency();
     fitsRequest(patch);
@@ -515,6 +527,16 @@ export const mockApi: Api = {
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
     if (paused === false || resumeSchedule !== undefined) entry.bot.pausedSchedules = (entry.bot.pausedSchedules ?? []).filter(schedule => paused !== false && schedule.name !== resumeSchedule);
     entry.bot.status = statusOf(entry);
+    touch(entry);
+    return botView(state, entry.bot);
+  },
+  async setSafetyLimits(id, limits) {
+    await latency();
+    fitsRequest(limits);
+    const entry = find(id);
+    const problem = safetyLimitsProblem(limits);
+    if (problem) throw new ApiError(400, "invalid_request", problem);
+    entry.bot.safetyLimits = safetyLimitsRaised(limits) ? { ...structuredClone(limits), setBy: ME.id, setAt: new Date().toISOString() } : undefined;
     touch(entry);
     return botView(state, entry.bot);
   },
@@ -609,18 +631,33 @@ export const mockApi: Api = {
     const entry = find(id);
     return entry.versions.map((version) => versionView(entry, version)).reverse();
   },
-  async release(id, version) {
+  async release(id, version, label) {
     await latency();
     const entry = find(id);
     let target = entry.versions.find((candidate) => candidate.version === version);
     if (version !== undefined && !target) throw new ApiError(404, "not_found", `There's no version ${version}.`);
+    if (label !== undefined) checkLabel(entry, label, version);
     if (!target) {
       if (!entry.commands.length) throw new ApiError(422, "draft_invalid", "Your bot has no commands yet. Ask the builder to make some.");
       target = { version: (entry.versions.at(-1)?.version ?? 0) + 1, createdAt: Date.now(), commands: [...entry.commands], files: { ...entry.files } };
       entry.versions.push(target);
     }
+    if (label !== undefined) target.label = label;
     entry.bot.releasedVersion = target.version;
     entry.bot.status = statusOf(entry);
+    touch(entry);
+    return versionView(entry, target);
+  },
+  async labelVersion(id, version, label) {
+    await latency();
+    const entry = find(id);
+    const target = entry.versions.find((candidate) => candidate.version === version);
+    if (!target) throw new ApiError(404, "not_found", `No version ${version}`);
+    if (label === null) delete target.label;
+    else {
+      checkLabel(entry, label, version);
+      target.label = label;
+    }
     touch(entry);
     return versionView(entry, target);
   },
@@ -682,7 +719,7 @@ export const mockApi: Api = {
     if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
     const before = live?.commands ?? [];
     const commands = { added: entry.commands.filter((name) => !before.includes(name)), removed: before.filter((name) => !entry.commands.includes(name)) };
-    return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
+    return { live: entry.bot.releasedVersion, liveLabel: live?.label ?? null, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
   },
   async nextSteps(id) {
     await latency();
@@ -707,6 +744,29 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async botSecrets(id) {
+    await latency();
+    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt }));
+    return { secrets, max: 10, available: true };
+  },
+  async setBotSecret(id, name, value) {
+    await latency();
+    const entry = find(id);
+    if (!/^[A-Z][A-Z0-9_]*$/.test(name) || name.length > 40) throw new ApiError(400, "invalid_name", "A secret's name is upper-case letters, digits and _, starting with a letter (like STRIPE_KEY)");
+    if (value.trim().length < 4) throw new ApiError(400, "invalid_value", "A secret's value is at least 4 characters");
+    const secrets = (entry.secrets ??= {});
+    if (!(name in secrets) && Object.keys(secrets).length >= 10) throw new ApiError(409, "too_many", "A bot has 10 secrets at most: remove one it doesn't use first");
+    secrets[name] = new Date().toISOString();
+    save(state);
+    return { name, updatedAt: secrets[name] };
+  },
+  async removeBotSecret(id, name) {
+    await latency();
+    const entry = find(id);
+    if (!entry.secrets?.[name]) throw new ApiError(404, "not_found", `No secret ${name}`);
+    delete entry.secrets[name];
+    save(state);
   },
   async serverProfile(id) {
     await latency();

@@ -351,9 +351,13 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
     runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, people_reached_others_7d: 2,
-    last_event: true, paused: false,
+    last_event: true, paused: false, raised_safety_limits: null,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
+  // A bot whose owner raised its safety limits says which.
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, '{"moderationPerMinute": 60, "queue": false, "breaker": {"members": 40}}', $2)`, [mochi.id, EVE.id]);
+  assert.equal(row((await call(access_token, "bots")).structuredContent.rows, "name", "mochi").raised_safety_limits, "60 moderation and role actions a minute, 40 members banned or kicked in 10 minutes");
+  await db.query("delete from bot_safety_limits");
 
   const today = new Date().toISOString().slice(0, 10);
   // Outside the team only: Eve (from reddit), not Miguel nor the reviewer. She managed a server when she signed up.

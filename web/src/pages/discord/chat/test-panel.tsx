@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
-import { isFile } from "@/lib/slash";
+import { commandPath, isFile } from "@/lib/slash";
 import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
@@ -121,7 +121,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     setReplying(null);
   };
   const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
-    const spec = commands.find((candidate) => candidate.name === command);
+    // `command` is its group and name (`giveaway create`), as the server takes it too.
+    const spec = commands.find((candidate) => commandPath(candidate) === command);
     const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
     // As live, someone without the permission it needs is refused before its form opens (#221): the server says so.
     if (spec?.modal && acting.as && spec.requires?.length) return void preview.sendCommand(command, options, acting);
@@ -304,7 +305,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               Only you see this.{" "}
               {commands.length ? (
                 <>
-                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commands[0].name)}</code> or say “{address}”.
+                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code> or say “{address}”.
                 </>
               ) : (
                 `Say “${address}”, or try a command once camel-builder makes one.`

@@ -317,7 +317,7 @@ export default defineModule({ id: "${id}", title: "${id}", manifest: { commands:
   try {
     assert.equal(textOf(lastMessage(await rig.command("verify setup"))), "verify verify setup");
     assert.equal(textOf(lastMessage(await rig.command("mod setup"))), "mod mod setup");
-    assert.throws(() => rig.command("setup"), /2 commands are named setup: say which with its group first/);
+    assert.throws(() => rig.command("setup"), /\/setup is in more than one group \(\/mod setup, \/verify setup\): name it with its group/);
     assert.match(textOf(lastMessage(await rig.command("help"))), /`mod setup` Set up mod[\s\S]*`verify setup` Set up verify/);
   } finally { rig.close(); }
   const flat = await TemplateRig.start(await withProbes([], { mod: setup("mod") }, files => {

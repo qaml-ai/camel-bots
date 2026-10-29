@@ -95,9 +95,9 @@ lets bots do nearly anything a moderator can, so most gaps are camel-bots', not 
 yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
 
 camel-bots' own limits (Discord allows these):
-- No music or sound files in voice: a bot can't play audio there, nor say set words. It can join a call to listen
-  (`listen`: transcripts, a note taker), talk with people through a realtime voice model as its persona (`speak`: a
-  voice character, a companion, a game host), and transcribe voice messages (`ctx.transcribe`).
+- No YouTube, Spotify or SoundCloud in voice (pages, not audio files; no DRM workarounds). A bot plays MP3, Ogg Opus
+  or WAV files and links the owner has rights to (`playAudio`, `read_guide` voice), says set words, and talks with
+  people as a voice character (`speak`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
   `update_app_profile`'s: no rotating status). User installs only on own apps (`userInstall`, answering only), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
@@ -106,8 +106,8 @@ camel-bots' own limits (Discord allows these):
 
 Asked for one of these, answer once, in two lines: camel-bots can't do it yet, and the nearest thing it can, built if
 they want it. Asked again, don't explain again: offer `report_issue` (feedback) so the team counts it.
-- Music or voice: a `/play` that posts the song's link (YouTube, Spotify) with buttons, a queue and now-playing kept in
-  `ctx.sql`; voice time from the `voice` handler; or a voice character that talks in the call (`read_guide` voice).
+- Music from YouTube or Spotify: a `/play` that plays audio files they upload or link (`playAudio`), or posts the
+  song's link with buttons and a queue kept in `ctx.sql`.
 
 Discord's own (say so): 25 options a command and 25 choices an option; 2,000 characters a message; 5 rows of components;
 bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
@@ -118,13 +118,16 @@ button opening a form (`modal`), reaction roles, nicknames and timeouts, member 
 (`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
 log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
 groups, private channels and threads (tickets), reading history, a bot's own name, picture and banner in its servers
-(`set_bot_profile`) and an own app's (`set_app_pictures`).
+(`set_bot_profile`) and an own app's (`set_app_pictures`), re-posting a member's video or file (`ctx.fetch` its `url`, 20
+MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
 
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
 - `members: true` needs no `member` handler (it unlocks `listMembers` too).
+- `listChannels(g?)`; `memberPermissions(g, user, ch?)` (all for admins); `leaveServer(g)`; `moveMember(g, user,
+  voiceCh | null)` with `moveMembers: true`.
 - `voice: true` and a `voice` handler: `event.action` join, leave or move, `event.channel` (null on a leave),
   `event.from`. For voice time, a join for someone already in voice is nothing new (it can repeat after a restart).
 - `boosts: true` and a `boost` handler, from Discord's boost message (the server's system channel must post them):
@@ -157,12 +160,70 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   list, never re-add people who left. Preview: kind `authorized` (`content`: the data, `as`: who); addToServer is
   recorded there, never done.
 
+## Roblox
+
+- Roblox bots (verification, group ranks, roleplay departments, game stats) use `ctx.roblox`, never `ctx.fetch` to
+  roblox.com or a proxy (roproxy): every bot shares camel's addresses and Roblox limits each, so hand-made calls fail
+  when busy. ctx.roblox caches and waits out the limit; a read that still can't throws "try again in N s": say so.
+- Reads (ids are numbers, null when none): `user(id | "username")` (`name`, `displayName`, `description`, `created`,
+  `banned`), `users(ids)` (100 at once), `avatar(id, { type: "headshot" | "bust" | "full", size })` (a PNG URL for a
+  thumbnail), `groups(id)` (each `{ group, role: { name, rank } }`), `rank(id, groupId)` (their role or null),
+  `group(id)` (with `roles`), `game(universeId)` or `game(placeId, { place: true })` (`playing`, `visits`).
+- Verify with camel's link page, never a code the bot checks itself: `const link = await ctx.roblox.linked(event.user)`
+  is the Roblox account they linked (`id`, `name`, `displayName`), or null. When null, reply (ephemeral) with a link
+  button to `await ctx.roblox.linkUrl()` ("Link Roblox") and a "Done" button that checks again. They sign in with
+  Discord and Roblox there once, for every camel bot, and can unlink there. Then give the verified role, set the
+  nickname (`moderation`), or sync group ranks to roles. Previews: everyone is linked to Roblox's account (id 1).
+- `linked` answers for the event's person or members of the bot's servers. A rank sync (a schedule) pages members
+  (`members: true`, `listMembers`), reads `linked` and `rank` for each, and changes roles only when they differ.
+- Rank changes in a group: `robloxRanks: true` and `await ctx.roblox.setRank(groupId, robloxUserId, "Officer" | 100,
+  { reason })` (`guild` when the event has none). The group's owner makes an Open Cloud API key at create.roblox.com
+  (Creations, the group, Open Cloud, API keys: group:write, for that group) and adds it as the bot's secret
+  ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
+  can't give rank 0 or 255, or roles above the key owner's. 30 a minute; past 60 in 10 minutes camel stops it for 30
+  minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
+- Roleplay APIs that aren't Roblox's (ER:LC's, Melonly's) stay on `ctx.fetch` with the person's key in a secret.
+
+## Twitch alerts
+
+- Go-live alerts come from camel's own Twitch app: no Twitch keys (don't ask for a Client-ID or secret), no
+  `ctx.fetch` to Twitch, no polling. The manifest's `twitch: { channels: ["shroud"], events: ["online", "offline"] }`
+  (`online` alone by default) and a `twitch` handler: it runs seconds after a stream starts, once per bot.
+- Streamers picked in Discord: `twitch: {}` and commands calling `ctx.twitch.follow(login)` (a login or twitch.tv
+  link; throws for a channel Twitch doesn't have; `followed` false when it had it) and `unfollow`; `following()` lists
+  them, `status` "pending" for about a minute. 100 channels a bot (the manifest's too), 300 across a person's bots.
+- No server, channel or person, and `ctx.reply` throws: keep where each server wants alerts (and a role to ping) in
+  `ctx.sql` (a `/twitch setup` command), then `ctx.discord.send(channel, ...)` in each. `event.action`;
+  `event.streamer`: `login`, `name`, `url`, `avatar`; online, `event.stream`: `title`, `game`, `thumbnail`
+  (1280x720), `startedAt`, `type` ("live"; else a rerun or premiere). `title` and `game` are absent when Twitch was
+  slow: then `ctx.twitch.stream(login)`.
+- The post: a layout (or embed) with the title, game, `stream.thumbnail` as its picture and a link button to
+  `streamer.url`. Pinging a role needs `mentionRoles: true`, @everyone `mentionEveryone: true`. Offline: edit the live
+  post (keep its id) or say nothing. Twitch can repeat a go-live after a short drop: skip one within 10 minutes.
+- Reads (cached; 60 calls to Twitch a minute a bot): `ctx.twitch.channel(login)` (who, title, game, live or not),
+  `stream(login)` (null when offline; viewers), `clips(login, { days, limit })` (most viewed), `videos(login,
+  { type, limit })` (newest; "archive" is past broadcasts).
+- Preview: kind `twitch` (`content` the login, the manifest's first by default; `action` online or offline): a
+  made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
+
 ## Tickets
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
   reaches its `message` handler. That is how a ticket reads plain messages.
 - Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
   everything. Don't switch between them.
+
+## Outside APIs and their keys
+
+- A key or token for another service (Stripe, Twitch, Gemini) is a secret of the bot's: `request_bot_secret` with
+  its name (`STRIPE_KEY`) shows the person a card to its page, where they paste it. Never in the chat, the code,
+  NOTES.md or the bot's data. 10 a bot.
+- The code reads `ctx.secrets.STRIPE_KEY`: undefined until it's added, so check first and answer with what's
+  missing ("STRIPE_KEY isn't set: its owner adds it on the bot's page"). It is a stand-in that only `ctx.fetch`
+  turns into the key: put it in the URL, a header or the body as it is (`authorization: "Bearer " + key`; Basic auth
+  as `"Basic " + id + ":" + secret`, which ctx.fetch encodes). Logged, replied or stored, it shows the stand-in; it can't be hashed or
+  signed (HMAC). A key the API echoes back is hidden from the bot.
+- Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
 
 ## Forms from selects
 
@@ -191,8 +252,10 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   with `ctx.reply`, or edit or delete the message its button is on. Every other `ctx.discord` call is refused: its app
   isn't there. Make such commands self-contained (a lookup, a game, a card, an AI answer); `event.guild` may be a
   server the bot isn't in. Where the app is installed, the same command runs as any other, with no `context`.
-- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed:
-  someone who wants it needs the bot on its own app (`request_bot_token`). Previews run it as an ordinary command.
+- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed
+  (its "Add to my apps" is /camel's): someone who wants it needs the bot on its own app (`request_bot_token`, then
+  `switch_app`); never say it works there. Preview with `userInstall: true` (the command, or a click on its answer)
+  to run it as from someone's own install. After the release, give them `userInstallUrl` (publish_bot, list_apps).
 
 ## DMs with camelBot
 
@@ -208,43 +271,41 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 ## Talking in voice
 
 A bot can join a voice channel: `listen: true` (its servers are asked for Connect). Alone it is muted and transcribes:
-what people say comes to its `speech` handler as text (a note taker, a moderator). With `speak: true` too (Speak) it
-talks with the people there: the call is realtime, a voice model that hears the call and answers aloud itself, as the
-bot's persona. The code brings it in and out of calls and shapes who it is; it never writes what the bot says. It
-plays no music or sound files.
+what people say comes to its `speech` handler as text. With `speak: true` too (Speak) it talks: a realtime voice
+model hears the call and answers aloud itself, as the bot's persona.
 
-- Talking (`speak`), its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the agent's
-  instructions as who it is and how it talks ("You are Mochi, a cheerful cat who loves fish. Short, playful answers.").
-  For anything beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per
-  server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
+- Its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the
+  instructions as who it is and how it talks ("You are Mochi, a cheerful cat. Short, playful answers."). For anything
+  beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per server's call, key
+  `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
 - **It joins by itself** with `autoJoin: true` (give it to every bot that talks) or voice channel ids: it joins the
-  voice channel a person enters, and leaves once nobody else is there. Left out, only its code joins. It never moves
-  from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
-- `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
-  is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
-  which calls it is in (one per server, any number of servers); `ctx.voice.channelOf(user, guild?)` which voice
-  channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel in the same server moves it.
-  It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect (or Speak) there, or
-  another camel bot is in voice (camel app: one per server): catch it and reply with the message.
-- Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`
-  (how it speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks), `pauseMs` (the
-  pause that ends what someone said), `language`, `vocabulary` (names and words to hear right), `only` (whose speech
-  comes as `speech` events), `ignore` (members never heard).
-- Who it answers (talking): in a group call it answers what is said to it and stays quiet while people talk to each other. With
-  `wakeWords` it answers only turns that name it (its name or a wake word) or come from someone already talking with
-  it: give them when its name is hard to say.
-- A `speech` handler gets transcripts (needed without `speak`, optional with it): `event.text`, `event.user` (`name`
-  "" when Discord didn't say), `event.addressed` (its name or a wake word, or someone talking with it), `event.seconds`,
-  `event.language`, `event.channel` (the voice channel). Use them for notes, a game's score, moderation, in text
-  (`ctx.reply` writes in the voice chat, never spoken). Talking, the model answered already. Other bots' speech never
-  arrives.
-- Gone with realtime voice (check refuses them, saying so): `ctx.voice.say`, `ctx.voice.converse`, a spoken
-  `ctx.reply`, and the manifest's `voiceReplies`, `speechEvents` and `followUpSeconds`.
-  `ctx.voice.stop()` cuts off what it is saying.
-- Previews: kind `speech` (`content`, `as`) runs the speech handler on a transcript. To hear the bot, the person
-  starts a live voice test in the test channel.
-- camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
-  up, or someone disconnecting it; the bot's logs and the voice chat say which. Talking is paid from its AI budget.
+  channel a person enters, and leaves once nobody else is there. It never moves, and waits 10 minutes after `/leave`.
+- `ctx.voice.join(channelId?, options?)` joins (without a channel: the event's person's); camel posts in its chat that
+  it listens. `leave(guild?)`, `list()` (one call per server), `channelOf(user, guild?)` (null: none). It throws,
+  saying why: not a voice channel in its servers, no Connect (or Speak), another camel bot in voice there, or a
+  schedule after an unused call (use `autoJoin`): catch it and reply with the message.
+- Join options: `voice` (left out: the bot's Voice setting), `style` ("Warm, slow, a pirate's accent"), `bargeIn:
+  false` (talks on when someone speaks), `pauseMs`, `language`, `vocabulary` (names to hear right), `only` (whose
+  speech comes as events), `ignore` (members never heard).
+- In a group call it answers what is said to it. With `wakeWords` it answers only turns that name it or come from
+  someone already talking with it.
+- A `speech` handler gets transcripts: `event.text`, `event.user`, `event.addressed`, `event.seconds`,
+  `event.language`, `event.channel`. For notes, scores, moderation, in text (`ctx.reply` writes in the voice chat,
+  never spoken). Other bots' speech never arrives.
+- From code, any event (a command, a schedule, a join), nobody having spoken: `ctx.voice.say(text, { interrupt? })`
+  says it word for word in its voice; `ctx.voice.prompt(instructions)` has the model speak up in its own words. They
+  wait their turn (`interrupt: true` cuts in). `ctx.voice.stop()` cuts off what it says and what waits.
+- Audio (`playAudio: true`): `ctx.voice.play(url | attachment | file, { title?, volume? })` queues MP3, Ogg Opus or WAV
+  files and streams; `ctx.voice.audio.pause()`, `resume()`, `skip()`, `stop()`, `volume(0..1)`, `state()`. Music
+  holds while it talks. Not YouTube, Spotify or SoundCloud pages (no DRM workarounds): only audio the owner has rights
+  to, such as files they upload or link.
+- Gone (check refuses them): `ctx.voice.converse`, a spoken `ctx.reply`, `voiceReplies`, `speechEvents`,
+  `followUpSeconds`.
+- Previews: kind `speech` (`content`, `as`) runs the speech handler; say and play are described. To hear the bot, the
+  person starts a live voice test in the test channel.
+- camel leaves by itself: no one else there for a minute, 30 minutes of silence, 4 hours, the AI budget used up, or
+  someone disconnecting it; the bot's logs and the voice chat say which. Talking and saying are paid from its AI budget;
+  playing audio isn't.
 
 - For a character voice or another realtime provider, `read_guide` voice-character.
 
@@ -305,6 +366,11 @@ Other voice bots, the same way:
   matches its word list in `speech` and acts in text (`ctx.reply` in the voice chat, a timeout with `moderation`).
 - **Game host** (trivia, word games): `speak: true`; its agent's instructions run the game aloud; its tools (or `ctx.sql` through
   them) keep the score, so the model asks the agent to record answers. `vocabulary` with the answers' hard words.
+- **Recorder** (a meeting's audio): `listen: true, recordVoice: true`; `/record` runs `ctx.voice.record.start()`, `/stop`
+  posts `ctx.voice.record.stop()`'s files (`ctx.reply({ files: rec.files })`), and a `recording` handler posts one that
+  ended by itself (its `maxMinutes`, the call ended). One mixed file (about 7 MB an hour), or `tracks: "speakers"`;
+  `ctx.transcribe(rec.files[0])` for text (30 minutes at most). camel tells the channel; tell the owner that asking the
+  people recorded for consent is theirs to do.
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
 
 ## Templates: bots made of modules
@@ -333,3 +399,52 @@ Other voice bots, the same way:
 - Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
   key starts with `guild_id`: one database serves every server.
 - `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.
+
+## Inbound webhooks
+
+Declare `webhooks: [{ name: "github" }]` in the manifest and export a `webhook(event, ctx)` handler. Publishing makes
+a secret URL on bots.camelai.com for each; `open_bot` and `publish_bot` return them, and the owner copies, rotates or
+tests them in Settings → Webhooks. Live code can also `ctx.webhooks.create("github")` (and `list`, `rotate`, `remove`
+its own). Names: up to 64 lowercase letters, digits, - or _, starting with a letter. A URL is a password: never log it
+or post it in Discord. Rotating stops the old one at once. Publishing removes hooks dropped from the manifest.
+
+POST only: 202 once stored, before the handler runs. A paused bot answers 503, an unpublished one 410, an unknown or
+rotated URL 404, limits 429.
+
+The event: `name`, `method`, lowercase `headers` (no Cookie, Authorization, hop-by-hop or proxy headers), `query` (each
+name's values), `contentType`, `body` (UTF-8 text), `rawBody` (the exact bytes, a Uint8Array), `receivedAt` (ms). No
+user, guild or channel: post with `ctx.discord.send` to a channel the bot was set up with.
+
+Limits: 10 hooks a bot, 100 an owner; 256 KB body, 64 headers or 16 KB, 8 KB query. A minute: 30 a hook, 60 a bot,
+120 an owner or a sender address. A UTC day: 2,000 a bot, 5,000 an owner. Waiting to run: 20 a bot, 100 an owner.
+Payloads are erased once run (or given up on, after 14 minutes). Senders retry: after verifying, keep the provider's
+event id in `ctx.sql` (a primary key, pruned after a week) and skip ids seen.
+
+Check signatures on `rawBody`, never on `body`. The owner adds the signing secret on the bot's page (camel-builder:
+request_bot_secret); `ctx.crypto.hmac(algorithm, ctx.secrets.NAME, data)` ("sha256", "sha1" or "sha512"; data text or
+bytes, up to 1 MB) gives lowercase hex, its value never in the bot's code. `ctx.crypto.timingSafeEqual(a, b)` compares.
+
+GitHub (the secret set on the webhook, as GITHUB_WEBHOOK_SECRET):
+```ts
+async function github(event, ctx) {
+  const expected = "sha256=" + await ctx.crypto.hmac("sha256", ctx.secrets.GITHUB_WEBHOOK_SECRET, event.rawBody);
+  return ctx.crypto.timingSafeEqual(expected, event.headers["x-hub-signature-256"] ?? "");
+}
+```
+
+Stripe (the endpoint's signing secret, whsec_…, as STRIPE_WEBHOOK_SECRET; not an API key):
+```ts
+async function stripe(event, ctx) {
+  const parts = (event.headers["stripe-signature"] ?? "").split(",").map(part => part.split("="));
+  const t = parts.find(([key]) => key === "t")?.[1] ?? "";
+  if (!/^\d+$/.test(t) || Math.abs(event.receivedAt / 1000 - Number(t)) > 300) return false;
+  const signed = new Uint8Array(t.length + 1 + event.rawBody.length);
+  signed.set(Uint8Array.from(t + ".", c => c.charCodeAt(0)));
+  signed.set(event.rawBody, t.length + 1);
+  const expected = await ctx.crypto.hmac("sha256", ctx.secrets.STRIPE_WEBHOOK_SECRET, signed);
+  for (const [key, value] of parts) if (key === "v1" && await ctx.crypto.timingSafeEqual(expected, value ?? "")) return true;
+  return false;
+}
+```
+Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook", webhook:"github", content:"{}",
+headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.

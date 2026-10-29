@@ -35,11 +35,10 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    `export default defineModule({ id, title, description, ... })`. Short files, one job each (leveling: settings,
    store, earn, rewards, views, admin).
 2. **Commands** in the module's own `group` (`group: "level"`): a name is unique within its group, so `mod setup`
-   and `verify setup` can both be (`event.group` says which; compose refuses one group and name in two modules). A
-   command with a form needs a name no other command has. Staff ones with `requires`, private ones `ephemeral`. Keep the
-   command text small: names, descriptions, options and choices of every module add up to Discord's 8,000 characters,
-   and an all-in-one bot composes eight or more modules. Aim for 600 characters a module (leveling: 386); the catalog
-   test prints each entry's.
+   and `verify setup` can both be (`event.group` says which; compose refuses one group and name in two modules).
+   Staff ones with `requires`, private ones `ephemeral`. Keep the command text small: names, descriptions, options and
+   choices of every module add up to Discord's 8,000 characters, and an all-in-one bot composes eight or more modules.
+   Aim for 600 characters a module (leveling: 386); the catalog test prints each entry's.
 3. **customIds** start `<id>:` and stay under 60 characters (camel prefixes them); carry state in them
    (`leveling:top:2`). Modals are named `<id>-…`.
 4. **Tables** named `<id>_…`, made by `migrations` (append-only: never edit or reorder one that shipped; add an

@@ -22,6 +22,7 @@ test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
 const events = {
+  webhook: { kind: "webhook", bot: "b1", name: "github", method: "POST", headers: {}, query: {}, contentType: "application/json", rawBody: "e30=", receivedAt: 0, at: 0, guild: null, channel: null, user: null },
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
   interaction: { ...base, kind: "interaction", customId: "again", values: ["x"], interaction: { id: "i2", token: "secret-token" }, message: { id: "m2" } },
@@ -45,7 +46,20 @@ const events = {
     entry: { id: "e1", action: "channelDelete", type: 12, user: "u3", target: "c7", reason: null, at: 0 },
   },
   speech: { ...base, kind: "speech", guild: "g1", channel: "v1", text: "add milk to the list", seconds: 1.8, language: "en", addressed: false },
+  presence: {
+    bot: "b1", at: 0, kind: "presence", guild: "g1", channel: null, user: { id: "u2", name: "" },
+    presence: { status: "online", customStatus: "gg", activities: [{ type: "custom", name: "Custom Status", state: "gg" }] }, before: { status: "offline", customStatus: null, activities: [] },
+  },
   authorized: { bot: "b1", at: 0, kind: "authorized", guild: null, channel: null, user: { id: "u2", name: "bo" }, scopes: ["identify", "guilds.join"], data: "g1" },
+  recording: {
+    bot: "b1", at: 0, kind: "recording", guild: "g1", channel: "v1", user: null,
+    recording: { id: "vr_1", guild: "g1", channel: "v1", tracks: "mixed", seconds: 60, endedBy: "callEnded", startedAt: 0, expiresAt: 1, files: [{ name: "recording.ogg", contentType: "audio/ogg", size: 3, seconds: 60 }] },
+  },
+  twitch: {
+    bot: "b1", at: 0, kind: "twitch", guild: null, channel: null, user: null, action: "online",
+    streamer: { id: "141981764", login: "twitchdev", name: "TwitchDev", url: "https://www.twitch.tv/twitchdev" },
+    stream: { id: "9001", type: "live", startedAt: 5, thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_twitchdev-1280x720.jpg?t=0", title: "Building", game: "Software and Game Development" },
+  },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -91,10 +105,15 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       createRole: async options => (record("createRole", options), { id: "r9" }),
       editRole: async (role, edit) => record("editRole", role, edit),
       deleteRole: async role => record("deleteRole", role),
-      listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false }]),
+      listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
+      memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
+      listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
+      moveMember: async (guild, user, channel, options) => record("moveMember", guild, user, channel, options),
+      leaveServer: async guild => (record("leaveServer", guild), { left: true }),
       getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
       listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
+      getPresence: async (user, guild) => (record("getPresence", user, guild), { status: "online", customStatus: "discord.gg/camel", activities: [{ type: "custom", name: "Custom Status", state: "discord.gg/camel" }] }),
       listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
       fetchAuditLog: async (guild, options) => (record("fetchAuditLog", guild, options), []),
       ...overrides.discord,
@@ -262,7 +281,7 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
     ["edit", "c1", "s1", "edited"],
     ["delete", "c2", "s1"],
     ["react", "c1", "m1", "👍"],
-    ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" }],
+    ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}", maxBytes: 20 * 1024 * 1024 }],
     ["ai", { prompt: "ping" }],
     ["every", "tick", 60000, undefined],
     ["every", "tock", "0 9 * * *", { room: 1 }],
@@ -305,6 +324,51 @@ test("ctx.fetch: a picture comes as a file of the event, never as text; the bot 
   assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.contentType, file.data.byteLength]), [["Week-1.jpeg", "image/jpeg", 600_000], ["raw.bin", "application/octet-stream", 3]]);
   assert.deepEqual([fetchedName("https://x.example/a/cat.PNG", "image/png"), fetchedName("https://x.example/", "image/png"), fetchedName("https://x.example/photo.jpg", "image/webp"), fetchedName("https://x.example/f.rbxmx", "application/x-roblox")],
     ["cat.PNG", "file.png", "photo.webp", "f.rbxmx"]);
+});
+
+test("ctx.files: a fetched file's or an attachment's bytes and a picture's size reach the bot's code; mov and mkv attach (#509, #516)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const res = await ctx.fetch("https://media.example/clip.mov");
+        const bytes = await ctx.files.read(res.file);
+        const photo = await ctx.files.read(event.message.attachments[0]);
+        const sum = bytes.reduce((total, byte) => (total + byte) % 65521, 0);
+        ctx.log(JSON.stringify([res.file, bytes.length, sum, photo.length, await ctx.files.info(event.message.attachments[0]),
+          await ctx.files.info({ name: "own.gif", data: new Uint8Array([71, 73, 70, 56, 57, 97, 3, 0, 2, 0]) }), await ctx.files.info(res.file),
+          [...await ctx.files.read(event.message.attachments[1])], await ctx.files.info(event.message.attachments[1])]));
+        try { await ctx.files.read((await ctx.fetch("https://media.example/huge.mp4")).file); } catch (error) { ctx.log(error.message); }
+        await ctx.reply({ content: "again", files: [res.file, { ...res.file, name: "copy.mkv" }] });
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  // Over one chunk (512 KiB) and the bridge's 1 MiB result: it comes back in parts.
+  const clip = Uint8Array.from({ length: 1_300_000 }, (_, index) => (index * 7) % 256);
+  const png = new Uint8Array(64);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 2, 0, 0, 0, 1, 0x2c]);
+  host.fetch = async (url, init) => (calls.push(["fetch", url, init?.maxBytes]), url.endsWith(".mov") ? { status: 200, headers: { "content-type": "video/quicktime" }, body: "", bytes: clip }
+    : url.endsWith(".mp4") ? { status: 200, headers: { "content-type": "video/mp4" }, body: "", bytes: new Uint8Array(9 * 1024 * 1024) }
+    : url.endsWith("notes.txt") ? { status: 200, headers: { "content-type": "text/plain" }, body: "héllo" }
+    : { status: 200, headers: { "content-type": "image/png" }, body: "", bytes: png });
+  const event = { ...events.message, message: { ...events.message.message, attachments: [
+    { id: "a1", name: "photo.png", url: "https://cdn.discordapp.com/attachments/1/2/photo.png", contentType: "image/png", size: 64 },
+    { id: "a2", name: "notes.txt", url: "https://cdn.discordapp.com/attachments/1/3/notes.txt", contentType: "text/plain", size: 6 },
+  ] } };
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [file, length, sum, photo, info, own, video, text, notes] = JSON.parse(logs[0]!.slice("info: ".length));
+  assert.deepEqual(file, { handle: "file-1", name: "clip.mov", contentType: "video/quicktime", size: 1_300_000 });
+  assert.deepEqual([length, sum, photo], [1_300_000, clip.reduce((total, byte) => (total + byte) % 65521, 0), 64]);
+  assert.deepEqual(info, { name: "photo.png", contentType: "image/png", size: 64, image: { format: "png", width: 512, height: 300 } });
+  assert.deepEqual(own, { name: "own.gif", contentType: null, size: 10, image: { format: "gif", width: 3, height: 2 } });
+  assert.deepEqual(video, { name: "clip.mov", contentType: "video/quicktime", size: 1_300_000 });
+  assert.deepEqual([Buffer.from(text).toString(), notes], ["héllo", { name: "notes.txt", contentType: "text/plain", size: 6 }]);
+  assert.match(logs[1]!, /9\.0 MiB; ctx\.files\.read takes 8 MiB at most/);
+  // Each fetch may bring no more than the event's files have room for: 20 MiB, less once they fill.
+  assert.deepEqual(calls.filter(call => call[0] === "fetch").map(call => call[2]).slice(0, 2), [20 * 1024 * 1024, 20 * 1024 * 1024]);
+  const reply = calls.find(call => call[0] === "reply") as [string, string, any];
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.data.byteLength]), [["clip.mov", 1_300_000], ["copy.mkv", 1_300_000]]);
 });
 
 test("threads, channels and history cross the bridge to the host; its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
@@ -501,6 +565,26 @@ test("voice, boosts and audit entries run their handlers; servers, members, invi
   await assert.rejects(bundleBot({ "bot.ts": "export default { audit() {} };" }, "bot.ts", { pool }), /the audit handler needs `audit: true` in the manifest/);
 });
 
+test("a presence event runs the presence handler; ctx.discord.getPresence reads through the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { presence: true };
+    export default {
+      async presence(event, ctx) {
+        try { await ctx.reply("hi"); } catch (error) { ctx.log("caught", error.message); }
+        const now = await ctx.discord.getPresence(event.user.id);
+        await ctx.discord.send("c1", event.before.status + "->" + event.presence.status + " " + event.presence.customStatus + " " + now.activities[0].state);
+      },
+    };`);
+  assert.equal(bot.manifest.presence, true);
+  const { host, calls, logs } = fakeHost({ discord: { reply: async (event) => { throw new Error(`a ${event.kind} event has nothing to reply to`); } } });
+  assert.equal((await run(bot, events.presence, host)).ok, true);
+  assert.deepEqual(calls, [["getPresence", "u2", null], ["send", "c1", "offline->online gg discord.gg/camel"]]);
+  assert.deepEqual(logs, ["info: caught a presence event has nothing to reply to"]);
+  // The handler needs the flag; the flag alone reads (getPresence).
+  await assert.rejects(bundleBot({ "bot.ts": "export default { presence() {} };" }, "bot.ts", { pool }), /the presence handler needs `presence: true` in the manifest/);
+  assert.equal((await bundleBot({ "bot.ts": "export const manifest = { presence: true }; export default { message() {} };" }, "bot.ts", { pool })).manifest.presence, true);
+});
+
 test("a speech event (a transcript) reaches the speech handler; ctx.voice joins, stops and leaves through the host, or says it isn't available", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export const manifest = { listen: true };
@@ -524,6 +608,10 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
     leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
     stop: async guild => (calls.push(["voice_stop", guild]), { stopped: true }),
     list: async () => (calls.push(["voice_list"]), []),
+    say: async (text, options) => (calls.push(["voice_say", text, options]), { queued: 0 }),
+    prompt: async (instructions, options) => (calls.push(["voice_prompt", instructions, options]), { queued: 0 }),
+    play: async (source, options) => (calls.push(["voice_play", source, options]), { track: "au_1", position: 0 }),
+    audio: async options => (calls.push(["voice_audio", options]), { playing: null, queue: [], volume: 0.5, paused: false }),
   };
   const outcome = await run(bot, events.speech, { ...host, voice });
   assert.equal(outcome.ok, true, outcome.error);
@@ -533,11 +621,12 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   assert.equal(off.ok, false);
   assert.match(off.error ?? "", /Voice calls are turned off on this camel-bots server \(VOICE isn't on\)/);
   // Released code that still calls what realtime voice removed fails saying what to do instead (bundling refuses it).
-  const old = await version(`export const manifest = { listen: true }; export default { async speech(event, ctx) { await ctx.voice["say"]("hi"); } };`);
-  const said = await run(old, events.speech, { ...fakeHost().host, voice });
-  assert.equal(said.ok, false);
-  assert.match(said.error ?? "", /ctx\.voice\.say was removed: voice calls are realtime now/);
-  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { async speech(e, ctx) { await ctx.voice.say('hi'); } };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.say was removed/.test(error.problems[0]!.message));
+  const old = await version(`export const manifest = { listen: true }; export default { async speech(event, ctx) { await ctx.voice["converse"](event); } };`);
+  const conversed = await run(old, events.speech, { ...fakeHost().host, voice });
+  assert.equal(conversed.ok, false);
+  assert.match(conversed.error ?? "", /ctx\.voice\.converse was removed: voice calls are realtime now/);
+  // ctx.voice.say is back (#440): it bundles.
+  assert.equal((await version("export const manifest = { listen: true, speak: true }; export default { async command(e, ctx) { await ctx.voice.say('hi'); } };")).manifest.speak, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { speech: (e, ctx) => ctx.voice.converse(e) };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.converse was removed/.test(error.problems[0]!.message));
   for (const key of ["voiceReplies: \"both\"", "speechEvents: \"addressed\"", "followUpSeconds: 10"]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { listen: true, ${key} }; export default { speech() {} };` }, "bot.ts", { pool }), (error: BundleError) => /was removed: voice calls are realtime now/.test(error.problems[0]!.message), key);
@@ -548,6 +637,108 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler \(or `speak: true`/);
   assert.equal((await version("export const manifest = { listen: true, speak: true }; export default { command() {} };")).manifest.speak, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { speak: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.speak: true needs `listen: true`/);
+  // Recording: recordVoice needs listen, and is reason enough to listen; the recording handler needs recordVoice.
+  assert.equal((await version("export const manifest = { listen: true, recordVoice: true }; export default { command() {} };")).manifest.recordVoice, true);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { recordVoice: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.recordVoice: true needs `listen: true`/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true, speak: true }; export default { recording() {} };" }, "bot.ts", { pool }), /the recording handler needs `recordVoice: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true, playAudio: true }; export default { speech() {} };" }, "bot.ts", { pool }), /manifest.playAudio: true needs `speak: true`/);
+});
+
+test("a recording's files are its event's (attach, transcribe), fetched before the handler runs; ctx.voice.record reaches the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { listen: true, recordVoice: true };
+    export default {
+      async recording(event, ctx) {
+        const [file] = event.recording.files;
+        const heard = await ctx.transcribe(file, { language: "en" });
+        await ctx.reply({ content: heard.text, files: event.recording.files });
+        const started = await ctx.voice.record.start({ tracks: "speakers", maxMinutes: 5 });
+        const again = await ctx.voice.record.get(event.recording.id);
+        await ctx.discord.send("c1", { content: started.id + " " + again.files.map(f => f.handle ? "attached" : f.error).join(","), files: again.files });
+        await ctx.voice.record.delete(event.recording.id);
+      },
+    };`);
+  const { host, calls } = fakeHost();
+  const bytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53]);
+  const recording = events.recording.recording;
+  const voice: NonNullable<BotHost["voice"]> = {
+    join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
+    say: async () => ({ queued: 0 }), prompt: async () => ({ queued: 0 }), play: async () => ({ track: "au_1", position: 0 }),
+    audio: async () => ({ playing: null, queue: [], volume: 0.5, paused: false }),
+    record: {
+      start: async (guild, options) => (calls.push(["record_start", guild, options]), { id: "vr_2", guild: "g1", channel: "v1", tracks: "speakers", maxMinutes: 5 }),
+      stop: async () => recording,
+      get: async id => (calls.push(["record_get", id]), recording),
+      delete: async id => (calls.push(["record_delete", id]), { deleted: true }),
+      file: async (id, name) => (calls.push(["record_file", id, name]), bytes),
+    },
+  };
+  const outcome = await run(bot, events.recording, { ...host, voice, transcribe: async (audio, options) => (calls.push(["transcribe", audio, options]), { text: "hello there", language: "en", seconds: 60 }) });
+  assert.equal(outcome.ok, true, outcome.error);
+  const reply = calls.find(call => call[0] === "reply") as [string, string, { content: string; files: Array<{ name: string; data: Uint8Array }> }];
+  assert.equal(reply[2].content, "hello there");
+  assert.deepEqual(reply[2].files.map(file => [file.name, [...file.data]]), [["recording.ogg", [...bytes]]]);
+  const transcribed = calls.find(call => call[0] === "transcribe")!;
+  assert.deepEqual(transcribed[1], { data: bytes, name: "recording.ogg", contentType: "audio/ogg", seconds: 60 }, "the file's bytes, not a URL");
+  assert.deepEqual(calls.filter(call => String(call[0]).startsWith("record_")).map(call => call.slice(0, 2)), [["record_file", "vr_1"], ["record_start", null], ["record_get", "vr_1"], ["record_file", "vr_1"], ["record_delete", "vr_1"]]);
+  assert.deepEqual(calls.find(call => call[0] === "record_start")![2], { tracks: "speakers", maxMinutes: 5 });
+  const sent = calls.find(call => call[0] === "send") as [string, string, { content: string }];
+  assert.equal(sent[2].content, "vr_2 attached");
+  // Where recording is off, ctx.voice.record says so.
+  const { record: _record, ...without } = voice;
+  const off = await run(bot, events.recording, { ...fakeHost().host, voice: without });
+  assert.equal(off.ok, false);
+  assert.match(off.error ?? "", /the attachment is a recording's file that wasn't fetched: Recording voice calls isn't available here/);
+});
+
+test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs, files as bytes (#440, #548, #441)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { listen: true, speak: true, playAudio: true };
+    export default {
+      async command(event, ctx) {
+        await ctx.voice.say("The raid starts in five minutes.");
+        await ctx.voice.say("Fire drill!", { interrupt: true, guild: "g2" });
+        await ctx.voice.prompt("Welcome everyone who just joined.");
+        await ctx.voice.play("https://example.com/theme.mp3", { title: "Theme", volume: 0.3 });
+        await ctx.voice.play({ name: "chime.wav", data: new Uint8Array([82, 73, 70, 70]) }, { next: true });
+        await ctx.voice.play({ url: "https://cdn.discordapp.com/attachments/1/2/song.mp3", name: "song.mp3" });
+        await ctx.voice.audio.pause();
+        await ctx.voice.audio.volume(0.8, "g2");
+        const state = await ctx.voice.audio.state();
+        for (const bad of [() => ctx.voice.play("http://example.com/a.mp3"), () => ctx.voice.play("not a url"), () => ctx.voice.say(""), () => ctx.voice.say("x".repeat(4001)), () => ctx.voice.audio.volume(2)]) {
+          try { await bad(); throw new Error("not refused"); } catch (error) { if (error.message === "not refused") throw error; await ctx.reply(error.message.slice(0, 60)); }
+        }
+        await ctx.reply("volume " + state.volume);
+      },
+    };`);
+  const { host, calls } = fakeHost();
+  const voice: NonNullable<BotHost["voice"]> = {
+    join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
+    say: async (text, options) => (calls.push(["voice_say", text, options]), { queued: 0 }),
+    prompt: async (instructions, options) => (calls.push(["voice_prompt", instructions, options]), { queued: 1 }),
+    play: async (source, options) => (calls.push(["voice_play", "bytes" in source ? Array.from(source.bytes) : source, options]), { track: "au_1", position: 0 }),
+    audio: async options => (calls.push(["voice_audio", options]), { playing: null, queue: [], volume: 0.8, paused: true }),
+  };
+  const outcome = await run(bot, events.command, { ...host, voice });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.slice(0, 9), [
+    ["voice_say", "The raid starts in five minutes.", { guild: null }],
+    ["voice_say", "Fire drill!", { guild: "g2", interrupt: true }],
+    ["voice_prompt", "Welcome everyone who just joined.", { guild: null }],
+    ["voice_play", { url: "https://example.com/theme.mp3" }, { guild: null, title: "Theme", volume: 0.3 }],
+    ["voice_play", [82, 73, 70, 70], { guild: null, next: true }],
+    ["voice_play", { url: "https://cdn.discordapp.com/attachments/1/2/song.mp3" }, { guild: null }],
+    ["voice_audio", { guild: null, action: "pause" }],
+    ["voice_audio", { guild: "g2", volume: 0.8 }],
+    ["voice_audio", { guild: null }],
+  ]);
+  const replies = calls.slice(9).map(call => call[2]);
+  assert.match(String(replies[0]), /must be an https URL \(not http:/);
+  assert.match(String(replies[1]), /must be an https URL/);
+  assert.match(String(replies[2]), /text must say something/);
+  assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
+  assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
+  assert.equal(replies[5], "volume 0.8");
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {
@@ -1216,6 +1407,24 @@ test("a layout message crosses the bridge as written, its files by handle", { sk
   assert.deepEqual(edit[3], { layout: [{ type: "text", content: "done" }] });
 });
 
+test("createThread's forum post crosses as a message: its files by handle, their bytes to the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.discord.createThread("f1", { name: "Sunset", post: { content: "today's", files: [{ name: "a.png", data: new Uint8Array([1, 2, 3]) }] } });
+        await ctx.discord.createThread("f1", { name: "Plain", post: "hello" });
+        await ctx.discord.createThread("c1", { name: "ticket" });
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const made = (calls as any[]).filter(call => call[0] === "createThread");
+  assert.deepEqual(made.map(call => [call[1], call[2].name, typeof call[2].post === "string" ? call[2].post : call[2].post?.content]), [["f1", "Sunset", "today's"], ["f1", "Plain", "hello"], ["c1", "ticket", undefined]]);
+  assert.deepEqual(made[0][2].post.files.map((file: any) => [file.name, [...file.data]]), [["a.png", [1, 2, 3]]]);
+});
+
 test("files: a message's files cross by handle, uploaded in chunks; images made and edited are handles too", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {
@@ -1496,4 +1705,240 @@ test("bundling checks the tools export and the manifest's agents", { skip, timeo
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
+});
+
+test("server reads and acts through the host: listChannels, memberPermissions, leaveServer, moveMember", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { moderation: true, moveMembers: true };
+    export default {
+      async message(event, ctx) {
+        const channels = await ctx.discord.listChannels();
+        await ctx.discord.moveMember(event.guild, "u2", "v2", { reason: "afk" });
+        await ctx.discord.moveMember(event.guild, "u2", null);
+        const perms = await ctx.discord.memberPermissions(event.guild, event.user.id, channels[0].id);
+        const gone = await ctx.discord.memberPermissions(event.guild, "u404");
+        const { left } = await ctx.discord.leaveServer(event.guild);
+        await ctx.reply(channels.map(c => c.name).join(",") + " " + perms.join(",") + " " + gone + " " + left);
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  assert.equal((await run(bot, events.message, host)).ok, true);
+  assert.deepEqual(calls, [
+    ["listChannels", null],
+    ["moveMember", "g1", "u2", "v2", { reason: "afk" }],
+    ["moveMember", "g1", "u2", null, {}],
+    ["memberPermissions", "g1", "u1", "c1"],
+    ["memberPermissions", "g1", "u404", null],
+    ["leaveServer", "g1"],
+    ["reply", "message", "general view,kick null true"],
+  ]);
+});
+
+test("ctx.roblox crosses the bridge: reads, rank from groups, linked by event.user, and setRank's options; without it, it says so", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { robloxRanks: true };
+    export default {
+      async message(event, ctx) {
+        const link = await ctx.roblox.linked(event.user);
+        const rank = await ctx.roblox.rank(link.id, 7);
+        const none = await ctx.roblox.rank(link.id, 8);
+        const user = await ctx.roblox.user("builderman");
+        const face = await ctx.roblox.avatar(link.id, { type: "bust", size: 60 });
+        const change = await ctx.roblox.setRank(7, link.id, "Officer", { reason: "promo", secret: "GROUP_KEY" });
+        await ctx.reply([await ctx.roblox.linkUrl(), rank.name, String(none), user.name, face, change.changed].join(" "));
+      },
+    };
+  `);
+  assert.equal(bot.manifest.robloxRanks, true);
+  const { host, calls } = fakeHost();
+  const roblox: BotHost["roblox"] = {
+    user: async idOrName => (calls.push(["user", idOrName]), { id: 156, name: "builderman", displayName: "B", verified: false }),
+    users: async () => [],
+    avatar: async (user, options) => (calls.push(["avatar", user, options]), "https://tr.rbxcdn.com/x.png"),
+    groups: async () => [{ group: { id: 7, name: "Police", memberCount: 9, verified: false }, role: { id: 10, name: "Cadet", rank: 5 } }],
+    group: async () => null,
+    game: async () => null,
+    linked: async user => (calls.push(["linked", user]), { id: 156, name: "builderman", displayName: "B", via: "oauth", linkedAt: "" }),
+    linkUrl: async () => "https://bots.example/roblox/link",
+    setRank: async (group, user, role, options) => (calls.push(["setRank", group, user, role, options]), { group: 7, user: 156, from: { id: 10, name: "Cadet", rank: 5 }, to: { id: 20, name: "Officer", rank: 100 }, changed: true }),
+  };
+  const outcome = await run(bot, events.message, { ...host, roblox });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.filter(call => call[0] !== "reply"), [
+    ["linked", "u1"], ["user", "builderman"], ["avatar", 156, { type: "bust", size: 60 }], ["setRank", 7, 156, "Officer", { reason: "promo", secret: "GROUP_KEY" }],
+  ]);
+  assert.deepEqual(calls.find(call => call[0] === "reply"), ["reply", "message", "https://bots.example/roblox/link Cadet null builderman https://tr.rbxcdn.com/x.png true"]);
+  const off = await run(bot, events.message, host);
+  assert.match(off.error ?? "", /ctx\.roblox isn't set up on this server/);
+});
+
+test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and a value echoed back is hidden (#473)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        if (ctx.secrets.MISSING !== undefined) throw new Error("MISSING is set");
+        const key = ctx.secrets.STRIPE_KEY;
+        const echoed = await ctx.fetch("https://api.example/v1?key=" + encodeURIComponent(key), {
+          method: "POST",
+          headers: { authorization: "Bearer " + key, "x-basic": "Basic " + ctx.secrets.CLIENT_ID + ":" + ctx.secrets.CLIENT_SECRET },
+          body: JSON.stringify({ token: key }),
+        });
+        console.log("key", key, echoed.body, echoed.headers["x-echo"]);
+        await ctx.kv.set("key", key);
+        await ctx.reply("my key is " + key + " " + Object.keys(ctx.secrets).join(","));
+      },
+    };
+  `);
+  const values: Record<string, string> = { STRIPE_KEY: "sk_test_abcdefghijklmnop0123", CLIENT_ID: "client-1234", CLIENT_SECRET: "s3cr3t-value" };
+  const { host, calls, logs, db } = fakeHost();
+  const asked: string[][] = [];
+  host.secrets = { names: async () => Object.keys(values).sort(), values: async names => (asked.push([...names]), Object.fromEntries(names.map(name => [name, values[name]!]))) };
+  // An API that echoes the request back: in its body and a header.
+  host.fetch = async (url, init) => (calls.push(["fetch", url, init]), { status: 200, headers: { "x-echo": init.headers?.authorization ?? "" }, body: JSON.stringify({ url, body: init.body }) });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [, url, init] = calls.find(call => call[0] === "fetch") as [string, string, { headers: Record<string, string>; body: string }];
+  // The request carried the values: in the URL, a header, the body, and inside Basic's base64.
+  assert.equal(url, `https://api.example/v1?key=${values.STRIPE_KEY}`);
+  assert.equal(init.headers.authorization, `Bearer ${values.STRIPE_KEY}`);
+  assert.equal(init.headers["x-basic"], `Basic ${Buffer.from(`${values.CLIENT_ID}:${values.CLIENT_SECRET}`).toString("base64")}`);
+  assert.equal(JSON.parse(init.body).token, values.STRIPE_KEY);
+  // Each value opened once, only those the request used.
+  assert.deepEqual(asked.flat().sort(), ["CLIENT_ID", "CLIENT_SECRET", "STRIPE_KEY"]);
+  // Nothing else ever held a value: the reply, the logs, the database, what the API echoed.
+  const reply = calls.find(call => call[0] === "reply")!;
+  const elsewhere = JSON.stringify([reply, logs, outcome.logs, db.prepare("select * from kv").all()]);
+  for (const value of Object.values(values)) assert.ok(!elsewhere.includes(value), `${value} leaked: ${elsewhere}`);
+  assert.match(String(reply[2]), /^my key is camel-secret-STRIPE_KEY-[0-9a-f]{24} CLIENT_ID,CLIENT_SECRET,STRIPE_KEY$/);
+  assert.match(logs[0]!, /\[hidden: secret STRIPE_KEY\]/);
+});
+
+test("ctx.secrets: a bot whose code never names them isn't looked up; a stand-in of another event, or one removed since, sends nothing", { skip, timeout: 30_000 }, async () => {
+  const { host } = fakeHost();
+  let looked = 0;
+  host.secrets = { names: async () => (looked++, ["KEY"]), values: async () => ({}) };
+  const plain = await version(`export default { async message(event, ctx) { await ctx.reply("hi"); } };`);
+  assert.equal((await run(plain, events.message, host)).ok, true);
+  assert.equal(looked, 0);
+  // KEY was removed after the event began: its fetch fails, saying so.
+  const uses = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.fetch("https://api.example/?k=camel-secret-KEY-000000000000000000000000");
+        try { await ctx.fetch("https://api.example/", { headers: { authorization: ctx.secrets.KEY } }); }
+        catch (error) { ctx.log(String(error.message)); }
+      },
+    };
+  `);
+  const sent: string[] = [];
+  host.fetch = async (url, init) => (sent.push(`${url} ${JSON.stringify(init.headers ?? {})}`), { status: 200, headers: {}, body: "" });
+  const outcome = await run(uses, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(looked, 1);
+  // A made-up stand-in goes out as the text it is.
+  assert.deepEqual(sent, ["https://api.example/?k=camel-secret-KEY-000000000000000000000000 {}"]);
+  assert.match(outcome.logs[0]!.message, /The secret KEY isn't set any more/);
+});
+
+test("a twitch event reaches the twitch handler; ctx.twitch's reads and follows reach the host, or say Twitch isn't set up", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { twitch: { channels: ["twitchdev"], events: ["online", "offline"] } };
+    export default {
+      async twitch(event, ctx) {
+        const live = await ctx.twitch.stream(event.streamer.login);
+        const channel = await ctx.twitch.channel("https://www.twitch.tv/TwitchDev");
+        await ctx.twitch.clips("twitchdev", { days: 30, limit: 3 });
+        await ctx.twitch.videos("twitchdev");
+        await ctx.twitch.follow("shroud");
+        await ctx.twitch.unfollow("shroud");
+        const following = await ctx.twitch.following();
+        await ctx.discord.send("c1", event.action + " " + event.streamer.name + " " + event.stream.title + " " + live.viewers + " " + channel.game + " " + following.length);
+      },
+    };`);
+  assert.deepEqual(bot.manifest.twitch, { channels: ["twitchdev"], events: ["online", "offline"] });
+  const { host, calls } = fakeHost();
+  const twitch: NonNullable<BotHost["twitch"]> = {
+    channel: async login => (calls.push(["twitch_channel", login]), { game: "Just Chatting" } as any),
+    stream: async login => (calls.push(["twitch_stream", login]), { viewers: 12 } as any),
+    clips: async (login, options) => (calls.push(["twitch_clips", login, options]), []),
+    videos: async (login, options) => (calls.push(["twitch_videos", login, options]), []),
+    follow: async login => (calls.push(["twitch_follow", login]), { followed: true }),
+    unfollow: async login => (calls.push(["twitch_unfollow", login]), { unfollowed: true }),
+    following: async () => (calls.push(["twitch_following"]), [{ login: "twitchdev", from: "manifest", status: "listening" }]),
+  };
+  const outcome = await run(bot, events.twitch, { ...host, twitch });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["twitch_stream", "twitchdev"], ["twitch_channel", "https://www.twitch.tv/TwitchDev"], ["twitch_clips", "twitchdev", { days: 30, limit: 3 }], ["twitch_videos", "twitchdev", {}],
+    ["twitch_follow", "shroud"], ["twitch_unfollow", "shroud"], ["twitch_following"], ["send", "c1", "online TwitchDev Building 12 Just Chatting 1"],
+  ]);
+  // Where Twitch isn't set up, the host has no twitch.
+  const off = await run(bot, events.twitch, fakeHost().host);
+  assert.equal(off.ok, false);
+  assert.match(off.error ?? "", /Twitch isn't set up on this camel-bots server/);
+  // The handler and the manifest's `twitch` go together; logins are checked.
+  await assert.rejects(bundleBot({ "bot.ts": "export default { twitch() {} };" }, "bot.ts", { pool }), /the twitch handler needs `twitch` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: {} }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.twitch needs a twitch handler/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { channels: ['twitch.tv/x'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /a Twitch login/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { events: ['raid'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /twitch/);
+});
+
+test("webhook SDK preserves full raw bytes and checks signatures through bounded RPC", { skip, timeout: 30_000 }, async () => {
+  const { createHmac } = await import("node:crypto");
+  // Control characters (escaped six times over as JSON) and invalid UTF-8: the text comes in parts, the bytes exact.
+  const raw = Buffer.alloc(256 * 1024, 1);
+  raw[0] = 0;
+  raw[1] = 255;
+  const expected = createHmac("sha256", "test-key").update(raw).digest("hex");
+  const bot = await version(`
+    export const manifest = { webhooks: [{name: "github"}] };
+    export default { async webhook(event, ctx) {
+      if (!(event.rawBody instanceof Uint8Array) || event.rawBody.length !== 262144 || event.rawBody[0] !== 0) throw new Error("wrong bytes");
+      if (event.body.length !== 262144 || event.body.slice(0, 3) !== "\\ufffd\\ufffd\\u0001") throw new Error("wrong body");
+      const got = await ctx.crypto.hmac("sha256", "test-key", event.rawBody);
+      if (!await ctx.crypto.timingSafeEqual(got, event.headers.signature)) throw new Error("bad signature");
+      const unicode = await ctx.crypto.hmac("sha256", "test-key", "a".repeat(8191) + "😀");
+      ctx.log(unicode);
+      try { await ctx.webhooks.create("preview"); } catch (error) { ctx.log(error.message); }
+    } };
+  `);
+  const fake = fakeHost();
+  const outcome = await run(bot, { ...events.webhook, rawBody: raw.toString("base64"), headers: { signature: expected } }, fake.host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(outcome.logs[0].message, createHmac("sha256", "test-key").update("a".repeat(8191) + "😀").digest("hex"));
+  assert.match(outcome.logs[1].message, /not available in preview/);
+  const bad = await run(bot, { ...events.webhook, rawBody: raw.toString("base64"), headers: { signature: "wrong" } }, fake.host);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error!, /bad signature/);
+});
+
+test("ctx.crypto.hmac keys with a secret's stand-in: the host opens the value, the bot gets only the digest", { skip, timeout: 30_000 }, async () => {
+  const { createHmac } = await import("node:crypto");
+  const secret = "whsec_abcdefghijklmnop0123";
+  const bot = await version(`
+    export const manifest = { webhooks: [{name: "stripe"}] };
+    export default { async webhook(event, ctx) {
+      const key = ctx.secrets.STRIPE_WEBHOOK_SECRET;
+      const digest = await ctx.crypto.hmac("sha256", key, event.rawBody);
+      ctx.log(key + " " + digest + " " + await ctx.crypto.timingSafeEqual(digest, event.headers.signature));
+      try { await ctx.crypto.hmac("sha256", "x" + key, "data"); } catch (error) { ctx.log(error.message); }
+      // Text, not a key: a stand-in in the data stays the stand-in.
+      ctx.log(await ctx.crypto.hmac("sha256", "k", key));
+    } };
+  `);
+  const { host } = fakeHost();
+  const asked: string[] = [];
+  host.secrets = { names: async () => ["STRIPE_WEBHOOK_SECRET"], values: async names => (asked.push(...names), Object.fromEntries(names.map(name => [name, secret]))) };
+  const body = Buffer.from('{"id":"evt_1"}');
+  const expected = createHmac("sha256", secret).update(body).digest("hex");
+  const outcome = await run(bot, { ...events.webhook, rawBody: body.toString("base64"), headers: { signature: expected } }, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [first, second, third] = outcome.logs.map(log => log.message);
+  assert.match(first!, new RegExp(`^camel-secret-STRIPE_WEBHOOK_SECRET-[0-9a-f]{24} ${expected} true$`));
+  assert.match(second!, /a key only on its own/);
+  const standIn = first!.split(" ")[0]!;
+  assert.equal(third, createHmac("sha256", "k").update(standIn).digest("hex"));
+  assert.deepEqual(asked, ["STRIPE_WEBHOOK_SECRET"]);
+  assert.ok(!JSON.stringify(outcome).includes(secret));
 });
