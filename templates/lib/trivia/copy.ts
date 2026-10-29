@@ -1,0 +1,172 @@
+// Every word trivia says, in one place: change the voice or translate here. `name`s come in escaped already; channels,
+// users and times come as mentions and Discord timestamps.
+import { formatNumber as n } from "../core/index.ts";
+
+/**
+ * How messages name trivia's commands. A bot of trivia alone has them without the group (`/play`, decisions.md #6):
+ * set this to "" there. With other modules they are grouped (`/trivia play`).
+ */
+export const GROUP = "trivia ";
+const cmd = (name: string) => `\`${GROUP}${name}\``;
+
+/** "2.4 seconds", "2 seconds". */
+const seconds = (ms: number) => `${Math.round(ms / 100) / 10} seconds`;
+const DIFFICULTY_WORDS: Readonly<Record<string, string>> = { mixed: "easy ones first", easy: "all easy", medium: "all medium", hard: "all hard" };
+export const DIFFICULTY_NAMES = { e: "Easy", m: "Medium", h: "Hard" } as const;
+const period = { w: "this week", m: "this month", a: "in all" } as const;
+
+export const COPY = {
+  // Starting a round (games.md 5.2)
+  inServers: "Trivia is played in servers.",
+  onlyIn: (channels: string) => `Trivia rounds are played in ${channels}.`,
+  notAdded: "I'm not added to this channel, so I can't run trivia here. Ask staff to add me, or start it in a channel I'm in.",
+  alreadyOn: (total: number) => `A round is already on here. It ends after question ${total}.`,
+  away: "This round stopped because I was away for a bit. Points so far are kept.",
+  threeOn: "Three rounds are already on in this server. Join one, or wait for one to end.",
+  aiOff: "AI rounds are off in this server. Pick a category instead.",
+  aiUsedUp: (rounds: number) => `This server has used its ${n(rounds)} AI rounds for today. Pick a category instead, or try again tomorrow.`,
+  topicRefused: "I can't make questions about that topic. Try another one.",
+  noOwn: `This server has no questions of its own yet. Staff add them with ${cmd("questions")}.`,
+
+  // The lobby
+  lobbyTitle: { category: (name: string) => `${name} trivia`, topic: (topic: string) => `Trivia about ${topic}`, own: "Trivia with our questions" },
+  lobbyButtons: (count: number, difficulty: string) => `${count} questions, ${DIFFICULTY_WORDS[difficulty]}. Pick your answer from the buttons. Faster right answers score more.`,
+  lobbyTyped: (count: number, difficulty: string) => `${count} questions, ${DIFFICULTY_WORDS[difficulty]}. Type your answers in this channel. The first right answer wins each question.`,
+  firstComes: (at: string) => `The first question comes ${at}.`,
+  writing: "I'm writing the questions now. The first one comes in about 20 seconds.",
+  startedBy: (name: string) => `-# Started by ${name}. They can stop it with ${cmd("stop")}.`,
+  aiFailed: (topic: string) => `I couldn't write good questions about “${topic}” this time, so this round uses Mixed questions.`,
+  aiShort: (count: number) => `I could only write ${count} good questions about that, so this round has ${count}.`,
+  repeats: (category: string) => `You've seen every ${category} question I have, so some repeat now. A topic gets you fresh ones.`,
+  cantPost: (problem: string) => `I can't post in this channel. ${problem}`,
+
+  // Stopping
+  onlyStarter: (starter: string, total: number) => `Only ${starter} or the server's owner can stop this round. It ends after question ${total}, or by itself when nobody answers.`,
+  noRound: "There's no trivia round in this channel.",
+
+  // A question (5.3)
+  questionHead: (number: number, total: number, category: string, difficulty: string) => `-# Question ${number} of ${total} · ${category} · ${difficulty}`,
+  endsButtons: (at: string) => `-# Ends ${at}.`,
+  endsTyped: (at: string) => `-# Type your answer in this channel. Ends ${at}.`,
+  hint: (pattern: string, letters: number) => `Hint. It looks like \`${pattern}\` (${letters} letters). Half points from now.`,
+  lockedIn: (option: string) => `Locked in. You picked ${option}.`,
+  alreadyPicked: (option: string) => `You already picked ${option}. Answers can't be changed.`,
+  timesUp: "Time's up for this question.",
+  roundOver: "This round is over.",
+
+  // The reveal (5.4)
+  revealGot: (answer: string, right: number, of: number) => `The answer is **${answer}**. ${right} of ${of} got it.`,
+  fastest: (name: string, ms: number) => ` Fastest was **${name}** in ${seconds(ms)}.`,
+  nobodyGot: (answer: string) => `Nobody got this one. The answer is **${answer}**.`,
+  noAnswers: (answer: string) => `No answers this time. The answer is **${answer}**.`,
+  typedWinner: (name: string, ms: number, answer: string) => `✅ **${name}** got it in ${seconds(ms)}. The answer is **${answer}**.`,
+  typedJudged: (name: string, guess: string, answer: string) => `✅ **${name}** got it with “${guess}”. The answer is **${answer}**.`,
+  why: (why: string) => `-# ${why}`,
+  aiChecksOff: "-# Typed answers have to match closely for now. I can't check looser answers until tomorrow.",
+  quiet: `Nobody answered the last 3 questions, so I stopped the round. Start a new one with ${cmd("play")}.`,
+
+  // The end card (5.6)
+  wins: (name: string) => `🏆 ${name} wins!`,
+  roundOverTitle: "Round over",
+  roundStoppedTitle: "Round stopped",
+  soloScore: (name: string, points: number, right: number, total: number) => `**${name}** scored ${n(points)} points with ${right} of ${total} right.`,
+  placeLine: (place: number, name: string, points: number, right: number) => `**${place}.** ${name} · ${n(points)} points · ${right} right`,
+  played: (count: number) => `-# ${count} played.`,
+  bestStreak: (name: string, streak: number) => ` ${name} had the best streak, ${streak} in a row.`,
+  stoppedBy: (name: string, number: number) => `${name} stopped the round after question ${number}. Points so far are kept.`,
+  playAgain: "Play again",
+  leaderboard: "Leaderboard",
+  reportPlaceholder: "Report a wrong question",
+  reported: `Thanks. Staff will see it in ${cmd("questions")}.`,
+  reportedBenched: "Thanks. I've taken that question out of this server's rounds until staff look at it.",
+
+  // The daily question (5.7)
+  dailyTitle: "Question of the day",
+  yesterdayTitle: "Yesterday's question",
+  dayHead: (day: number, category: string, difficulty?: string) => `-# Day ${day} · ${category}${difficulty ? ` · ${difficulty}` : ""}`,
+  dailyAnswerButton: "Answer",
+  dailyFoot: (at: string) => `-# One try each, and only you see how you did. Closes ${at}.`,
+  notifyButton: "Notify me",
+  notifyLine: (mentions: string) => `-# For ${mentions}, who asked to be told.`,
+  yesterdayAnswer: (answer: string, right: number, of: number) => `The answer was **${answer}**. ${right} of ${of} got it right.`,
+  dailyRight: (answer: string, streak: number, points: number, right: number, of: number) =>
+    `Right! The answer is **${answer}**. ${streak > 1 ? `That's ${streak} days in a row, for ${n(points)} points.` : `That's ${n(points)} points.`} ${right} of ${of} have it right so far.`,
+  dailyWrongStreak: (answer: string, streak: number) => `Not this time. The answer is **${answer}**. Your ${streak}-day streak starts again with tomorrow's question.`,
+  dailyWrong: (answer: string) => `Not this time. The answer is **${answer}**. Try again tomorrow.`,
+  dailyDone: (at: string) => `You've answered today's question. The next one comes ${at}.`,
+  dailyClosed: (channel: string) => `This question has closed. Today's is in ${channel}.`,
+  notifyOn: "Done. I'll mention you when each daily question posts. Press 🔔 again to stop.",
+  notifyOff: "Done. No more mentions for the daily question.",
+  notifyFull: `The list is full, sorry. ${n(40)} people get mentioned at most.`,
+
+  // Leaderboards (5.8)
+  boardTitle: "Trivia leaderboard",
+  boardSince: { w: "-# This week · since Monday", m: (month: string) => `-# This month · since ${month} 1`, a: "-# All time" },
+  boardLine: (place: number, name: string, points: number) => `**${place}.** ${name} · ${n(points)} points`,
+  boardEmpty: { w: `Nobody has points this week yet. Start a round with ${cmd("play")}.`, m: `Nobody has points this month yet. Start a round with ${cmd("play")}.`, a: "Nobody has points yet." },
+  boardButtons: { w: "This week", m: "This month", a: "All time" },
+  myStatsButton: "My stats",
+  boardCount: (count: number, which: keyof typeof period) => `-# ${n(count)} ${count === 1 ? "player" : "players"} ${period[which]}`,
+  statsTitle: "Your trivia",
+  statsPoints: (week: number, weekRank: number, weekOf: number, all: number, allRank: number) =>
+    `This week you have **${n(week)} points** (#${weekRank} of ${weekOf}). In all you have **${n(all)} points** (#${allRank}).`,
+  statsRight: (right: number, answered: number, best: number) => `You've got ${n(right)} of ${n(answered)} questions right (${answered ? Math.round((right / answered) * 100) : 0}%). Your best streak in a round is ${best}.`,
+  statsDaily: (streak: number, best: number) => `Your daily streak is ${streak} days. Your best is ${best}.`,
+  statsNone: `You have no trivia points yet. Play a round with ${cmd("play")}, or answer the daily question.`,
+  weeklyTitle: "Last week's trivia champions",
+  weeklyLine: (medal: string, mention: string, points: number) => `${medal} ${mention} · ${n(points)} points`,
+  weeklyChampion: (mention: string, role: string) => `${mention} has ${role} this week.`,
+  weeklyFoot: (count: number) => `-# ${n(count)} ${count === 1 ? "person" : "people"} played. A new week has started.`,
+  championRefused: (role: string) => `I couldn't give ${role}. My role must be above it, with Manage Roles.`,
+
+  // Staff: the server's own questions (5.9)
+  ownTitle: "This server's questions",
+  ownCount: (count: number) => `You have **${n(count)}** questions. They play when someone picks Our questions, and in the daily question when it's set to use them.`,
+  ownNone: "You have no questions yet. Add one, or import a file of them.",
+  ownBenched: (count: number) => `**${n(count)} benched.** People reported them, so they're out of rounds until you keep or remove them.`,
+  ownLine: (id: number, question: string, answer: string, benched: boolean) => `**${id}.** ${question} · ${answer}${benched ? " · benched" : ""}`,
+  addButton: "Add a question",
+  importButton: "Import a file",
+  removePlaceholder: "Remove a question",
+  benchedPlaceholder: "Benched questions",
+  benchedView: (question: string, answer: string, wrong: string, reports: number) =>
+    [`### ${question}`, `The answer is **${answer}**.${wrong ? ` Wrong options: ${wrong}.` : ""}`, `Reported by ${n(reports)} ${reports === 1 ? "person" : "people"}.`],
+  keepButton: "Keep it",
+  dropButton: "Remove it",
+  added: (id: number) => `Added question ${id}. It plays in Our questions rounds.`,
+  addedTyped: (id: number) => `Added question ${id}. It's asked typed only, since it has no wrong options.`,
+  needThree: "Give three wrong options, or leave them empty.",
+  wrongIsRight: "One of the wrong options is the right answer.",
+  duplicate: (id: number) => `That question is in your list already (question ${id}).`,
+  full: `You have ${n(500)} questions, the most a server can keep. Remove some first.`,
+  imported: (count: number, skipped: number) => `Imported ${n(count)} questions. Skipped ${n(skipped)}.`,
+  importTwoWrong: (line: number) => `Line ${line} has two wrong options, so give three or none.`,
+  importWrongCount: (line: number, count: number) => `Line ${line} has ${count} wrong options, so give three or none.`,
+  importDuplicate: (line: number) => `Line ${line} is in your list already.`,
+  importNoAnswer: (line: number) => `Line ${line} has no answer.`,
+  importWrongIsRight: (line: number) => `Line ${line} has the right answer among its wrong options.`,
+  importFull: (line: number) => `Line ${line} and after: the list is full.`,
+  importMore: (count: number) => `and ${n(count)} more.`,
+  importUnreadable: "I couldn't read that file. Use a .txt or .csv file under 1 MB.",
+  removed: (id: number) => `Removed question ${id}.`,
+  kept: "Kept. It's back in rounds.",
+  dropped: "Removed. It won't be asked here again.",
+
+  // Staff: points (5.10)
+  pointsNow: (mention: string, all: number, week: number) => `${mention} has ${n(all)} points now (${n(week)} this week).`,
+  pointsAmount: "Give an amount from 1 to 100,000.",
+  pointsPickMember: "Pick a member, or pick Reset with nobody to reset everyone.",
+  pointsReset: (mention: string) => `${mention}'s trivia points and streaks are reset.`,
+  resetAllTitle: "Reset everyone's trivia points?",
+  resetAllText: "Every member goes back to 0 points, this week's and this month's too. Streaks start again. This can't be undone.",
+  resetAllButton: "Reset everyone",
+  resetAllDone: (count: number) => `Trivia points reset for ${n(count)} members.`,
+  noBots: "Bots don't play trivia.",
+
+  // /settings and problems
+  panelDaily: (channel: string, hour: string, zone: string, at: string) => `**Daily question.** Posts in ${channel} every day at ${hour}:00 (${zone}). The next one comes ${at}.`,
+  panelDailyOff: "**Daily question.** Off. Pick a channel below to start it.",
+  panelOwn: (count: number, benched: number) => `**This server's questions.** ${n(count)}, ${n(benched)} benched. Manage them with ${cmd("questions")}.`,
+  panelAi: (used: number, of: number) => `**AI today.** ${n(used)} of ${n(of)} AI rounds used.`,
+  noContent: "I can't read messages in this server, so typed answers and counting don't work. If this bot has its own app, turn on Message Content Intent in the Discord Developer Portal.",
+};

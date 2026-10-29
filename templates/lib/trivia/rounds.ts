@@ -1,0 +1,527 @@
+// A trivia round, step by step: start (the checks of games.md 5.2, then the lobby), ask each question (a timer),
+// take picks and typed guesses, hint, settle typed guesses, reveal, and end. Every step after the start is a core
+// timer keyed by the channel, safe to run twice (it checks the round and question it was set for). Answers are timed
+// by Discord's clock (`event.at`, and the question card's id), so the order the bot handles them in never matters.
+import type { Ctx, LayoutMessage } from "camel-bots";
+import { channelMention, errorText, escapeMarkdown, joinList, localDate, privately, STOP, type Stop } from "../core/index.ts";
+import {
+  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_NEEDS_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
+  GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
+} from "./config.ts";
+import { COPY } from "./copy.ts";
+import { endCard, lobbyCard, questionCard, revealLines, type Result } from "./cards.ts";
+import { judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
+import { codeMatches, looksLikeAnswer, normalize } from "./judge.ts";
+import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, type Asked, type Difficulty, type Pool, type Question } from "./questions.ts";
+import type { TriviaCore } from "./settings.ts";
+import { addPoints, addUsage, usageToday } from "./store.ts";
+import { categoryFor } from "./bank.ts";
+
+/** A round: one row per channel (the last one stays, `done`, for Play again). */
+export interface Round {
+  guild_id: string; channel_id: string; round_id: string; started_by: string; starter_name: string; mode: string; source: string; category: string;
+  topic: string; difficulty: string; want: number; total: number; n: number; state: "lobby" | "writing" | "asking" | "between" | "done"; typed: number;
+  message_id: string; lobby_id: string; asked_at: number; closes_at: number; due_at: number; hinted_at: number; quiet: number; batches: number;
+  ai_note: number; note: string; blanks: number;
+}
+/** A question of a round as stored: what was asked, and when it opened and closes. */
+interface RoundQuestion { n: number; qkey: string; snap: string; asked_at: number; closes_at: number; time_ms: number; revealed: number }
+/** What a round's timers carry: the round and question they were set for. */
+export interface Step { round: string; n?: number }
+/** Who starts a round, where, and when (a command, or Play again). */
+export interface Starter { guild: string | null; channel: string; user: { id: string; name: string }; at: number }
+/** `trivia play`'s choices. */
+export interface PlayOptions { category?: string; topic?: string; questions?: number; mode?: string }
+
+export async function getRound(ctx: Ctx, guild: string, channel: string): Promise<Round | null> {
+  const [round] = await ctx.sql.query<Round>("select * from trivia_rounds where guild_id = ? and channel_id = ?", guild, channel);
+  return round ?? null;
+}
+
+async function roundQuestion(ctx: Ctx, round: Round, n: number): Promise<RoundQuestion | null> {
+  const [row] = await ctx.sql.query<RoundQuestion>("select n, qkey, snap, asked_at, closes_at, time_ms, revealed from trivia_round_questions where guild_id = ? and channel_id = ? and n = ?", round.guild_id, round.channel_id, n);
+  return row ?? null;
+}
+
+async function setRound(ctx: Ctx, round: Round, changes: Partial<Round>): Promise<void> {
+  Object.assign(round, changes);
+  const keys = Object.keys(changes);
+  await ctx.sql.exec(`update trivia_rounds set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and channel_id = ?`,
+    ...keys.map(key => changes[key as keyof Round] as string | number), round.guild_id, round.channel_id);
+}
+
+/** Missed its next step by over a minute (the bot was away): ended by whatever touches it next. */
+export const isStuck = (round: Round, now: number) => round.state !== "done" && now - round.due_at > STUCK_MS;
+
+/** Who may stop a round: whoever started it, the server's staff (General's staff roles) or its owner. */
+export async function canStop(core: TriviaCore, round: Round, user: string): Promise<boolean> {
+  return round.started_by === user || core.isStaff(round.guild_id, user);
+}
+
+/** Discord's time in a message id; `fallback` when the id isn't a Discord one from about now (the test rig's). */
+export function idTime(id: string, fallback: number): number {
+  const at = /^\d{15,20}$/.test(id) ? Number(BigInt(id) >> 22n) + 1_420_070_400_000 : 0;
+  return Math.abs(at - fallback) < 600_000 ? at : fallback;
+}
+
+/** Points for a right answer: the base, speed (buttons) or half after a hint (typed), and the streak bonus. */
+export function pointsFor(d: Difficulty, typed: boolean, elapsed: number, timeMs: number, hinted: boolean, streak: number): number {
+  const base = POINTS[d];
+  const own = typed ? (hinted ? Math.round(base / 2) : base) : base + Math.round((base * SPEED_SHARE * Math.max(0, 1 - elapsed / timeMs)) / 5) * 5;
+  return own + (streak >= STREAK_FROM ? STREAK_BONUS : 0);
+}
+
+const randomId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
+
+/** A topic that names a category plays the bank: "movies" is Film & TV, "ours" the server's own questions. */
+function choose(options: PlayOptions): { pool: "bank" | "own" | "ai"; category: string; topic: string } {
+  const topic = options.topic?.trim() ?? "";
+  const category = topic ? categoryFor(topic) : options.category ?? "mixed";
+  if (category === "own") return { pool: "own", category, topic: "" };
+  if (category) return { pool: "bank", category, topic: "" };
+  return { pool: "ai", category: "mixed", topic: topic.slice(0, 100) };
+}
+
+/** `trivia play` (and Play again): the checks, in order, each a private reply; else a new round and its lobby, publicly. */
+export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, options: PlayOptions): Promise<void> {
+  const say = (text: string) => ctx.reply(privately(text));
+  const guild = who.guild;
+  if (!guild) return void (await say(COPY.inServers));
+  const settings = await core.settings(guild);
+  if (settings.channels.length && !settings.channels.includes(who.channel)) return void (await say(COPY.onlyIn(joinList(settings.channels.map(channelMention), "or"))));
+  try {
+    await ctx.discord.fetchMessages(who.channel, { limit: 1 });
+  } catch (error) {
+    if (/isn't added/.test(errorText(error))) return void (await say(COPY.notAdded));
+  }
+  const now = who.at;
+  const old = await getRound(ctx, guild, who.channel);
+  if (old && old.state !== "done") {
+    if (!isStuck(old, now)) return void (await say(COPY.alreadyOn(old.total)));
+    await postEnd(ctx, core, old, "away");
+  }
+  const [on] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_rounds where guild_id = ? and state <> 'done' and due_at >= ?", guild, now - STUCK_MS);
+  if ((on?.count ?? 0) >= MAX_ROUNDS) return void (await say(COPY.threeOn));
+  const choice = choose(options);
+  const zone = await core.timezone(guild);
+  if (choice.pool === "ai") {
+    if (settings.aiRounds === 0) return void (await say(COPY.aiOff));
+    if ((await usageToday(ctx, guild, localDate(now, zone))).ai_rounds >= settings.aiRounds) return void (await say(COPY.aiUsedUp(settings.aiRounds)));
+    const [cached] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_questions where guild_id = '' and topic = ? and language = ?", topicKey(choice.topic), settings.language);
+    if (!cached?.count && (await topicIsFine(ctx, choice.topic)) === false) return void (await say(COPY.topicRefused));
+  }
+  const blankMessages = (await ctx.kv.get<boolean>(`trivia:blank:${guild}`)) === true;
+  const mode = blankMessages ? "buttons" : options.mode === "typed" || options.mode === "buttons" ? options.mode : settings.answerMode;
+  const want = Math.min(20, Math.max(3, Math.round(options.questions ?? settings.questions)));
+  const round: Round = {
+    guild_id: guild, channel_id: who.channel, round_id: randomId(), started_by: who.user.id, starter_name: who.user.name, mode, source: choice.pool,
+    category: choice.category, topic: choice.topic, difficulty: settings.difficulty, want, total: want, n: 0, state: choice.pool === "ai" ? "writing" : "lobby",
+    typed: 0, message_id: "", lobby_id: "", asked_at: 0, closes_at: 0, due_at: now + (choice.pool === "ai" ? STUCK_MS : LOBBY_MS), hinted_at: 0, quiet: 0,
+    batches: 0, ai_note: 0, note: "", blanks: 0,
+  };
+  if (choice.pool !== "ai") {
+    const pool: Pool = choice.pool === "own" ? { from: "own" } : { from: "bank", category: choice.category };
+    const { questions, repeats } = await pickQuestions(ctx, guild, pool, want, settings.difficulty, mode === "typed");
+    if (!questions.length) return void (await say(COPY.noOwn));
+    round.total = questions.length;
+    if (repeats) round.note = COPY.repeats(choice.pool === "own" ? "Our questions" : categoryName(choice.category));
+    await clearChannel(ctx, guild, who.channel);
+    await addToRound(ctx, round, questions, now);
+  } else {
+    await clearChannel(ctx, guild, who.channel);
+    await addUsage(ctx, guild, localDate(now, zone), 1, 0);
+  }
+  await saveRound(ctx, round);
+  if (choice.pool === "ai") await core.timers.set({ guild, kind: "gen", key: who.channel, when: 1_000, data: { round: round.round_id } });
+  else await core.timers.set({ guild, kind: "ask", key: who.channel, when: new Date(round.due_at), data: { round: round.round_id } });
+  const lobby = await ctx.reply(lobbyCard(round));
+  if (lobby.id) await setRound(ctx, round, { lobby_id: lobby.id });
+}
+
+export const categoryName = (category: string) => (category === "mixed" ? "Mixed" : category === "own" ? "Our questions" : category);
+
+async function clearChannel(ctx: Ctx, guild: string, channel: string): Promise<void> {
+  for (const table of ["trivia_round_questions", "trivia_answers", "trivia_guesses"]) {
+    await ctx.sql.exec(`delete from ${table} where guild_id = ? and channel_id = ?`, guild, channel);
+  }
+}
+
+async function saveRound(ctx: Ctx, round: Round): Promise<void> {
+  const keys = Object.keys(round) as Array<keyof Round>;
+  await ctx.sql.exec(`insert or replace into trivia_rounds (${keys.join(", ")}) values (${keys.map(() => "?").join(", ")})`, ...keys.map(key => round[key]));
+}
+
+/** Questions onto the end of a round, asked in that order; the server has now seen them. */
+async function addToRound(ctx: Ctx, round: Round, questions: readonly Question[], at: number): Promise<void> {
+  if (!questions.length) return;
+  const [last] = await ctx.sql.query<{ n: number | null }>("select max(n) as n from trivia_round_questions where guild_id = ? and channel_id = ?", round.guild_id, round.channel_id);
+  const from = (last?.n ?? 0) + 1;
+  await ctx.sql.exec(`insert into trivia_round_questions (guild_id, channel_id, n, qkey, snap) values ${questions.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
+    ...questions.flatMap((question, index) => [round.guild_id, round.channel_id, from + index, question.key, JSON.stringify(toAsk(question, round.mode === "typed"))]));
+  await markSeen(ctx, round.guild_id, questions.map(question => question.key), at);
+}
+
+const questionCount = async (ctx: Ctx, round: Round) =>
+  (await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_round_questions where guild_id = ? and channel_id = ?", round.guild_id, round.channel_id))[0]?.count ?? 0;
+
+/**
+ * The `gen` timer of an AI round: questions from the bot-wide cache first, else a batch from ctx.ai, checked. With 3
+ * or more the round starts (and writes on while it plays, when it runs short); with fewer, or the AI failing, it plays
+ * Mixed bank questions instead and the lobby says so.
+ */
+export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step): Promise<void> {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.round_id !== step.round || round.state === "done" || round.source !== "ai") return;
+  if (core.timeLeft() < AI_NEEDS_MS) return void (await core.timers.set({ guild, kind: "gen", key: channel, when: 1_000, data: step }));
+  const settings = await core.settings(guild);
+  const now = Date.now();
+  const typed = round.mode === "typed";
+  const pool: Pool = { from: "ai", topic: round.topic, language: settings.language };
+  const have = await questionCount(ctx, round);
+  const cached = (await pickQuestions(ctx, guild, pool, round.want - have, round.difficulty, typed, true)).questions;
+  await addToRound(ctx, round, cached, now);
+  if (cached.length) await ctx.sql.exec(`update trivia_questions set used_at = ? where guild_id = '' and id in (${cached.map(() => "?").join(", ")})`, now, ...cached.map(question => Number(question.key.slice(2))));
+  let failed = false;
+  if (have + cached.length < round.want && round.batches < AI_BATCHES) {
+    try {
+      const known = new Set((await ctx.sql.query<{ question: string }>("select question from trivia_questions where guild_id = '' and topic = ?", topicKey(round.topic))).map(row => normalize(row.question)));
+      const written = await writeQuestions(ctx, round.topic, settings.language, known, batchMix(round.difficulty));
+      const ids = await addQuestions(ctx, "", written.map(item => ({ ...item, source: "ai" as const, topic: topicKey(round.topic), language: settings.language, by: "ai" })), now);
+      const fresh = written.map((item, index) => ({ key: `a:${ids[index]}`, q: item.question, a: item.answer, also: item.also, wrong: item.wrong, kind: "any" as const, cat: round.topic, d: item.d, why: item.why }));
+      await addToRound(ctx, round, fresh.slice(0, round.want - have - cached.length), now);
+    } catch (error) {
+      core.log(`couldn't write questions about "${round.topic}": ${errorText(error)}`);
+      failed = true;
+    }
+    await setRound(ctx, round, { batches: round.batches + 1 });
+  }
+  const total = await questionCount(ctx, round);
+  const more = total < round.want && round.batches < AI_BATCHES && !failed;
+  if (round.state === "writing") {
+    if (total < AI_MIN) return fallBack(ctx, core, round, now);
+    await setRound(ctx, round, { state: "lobby", due_at: now + 1_000 });
+    await core.timers.set({ guild, kind: "ask", key: channel, when: 1_000, data: { round: round.round_id } });
+    await editLobby(ctx, round);
+  } else if (!more && total < round.want) {
+    await setRound(ctx, round, { total, note: [round.note, COPY.aiShort(total)].filter(Boolean).join("\n") });
+    await editLobby(ctx, round);
+  }
+  // Fewer than asked so far: the next batch is written when the round runs short (askNext).
+  if (!more && total < round.want && round.total !== total) await setRound(ctx, round, { total });
+}
+
+/** How a batch is split by difficulty, for the round's setting. */
+function batchMix(difficulty: string): Record<Difficulty, number> {
+  if (difficulty === "mixed") return { e: 3, m: 3, h: AI_BATCH - 6 };
+  return { e: difficulty === "easy" ? AI_BATCH : 0, m: difficulty === "medium" ? AI_BATCH : 0, h: difficulty === "hard" ? AI_BATCH : 0 };
+}
+
+/** The AI couldn't write enough: Mixed bank questions, and the lobby says so. */
+async function fallBack(ctx: Ctx, core: TriviaCore, round: Round, now: number): Promise<void> {
+  await clearChannel(ctx, round.guild_id, round.channel_id);
+  const { questions } = await pickQuestions(ctx, round.guild_id, { from: "bank", category: "mixed" }, round.want, round.difficulty, round.mode === "typed");
+  await addToRound(ctx, round, questions, now);
+  await setRound(ctx, round, { source: "bank", total: questions.length, state: "lobby", due_at: now + 1_000, note: COPY.aiFailed(round.topic) });
+  await core.timers.set({ guild: round.guild_id, kind: "ask", key: round.channel_id, when: 1_000, data: { round: round.round_id } });
+  await editLobby(ctx, round);
+}
+
+async function editLobby(ctx: Ctx, round: Round): Promise<void> {
+  if (!round.lobby_id) return;
+  await ctx.discord.edit(round.lobby_id, lobbyCard(round), round.channel_id).catch(() => undefined);
+}
+
+/** The `ask` timer: post the next question (or end the round when there is none). */
+export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step): Promise<void> {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.round_id !== step.round || (round.state !== "lobby" && round.state !== "between")) return;
+  const n = round.n + 1;
+  const question = n <= round.total ? await roundQuestion(ctx, round, n) : null;
+  if (!question) {
+    // An AI round whose next question is still being written waits for it; anything else is over.
+    if (round.source === "ai" && n <= round.total && round.batches < AI_BATCHES) {
+      await setRound(ctx, round, { due_at: Date.now() + 30_000 });
+      return void (await core.timers.set({ guild, kind: "ask", key: channel, when: 2_000, data: step }));
+    }
+    return void (await postEnd(ctx, core, round, "done"));
+  }
+  const asked = JSON.parse(question.snap) as Asked;
+  const settings = await core.settings(guild);
+  const timeMs = settings.questionTime + (asked.typed ? TYPED_EXTRA_MS : 0);
+  const now = Date.now();
+  const posted = await core.post({ guild, channel, purpose: "trivia-round" }, questionCard(round, n, asked, { closesAt: now + timeMs }));
+  if (!posted.ok) {
+    if (posted.problem === "busy") return void (await core.timers.set({ guild, kind: "ask", key: channel, when: 30_000, data: step }));
+    await ctx.sql.exec("delete from trivia_rounds where guild_id = ? and channel_id = ?", guild, channel);
+    await clearChannel(ctx, guild, channel);
+    if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost(posted.text) }), channel).catch(() => undefined);
+    return;
+  }
+  const askedAt = idTime(posted.id, now);
+  const closesAt = askedAt + timeMs;
+  await setRound(ctx, round, { n, state: "asking", typed: asked.typed ? 1 : 0, message_id: posted.id, asked_at: askedAt, closes_at: closesAt, due_at: closesAt + GRACE_MS, hinted_at: 0 });
+  await ctx.sql.exec("update trivia_round_questions set asked_at = ?, closes_at = ?, time_ms = ? where guild_id = ? and channel_id = ? and n = ?", askedAt, closesAt, timeMs, guild, channel, n);
+  const at = { round: round.round_id, n };
+  await core.timers.set({ guild, kind: "close", key: channel, when: new Date(closesAt + GRACE_MS), data: at });
+  if (asked.typed && asked.a.length > 3) await core.timers.set({ guild, kind: "hint", key: channel, when: new Date(askedAt + timeMs / 2), data: at });
+  // An AI round writes its next batch while this one plays, when fewer than 3 are left to ask.
+  if (round.source === "ai" && (await questionCount(ctx, round)) - n < 3 && round.total > n && round.batches < AI_BATCHES) {
+    await core.timers.set({ guild, kind: "gen", key: channel, when: 1_000, data: { round: round.round_id }, sooner: true });
+  }
+}
+
+/** A click on an option: one pick a person a question, counted when it was made in time, whenever it is handled. */
+export async function pick(ctx: Ctx, core: TriviaCore, guild: string, channel: string, customId: string, user: { id: string; name: string }, at: number, ord: string): Promise<string> {
+  const [, , roundId, number, index] = customId.split(":");
+  const n = Number(number);
+  const round = await getRound(ctx, guild, channel);
+  const question = round?.round_id === roundId ? await roundQuestion(ctx, round, n) : null;
+  if (!round || !question || (round.state === "done" && !question.revealed)) return COPY.roundOver;
+  if (!question.asked_at || at > question.closes_at) return COPY.timesUp;
+  const asked = JSON.parse(question.snap) as Asked;
+  const choice = Number(index);
+  const added = await ctx.sql.exec(
+    "insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord) values (?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
+    guild, channel, n, user.id, user.name, String(choice), choice === asked.right ? 1 : 0, at, ord,
+  );
+  if (!added.changes) {
+    const [mine] = await ctx.sql.query<{ pick: string }>("select pick from trivia_answers where guild_id = ? and channel_id = ? and n = ? and user_id = ?", guild, channel, n, user.id);
+    return COPY.alreadyPicked(escapeMarkdown(asked.options[Number(mine?.pick)] ?? ""));
+  }
+  if (question.revealed) await award(ctx, core, round, question, asked, user.id);
+  else if (CLOSE_EARLY && n >= 2 && round.n === n) await closeIfAllAnswered(ctx, core, round, n, at);
+  return COPY.lockedIn(escapeMarkdown(asked.options[choice] ?? ""));
+}
+
+/** From question 2: when everyone who answered the question before has answered this one, it closes a second later. */
+async function closeIfAllAnswered(ctx: Ctx, core: TriviaCore, round: Round, n: number, at: number): Promise<void> {
+  const [counts] = await ctx.sql.query<{ before: number; missing: number }>(
+    `select count(*) as before, coalesce(sum(case when exists (select 1 from trivia_answers b where b.guild_id = a.guild_id and b.channel_id = a.channel_id
+       and b.n = ? and b.user_id = a.user_id) then 0 else 1 end), 0) as missing from trivia_answers a where a.guild_id = ? and a.channel_id = ? and a.n = ?`,
+    n, round.guild_id, round.channel_id, n - 1,
+  );
+  if (!counts?.before || counts.missing > 0) return;
+  const closes = Math.min(round.closes_at, Math.max(at, Date.now()) + CLOSE_EARLY_MS);
+  await setRound(ctx, round, { closes_at: closes, due_at: closes });
+  await ctx.sql.exec("update trivia_round_questions set closes_at = ? where guild_id = ? and channel_id = ? and n = ?", closes, round.guild_id, round.channel_id, n);
+  await core.timers.set({ guild: round.guild_id, kind: "close", key: round.channel_id, when: new Date(closes), data: { round: round.round_id, n }, sooner: true });
+}
+
+/** The typed question open in a channel now, with its question: one query, the whole cost of most messages. */
+export async function typedQuestion(ctx: Ctx, guild: string, channel: string): Promise<(Round & { snap: string }) | null> {
+  const [row] = await ctx.sql.query<Round & { snap: string }>(
+    `select r.*, q.snap from trivia_rounds r join trivia_round_questions q on q.guild_id = r.guild_id and q.channel_id = r.channel_id and q.n = r.n
+     where r.guild_id = ? and r.channel_id = ? and r.state = 'asking' and r.typed = 1`, guild, channel);
+  return row ?? null;
+}
+
+/**
+ * A typed guess (a message, or something said in a voice call): stored when it looks like an answer and came in time,
+ * as right (code matched it), pending (for the AI, within its caps) or wrong. The settle step picks the winner.
+ */
+export async function submitGuess(ctx: Ctx, core: TriviaCore, live: Round & { snap: string }, guess: { id: string; user: string; name: string; text: string; at: number }): Promise<boolean> {
+  if (guess.at > live.closes_at || !looksLikeAnswer(guess.text)) return false;
+  const asked = JSON.parse(live.snap) as Asked;
+  const norm = normalize(guess.text);
+  const right = codeMatches(guess.text, [asked.a, ...asked.also]);
+  const [seen] = await ctx.sql.query<{ mine: number; total: number; same: number }>(
+    "select coalesce(sum(user_id = ?), 0) as mine, count(*) as total, coalesce(sum(norm = ?), 0) as same from trivia_guesses where guild_id = ? and channel_id = ? and n = ?",
+    guess.user, norm, live.guild_id, live.channel_id, live.n,
+  );
+  const capped = !seen || seen.same > 0 || seen.mine >= AI_CHECKS_A_PERSON || seen.total >= AI_CHECKS_A_QUESTION || live.ai_note > 0;
+  const state = right ? "right" : capped ? "wrong" : "pending";
+  await ctx.sql.exec(
+    "insert into trivia_guesses (guild_id, message_id, channel_id, n, user_id, name, text, norm, at, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
+    live.guild_id, guess.id, live.channel_id, live.n, guess.user, guess.name, guess.text.trim().slice(0, 60), norm, guess.at, state,
+  );
+  if (state !== "wrong") await core.timers.set({ guild: live.guild_id, kind: "settle", key: live.channel_id, when: SETTLE_MS, data: { round: live.round_id, n: live.n }, sooner: true });
+  return true;
+}
+
+/** A message in a channel with a typed question open. A reply to the question card is a guess, and STOPs the chain. */
+export async function typedMessage(ctx: Ctx, core: TriviaCore, live: Round & { snap: string }, message: { id: string; content: string; replyTo?: string; blank: boolean }, user: { id: string; name: string }, at: number): Promise<Stop | void> {
+  const toCard = message.replyTo === live.message_id;
+  if (message.replyTo && !toCard) return;
+  if (message.blank) {
+    await setRound(ctx, live, { blanks: live.blanks + 1 });
+    if (live.blanks === 3) {
+      await core.problem(live.guild_id, "message-content", COPY.noContent);
+      await ctx.kv.set(`trivia:blank:${live.guild_id}`, true);
+    }
+    return;
+  }
+  await submitGuess(ctx, core, live, { id: message.id, user: user.id, name: user.name, text: message.content, at });
+  return toCard ? STOP : undefined;
+}
+
+/**
+ * The `settle` timer (and the reveal's first step): judge the question's pending guesses in one ctx.decide call, then
+ * the earliest right guess wins, by Discord's clock. No winner: the question stays open.
+ */
+export async function settle(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step, closing = false): Promise<void> {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.round_id !== step.round || round.n !== step.n || round.state !== "asking") return;
+  const question = await roundQuestion(ctx, round, round.n);
+  if (!question || question.revealed) return;
+  const asked = JSON.parse(question.snap) as Asked;
+  if (asked.typed) await judgePending(ctx, core, round, asked);
+  const [winner] = asked.typed ? await ctx.sql.query<Winner>(
+    "select message_id, user_id, name, text, at, state from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state in ('right', 'ai') order by at, length(message_id), message_id limit 1",
+    guild, channel, round.n) : [];
+  if (winner || closing) await reveal(ctx, core, round, question, asked, winner ?? null);
+}
+
+/** A typed question's winning guess. */
+type Winner = { message_id: string; user_id: string; name: string; text: string; at: number; state: string };
+
+async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<void> {
+  const where = "guild_id = ? and channel_id = ? and n = ?";
+  const pending = await ctx.sql.query<{ message_id: string; text: string }>(`select message_id, text from trivia_guesses where ${where} and state = 'pending' order by at`, round.guild_id, round.channel_id, round.n);
+  if (!pending.length) return;
+  const settings = await core.settings(round.guild_id);
+  const today = localDate(Date.now(), await core.timezone(round.guild_id));
+  let verdicts: boolean[] | null = null;
+  if ((await usageToday(ctx, round.guild_id, today)).ai_checks + pending.length <= AI_CHECKS_A_DAY) {
+    try {
+      verdicts = await judgeGuesses(ctx, pending.map(guess => ({ question: asked.q, answer: asked.a, also: asked.also, guess: guess.text })), settings.language);
+      await addUsage(ctx, round.guild_id, today, 0, pending.length);
+    } catch (error) {
+      core.log(`typed answers judged by code only: ${errorText(error)}`);
+    }
+  }
+  // AI checks off (the budget, or the day's cap): code only for the rest of the round, and the reveal says so once.
+  if (!verdicts && !round.ai_note) await setRound(ctx, round, { ai_note: 1 });
+  for (const [index, guess] of pending.entries()) {
+    await ctx.sql.exec(`update trivia_guesses set state = ? where ${where} and message_id = ?`, verdicts?.[index] ? "ai" : "wrong", round.guild_id, round.channel_id, round.n, guess.message_id);
+  }
+}
+
+/** The `hint` timer of a typed question: the card shows the answer's shape, and the winner gets half points from now. */
+export async function hint(ctx: Ctx, guild: string, channel: string, step: Step): Promise<void> {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.round_id !== step.round || round.n !== step.n || round.state !== "asking" || round.hinted_at) return;
+  const question = await roundQuestion(ctx, round, round.n);
+  if (!question || question.revealed) return;
+  await setRound(ctx, round, { hinted_at: Date.now() });
+  await ctx.discord.edit(round.message_id, questionCard(round, round.n, JSON.parse(question.snap) as Asked, { closesAt: round.closes_at, hinted: true }), channel).catch(() => undefined);
+}
+
+/** The `close` timer: settle what's pending, then reveal. */
+export async function close(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step): Promise<void> {
+  await settle(ctx, core, guild, channel, step, true);
+}
+
+/**
+ * The reveal: points to everyone right (one statement a table), the card edited, guesses (people's messages) deleted,
+ * then the next question 5 s later, or the end.
+ */
+async function reveal(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, winner: Winner | null): Promise<void> {
+  const { guild_id: guild, channel_id: channel, n } = round;
+  const where = "guild_id = ? and channel_id = ? and n = ?";
+  await ctx.sql.exec(`update trivia_round_questions set revealed = 1 where ${where}`, guild, channel, n);
+  question.revealed = 1;
+  if (asked.typed) {
+    // Everyone who guessed answered it; the winner got it right.
+    const guessers = await ctx.sql.query<{ user_id: string; name: string; at: number }>(`select user_id, max(name) as name, min(at) as at from trivia_guesses where ${where} group by user_id`, guild, channel, n);
+    for (const guesser of guessers) {
+      const won = guesser.user_id === winner?.user_id;
+      await ctx.sql.exec("insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord) values (?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
+        guild, channel, n, guesser.user_id, guesser.name, won ? winner!.text : "", won ? 1 : 0, won ? winner!.at : guesser.at, won ? winner!.message_id : "");
+    }
+  }
+  await award(ctx, core, round, question, asked);
+  const answers = await ctx.sql.query<{ name: string; correct: number; at: number }>(`select name, correct, at from trivia_answers where ${where} order by at, length(ord), ord`, guild, channel, n);
+  await ctx.sql.exec(`delete from trivia_guesses where ${where}`, guild, channel, n);
+  const quiet = answers.length ? 0 : round.quiet + 1;
+  const note = round.ai_note === 1;
+  await setRound(ctx, round, { quiet, ai_note: note ? 2 : round.ai_note });
+  const right = answers.filter(answer => answer.correct);
+  const lines = revealLines(asked, {
+    answered: answers.length, right: right.length, fastest: !asked.typed && right.length >= 2 ? { name: right[0]!.name, ms: right[0]!.at - question.asked_at } : null,
+    winner: winner ? { name: winner.name, guess: winner.text, ms: winner.at - question.asked_at, judged: winner.state === "ai" } : null, aiNote: note,
+  });
+  await ctx.discord.edit(round.message_id, questionCard(round, n, asked, { closesAt: question.closes_at, hinted: round.hinted_at > 0, reveal: lines }), channel).catch(error => core.log(`couldn't reveal question ${n}: ${errorText(error)}`));
+  if (quiet >= QUIET_STOP) return postEnd(ctx, core, round, "quiet");
+  if (n >= round.total) return postEnd(ctx, core, round, "done");
+  await setRound(ctx, round, { state: "between", due_at: Date.now() + GAP_MS });
+  await core.timers.set({ guild, kind: "ask", key: channel, when: GAP_MS, data: { round: round.round_id } });
+}
+
+/** Points for a question's answers not yet counted (all at the reveal, or one late in-time click), with streaks. */
+async function award(ctx: Ctx, core: TriviaCore, round: Round, question: RoundQuestion, asked: Asked, user?: string): Promise<void> {
+  const where = "guild_id = ? and channel_id = ? and n = ?";
+  const rows = await ctx.sql.query<{ user_id: string; name: string; pick: string; correct: number; at: number; ord: string }>(
+    `select user_id, name, pick, correct, at, ord from trivia_answers where ${where} and awarded = 0${user ? " and user_id = ?" : ""}`, round.guild_id, round.channel_id, question.n, ...(user ? [user] : []));
+  if (!rows.length) return;
+  const before = new Map((await ctx.sql.query<{ user_id: string; streak: number }>(`select user_id, streak from trivia_answers where ${where} and correct = 1`, round.guild_id, round.channel_id, question.n - 1)).map(row => [row.user_id, row.streak]));
+  const scored = rows.map(row => {
+    const streak = row.correct ? (before.get(row.user_id) ?? 0) + 1 : 0;
+    const hinted = round.hinted_at > 0 && row.at >= round.hinted_at && round.n === question.n;
+    const points = row.correct ? pointsFor(asked.d, asked.typed, row.at - question.asked_at, question.time_ms, hinted, streak) : 0;
+    return { ...row, streak, points };
+  });
+  await ctx.sql.exec(
+    `insert into trivia_answers (guild_id, channel_id, n, user_id, name, pick, correct, at, ord, points, streak, awarded) values ${scored.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").join(", ")}
+     on conflict (guild_id, channel_id, n, user_id) do update set points = excluded.points, streak = excluded.streak, awarded = 1`,
+    ...scored.flatMap(row => [round.guild_id, round.channel_id, question.n, row.user_id, row.name, row.pick, row.correct, row.at, row.ord, row.points, row.streak]),
+  );
+  await addPoints(ctx, round.guild_id, await core.timezone(round.guild_id), Date.now(), scored.map(row => ({ user: row.user_id, name: row.name, points: row.points, right: row.correct, answered: 1 })));
+}
+
+/** End a round and post its end card in its channel (a timer's end; `trivia stop` answers with the card itself). */
+export async function postEnd(ctx: Ctx, core: TriviaCore, round: Round, how: "done" | "quiet" | "away"): Promise<void> {
+  const card = await endRound(ctx, core, round, how);
+  if (card) await core.post({ guild: round.guild_id, channel: round.channel_id, purpose: "trivia-round" }, card);
+}
+
+/**
+ * The end of a round: rounds, wins and best streaks counted, `trivia:points` emitted for each scorer (economy turns
+ * them into coins, collecting into pulls), and the end card. Null when it had ended already.
+ */
+export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "done" | "quiet" | "away" | "stopped", by?: string): Promise<LayoutMessage | null> {
+  if (round.state === "done") return null;
+  await setRound(ctx, round, { state: "done", due_at: 0 });
+  const results = await ctx.sql.query<Result>(
+    `select a.user_id, max(a.name) as name, sum(a.points) as points, sum(a.correct) as correct, max(a.streak) as streak,
+       sum(case when a.correct = 1 then a.at - q.asked_at else 0 end) as time
+     from trivia_answers a join trivia_round_questions q on q.guild_id = a.guild_id and q.channel_id = a.channel_id and q.n = a.n
+     where a.guild_id = ? and a.channel_id = ? group by a.user_id order by points desc, correct desc, time asc, a.user_id`,
+    round.guild_id, round.channel_id,
+  );
+  const winner = results.length >= 2 && results[0]!.points > 0 ? results[0]!.user_id : null;
+  if (results.length) {
+    await ctx.sql.exec(
+      `insert into trivia_scores (guild_id, user_id, name, rounds, wins, best_streak) values ${results.map(() => "(?, ?, ?, 1, ?, ?)").join(", ")}
+       on conflict (guild_id, user_id) do update set rounds = rounds + 1, wins = wins + excluded.wins, best_streak = max(best_streak, excluded.best_streak)`,
+      ...results.flatMap(result => [round.guild_id, result.user_id, result.name, result.user_id === winner ? 1 : 0, result.streak]),
+    );
+  }
+  for (const [index, result] of results.entries()) {
+    if (result.points > 0) await core.emit("trivia:points", { guild: round.guild_id, user: result.user_id, name: result.name, points: result.points, reason: "round", players: results.length, rank: index + 1 });
+  }
+  const asked = await ctx.sql.query<{ n: number; qkey: string; snap: string }>("select n, qkey, snap from trivia_round_questions where guild_id = ? and channel_id = ? and n <= ? order by n", round.guild_id, round.channel_id, round.n);
+  return endCard(round, results, asked.map(row => ({ n: row.n, key: row.qkey, q: (JSON.parse(row.snap) as Asked).q })), how, by);
+}
+
+/** `trivia stop`: whoever started the round, staff or the owner end it now. */
+export async function stopRound(ctx: Ctx, core: TriviaCore, guild: string, channel: string, user: { id: string; name: string }): Promise<LayoutMessage | string> {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.state === "done") return COPY.noRound;
+  if (!(await canStop(core, round, user.id))) return COPY.onlyStarter(escapeMarkdown(round.starter_name), round.total);
+  return (await endRound(ctx, core, round, "stopped", user.name)) ?? COPY.noRound;
+}
+
+/** The round in a channel as voice reads it: the open question, or null. */
+export async function currentQuestion(ctx: Ctx, guild: string, channel: string) {
+  const round = await getRound(ctx, guild, channel);
+  if (!round || round.state !== "asking") return null;
+  const question = await roundQuestion(ctx, round, round.n);
+  if (!question) return null;
+  const asked = JSON.parse(question.snap) as Asked;
+  return { number: round.n, of: round.total, text: asked.q, choices: asked.typed ? null : asked.options, endsAt: question.closes_at };
+}
+
+/** The round's scores in a channel, best first (voice reads them). */
+export async function roundScores(ctx: Ctx, guild: string, channel: string): Promise<Array<{ name: string; points: number }>> {
+  return ctx.sql.query("select max(name) as name, sum(points) as points from trivia_answers where guild_id = ? and channel_id = ? group by user_id order by points desc", guild, channel);
+}

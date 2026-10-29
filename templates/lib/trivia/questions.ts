@@ -1,0 +1,156 @@
+// Questions: the built-in bank, the server's own and the AI cache (all in trivia_questions, guild_id '' for the cache),
+// and picking a round's questions so nothing repeats in a server until its pool runs out. A question's key names where
+// it is from: `b:<bank id>`, `q:<own id>`, `a:<cache id>`.
+import type { Ctx } from "camel-bots";
+import { BANK, CATEGORIES } from "./bank.ts";
+import { normalize } from "./judge.ts";
+
+export type Difficulty = "e" | "m" | "h";
+/** any: buttons or typed; choice: buttons only ("Which of these…"); tf: true or false; typed: no wrong options. */
+export type Kind = "any" | "choice" | "tf" | "typed";
+
+export interface Question {
+  key: string; q: string; a: string; also: string[]; wrong: string[]; kind: Kind; cat: string; d: Difficulty; why: string;
+}
+/** A question as a round asks it: its options in the order shown (the right one at `right`), and whether it is typed. */
+export interface Asked extends Question { options: string[]; right: number; typed: boolean }
+
+/** Where a round's questions come from: a bank category ("mixed" for all), the server's own, or the AI cache on a topic. */
+export type Pool = { from: "bank"; category: string } | { from: "own" } | { from: "ai"; topic: string; language: string };
+
+const KINDS: Readonly<Record<string, Kind>> = { a: "any", c: "choice", t: "tf" };
+
+/** The bank, parsed once in an event that needs it (each event is a fresh sandbox, so this holds one event's). */
+const parsed: { bank: Question[] | null } = { bank: null };
+
+/** Every built-in question: one line of bank.ts each, `id|category|difficulty|kind|question|answer|wrong;…|also;…|why`. */
+export function bank(): Question[] {
+  parsed.bank ??= BANK.split("\n").filter(Boolean).map(line => {
+    const [id = "", cat = "", d = "e", kind = "a", q = "", a = "", wrong = "", also = "", why = ""] = line.split("|");
+    return { key: `b:${id}`, q, a, also: also ? also.split(";") : [], wrong: wrong.split(";"), kind: KINDS[kind] ?? "any", cat: CATEGORIES[cat as keyof typeof CATEGORIES] ?? cat, d: d as Difficulty, why };
+  });
+  return parsed.bank;
+}
+
+/** A row of trivia_questions as a question. */
+type Row = { id: number; source: string; category: string; difficulty: string; kind: string; question: string; answer: string; also: string; wrong: string; why: string; topic: string };
+export function fromRow(row: Row): Question {
+  const wrong = JSON.parse(row.wrong) as string[];
+  return {
+    key: `${row.source === "ai" ? "a" : "q"}:${row.id}`, q: row.question, a: row.answer, also: JSON.parse(row.also) as string[], wrong,
+    kind: row.kind as Kind, cat: row.source === "ai" ? row.topic : row.category || "Our questions", d: row.difficulty as Difficulty, why: row.why,
+  };
+}
+const ROW = "id, source, category, difficulty, kind, question, answer, also, wrong, why, topic";
+
+/** The question a key names, or null when it is gone. */
+export async function questionByKey(ctx: Ctx, guild: string, key: string): Promise<Question | null> {
+  if (key.startsWith("b:")) return bank().find(question => question.key === key) ?? null;
+  const [row] = await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = ? and id = ?`, key.startsWith("a:") ? "" : guild, Number(key.slice(2)));
+  return row ? fromRow(row) : null;
+}
+
+/** A topic's cache key: "Volcanoes!" and "volcanoes" are one topic. */
+export const topicKey = (topic: string) => normalize(topic).slice(0, 100);
+
+/** Every question of a pool this server may be asked (not benched or removed here), unseen ones first, oldest seen next. */
+async function candidates(ctx: Ctx, guild: string, pool: Pool): Promise<Question[]> {
+  let all: Question[];
+  if (pool.from === "bank") all = bank().filter(question => pool.category === "mixed" || question.cat === CATEGORIES[pool.category as keyof typeof CATEGORIES]);
+  else if (pool.from === "own") all = (await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = ? and source = 'own'`, guild)).map(fromRow);
+  else all = (await ctx.sql.query<Row>(`select ${ROW} from trivia_questions where guild_id = '' and source = 'ai' and topic = ? and language = ?`, topicKey(pool.topic), pool.language)).map(fromRow);
+  const benched = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_benched where guild_id = ? and state <> 'kept'", guild)).map(row => row.qkey));
+  const seen = new Map((await ctx.sql.query<{ qkey: string; at: number }>("select qkey, at from trivia_seen where guild_id = ?", guild)).map(row => [row.qkey, row.at]));
+  return shuffle(all.filter(question => !benched.has(question.key))).sort((a, b) => (seen.get(a.key) ?? 0) - (seen.get(b.key) ?? 0));
+}
+
+/** How many of a pool's questions this server hasn't seen yet. */
+export async function unseenCount(ctx: Ctx, guild: string, pool: Pool): Promise<number> {
+  const seen = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_seen where guild_id = ?", guild)).map(row => row.qkey));
+  return (await candidates(ctx, guild, pool)).filter(question => !seen.has(question.key)).length;
+}
+
+/**
+ * A round's questions: `count` of them, unseen first, a typed round without true/false or choice-only ones. The
+ * difficulty setting: "mixed" is 40% easy, 40% medium, 20% hard, in that order; else all of one, others filling in.
+ * Mixed takes at most 2 a category in 10. `repeats`: the pool ran out, so some were seen before.
+ */
+export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: number, difficulty: string, typed: boolean): Promise<{ questions: Question[]; repeats: boolean }> {
+  const seen = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_seen where guild_id = ?", guild)).map(row => row.qkey));
+  const all = (await candidates(ctx, guild, pool)).filter(question => !typed || question.kind === "any" || question.kind === "typed");
+  const want: Difficulty[] = difficulty === "mixed"
+    ? [...Array(Math.round(count * 0.4)).fill("e"), ...Array(Math.round(count * 0.4)).fill("m"), ...Array(count - 2 * Math.round(count * 0.4)).fill("h")]
+    : Array(count).fill(difficulty[0] as Difficulty);
+  const perCategory = pool.from === "bank" && pool.category === "mixed" ? Math.max(1, Math.ceil(count / 5)) : count;
+  const picked: Question[] = [];
+  const taken = new Set<string>();
+  const inCategory = (cat: string) => picked.filter(question => question.cat === cat).length;
+  // Each slot: its difficulty within the category cap, else any difficulty within it, else anything left.
+  for (const d of want) {
+    const fits = [(q: Question) => q.d === d && inCategory(q.cat) < perCategory, (q: Question) => inCategory(q.cat) < perCategory, () => true];
+    const next = fits.map(fit => all.find(question => !taken.has(question.key) && fit(question))).find(Boolean);
+    if (!next) break;
+    picked.push(next);
+    taken.add(next.key);
+  }
+  const order: Readonly<Record<Difficulty, number>> = { e: 0, m: 1, h: 2 };
+  if (difficulty === "mixed") picked.sort((a, b) => order[a.d] - order[b.d]);
+  return { questions: picked, repeats: picked.some(question => seen.has(question.key)) };
+}
+
+/** Note that a server was asked these (a question seen again moves to the back of its pool). */
+export async function markSeen(ctx: Ctx, guild: string, keys: readonly string[], at: number): Promise<void> {
+  if (!keys.length) return;
+  await ctx.sql.exec(`insert into trivia_seen (guild_id, qkey, at) values ${keys.map(() => "(?, ?, ?)").join(", ")} on conflict (guild_id, qkey) do update set at = excluded.at`,
+    ...keys.flatMap(key => [guild, key, at]));
+}
+
+/** The question as a round asks it: options shuffled once (True and False stay in that order), or none when typed. */
+export function toAsk(question: Question, typedRound: boolean): Asked {
+  const typed = question.kind === "typed" || (typedRound && question.kind !== "tf" && question.kind !== "choice");
+  if (typed) return { ...question, options: [], right: -1, typed: true };
+  const options = question.kind === "tf" ? ["True", "False"] : shuffle([question.a, ...question.wrong]);
+  return { ...question, options, right: options.indexOf(question.a), typed: false };
+}
+
+export function shuffle<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j]!, copy[i]!];
+  }
+  return copy;
+}
+
+/** A server's own question to store: checked as the add form and the import check it. */
+export interface NewQuestion { question: string; answer: string; also: string[]; wrong: string[]; category: string }
+
+/** Why a new question can't be stored ("two wrong", "wrong is right"), or null. */
+export function newQuestionProblem(item: NewQuestion): "no answer" | "wrong count" | "wrong is right" | null {
+  if (!item.answer.trim() || !item.question.trim()) return "no answer";
+  if (item.wrong.length !== 0 && item.wrong.length !== 3) return "wrong count";
+  if (item.wrong.some(wrong => normalize(wrong) === normalize(item.answer))) return "wrong is right";
+  return null;
+}
+
+/** The server's own question with the same text, or null. */
+export async function findOwn(ctx: Ctx, guild: string, question: string): Promise<number | null> {
+  const norm = normalize(question);
+  const rows = await ctx.sql.query<{ id: number; question: string }>("select id, question from trivia_questions where guild_id = ? and source = 'own'", guild);
+  return rows.find(row => normalize(row.question) === norm)?.id ?? null;
+}
+
+/** Store questions (the server's own, or AI ones in the bot-wide cache with guild ''): their new ids. */
+export async function addQuestions(ctx: Ctx, guild: string, items: ReadonlyArray<NewQuestion & { source: "own" | "ai"; d: Difficulty; why?: string; topic?: string; language?: string; by: string }>, at: number): Promise<number[]> {
+  const ids: number[] = [];
+  for (const item of items) {
+    const [row] = await ctx.sql.query<{ id: number }>(
+      `insert into trivia_questions (guild_id, id, source, topic, language, category, difficulty, kind, question, answer, also, wrong, why, added_by, at, used_at)
+       select ?, coalesce(max(id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from trivia_questions where guild_id = ? returning id`,
+      guild, item.source, item.topic ?? "", item.language ?? "", item.category, item.d, item.wrong.length ? "any" : "typed", item.question, item.answer,
+      JSON.stringify(item.also), JSON.stringify(item.wrong), item.why ?? "", item.by, at, at, guild,
+    );
+    if (row) ids.push(row.id);
+  }
+  return ids;
+}
