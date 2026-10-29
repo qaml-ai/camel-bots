@@ -37,8 +37,8 @@ export const CHARACTER = {
   /** Its own extra rules, if any ("Never talks about the real world": a fantasy innkeeper). */
   rules: [] as string[],
   dmGreeting: "Hi {name}! It's just us here now. What's on your mind?",
-  /** When the bot's AI allowance is used up (it tries again an hour later). {time}: when, as "in an hour". */
-  restText: "I've used up my energy for now, so I'm resting. I'll be back {time}.",
+  /** When the bot's AI budget for the day is used up. {time}: the next midnight UTC (it quietly tries again each hour). */
+  restText: "I've used up my energy for today, so I'm resting. I'll be back {time}.",
   /** How it sounds in a voice call, one sentence (voice-character's "How you sound"). */
   spoken: "You talk in a bright, playful way, with a soft purr now and then.",
 } as const;

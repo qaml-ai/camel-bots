@@ -150,6 +150,12 @@ export async function takePicture(ctx: Ctx, guild: string, user: string, now: nu
   return false;
 }
 
+/** A picture counted for a turn that never started: given back to the person and the server (it counts when sent). */
+export async function givePicture(ctx: Ctx, guild: string, user: string, now: number): Promise<void> {
+  await ctx.sql.exec("update character_people set pictures = max(0, pictures - 1) where guild_id = ? and user_id = ?", guild, user);
+  await ctx.sql.exec("update character_servers set pictures = max(0, pictures - 1) where guild_id = ? and day = ?", guild, utcDay(now));
+}
+
 export async function setStarterNext(ctx: Ctx, guild: string, at: number | null): Promise<void> {
   await ctx.sql.exec("insert into character_servers (guild_id, day, starter_next) values (?, '', ?) on conflict (guild_id) do update set starter_next = excluded.starter_next", guild, at);
 }

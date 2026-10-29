@@ -22,7 +22,7 @@ export const SAY = {
   // The memories card
   memTitle: "What I remember about you",
   memTalked: "We've talked on {days} since {date}.",
-  memFirstDay: "We first talked {date}.",
+  memFirstDay: "We first talked on {date}.",
   memFooter: `Only you can see this list. I use it when I talk with you in this server. I forget our conversations after 30 days, but these notes stay until you clear them. ${MEMORIES_OWNER_LINE}`,
   memDmFooter: `Only you can see this list. Here in our DMs I use all of it. In a server I use only what you told me there, never our DM notes. ${MEMORIES_OWNER_LINE}`,
   memNone: "Nothing yet. Tell me about yourself, and I'll remember the important things.",
@@ -79,6 +79,8 @@ export const BOT = {
   batch: "⟦bot⟧ Several people wrote while you were answering.",
   safety: "⟦bot⟧ Safety. {name} may be going through something serious. Step out of character for this answer, as your safety rules say.",
   hush: "⟦bot⟧ {name} asked you to stay out of conversations here. Agree in a few words, in your voice. For a day you'll only answer when someone talks to you here.",
+  /** In a chat channel, where it answers everyone until staff's `chat quiet`. */
+  hushChat: "⟦bot⟧ {name} asked you to talk less here. Agree in a few words, in your voice. This is your chat channel, so you'll still answer here, but for a day you won't start conversations or join in.",
   noPictures: "⟦bot⟧ No more pictures for {name} today. If they ask, say you'll draw again tomorrow.",
   chime: "⟦bot⟧ Nobody asked you, but you may join in. One short message about what was just said, in your voice. If you have nothing worth adding, answer only: (skip)",
   starter: "⟦bot⟧ No one has talked here for a while, but people are around in the server. Start a conversation with one short message: a question or a thought that fits you and this server. Don't say it has been quiet.",

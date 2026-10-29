@@ -9,7 +9,7 @@ import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore } from "./settings.ts";
 import { HOUR, MINUTE, countServer, linesOf, utcDay, type Convo } from "./store.ts";
-import { isBusy, nouls, restingUntil, sendTurn, type Place } from "./converse.ts";
+import { nouls, restingUntil, sendTurn, turnRunning, type Place } from "./converse.ts";
 import { linesBefore } from "./turn.ts";
 
 const QUESTIONS = {
@@ -40,7 +40,7 @@ export async function joinIn(event: MessageEvent, ctx: Ctx, core: CharacterCore,
   const { guild, convo, settings } = place;
   if (settings.joinIn === "off" || settings.chatChannels.includes(convo.channel_id)) return;
   const rule = JOIN_IN[settings.joinIn];
-  if ((convo.quiet_until ?? 0) > now || (convo.hush_until ?? 0) > now || isBusy(convo, now)) return;
+  if ((convo.quiet_until ?? 0) > now || (convo.hush_until ?? 0) > now || turnRunning(convo, now)) return;
   if ((convo.last_addressed_at ?? 0) < now - JOIN_IN.addressedHours * HOUR) return;
   // Not right after its own turn here: it just spoke.
   if (convo.has_agent && convo.used_at > now - JOIN_IN.answeredMinutes * MINUTE) return;

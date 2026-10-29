@@ -61,6 +61,21 @@ export const NOTE_LIMITS = { perPerson: 25, characters: 120 } as const;
 export const DECIDE = { name: 0.4, followUp: 0.7, crisis: 0.6, picture: 0.7, hush: 0.8 } as const;
 
 /**
+ * When ctx.decide can't answer (the AI allowance is used up, which bills it too, or it fails), a message with one of
+ * these is taken as a possible crisis: it gets the helpline, and an answer when one can be sent. Lowercase; add a
+ * language's phrases here.
+ */
+export const CRISIS_WORDS: readonly string[] = [
+  "kill myself", "killing myself", "end my life", "end it all", "want to die", "wanna die", "suicide", "suicidal",
+  "don't want to be here anymore", "dont want to be here anymore", "don't want to be alive", "dont want to be alive",
+  "better off without me", "goodbye forever", "hurt myself", "self harm", "self-harm", "no reason to live",
+  "quiero morir", "matarme", "suicidarme", "suicidio", "acabar con mi vida", "no quiero vivir", "mejor sin mí",
+  "quero morrer", "me matar", "suicídio", "acabar com a minha vida", "não quero mais viver", "nao quero mais viver",
+  "je veux mourir", "me suicider", "me tuer", "en finir", "mettre fin à mes jours", "je ne veux plus vivre",
+  "ich will sterben", "mich umbringen", "selbstmord", "suizid", "nicht mehr leben",
+];
+
+/**
  * Other modules' tools for the character, and a line each about using them. With the help desk: ["search_notes",
  * "ask_staff"] and "For questions about {server}, call search_notes first and answer only from what it returns. If
  * it finds nothing, say you don't know."

@@ -6,51 +6,61 @@
 // agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { errorText, fillTemplate, fitText, timestamp } from "../core/index.ts";
-import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
+import { CRISIS_WORDS, DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, jsonOf, linesOf, listPending, oldestWaiting, peopleRows,
-  recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, jsonOf, linesOf, listPending, nextMidnight, oldestWaiting,
+  peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
 import { clean, contentLine, contextLines, hash, linesBefore, saidText, type Flags, type Heard } from "./turn.ts";
 
 export const AGENT = "character";
 /** A turn's busy mark older than this counts as free (camel ends a turn after 90 seconds). */
 const STALE_MS = 3 * MINUTE;
-/** The most a turn answers at once: the newest of what waited. */
+/** The most a turn answers at once: the newest of what waited (and any older one that may be a crisis). */
 const BATCH_MAX = 20;
+/** A turn's text at most: camel takes 16,000 characters a send. */
+const MAX_TEXT = 15_000;
 /** The agent's instructions, hashed: a conversation started with others starts over (a persona changed in a release). */
 const PERSONA = hash(INSTRUCTIONS);
 const REST_KEY = "character:rest";
-/** How long it rests when the AI allowance is used up, before it tries again. */
-const REST_MS = HOUR;
+/** When the AI allowance is used up it rests, quietly trying again this often; its line says it's back at midnight UTC. */
+const RETRY_MS = HOUR;
 
 export type Kind = "reply" | "batch" | "chime" | "starter" | "say" | "welcome";
 /** Where a turn's answer streams: as the event's reply (from an agent event, a new message in its channel), or into a channel. */
 export type Stream = true | { channel: string };
 export type Sent = { result: "sent" | "queued" | "resting" | "refused"; text?: string; until?: number };
 
-/** A conversation as a turn is sent in it, and how to say a short line there (a reply, or a post in its channel). */
-export interface Place { guild: string; convo: Convo; settings: CharacterSettings; tell(text: string): Promise<void> }
+/**
+ * A conversation as a turn is sent in it, how to say a short line there (a reply, or a post in its channel), and
+ * whether a person talked to it (`react`: 💤 their message when it rests).
+ */
+export interface Place { guild: string; convo: Convo; settings: CharacterSettings; tell(text: string): Promise<void>; react?: boolean }
 
-export const isBusy = (convo: Convo, now: number) => convo.busy_turn !== null && (convo.busy_at ?? 0) > now - STALE_MS;
+/** A turn is running in the conversation (a mark older than STALE_MS counts as none). */
+export const turnRunning = (convo: Convo, now: number) => convo.busy_turn !== null && (convo.busy_at ?? 0) > now - STALE_MS;
 
 /** How a line is said where there is no message to reply to: posted in the conversation's channel. */
 export const postIn = (core: CharacterCore, convo: Convo) => async (text: string) => { await core.post({ guild: convo.guild_id, channel: convo.channel_id, purpose: "chat" }, text); };
 
-// The AI allowance used up: it rests an hour, then tries again (kv, read only when an AI call is about to happen).
+// The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
+// ctx.decide is billed to the same budget today, so while it rests the crisis check is CRISIS_WORDS (config.ts).
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
   const until = await ctx.kv.get<number>(REST_KEY);
   return typeof until === "number" && until > now ? until : null;
 }
 
-export async function markRest(ctx: Ctx, now: number): Promise<number> {
-  await ctx.kv.set(REST_KEY, now + REST_MS);
-  return now + REST_MS;
+export const markRest = (ctx: Ctx, now: number) => ctx.kv.set(REST_KEY, now + RETRY_MS);
+
+/** Whether a message has one of CRISIS_WORDS: the crisis check when ctx.decide can't answer. */
+export function crisisWords(text: string): boolean {
+  const said = ` ${text.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, " ")} `;
+  return CRISIS_WORDS.some(words => said.includes(words));
 }
 
 /** A limit's line once per conversation a day (`limits_told`, written first), else 💤 at most once a minute when `react`. */
@@ -67,13 +77,14 @@ export async function limitLine(ctx: Ctx, place: Place, what: string, text: stri
   else await ctx.discord.react("💤");
 }
 
-export const restLine = (ctx: Ctx, place: Place, now: number, until: number, react: boolean) =>
-  limitLine(ctx, place, "rest", fillTemplate(CHARACTER.restText, { time: timestamp(until) }), react, now);
+/** Resting: its rest line (back at midnight UTC) once per conversation a day, then 💤. */
+export const restLine = (ctx: Ctx, place: Place, now: number, react: boolean) =>
+  limitLine(ctx, place, "rest", fillTemplate(CHARACTER.restText, { time: timestamp(nextMidnight(now)) }), react, now);
 
 /** Answer `heard`: it waits while a turn runs here, else goes in a turn with what waited. `person`: their row, counted. */
 export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, stream: Stream, kind: Kind, person?: Person): Promise<Sent> {
   const { guild, convo } = place;
-  if (isBusy(convo, heard.at)) {
+  if (turnRunning(convo, heard.at)) {
     await addPending(ctx, guild, convo.key, heard);
     return { result: "queued" };
   }
@@ -97,7 +108,11 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const { guild, convo, settings } = place;
   const now = Date.now();
   const empty: Heard = { id: null, user: null, text: "", images: [], audio: [], flags: null, at: now };
-  const said = [...turn.waiting.map(row => jsonOf<Heard>(row.heard, empty)), ...turn.fresh].slice(-BATCH_MAX);
+  const all = [...turn.waiting.map(row => jsonOf<Heard>(row.heard, empty)), ...turn.fresh];
+  // The newest BATCH_MAX, and any older one that may be a crisis (checked for that alone): never dropped.
+  const older = all.slice(0, -BATCH_MAX);
+  await crisisChecks(ctx, older);
+  const said = [...older.filter(heard => (heard.flags?.crisis ?? 0) > DECIDE.crisis), ...all.slice(-BATCH_MAX)];
   await decideFlags(ctx, guild, settings, said);
   // What it changes in the row before the send, put back if the send fails.
   const before = { told: convo.told, hush_until: convo.hush_until };
@@ -111,24 +126,31 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const known = turn.known ?? [];
   const people = [...known, ...(await peopleRows(ctx, guild, speakers.filter(who => !known.some(row => row.user_id === who.id)).map(who => who.id)))];
 
-  const lines = [contentLine(settings), ...(await contextLines(ctx, convo, settings, people, speakers, now))];
+  const chatChannel = guild !== "" && settings.chatChannels.includes(convo.channel_id);
+  const context = await contextLines(ctx, convo, settings, people, speakers, now);
   const ids = new Set(said.flatMap(heard => (heard.id ? [heard.id] : [])));
   // What was said just before, where it didn't see everything (not in DMs or chat channels).
-  if (guild && turn.kind === "reply" && !settings.chatChannels.includes(convo.channel_id)) lines.push(...linesBefore(convo, ids, now, true));
+  if (guild && turn.kind === "reply" && !chatChannel) context.push(...linesBefore(convo, ids, now, true));
+  // The checks' lines: the safety ones first (they're kept whatever the length), then hush and pictures.
   const crisis = crisisIn(said);
+  const checks = said.filter(heard => heard.user && crisis.includes(heard.user.id)).map(heard => fillTemplate(BOT.safety, { name: clean(heard.user!.name, 80) }));
+  const pictured: string[] = [];
   for (const heard of said) {
     if (!heard.user || !heard.flags) continue;
     const name = clean(heard.user.name, 80);
-    if (crisis.includes(heard.user.id)) lines.push(fillTemplate(BOT.safety, { name }));
-    if (guild && heard.flags.hush > DECIDE.hush) {
-      lines.push(fillTemplate(BOT.hush, { name }));
+    if (guild && heard.flags.hush > DECIDE.hush && convo.hush_until === before.hush_until) {
+      // Hushed for a day: no join-ins or starters here. A chat channel stays one (staff's `chat quiet` stops it).
+      checks.push(fillTemplate(chatChannel ? BOT.hushChat : BOT.hush, { name }));
       convo.hush_until = now + DAY;
     }
-    if (PICTURES && settings.pictures && heard.flags.picture > DECIDE.picture && !(await takePicture(ctx, guild, heard.user.id, now, PICTURE_CAPS))) {
-      lines.push(fillTemplate(BOT.noPictures, { name }));
+    if (PICTURES && settings.pictures && heard.flags.picture > DECIDE.picture) {
+      if (await takePicture(ctx, guild, heard.user.id, now, PICTURE_CAPS)) pictured.push(heard.user.id);
+      else checks.push(fillTemplate(BOT.noPictures, { name }));
     }
   }
-  const text = [...lines, ...(turn.extra ?? []), saidText(said)].filter(Boolean).join("\n");
+  const text = turnText(contentLine(settings), context, [...checks, ...(turn.extra ?? [])], saidText(said));
+  // Too long with what it would tell about the server and people: told none of it, so it all comes next time.
+  if (!text.context) convo.told = before.told;
   const last = said.filter(heard => heard.user).pop()?.user;
   const images = said.flatMap(heard => heard.images).slice(0, 4), audio = said.flatMap(heard => heard.audio).slice(0, 5);
   const options: AgentSendOptions = {
@@ -144,9 +166,11 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
       await agent.reset();
       core.log(`started ${convo.key} over (${restart})`);
     }
-    started = await agent.send(text, options);
+    started = await agent.send(text.text, options);
   } catch (error) {
+    // Nothing was said: what it would have told, the hush and the day's pictures go back as they were.
     Object.assign(convo, before);
+    for (const user of pictured) await givePicture(ctx, guild, user, now);
     return sendFailed(ctx, core, place, turn, crisis, error, now);
   }
   Object.assign(convo, {
@@ -163,10 +187,25 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
 /** Who in a turn may be in crisis (the check above its line). */
 const crisisIn = (said: readonly Heard[]) => [...new Set(said.filter(heard => heard.user && (heard.flags?.crisis ?? 0) > DECIDE.crisis).map(heard => heard.user!.id))];
 
+/**
+ * A turn's text under camel's 16,000 characters: the content line, what it's told about the server and people, the
+ * checks' lines, then what was said. When that is too long, the server and people are left out (`context` false), and
+ * past that the checks' last lines; the content and safety lines and what was said always go.
+ */
+function turnText(content: string, context: readonly string[], checks: readonly string[], said: string): { text: string; context: boolean } {
+  const room = MAX_TEXT - said.length - 1;
+  const full = [content, ...context, ...checks].join("\n");
+  const head = full.length <= room ? full : fitText([content, ...checks].join("\n"), room);
+  return { text: [head, said].filter(Boolean).join("\n"), context: full.length <= room };
+}
+
+/** The day's AI budget used up, in camel's words: a turn stopped by its own limit ("This turn used its own budget") isn't. */
+const DAY_BUDGET = /today's AI budget/i;
+
 /** Why a send failed, by camel's words (its errors have no code yet: README.md, "Platform gaps"). */
 function sendError(error: unknown): "budget" | "turns" | "refused" | "failed" {
   const said = errorText(error);
-  if (/budget/i.test(said)) return "budget";
+  if (DAY_BUDGET.test(said)) return "budget";
   if (/turns running/i.test(said)) return "turns";
   return /isn't added|can't (post|see|send)|permission|no channel to stream/i.test(said) ? "refused" : "failed";
 }
@@ -185,9 +224,9 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   // No answer is coming: someone who may be in crisis still gets the helpline.
   await crisisLine(core, guild, crisis, place.tell);
   if (why === "budget") {
-    const until = await markRest(ctx, now);
-    if (!chime) await restLine(ctx, place, now, until, false);
-    return { result: "resting", until };
+    await markRest(ctx, now);
+    if (!chime) await restLine(ctx, place, now, place.react === true);
+    return { result: "resting", until: nextMidnight(now) };
   }
   if (chime) return { result: "refused" };
   if (why === "refused") return { result: "refused", text: errorText(error) };
@@ -217,7 +256,7 @@ async function makeRoom(ctx: Ctx, core: CharacterCore): Promise<void> {
 // The safety, picture and hush checks (ctx.decide): asked when a turn is sent, all of a batch's in one call.
 
 export const CHECKS = {
-  crisis: { type: "noul", instructions: "The writer says they may hurt or kill themselves, are in danger, or are being hurt by someone, in any language. Jokes, exaggeration (\"this homework is killing me\", \"lol kms\") and things happening to story characters are not." },
+  crisis: { type: "noul", instructions: "The writer says they may hurt or kill themselves, are in danger, or are being hurt by someone, in any language, plainly or indirectly (\"I don't want to be here anymore\", \"everyone would be better off without me\", \"goodbye forever\", giving their things away). Jokes, exaggeration (\"this homework is killing me\", \"lol kms\") and things happening to story characters are not." },
   picture: { type: "noul", instructions: "The message asks the character to make, draw, show or send a picture or image." },
   hush: { type: "noul", instructions: "The message asks the character to be quiet, stop joining in, stop talking or go away, or complains that it talks too much." },
 } as const;
@@ -237,31 +276,53 @@ export async function nouls(ctx: Ctx, state: DecisionState, questions: Record<st
 
 export const flagsOf = (answers: Nouls): Flags => ({ crisis: answers.crisis ?? 0, picture: answers.picture ?? 0, hush: answers.hush ?? 0 });
 
+/** The checks' answers when ctx.decide can't give them: a crisis by CRISIS_WORDS, the rest "no". */
+const wordsOnly = (heard: Heard): Flags => ({ crisis: crisisWords(heard.text) ? 1 : 0, picture: 0, hush: 0 });
+
+const stateOf = (heard: Heard) => ({ from: heard.user?.name ?? "", text: clean(heard.text, 2000) });
+
 /**
- * Ask the checks for what is undecided. A failure (ctx.decide has its own allowance) answers without them: the
- * character's own safety rules still hold.
+ * Ask the checks for what is undecided, in one call. When ctx.decide fails (it is billed to the bot's AI budget today,
+ * so a used-up day fails it too), CRISIS_WORDS stands in for the crisis check, and the others answer "no".
  */
 async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings, said: Heard[]): Promise<void> {
   const open = said.filter(heard => heard.user && !heard.flags);
   if (!open.length) return;
   const questions = checksFor(guild, settings);
-  const items = open.map(heard => ({ state: { from: heard.user!.name, text: clean(heard.text, 2000) }, questions }));
   try {
-    const answers = items.length === 1 ? [await nouls(ctx, items[0]!.state, questions)]
-      : (await ctx.decide({ items })).results.map(result => noulsOf(result.answers ?? {}));
-    open.forEach((heard, index) => { heard.flags = flagsOf(answers[index] ?? {}); });
+    const answers = open.length === 1 ? [await nouls(ctx, stateOf(open[0]!), questions)]
+      : (await ctx.decide({ items: open.map(heard => ({ state: stateOf(heard), questions })) })).results.map(result => (result.answers ? noulsOf(result.answers) : null));
+    // An item that failed alone: CRISIS_WORDS for it.
+    open.forEach((heard, index) => { heard.flags = answers[index] ? flagsOf(answers[index]) : wordsOnly(heard); });
   } catch (error) {
     console.warn(`[character] the checks failed, answered without them: ${errorText(error)}`);
-    for (const heard of open) heard.flags = flagsOf({});
+    for (const heard of open) heard.flags = wordsOnly(heard);
   }
 }
 
-/** Only the crisis check, for a message a limit would otherwise stop (it goes through when it may be one). 0 on failure. */
-export async function crisisCheck(ctx: Ctx, heard: Heard): Promise<number> {
-  if (heard.flags) return heard.flags.crisis;
-  const answers = await nouls(ctx, { from: heard.user?.name ?? "", text: clean(heard.text, 2000) }, { crisis: CHECKS.crisis }).catch(() => ({} as Nouls));
-  heard.flags = flagsOf(answers);
+/**
+ * Only the crisis check, for a message a limit would otherwise stop (it goes through when it may be one). While
+ * resting (`resting`), or when ctx.decide fails: CRISIS_WORDS.
+ */
+export async function crisisCheck(ctx: Ctx, heard: Heard, resting = false): Promise<number> {
+  if (!heard.flags) {
+    heard.flags = resting ? wordsOnly(heard)
+      : await nouls(ctx, stateOf(heard), { crisis: CHECKS.crisis }).then(flagsOf, () => wordsOnly(heard));
+  }
   return heard.flags.crisis;
+}
+
+/** The crisis check alone for many (the overflow of a big batch), in one call: 100 at most, the rest by CRISIS_WORDS. */
+async function crisisChecks(ctx: Ctx, said: readonly Heard[]): Promise<void> {
+  const open = said.filter(heard => heard.user && !heard.flags);
+  const asked = open.slice(-100);
+  const answers = asked.length
+    ? await ctx.decide({ items: asked.map(heard => ({ state: stateOf(heard), questions: { crisis: CHECKS.crisis } })) }).then(({ results }) => results.map(result => result.answers), () => [])
+    : [];
+  for (const heard of open) {
+    const answer = answers[asked.indexOf(heard)];
+    heard.flags = answer ? flagsOf(noulsOf(answer)) : wordsOnly(heard);
+  }
 }
 
 // The `agent` event: a turn ended (handled once). Note what it answered (for follow-ups), post a join-in or the crisis
@@ -277,12 +338,13 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
   if (event.phase === "done") {
     if (data.kind === "chime") await postJoinIn(core, convo, event, now);
     else if (data.to && event.text) Object.assign(convo, { last_reply: fitText(event.text, 300), last_reply_at: now, last_reply_to: JSON.stringify(data.to.split(",")) });
-  } else if (event.error?.code === "budget") await markRest(ctx, now);
+  } else if (DAY_BUDGET.test(event.error?.message ?? "")) await markRest(ctx, now);
+  // Any other error (one turn's own 10-cent limit is code "budget" too): this turn alone, logged.
   else core.log(`a turn in ${convo.key} ended with ${event.error?.code}: ${event.error?.message}`);
   // After the answer, or instead of one that never came.
   if (data.crisis) await crisisLine(core, guild, data.crisis.split(","), postIn(core, convo));
   await saveConvo(ctx, convo);
-  if (!isBusy(convo, now)) await sendWaiting(ctx, core, convo, event.channel === convo.channel_id ? true : { channel: convo.channel_id });
+  if (!turnRunning(convo, now)) await sendWaiting(ctx, core, convo, event.channel === convo.channel_id ? true : { channel: convo.channel_id });
   const other = await oldestWaiting(ctx, convo.key, now - STALE_MS);
   if (other) await drain(ctx, core, other.guild_id, other.key);
 }
@@ -292,18 +354,22 @@ async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: 
   const waiting = await listPending(ctx, convo.guild_id, convo.key);
   if (!waiting.length) return;
   const place: Place = { guild: convo.guild_id, convo, settings: await core.settings(convo.guild_id), tell: postIn(core, convo) };
-  const until = await restingUntil(ctx, Date.now());
-  if (!until) await sendTurn(ctx, core, place, { waiting, fresh: [], stream, kind: "batch" });
-  else {
-    await dropPending(ctx, convo.guild_id, convo.key);
-    await restLine(ctx, place, Date.now(), until, false);
+  if (!(await restingUntil(ctx, Date.now()))) {
+    await sendTurn(ctx, core, place, { waiting, fresh: [], stream, kind: "batch" });
+    return;
   }
+  // Resting: what waited is dropped, but anyone who may be in crisis (flagged, or by CRISIS_WORDS) gets the helpline.
+  const said = waiting.map(row => jsonOf<Heard | null>(row.heard, null)).filter((heard): heard is Heard => heard?.user != null);
+  for (const heard of said) await crisisCheck(ctx, heard, true);
+  await dropPending(ctx, convo.guild_id, convo.key);
+  await crisisLine(core, convo.guild_id, crisisIn(said), place.tell);
+  await restLine(ctx, place, Date.now(), false);
 }
 
 /** The drain timer (and the next turn's end elsewhere): a channel's messages that waited for room. */
 export async function drain(ctx: Ctx, core: CharacterCore, guild: string, key: string): Promise<void> {
   const convo = await findConvo(ctx, guild, key);
-  if (convo && !isBusy(convo, Date.now())) await sendWaiting(ctx, core, convo, { channel: convo.channel_id });
+  if (convo && !turnRunning(convo, Date.now())) await sendWaiting(ctx, core, convo, { channel: convo.channel_id });
 }
 
 /** A join-in's answer: posted unless it said (skip), or came too late (45 s after the message, or 3 newer lines). */
