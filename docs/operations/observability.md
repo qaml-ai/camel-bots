@@ -1137,3 +1137,23 @@ leave its window. Other schedules and events of that bot continue.
 `scripts/ops.ts notices` includes pending schedule-pause and not-added notices. Their delivery attempts are in
 `permission_notices` (`kind`, and `incident` for a pause), using the owner-wide six-hour cap shared with permission
 and hidden-channel notices. See [owner-notices.md](owner-notices.md) for thresholds, Resume, opt-out and sending.
+
+### Outbound services
+
+`fetch_hosts` in the ops MCP and `GET /api/ops/fetch_hosts?days=7` (also
+`GET /ops/fetch_hosts?days=7`) group bots' `ctx.fetch` calls by registrable domain.
+`days` is 1–30, including today in UTC. Team and operator accounts and builder downloads
+are excluded. Rows give distinct bots and owners, calls, ok (2xx/3xx), auth (401/403),
+rate_limited (429), server_error (5xx), network_error (DNS, connect, timeout, blocked
+or other fetch rejection), and html_for_json (text/html when Accept includes json).
+Each outcome has a `_rate` between 0 and 1; `failure_rate` is the share outside 2xx/3xx.
+HTML can overlap any HTTP outcome. Other 4xx count in calls and failure_rate.
+`first_seen` is the earliest call in the retained 30 days, not the service's all-time first use.
+Private suffixes keep independently hosted services separate; IPs and local names stay
+as hosts. There are no paths, queries, headers, bodies or error messages in these rows.
+
+Counts arrive once a minute and at graceful shutdown. A node crash can lose its unflushed
+minute. Failed writes stay in memory for the next flush. The watcher's hourly prune keeps
+30 UTC days; deleting a bot deletes its rows. Monday's triage digest asks for a weekly
+line with popular services, high failure rates (20 calls minimum), and newly seen domains.
+The updated digest schedule needs the operator to run `scripts/triage-agent.ts --apply`.

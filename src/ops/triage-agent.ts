@@ -167,7 +167,7 @@ export function triageAgent(definition: string) {
  */
 export const TICK_CODE = `await tools.${TRIAGE_SOURCE}__tick({});`;
 export const RECONCILE_TEXT = "RECONCILE\nRead list_problems and findings. First, every row whose next says set_status, in the order given: look, and record it with set_status (then the note and the close, if it shipped). Then every row whose next says draft_requester_note. Then fix drift, as your instructions say. Earlier runs may be in your history, but they can be stale: list_problems is the state.";
-export const DIGEST_TEXT = "DIGEST\nSend today's digest with send_digest, as your instructions say: read list_problems, findings, health and reports (1 day) first, even if an earlier run read them.";
+export const DIGEST_TEXT = "DIGEST\nSend today's digest with send_digest, as your instructions say: read list_problems, findings, health and reports (1 day) first, even if an earlier run read them. On Mondays also read fetch_hosts(days=7); add one weekly line: top domains by bots, worst failure rates (at least 20 calls), and domains first seen this week in the retained 30-day history.";
 
 export interface TriageSchedule {
   /** For people (the script's output): camelRun's schedules have no names. */

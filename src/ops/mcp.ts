@@ -1,3 +1,4 @@
+import { fetchHosts } from "./fetch-hosts.ts";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { OAuth } from "../api/oauth.ts";
@@ -44,7 +45,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["fetch_hosts", "users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -133,6 +134,13 @@ export interface OpsToolsOptions {
 export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}): OpsTool<any>[] {
   const tools: OpsTool<any>[] = [];
   const define = <S extends z.ZodType>(tool: OpsTool<S>) => { tools.push(tool); };
+
+  define({
+    name: "fetch_hosts", title: "Outbound services",
+    description: "Bots' ctx.fetch calls by registrable domain (eTLD+1, including private suffixes), outside team and operator accounts. Today and the preceding UTC days, at most 30; flushed every minute. Rows: domain, bots and owners (distinct counts), calls, ok (2xx/3xx), auth (401/403), rate_limited (429), server_error (5xx), network_error (DNS/connect/timeout/blocked or other fetch rejection), html_for_json (text/html with an Accept containing json). Each count except calls has a _rate from 0 to 1; failure_rate is non-2xx/3xx calls divided by calls. HTML overlaps HTTP outcomes. first_seen is the earliest call in retained 30-day history, not all time. No payloads or full URLs. Builder downloads excluded.",
+    input: z.object({ days: z.coerce.number().int().min(1).max(30).default(7) }),
+    async run(args) { return { rows: await fetchHosts(db, team, args.days) }; },
+  });
 
   define({
     name: "users", title: "Accounts",

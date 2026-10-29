@@ -151,7 +151,7 @@ const notFiled = (problem: { class: string; check: string }) =>
   SAFETY.includes(problem.check) ? "abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage"
   : ownerTold(problem) ? "owners are told directly by notices; tracked in scripts/ops.ts triage" : null;
 /** The ops tools the agent reads, of src/ops/mcp.ts's: no accounts list, no servers, and no AI-written bot summaries. */
-export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots"] as const;
+export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots", "fetch_hosts"] as const;
 /** A key: a problem's (problemKey), a watcher finding's (`check:subject`), or one the agent makes for what is no finding (FREE_KEY). */
 const KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,199}$/;
 /** Keys that need no finding: a feature-request theme, or one report. */

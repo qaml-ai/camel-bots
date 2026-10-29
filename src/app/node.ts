@@ -32,6 +32,7 @@ import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
+import { FetchHosts } from "../ops/fetch-hosts.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
@@ -452,7 +453,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
-  const outbound = new Outbound(config.outbound);
+  const fetchHosts = new FetchHosts();
+  const outbound = new Outbound({ ...config.outbound, fetchHosts });
   // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
   const roblox = config.web
     ? {
@@ -1193,6 +1195,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const flushStats = () => {
     void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
     void oauthCounts.flush();
+    void fetchHosts.flush(db).catch(() => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed" })));
   };
   const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
@@ -1282,6 +1285,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
+      await fetchHosts.flush(db).catch(() => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed" })));
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();

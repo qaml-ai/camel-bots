@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { HostError } from "../discord/index.ts";
+import type { FetchHosts } from "../ops/fetch-hosts.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 
 /**
@@ -13,6 +14,8 @@ import { FILE_LIMITS } from "../discord/files.ts";
  * big as a message may attach, held by the host, never in the sandbox), and each bot a rate of requests and of bytes.
  */
 export interface OutboundPolicy {
+  /** Node-local ctx.fetch rollup; never stores request or response payloads. */
+  fetchHosts?: FetchHosts;
   /** http:// as well (tests and development only). */
   allowHttp?: boolean;
   /** Ranges reachable despite the built-in blocks, e.g. 127.0.0.1/32 for a test server. */
@@ -95,6 +98,7 @@ const MAPPED = cidr("::ffff:0:0/96"), NAT64 = cidr("64:ff9b::/96"), SIX_TO_FOUR 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
 export class Outbound {
+  private readonly fetchHosts?: FetchHosts;
   private readonly allowHttp: boolean;
   private readonly allow: Cidr[];
   private readonly resolve: NonNullable<OutboundPolicy["resolve"]>;
@@ -109,6 +113,7 @@ export class Outbound {
   private readonly received = new Map<string, Array<{ at: number; bytes: number }>>();
 
   constructor(policy: OutboundPolicy = {}) {
+    this.fetchHosts = policy.fetchHosts;
     this.allowHttp = !!policy.allowHttp;
     this.allow = (policy.allow ?? []).map(cidr);
     this.resolve = policy.resolve ?? (hostname => dnsLookup(hostname, { all: true, verbatim: true }));
@@ -171,6 +176,19 @@ export class Outbound {
    * `maxTextBytes` when that is less.
    */
   async fetchBytes(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number; maxTextBytes?: number } = {}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    const at = new Date();
+    const accept = Object.entries(init.headers ?? {}).find(([name]) => name.toLowerCase() === "accept")?.[1];
+    try {
+      const response = await this.requestBytes(bot, input, init);
+      this.fetchHosts?.record(bot, input, { status: response.status, contentType: response.headers["content-type"], accept }, at);
+      return response;
+    } catch (error) {
+      this.fetchHosts?.record(bot, input, {}, at);
+      throw error;
+    }
+  }
+
+  private async requestBytes(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number; maxTextBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const maxBytes = init.maxBytes ?? this.maxResponseBytes;
     let url: URL;
     try { url = new URL(input); } catch { throw new HostError(`Invalid URL: ${String(input).slice(0, 200)}`); }
