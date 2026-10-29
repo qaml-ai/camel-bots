@@ -738,16 +738,41 @@ export class DiscordApps {
    * then every `GONE_RETRY_MS` for `GONE_RETRY_FOR_MS` (Discord's lookup may find a just-deleted app for a while).
    */
   async checkDue({ everyMs, limit, deletedEveryMs = DELETED_CHECK_MS }: { everyMs: number; limit: number; deletedEveryMs?: number }): Promise<number> {
-    const { rows } = await this.#options.db.query<{ application_id: string }>(`
-      select a.application_id from discord_apps a
+    const { rows } = await this.#options.db.query<{ application_id: string; idle: boolean }>(`
+      select a.application_id, a.status = 'ready' as idle from discord_apps a
       where a.status <> 'disabled' and (a.status <> 'ready' or not exists (select 1 from discord_bots b where b.app = a.application_id))
         and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => case
           when a.status = 'deleted' then greatest($1::float8, $3::float8)
           when a.status = 'needs_token' and a.token_refused_at > now() - make_interval(secs => $4::float8) then least($1::float8, $5::float8)
           else $1::float8 end))
       order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit, deletedEveryMs / 1000, GONE_RETRY_FOR_MS / 1000, GONE_RETRY_MS / 1000]);
-    for (const row of rows) await this.checkGone(row.application_id);
+    for (const row of rows) {
+      if ((await this.checkGone(row.application_id)) === "exists" && row.idle) await this.#clearIdleCommands(row.application_id);
+    }
     return rows.length;
+  }
+
+  /**
+   * A ready app that runs no bot has no commands: those of a bot that left it while its token didn't work (the move
+   * couldn't clear them then) would stay in Discord's picker beside the bot's new app's, and do nothing ("The
+   * application did not respond"). Its Activity entry point stays (Discord's). Never throws.
+   */
+  async #clearIdleCommands(applicationId: Snowflake): Promise<void> {
+    try {
+      const { rest } = await this.client(applicationId);
+      const path = `/applications/${applicationId}/commands`;
+      const commands = (await rest.get<Array<{ type?: number; name: string }>>(path)) ?? [];
+      const stale = commands.filter((command) => command.type !== CommandType.PRIMARY_ENTRY_POINT);
+      if (!stale.length) return;
+      // A bot moved onto it meanwhile has its own commands now.
+      const { rows: [busy] } = await this.#options.db.query("select 1 from discord_bots where app = $1", [applicationId]);
+      if (busy) return;
+      await rest.put(path, { body: commands.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT) });
+      console.log(JSON.stringify({ type: "app_commands_cleared", app: applicationId, removed: stale.map((command) => command.name) }));
+    } catch (error) {
+      if (error instanceof AppUnavailable) return;
+      console.error(JSON.stringify({ type: "app_commands_clear_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));
+    }
   }
 
   /** Check each of the owner's apps that counts toward the limit (`checkGone`), at once. */

@@ -715,3 +715,22 @@ test("refresh reads the portal's changes; a refused intent switch says what to d
   await pg!.db.query("update discord_apps set status = 'needs_token'");
   await assert.rejects(d.updateProfile(ANA, app.id, { name: "x2" }), /needs a new bot token/);
 });
+
+test("checkDue: a ready app that runs no bot loses the commands a bot that left it had, its Activity entry point kept (#378)", { skip }, async () => {
+  const d = apps();
+  const old = fakes.add({ owner: ANA });
+  const served = fakes.add({ owner: ANA });
+  for (const app of [old, served]) await d.connect(ANA, app.token);
+  // The bot moved to `served` while `old`'s token didn't work: its commands stayed on `old`.
+  old.commands = [{ id: "1", type: 1, name: "ticketpanel", description: "Open" }, { id: "2", type: 4, name: "launch", description: "Activity", handler: 2 }];
+  served.commands = [{ id: "3", type: 1, name: "ticketpanel", description: "Open" }];
+  await pg!.db.query("insert into discord_bots (bot, name, app) values ('fam', 'fam', $1)", [served.id]);
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
+  assert.deepEqual(old.commands.map((command: any) => command.name), ["launch"]);
+  assert.deepEqual(served.commands.map((command: any) => command.name), ["ticketpanel"], "an app that runs a bot keeps its commands");
+  // Nothing to clear: only a read.
+  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '2 minutes'");
+  rest.requests.length = 0;
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
+  assert.deepEqual(rest.requests.filter(request => request.path.endsWith("/commands")).map(request => request.method), ["GET"]);
+});
