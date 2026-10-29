@@ -15,6 +15,7 @@ import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, remov
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
+import { noteRaider } from "./raid.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 /** A message a rule caught, as the response needs it. */
@@ -56,7 +57,9 @@ async function hadCase(ctx: Ctx, guild: string, user: string, rule: string): Pro
 export async function respond(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, hit: Hit, raid: Raid | null, deleted?: { refusal: Refusal | null }, options: { noCard?: boolean } = {}): Promise<{ deleted: boolean; done: string[]; caseId: number }> {
   const { rule, message } = hit;
   const guild = server.guild;
-  const plan = await planFor(ctx, server, hit, raid);
+  // Raid mode treats new accounts (and first messages here) as raiders. Established members are dealt with as always.
+  const raided = raid !== null && (message.young || message.first);
+  const plan = await planFor(ctx, server, hit, raided ? raid : null);
   if (plan.unsure && !settings.unsure && rule.id !== "selfharm") return { deleted: false, done: [], caseId: 0 };
   const done: string[] = [];
   // Near camel's breaker, automod asks staff instead of deleting (scams excepted).
@@ -99,6 +102,9 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     if (step?.kind === "timeout") plan.timeoutMs = Math.max(plan.timeoutMs, step.ms);
   }
   if (plan.warned) done.push(DONE.warned);
+  // A raider is on the raid card (Ban the N spam accounts), and timed out once: the raid's cleanup may have done it.
+  const raider = raided && plan.card === null && plan.timeoutMs > 0;
+  if (raider && (await noteRaider(ctx, core, guild, message.user.id, plan.delete))) plan.timeoutMs = 0;
   if (plan.timeoutMs) {
     const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
@@ -121,7 +127,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   }
   if (timedOutUntil) await ctx.sql.exec("update moderation_cases set timed_out_until = ?, step = ? where guild_id = ? and case_id = ?", timedOutUntil, step ? JSON.stringify(step) : "", guild, caseId);
   if (plan.card === "minorsHeld") await core.timers.set({ guild, kind: "minors", key: String(caseId), when: 10 * 60_000 });
-  const quiet = raid !== null;
+  const quiet = raided;
   // Protect minors is told to staff alone: the channel gets no note naming it (a wrong call would be a public accusation).
   const noted = plan.delete && rule.id !== "minors" && settings.notice && !quiet && (await notice(ctx, core, guild, hit, plan, timedOutUntil));
   const dms = settings.dm && !quiet && plan.delete && !plan.warned && (plan.strikes > 0 || plan.timeoutMs > 0) && rule.id !== "minors";

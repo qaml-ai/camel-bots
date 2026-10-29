@@ -9,6 +9,7 @@ import { LOCK_SETTINGS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
+import { mayPress } from "./exempt.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
 import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
@@ -64,7 +65,7 @@ export default defineModule({
   description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals, raids and a server log.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
-  // Staff buttons check core.isStaff; "today" and the summary's times follow the server's time zone.
+  // Staff buttons check mayPress (exempt.ts); "today" and the summary's times follow the server's time zone.
   staff: true,
   timezone: true,
   manifest: MANIFEST,
@@ -90,7 +91,7 @@ export default defineModule({
     if (area === "setup") return setupClick(event, ctx, core, parts);
     if (area === "rules") return rulesClick(event, ctx, core, parts);
     if (area === "raid" || area === "acc" || area === "keep" || area === "noappeal") {
-      if (!(await core.isStaff(event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff(slash(core, "setup")))));
+      if (!(await mayPress(ctx, core, event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff(slash(core, "setup")))));
       if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
       if (area === "noappeal") return stopAppeals(event, ctx, first);
       return answerAppeal(event, ctx, core, area === "acc", Number(first));
@@ -103,7 +104,7 @@ export default defineModule({
     if (timer.kind === "notice") await ctx.discord.delete(timer.key, data.channel).catch(() => undefined);
     else if (timer.kind === "ai:batch") await runBatch(ctx, core);
     else if (timer.kind === "summary") await postSummary(ctx, core, await readServer(ctx, timer.guild), await core.settings(timer.guild), timer.due);
-    else if (timer.kind === "raidcard") await editCard(ctx, timer.guild, Number(timer.key));
+    else if (timer.kind === "raidcard") await editCard(ctx, core, timer.guild, Number(timer.key));
     else if (timer.kind === "minors") await deleteHeld(ctx, await readServer(ctx, timer.guild), Number(timer.key));
     else if (timer.kind === "step") await queueStepAgain(core, timer.guild, timer.data);
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);

@@ -251,6 +251,85 @@ test("B6: a ban Discord refuses after the member was told leaves no case, and th
   } finally { capped.close(); }
 });
 
+// ── Should fix: raid mode ──
+
+/** A join flood has started raid mode; its joiners are 1-day-old accounts. */
+async function raidByJoins(settings: Record<string, unknown> = {}) {
+  const rig = await rigWith(["moderation"], settings);
+  decideWith(rig, {});
+  const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+  for (const user of joiners) await rig.member("join", { user });
+  const raid = rig.query<{ raid_id: number }>("select raid_id from moderation_raids")[0]!;
+  rig.exec("delete from core_queue");
+  return { rig, joiners, raidId: raid.raid_id };
+}
+
+test("S1: in raid mode an established member's strike still gets its note, DM and card", { skip, timeout: 60_000 }, async () => {
+  const { rig } = await raidByJoins();
+  try {
+    decideWith(rig, { respect: 0.97 });
+    const run = await message(rig, "you are so dumb nobody likes you", { user: CY });
+    assert.deepEqual([deletedIds(run).length, notes(run).length, jobs(rig, "dm").length, cards(run).length], [1, 1, 1, 0 + 1]);
+    assert.equal(cases(rig, IDS.cy)[0]!.strikes, 1);
+    assert.equal(cases(rig, IDS.cy)[0]!.summed, 0, "a card of its own, not a summary line");
+  } finally { rig.close(); }
+});
+
+test("S1: new accounts breaking a rule in raid mode are raiders on the raid card once (one timeout each), so Ban the N spam accounts appears and counts", { skip, timeout: 60_000 }, async () => {
+  const { rig, joiners, raidId } = await raidByJoins();
+  try {
+    const raiders = joiners.slice(0, 3);
+    const runs: Run[] = [];
+    for (const user of raiders) runs.push(await message(rig, "join https://discord.gg/abcdefg", { user, channel: A }));
+    assert.deepEqual(runs.map(run => timeouts(run).length), [1, 1, 1], "one timeout each, a day, at once");
+    assert.deepEqual(jobs(rig, "timeout").filter(job => JSON.parse(job.data).ms === 86_400_000), [], "and none queued on top");
+    // The same raider again: deleted, not timed out again.
+    const again = await message(rig, "join https://discord.gg/abcdefg", { user: raiders[0]!, channel: B });
+    assert.deepEqual([deletedIds(again).length, timeouts(again).length], [1, 0]);
+    const edited = all(await fireTimers(rig, "raidcard"));
+    const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
+    assert.match(field(card, "Done so far"), /^4 messages deleted · 3 accounts timed out for 1 day · \d+ new accounts held until it ends$/);
+    assert.ok(components(card).some(found => /^Ban the 3 spam accounts$/.test(String(found.label))));
+    assert.equal(JSON.parse(rig.query<{ raiders: string }>("select raiders from moderation_raids where raid_id = ?", raidId)[0]!.raiders).length, 3);
+  } finally { rig.close(); }
+});
+
+test("S1: the raid card's Ban needs the presser's own Ban Members, and a second Ban them queues nobody twice", { skip, timeout: 60_000 }, async () => {
+  const { rig, joiners, raidId } = await raidByJoins();
+  try {
+    for (const user of joiners.slice(0, 3)) await message(rig, "join https://discord.gg/abcdefg", { user, channel: A });
+    setStaff(rig, [IDS.roleA]);
+    rig.roles.set(IDS.bo, new Set([IDS.roleA]));
+    const refused = await rig.click(`moderation:raid:ban:${raidId}`, { user: BO });
+    assert.match(replyText(refused), /You need Discord's Ban Members permission to ban from a card\./);
+    assert.deepEqual(jobs(rig, "raidban"), []);
+    const asked = await rig.click(`moderation:raid:ban:${raidId}`, { user: ADA });
+    assert.match(replyText(asked), /Ban 3 accounts/);
+    const sure = await rig.click(`moderation:raid:banyes:${raidId}`, { user: ADA });
+    assert.match(replyText(sure), /Banning 3\./);
+    assert.equal(jobs(rig, "raidban").length, 3);
+    const twice = await rig.click(`moderation:raid:banyes:${raidId}`, { user: ADA });
+    assert.match(replyText(twice), /already being banned/);
+    assert.equal(jobs(rig, "raidban").length, 3, "nobody queued twice");
+    // A raider found later is asked for on its own.
+    await message(rig, "join https://discord.gg/abcdefg", { user: joiners[5]!, channel: A });
+    ok(await rig.click(`moderation:raid:banyes:${raidId}`, { user: ADA }));
+    assert.equal(jobs(rig, "raidban").length, 4);
+  } finally { rig.close(); }
+});
+
+test("S1: the raid card says when timeouts wait on camel's rate and where the owner raises it", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const senders = [BO, CY, newAccount(2, "N1"), newAccount(2, "N2"), newAccount(2, "N3")];
+    for (const user of senders) await message(rig, "everyone join the best server ever at this place now", { user });
+    assert.equal(jobs(rig, "timeout").length, 3);
+    const edited = all(await fireTimers(rig, "raidcard"));
+    const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
+    assert.match(field(card, "Done so far"), /3 timeouts are waiting for camel's rate \(30 moderation actions a minute\)\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+  } finally { rig.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 

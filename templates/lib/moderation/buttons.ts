@@ -1,5 +1,5 @@
-// The cards' buttons and forms. Buttons have no `requires`, so every press checks core.isStaff (a staff role or the
-// owner); Time out, Kick and Ban also need the presser's own Discord permission for it (memberPermissions) and
+// The cards' buttons and forms. Buttons have no `requires`, so every press checks mayPress (a staff role, the owner,
+// or Discord's own moderator permissions: an admin whose role was never added in /setup); Time out, Kick and Ban also need the presser's own Discord permission for it (memberPermissions) and
 // mayActOn. Undo puts the message back (an embed with their name, picture and words, marked "put back by staff"),
 // removes the strike and the bot's timeout, says sorry, and makes an AI rule a little less strict here (bounded, and
 // never the safety rules). Right call, It's fine and Remove it move the rule's line a little too.
@@ -11,6 +11,7 @@ import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from 
 import { auditReason, deleteMessages, timeoutMember } from "./act.ts";
 import { cardCases, getCase, handle, markCard, serverFacts, slash, type Case } from "./cases.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
+import { mayDo, mayPress } from "./exempt.ts";
 import { respond } from "./respond.ts";
 import { addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -88,7 +89,7 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
   const [action = "", first = "", second = ""] = parts;
   const guild = event.guild;
   if (!guild || !ACTIONS.includes(action)) return false;
-  if (!(await core.isStaff(guild, event.user.id))) {
+  if (!(await mayPress(ctx, core, guild, event.user.id))) {
     await ctx.reply(privately(CARD.notStaff(slash(core, "setup"))));
     return true;
   }
@@ -195,10 +196,7 @@ const PERMISSIONS: Readonly<Record<string, [string, string, string]>> = { to: ["
 /** A card's Time out, Kick or Ban form, submitted (Discord opens the form before the bot runs, so the checks are here). */
 async function memberForm(event: InteractionEvent, ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, action: string, user: string, caseId: number): Promise<void> {
   const [permission, name, verb] = PERMISSIONS[action]!;
-  const theirs = await ctx.discord.memberPermissions(server.guild, event.user.id).catch(() => null);
-  if (!theirs?.some(found => found === permission || found === "administrator") && (await serverFacts(ctx, server)).owner !== event.user.id) {
-    return void (await ctx.reply(privately(REPLY.noPermission(name, verb))));
-  }
+  if (!(await mayDo(ctx, server, event.user.id, permission))) return void (await ctx.reply(privately(REPLY.noPermission(name, verb))));
   const fields = event.fields ?? {};
   const reason = (fields.reason ?? "").trim();
   const c = caseId ? await getCase(ctx, server.guild, caseId) : null;

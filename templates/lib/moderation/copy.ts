@@ -238,6 +238,9 @@ export const RAID_TEXT = {
   ban: (n: number) => `Ban the ${plural(n, "spam account")}`,
   banConfirm: (n: number) => `Ban ${plural(n, "account")} and delete their messages from the last day?`,
   banThem: "Ban them", cancel: "Cancel",
+  alreadyBanning: "They're already being banned. The raid card counts them as they go.",
+  /** Timeouts queued behind camel's rate (30 moderation actions a minute), and where the owner raises it. */
+  waiting: (n: number) => `${plural(n, "timeout")} ${n === 1 ? "is" : "are"} waiting for camel's rate (30 moderation actions a minute).`,
 };
 
 // ── Other staff lines ──

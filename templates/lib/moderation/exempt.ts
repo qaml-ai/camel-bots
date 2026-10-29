@@ -31,6 +31,12 @@ export async function mayPress(ctx: Ctx, core: ModCore, guild: string, user: str
   return (await core.isStaff(guild, user)) || (await moderatesInDiscord(ctx, guild, user));
 }
 
+/** Whether someone has a Discord permission (Administrator is every one), or owns the server: for the buttons that act on members. */
+export async function mayDo(ctx: Ctx, server: Server, user: string, permission: string): Promise<boolean> {
+  const permissions = await ctx.discord.memberPermissions(server.guild, user).catch(() => null);
+  return permissions?.some(found => found === permission || found === "administrator") === true || (await serverFacts(ctx, server)).owner === user;
+}
+
 /** Is the author of a hit let be: `exempt`, or the rule skips age-restricted channels and this is one. */
 export async function letBe(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, hit: Hit, raid: Raid | null): Promise<boolean> {
   // In a raid, a new account that sent the raid's message isn't staff: no Discord call for it.

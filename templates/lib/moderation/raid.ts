@@ -7,10 +7,10 @@
 import type { Ctx, Embed, InteractionEvent, MemberEvent, Row } from "camel-bots";
 import { COLORS, privately, type Events } from "../core/index.ts";
 import { BREAKER, LOCKDOWN, RAID } from "./config.ts";
-import { RAID_TEXT, CARD } from "./copy.ts";
+import { CARD, LIMITS_TEXT, RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { accountMadeAt, youngerThan } from "./checks.ts";
-import { exempt } from "./exempt.ts";
+import { exempt, mayDo } from "./exempt.ts";
 import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
 import { alertsChannel, pingLine, nameOf } from "./cases.ts";
 import { messagesOf } from "./store.ts";
@@ -105,6 +105,23 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, settings: 
   return messages.some(found => found.message_id === message.id) && !refusal;
 }
 
+/**
+ * A new account that broke a rule while raid mode was on, whose message the response deleted: a raider on the card
+ * too (so Ban the N spam accounts shows). True when the raid had it already, so it is timed out already.
+ */
+export async function noteRaider(ctx: Ctx, core: ModCore, guild: string, user: string, deleted: boolean): Promise<boolean> {
+  const row = await raidRow(ctx, guild, 0);
+  if (!row || row.state !== "on") return false;
+  const raiders = JSON.parse(row.raiders) as string[];
+  const known = raiders.includes(user);
+  const counts = JSON.parse(row.counts) as Counts;
+  if (!known) { raiders.push(user); counts.timedOut++; }
+  if (deleted) counts.deleted++;
+  await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(raiders), JSON.stringify(counts), guild, row.raid_id);
+  await editSoon(core, guild, row.raid_id);
+  return known;
+}
+
 /** A join: counted (the join flood sign), and in raid mode a new account is held (a 1-hour timeout, renewed until it ends). */
 export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settings: ModSettings): Promise<void> {
   if (event.action !== "join" || event.member.bot || settings.raid === "off") return;
@@ -168,19 +185,20 @@ export async function onRaidEnded(data: Events["raid:ended"], ctx: Ctx, core: Mo
   const held = JSON.parse(row.held) as string[];
   if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended" })), "moderation");
   await core.timers.cancel({ guild: data.guild, kind: "raid:renew", key: String(row.raid_id) });
-  await editCard(ctx, data.guild, row.raid_id);
+  await editCard(ctx, core, data.guild, row.raid_id);
 }
 
 // ── The raid card ──
 
-function raidCard(row: RaidRow, ended?: string): { embeds: Embed[]; components: Row[] } {
+function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = {}): { embeds: Embed[]; components: Row[] } {
+  const { ended, waiting = 0 } = options;
   const counts = JSON.parse(row.counts) as Counts;
-  const raiders = (JSON.parse(row.raiders) as string[]).length;
+  const raiders = (JSON.parse(row.raiders) as string[]).length - counts.ban;
   const by = row.by === "moderation" ? "" : row.by;
   const signs = row.signs.split("\n").filter(Boolean).join(" ");
   const fields = [
     { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
-    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}` },
+    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}${waiting ? `. ${RAID_TEXT.waiting(waiting)} ${LIMITS_TEXT.where}` : ""}` },
     { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, ...(LOCKDOWN ? [] : [RAID_TEXT.lockByHand])].join(" ") },
   ];
   const description = by ? RAID_TEXT.startedBy(/^\d+$/.test(by) ? `<@${by}>` : by, signs) : RAID_TEXT.started(row.started_at, signs);
@@ -198,11 +216,12 @@ function raidCard(row: RaidRow, ended?: string): { embeds: Embed[]; components: 
 /** Edit the raid card within 10 seconds (one edit for a burst of changes). */
 const editSoon = (core: ModCore, guild: string, id: number) => core.timers.set({ guild, kind: "raidcard", key: String(id), when: RAID.editMs, sooner: true });
 
-export async function editCard(ctx: Ctx, guild: string, id: number): Promise<void> {
+export async function editCard(ctx: Ctx, core: ModCore, guild: string, id: number): Promise<void> {
   const row = await raidRow(ctx, guild, id);
   if (!row?.card_id) return;
   const ended = row.state === "on" ? undefined : row.state === "quiet" ? RAID_TEXT.endedQuiet : row.state === "not" ? RAID_TEXT.notRaid(`<@${row.by}>`) : RAID_TEXT.ended(/^\d+$/.test(row.by) ? `<@${row.by}>` : row.by);
-  try { await ctx.discord.edit(row.card_id, raidCard(row, ended), row.card_channel); } catch (error) { console.log(`[moderation] couldn't edit the raid card: ${(error as Error).message}`); }
+  const waiting = row.state === "on" ? await core.queue.pending(guild, "timeout") : 0;
+  try { await ctx.discord.edit(row.card_id, raidCard(row, { ended, waiting }), row.card_channel); } catch (error) { console.log(`[moderation] couldn't edit the raid card: ${(error as Error).message}`); }
 }
 
 /** The raid card's buttons (staff checked by the caller). */
@@ -218,23 +237,28 @@ export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCor
       const raiders = JSON.parse(row.raiders) as string[];
       if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid" })), "moderation");
     }
-    await editCard(ctx, guild, id);
+    await editCard(ctx, core, guild, id);
     return void (await ctx.reply(privately(action === "not" ? RAID_TEXT.notRaid("You") : RAID_TEXT.ended("you"))));
   }
+  if (action === "cancel") return void (await ctx.reply(privately("Nothing was banned.")));
+  // Banning needs the presser's own Ban Members, as a card's Ban does. The raiders already asked for are queued once.
+  if (!(await mayDo(ctx, await readServer(ctx, guild), event.user.id, "ban"))) return void (await ctx.reply(privately(REPLY.noPermission("Ban Members", "ban"))));
   const raiders = JSON.parse(row.raiders) as string[];
+  const counts = JSON.parse(row.counts) as Counts;
+  const left = raiders.slice(counts.ban);
+  if (!left.length) return void (await ctx.reply(privately(RAID_TEXT.alreadyBanning)));
   if (action === "ban") {
-    return void (await ctx.reply({ content: RAID_TEXT.banConfirm(raiders.length), ephemeral: true, components: [{ type: "row", components: [
+    return void (await ctx.reply({ content: RAID_TEXT.banConfirm(left.length), ephemeral: true, components: [{ type: "row", components: [
       { type: "button", customId: `moderation:raid:banyes:${id}`, label: RAID_TEXT.banThem, style: "danger" },
       { type: "button", customId: "moderation:raid:cancel:0", label: RAID_TEXT.cancel, style: "secondary" },
     ] }] }));
   }
-  if (action === "cancel") return void (await ctx.reply(privately("Nothing was banned.")));
   if (action === "banyes") {
-    const counts = { ...(JSON.parse(row.counts) as Counts), ban: raiders.length };
+    counts.ban = raiders.length;
     await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(counts), guild, id);
-    await core.queue.add(guild, "raidban", raiders.map(user => ({ user, raid: id, by: event.user.name })), "moderation");
+    await core.queue.add(guild, "raidban", left.map(user => ({ user, raid: id, by: event.user.name })), "moderation");
     await editSoon(core, guild, id);
-    await ctx.reply(privately(`Banning ${raiders.length}. The raid card counts them as they go.`));
+    await ctx.reply(privately(`Banning ${left.length}. The raid card counts them as they go.`));
   }
 }
 
