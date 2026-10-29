@@ -894,7 +894,7 @@ test("triage: the agent's status, every problem with its issue and what it will 
   assert.ok(!result.isError, JSON.stringify(result));
   const answer = result.structuredContent;
   assert.deepEqual({ ...answer.summary, ticked_at: null }, {
-    mode: "on", repo: "qaml-ai/camel-bots", digest: "recorded only", ticked_at: null, spend_day: null, breaker: "closed", open_issues: 2, issues: 3,
+    mode: "on", repo: "qaml-ai/camel-bots", digest: "recorded only", ticked_at: null, tick_failure: null, tick_failed_at: null, spend_day: null, breaker: "closed", open_issues: 2, issues: 3,
     pending: 1, dry_run_open: 0, labels_missing: [], thresholds: answer.summary.thresholds,
   });
   assert.equal(typeof answer.summary.thresholds.user_fault_bots, "number");

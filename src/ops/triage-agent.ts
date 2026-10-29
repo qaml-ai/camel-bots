@@ -13,7 +13,7 @@ export const TRIAGE_SOURCE = "triage";
 /** Claude Sonnet 5.5: the job is judgement (which class, what the issue says, which requests are one theme). */
 export const TRIAGE_MODEL = "anthropic/claude-sonnet-5-5";
 /** What the agent may spend a UTC day; the node sets its camelRun spend limit afresh each day (Triage.resetSpend). */
-export const TRIAGE_DAILY_USD = 10;
+export const TRIAGE_DAILY_USD = 100;
 /**
  * Its bucket of camelRun's end-user credits (src/app/credits.ts), whose allowance is TRIAGE_DAILY_USD: any bucket not
  * given one has none. Nodes set it on the agent too as they start.
