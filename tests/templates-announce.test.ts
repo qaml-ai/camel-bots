@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
-import { nextRepeat } from "../templates/lib/core/time.ts";
+import { nextRepeat, zonedParts } from "../templates/lib/core/time.ts";
 import { parseWhen } from "../templates/lib/core/when.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -181,7 +181,7 @@ test("9. Resume on the alert: the author may (checked, the next one set, post()'
     await pausedPost(rig);
     const alert = rig.runs.flatMap(run => sends(run, ALERTS))[0]!.id;
     const refused = await rig.click("announce:a:1:resume", { messageId: alert, channel: ALERTS, user: cy });
-    assert.equal(says(refused), "Only <@300000000000000001> or the server's staff can do that here. Staff can also use `announce posts`.");
+    assert.equal(says(refused), "Only <@300000000000000001> or the server's staff can do that here. Staff can also use `/posts`.");
     rig.refuse.delete(NEWS);
     const resumed = await rig.click("announce:a:1:resume", { messageId: alert, channel: ALERTS, user: ada });
     assert.match(says(resumed), /^Resumed\. Next post <t:\d+:R>\.\n-# If the bot still can't send there, it pauses again and tells you\.$/);
@@ -263,5 +263,219 @@ test("12-13. Late: a daily post 3 hours late is skipped and noted (next one tomo
   } finally { once.close(); }
 });
 
-void parseWhen;
-void bo;
+/** Insert a scheduled daily post straight into the table, with its timer due now. */
+function insertPost(rig: TemplateRig, guild: string, id: number, channel: string, body: string) {
+  const at = Date.now() - 1_000, rule = JSON.stringify({ kind: "daily", time: "09:00" });
+  rig.exec(
+    "insert into announce_posts (guild_id, id, channel_id, home_channel_id, author_id, body, rule, zone, next_at, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)",
+    guild, id, channel, channel, IDS.ada, body, rule, NY, at, at, at,
+  );
+  rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('announce', ?, 'post', ?, ?, ?, 0)", guild, String(id), at, JSON.stringify({ at }));
+}
+
+test("14. Many at once: 20 posts due together in two servers are each sent exactly once, over a few alarm runs", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
+  try {
+    for (let id = 1; id <= 20; id++) insertPost(rig, id % 2 ? IDS.guildA : IDS.guildB, id, id % 2 ? NEWS : IDS.otherGeneral, `Post ${id}`);
+    const sent: string[] = [];
+    for (let run = 0; run < 5 && rig.query("select key from core_timers where module = 'announce' and due <= ?", Date.now()).length; run++) {
+      sent.push(...sends(await rig.schedule("core:timer")).map(found => textOf(found.message)));
+    }
+    assert.equal(sent.length, 20);
+    assert.equal(new Set(sent).size, 20, "each once");
+  } finally { rig.close(); }
+});
+
+test("15. The sweep repairs: a scheduled post 20 minutes late with no timer gets one, and the next alarm posts it once", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    insertPost(rig, G, 1, NEWS, "Lost");
+    const at = Date.now() - 20 * 60_000;
+    rig.exec("update announce_posts set next_at = ? where id = 1", at);
+    rig.exec("delete from core_timers where module = 'announce'");
+    ok(await rig.schedule("core:sweep"));
+    assert.ok(timer(rig, "post", "1"));
+    assert.equal(sends(await fire(rig, "post", "1"), NEWS).length, 1);
+    assert.equal(sends(await rig.schedule("core:timer"), NEWS).length, 0);
+  } finally { rig.close(); }
+});
+
+test("16. Variants: a daily post of A --- B --- C goes A, B, C, A", { skip, timeout: 90_000 }, async () => {
+  const rig = await start();
+  try {
+    await schedule(rig, { text: "A\n---\nB\n---\nC", when: "every day 9am" }, NEWS);
+    const seen: string[] = [];
+    for (let day = 0; day < 4; day++) seen.push(...sends(await fire(rig, "post", "1"), NEWS).map(found => textOf(found.message).trim()));
+    assert.deepEqual(seen, ["A", "B", "C", "A"]);
+  } finally { rig.close(); }
+});
+
+test("17. The 🔔 ping list: 85 on it, a post is followed by mentions of 80 and 5; pressing 🔔 turns it on, then off", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    for (let n = 0; n < 85; n++) rig.exec("insert into announce_people (guild_id, user_id, pings, updated_at) values (?, ?, 1, ?)", G, String(500000000000000000n + BigInt(n)), n);
+    const preview = await compose(rig, { text: "Big news" });
+    assert.match(says(preview.run), /🔔 Pings the 85 people on the ping list\./);
+    const posted = await press(rig, preview, "send");
+    const [card, ...pings] = sends(posted, IDS.general);
+    assert.ok(components(card!.message).some(component => component.customId === "announce:bell"));
+    assert.deepEqual(pings.map(found => (textOf(found.message).match(/<@\d+>/g) ?? []).length), [80, 5]);
+    const on = await rig.click("announce:bell", { messageId: card!.id, user: cy });
+    assert.equal(says(on), "🔔 You're on the ping list. Posts that ping it will mention you.");
+    assert.equal(says(await rig.click("announce:bell", { messageId: card!.id, user: cy })), "🔕 You're off the ping list.");
+  } finally { rig.close(); }
+});
+
+test("18. Two drafts: Schedule it on the older preview says a newer post replaced it, and saves nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const first = await compose(rig, { text: "One", when: "tomorrow 9am" }, { user: bo });
+    await compose(rig, { text: "Two", when: "tomorrow 9am" }, { user: bo });
+    const stale = await press(rig, first, "send", { user: bo });
+    assert.equal(says(stale), "You started a newer post, so this one was dropped. Use the newest one.");
+    assert.equal(post(rig), undefined);
+  } finally { rig.close(); }
+});
+
+test("19. Alerts fall back to where the post was made; with that refusing too nothing throws, and /settings shows the problem", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    setSettings(rig, "announce", { alertChannel: ALERTS });
+    await schedule(rig, { text: "Daily fact", when: "every day 9am" }, NEWS);
+    rig.refuse.set(NEWS, "Missing Permissions (50013)");
+    rig.refuse.set(ALERTS, "Missing Permissions (50013)");
+    const run = await fire(rig, "post", "1");
+    assert.equal(sends(run, IDS.general).length, 1, "the alert went to #general, where the post was made");
+    rig.refuse.set(IDS.general, "Missing Permissions (50013)");
+    rig.exec("update announce_posts set alert_id = null");
+    ok(await fire(rig, "post", "1:retry"));
+    assert.ok(rig.query<{ purpose: string }>("select purpose from core_problems where module = 'announce'").some(row => row.purpose === "post-1"));
+  } finally { rig.close(); }
+});
+
+test("20. The alert cap: 5 posts failing in an hour send 3 alerts and one More posts line", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    setSettings(rig, "announce", { alertChannel: ALERTS });
+    for (let id = 1; id <= 5; id++) insertPost(rig, G, id, NEWS, `Post ${id}`);
+    rig.refuse.set(NEWS, "Missing Permissions (50013)");
+    const alerts = sends(await rig.schedule("core:timer"), ALERTS).map(found => textOf(found.message));
+    assert.equal(alerts.length, 4);
+    assert.equal(alerts[3], "⚠️ More posts couldn't go out. Open `/posts` to see them.");
+  } finally { rig.close(); }
+});
+
+test("21. Posts in code: the sweep makes one row and one timer however often it runs; one staff deleted isn't made again; one to a channel the bot isn't in is saved paused, and staff told", { skip, timeout: 90_000 }, async () => {
+  const { files } = await assembleTemplate(["announce"]);
+  const LOST = "200000000000000099";
+  files["lib/announce/config.ts"] = files["lib/announce/config.ts"]!.replace(/(export const CODE_POSTS[^\n]*= )\[\];/,
+    `$1[{ key: "morning", guild: "${G}", channel: "${NEWS}", when: "every day 8am", text: "Good morning" }, { key: "lost", guild: "${G}", channel: "${LOST}", when: "every day 9am", text: "Hello?" }];`);
+  const rig = await start(files);
+  try {
+    setSettings(rig, "announce", { alertChannel: ALERTS });
+    rig.refusals.set(`fetchMessages:${LOST}`, NOT_ADDED(LOST));
+    const first = await rig.schedule("core:sweep");
+    ok(first);
+    ok(await rig.schedule("core:sweep"));
+    const rows = rig.query<{ id: number; code_key: string; state: string; reason: string }>("select id, code_key, state, reason from announce_posts order by id");
+    assert.deepEqual(rows.map(row => [row.code_key, row.state, row.reason]), [["morning", "scheduled", ""], ["lost", "paused", "not_added"]]);
+    assert.deepEqual(rig.query("select key from core_timers where module = 'announce'"), [{ key: "1" }]);
+    assert.match(textOf(sends(first, ALERTS)[0]!.message), /Post #2 \(“lost”\) didn't go out in <#200000000000000099>\. The bot isn't added there\. It's paused now/);
+    const list = await rig.command("announce posts");
+    const card = await rig.click("announce:pick", { messageId: rig.lastMessageId(list), values: ["1"] });
+    assert.match(says(card), /-# This post is set in the bot's code\./);
+    // Staff delete it (the card's Delete, then Delete it): the sweep leaves it deleted.
+    ok(await rig.click("announce:p:1:delete-yes", { messageId: rig.lastMessageId(list) }));
+    ok(await rig.schedule("core:sweep"));
+    assert.equal(rig.query<{ state: string }>("select state from announce_posts where code_key = 'morning'")[0]!.state, "deleted");
+    assert.equal(rig.query("select id from announce_posts").length, 2);
+  } finally { rig.close(); }
+});
+
+/** Set a reminder (Ada in #general unless said): the run and its reminder row. */
+async function remind(rig: TemplateRig, when: string, what: string, at: { user?: typeof ada; channel?: string } = {}) {
+  rig.exec("delete from core_cooldowns");
+  const run = await rig.command("announce remind", { when, what }, at);
+
+  ok(run);
+  return { run, row: rig.query<Record<string, unknown>>("select * from announce_reminders order by id desc limit 1")[0] };
+}
+
+test("22-23. A reminder in 2 hours: here, where everyone can see it; when due it pings its owner with four buttons, only theirs to press; Snooze 1 hour sets it again", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const { run, row } = await remind(rig, "in 2 hours", "oven");
+    assert.ok(Math.abs(Number(row!.due_at) - (Date.now() + 7_200_000)) < 2_000);
+    assert.match(says(run), /^⏰ Got it\. I'll remind you <t:\d+:F> \(<t:\d+:R>\)\. I'll post it here, where everyone in this channel can see it\./);
+    const due = await fire(rig, "remind", "1");
+    const [message] = sends(due, IDS.general);
+    assert.match(textOf(message!.message), /^⏰ <@300000000000000001> You asked me to remind you about this\.\n> oven\n-# Set <t:\d+:R>\./);
+    assert.deepEqual(components(message!.message).map(component => component.customId), ["announce:r:1:s10", "announce:r:1:s60", "announce:r:1:tomorrow", "announce:r:1:done"]);
+    assert.equal(says(await rig.click("announce:r:1:done", { messageId: message!.id, user: bo })), "This reminder is someone else's.");
+    const snoozed = await rig.click("announce:r:1:s60", { messageId: message!.id });
+    assert.match(textOf(edits(snoozed)[0]!.message), /-# Snoozed until <t:\d+:t>\./);
+    const after = rig.query<{ state: string; due_at: number }>("select state, due_at from announce_reminders where id = 1")[0]!;
+    assert.equal(after.state, "pending");
+    assert.ok(Math.abs(after.due_at - (Date.now() + 3_600_000)) < 2_000);
+  } finally { rig.close(); }
+});
+
+test("24. AM or PM: `at 7` asks ctx.decide once; with it failing, the sooner, and Make it … offers the other", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    let asked = 0;
+    rig.decide = async () => { asked++; throw new Error("the bot's AI budget for today is used up"); };
+    const { run, row } = await remind(rig, "at 7", "take my meds");
+    assert.equal(asked, 1);
+    const sooner = parseWhen("at 7", Date.now(), NY, { time: "09:00" });
+    assert.ok(!("error" in sooner));
+    assert.equal(row!.due_at, sooner.at);
+    const other = zonedParts(sooner.at, NY).hour === 19 ? "AM" : "PM";
+    assert.ok(components(lastMessage(run)).some(component => component.label === `Make it 7:00 ${other}`));
+    assert.ok(components(lastMessage(run)).some(component => component.customId === "announce:r:1:flip"));
+  } finally { rig.close(); }
+});
+
+test("25. A time code can't read, with ctx.ai failing: the couldn't-tell answer, nothing saved", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.ai = async () => { throw new Error("the bot's AI budget for today is used up"); };
+    const run = await rig.command("announce remind", { when: "when the moon is full", what: "howl" });
+
+    assert.equal(says(run), "I couldn't tell when that is. Try something like “in 2 hours”, “tomorrow 9am” or “every friday 6pm”.");
+    assert.deepEqual(rig.query("select id from announce_reminders"), []);
+  } finally { rig.close(); }
+});
+
+test("26. Where the bot can't post later: refused with no reminders channel; with one set, saved to post there", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const ELSEWHERE = "200000000000000077";
+    rig.refusals.set(`fetchMessages:${ELSEWHERE}`, NOT_ADDED(ELSEWHERE));
+    const refused = await rig.command("announce remind", { when: "in 2 hours", what: "oven" }, { channel: ELSEWHERE });
+    assert.equal(says(refused), "I can't post in this channel later, so I can't remind you here. Try again in a channel where the bot talks.");
+    setSettings(rig, "announce", { reminderChannel: NEWS });
+    const { run, row } = await remind(rig, "in 2 hours", "oven", { channel: ELSEWHERE });
+    assert.equal(row!.channel_id, NEWS);
+    assert.match(says(run), /I'll remind you <t:\d+:F> in <#200000000000000002>, because the bot can't post here later\./);
+  } finally { rig.close(); }
+});
+
+test("27-28. Mentions of others are defused; a daily reminder that can't be delivered anywhere stops, and its owner is told once", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    await remind(rig, "in 2 hours", `<@${IDS.bo}> look`);
+    const delivered = await fire(rig, "remind", "1");
+    assert.doesNotMatch(textOf(sends(delivered)[0]!.message), new RegExp(`<@${IDS.bo}>`));
+    assert.match(textOf(sends(delivered)[0]!.message), /> @member look/);
+    await remind(rig, "every day 8pm", "drink water");
+    rig.refuse.set(IDS.general, NOT_ADDED(IDS.general));
+    ok(await fire(rig, "remind", "2"));
+    const lost = rig.query<{ state: string }>("select state from announce_reminders where id = 2")[0]!;
+    assert.equal(lost.state, "undelivered");
+    assert.equal(timer(rig, "remind", "2"), undefined, "no later time");
+    const list = await rig.command("announce reminders");
+    assert.match(says(list), /^⚠️ 1 reminder couldn't reach you\. “drink water” was due <t:\d+:R>, but the bot can't post in <#200000000000000001> any more\./);
+    assert.doesNotMatch(says(await rig.command("announce reminders")), /couldn't reach you/, "once");
+  } finally { rig.close(); }
+});

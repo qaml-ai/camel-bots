@@ -7,7 +7,7 @@ import { DEFAULT_TIME, EVENT_LENGTH, MAX_EVENTS, TEXT } from "./config.ts";
 import type { EventsCore } from "./settings.ts";
 import { deleteEvent, getDraft, getEvent, insertEvent, patchEvent, saveDraft, updateDraft, type EventRow } from "./store.ts";
 import { arm } from "./timeline.ts";
-import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, panel, passes, row, say, show, zoneName, zoneSelect } from "./views.ts";
+import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, named, panel, passes, row, say, show, zoneName, zoneSelect } from "./views.ts";
 
 /** What plan's form said (every field optional, since Change opens the same form), and the preview's choices since. */
 interface EventDraft { title: string; when: string; where: string; details: string; spots: string; channel: string; home: string; remind: string; ampm?: "am" | "pm"; role?: boolean }
@@ -88,7 +88,7 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Events
   const guild = event.guild!, user = event.user.id;
   const [, n, action] = idParts(event.customId);
   const draft = await getDraft<EventDraft>(ctx, guild, user, "event", Number(n));
-  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? TEXT.expired : TEXT.newer)));
+  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? named(core, TEXT.expired) : TEXT.newer)));
   const value = event.values?.[0];
   if (action === "cancel") {
     await updateDraft(ctx, guild, user, "event", null);
@@ -122,7 +122,7 @@ async function postEvent(event: InteractionEvent, ctx: Ctx, core: EventsCore, n:
   const again = async (notice?: string) => void (await show(event, ctx, notice ? panel(notice, [row(button(`events:e:${n}:check`, TEXT.checkAgain, "primary"))]) : await preview(ctx, core, guild, n, draft, event.user.id)));
   if (!when || !passes(await checkChannel(ctx, guild, draft.channel))) return again();
   const [{ n: planned } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_events where guild_id = ? and state in ('scheduled', 'live')", guild);
-  if (planned >= MAX_EVENTS) return void (await show(event, ctx, panel(TEXT.tooMany)));
+  if (planned >= MAX_EVENTS) return void (await show(event, ctx, panel(named(core, TEXT.tooMany))));
   const role = settings.pingRole && (draft.role ?? true) ? settings.pingRole : null;
   const id = await insertEvent(ctx, guild, asEvent(draft, when, event.user.id, !!role));
   await patchEvent(ctx, guild, id, { series_id: id });

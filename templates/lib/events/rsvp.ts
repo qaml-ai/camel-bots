@@ -8,7 +8,7 @@ import type { EventsCore } from "./settings.ts";
 import { getDraft, getEvent, patchEvent, rsvps, saveDraft, setRsvp, updateDraft, type EventRow, type Rsvp } from "./store.ts";
 import { keepOr, readEventTime, spotsOf } from "./plan.ts";
 import { arm, edit, pingGoing, resumeEvent } from "./timeline.ts";
-import { button, eventCard, jump, panel, row, say, show } from "./views.ts";
+import { button, eventCard, jump, named, panel, row, say, show } from "./views.ts";
 
 /** Going, Maybe, Can't go and Who's going (`events:g:<id>:<status>`): each press edits the card and answers privately. */
 export async function rsvpClick(event: InteractionEvent, ctx: Ctx, core: EventsCore): Promise<void> {
@@ -143,7 +143,7 @@ export async function hostClick(event: InteractionEvent, ctx: Ctx, core: EventsC
 export async function moveClick(event: InteractionEvent, ctx: Ctx, core: EventsCore): Promise<void> {
   const [, n, which] = idParts(event.customId);
   const draft = await getDraft<{ id: number; fields: Record<string, string> }>(ctx, event.guild!, event.user.id, "move", Number(n));
-  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? TEXT.expired : TEXT.newer)));
+  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? named(core, TEXT.expired) : TEXT.newer)));
   await updateDraft(ctx, event.guild!, event.user.id, "move", null);
   const found = await getEvent(ctx, event.guild!, draft.id);
   await show(event, ctx, panel(found ? await applyChange(ctx, core, found, draft.fields, which === "all") : TEXT.over));

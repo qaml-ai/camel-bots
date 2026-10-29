@@ -8,7 +8,7 @@ import type { AnnounceCore } from "./settings.ts";
 import { countRows, deleteRow, getDraft, getRow, insertRow, saveDraft, updateDraft, type PostRow } from "./store.ts";
 import { checkChannel, checkLine, passes } from "./channels.ts";
 import { recordSent, sendPost, setPostTimer } from "./deliver.ts";
-import { asContainer, button, channelSelect, describeRule, jump, otherHalf, panel, postMessage, row, say, show, variantsOf, zoneName, zoneSelect } from "./views.ts";
+import { asContainer, button, channelSelect, describeRule, jump, named, otherHalf, panel, postMessage, row, say, show, variantsOf, zoneName, zoneSelect } from "./views.ts";
 
 /** What the composer's form said, and the choices made on its preview since. */
 export interface PostDraft {
@@ -37,9 +37,9 @@ export function readTime(draft: Pick<PostDraft, "when" | "at" | "ampm">, zone: s
   return read.suggest ? { when: null, error: say(TEXT.past, { when: timestamp(read.suggest, "F") }), suggest: read.suggest } : { when: null, error: words[read.error] ?? read.text };
 }
 
-export async function pausedNotice(ctx: Ctx, guild: string): Promise<string> {
+export async function pausedNotice(ctx: Ctx, core: AnnounceCore, guild: string): Promise<string> {
   const paused = await countRows(ctx, "select count(*) as n from announce_posts where guild_id = ? and state = 'paused'", guild);
-  return paused ? say(TEXT.pausedNotice, { count: paused === 1 ? "1 post is" : `${paused} posts are` }) : "";
+  return paused ? say(named(core, TEXT.pausedNotice), { count: paused === 1 ? "1 post is" : `${paused} posts are` }) : "";
 }
 
 /** The preview: the post as it will look, then the controls. `notice`: why the last click didn't save. */
@@ -57,7 +57,7 @@ async function preview(ctx: Ctx, core: AnnounceCore, guild: string, n: number, d
   const look = postMessage({ title: draft.title, body: draft.text, picture: draft.picture, variant: 0, zone: reading.when?.zone ?? zone, style: settings.postStyle, bell: ping, role }, at, 1);
   const variants = variantsOf(draft.text).length;
   const lines = [
-    notice || (await pausedNotice(ctx, guild)),
+    notice || (await pausedNotice(ctx, core, guild)),
     reading.error ? "" : say(TEXT.postsIn, { channel: channelMention(draft.channel), when: reading.when ? `${timestamp(at, "F")} (${timestamp(at, "R")})` : TEXT.now }) + (repeat ? say(TEXT.repeats, { rule: describeRule(repeat) }) : ""),
     askZone ? TEXT.noZone : reading.when ? say(TEXT.zoneLine, { zone: zoneName(reading.when.zone), clock: timestamp(at, "t") }) : "",
     reading.error ?? checkLine(check, draft.channel),
@@ -105,7 +105,7 @@ export async function draftClick(event: InteractionEvent, ctx: Ctx, core: Announ
   const guild = event.guild!, user = event.user.id;
   const [, n, action] = idParts(event.customId);
   const draft = await getDraft<PostDraft>(ctx, guild, user, Number(n));
-  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? TEXT.expired : TEXT.newer)));
+  if (typeof draft === "string") return void (await show(event, ctx, panel(draft === "expired" ? named(core, TEXT.expired) : TEXT.newer)));
   const zone = await core.timezone(guild);
   const value = event.values?.[0];
   const repeats = () => !!readTime(draft, zone).when?.repeat;
@@ -150,7 +150,7 @@ async function save(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, n: nu
   const check = await checkChannel(ctx, guild, draft.channel);
   const again = async (notice = "") => void (await show(event, ctx, await preview(ctx, core, guild, n, draft, notice)));
   if (error || (!passes(check) && !(!when && draft.channel === draft.home))) return again();
-  if ((await countRows(ctx, "select count(*) as n from announce_posts where guild_id = ? and state in ('scheduled', 'paused')", guild)) >= LIMITS.posts) return again(TEXT.tooManyPosts);
+  if ((await countRows(ctx, "select count(*) as n from announce_posts where guild_id = ? and state in ('scheduled', 'paused')", guild)) >= LIMITS.posts) return again(named(core, TEXT.tooManyPosts));
   const repeat = when?.repeat ?? null;
   const stamp = Date.now();
   const id = await insertRow(ctx, "announce_posts", guild, {
@@ -163,7 +163,7 @@ async function save(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, n: nu
   if (when) {
     await setPostTimer(core, guild, id, when.at);
     await updateDraft(ctx, guild, event.user.id, null);
-    return void (await show(event, ctx, panel(say(TEXT.scheduled, { id, channel: where, when: `${timestamp(when.at, "F")} (${timestamp(when.at, "R")})` }), [], COLORS.good)));
+    return void (await show(event, ctx, panel(say(named(core, TEXT.scheduled), { id, channel: where, when: `${timestamp(when.at, "F")} (${timestamp(when.at, "R")})` }), [], COLORS.good)));
   }
   const sent = await sendPost(ctx, core, post, stamp);
   if (!sent.ok) {

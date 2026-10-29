@@ -9,7 +9,7 @@ import { countRows, deleteRow, getPerson, getRow, patch, ruleOf, setPerson, type
 import { checkChannel, checkLine, passes } from "./channels.ts";
 import { postName, postNow, reasonText, resumePost, setPostTimer } from "./deliver.ts";
 import { edited, openDraft, pausedNotice, readTime } from "./composer.ts";
-import { asContainer, button, channelSelect, describeRule, jump, panel, postMessage, row, say, show, zoneName } from "./views.ts";
+import { asContainer, button, channelSelect, describeRule, jump, named, panel, postMessage, row, say, show, zoneName } from "./views.ts";
 
 const ICONS: Record<string, string> = { scheduled: "🕒", paused: "⏸️", sent: "✅", missed: "⚠️", failed: "⚠️" };
 const PAGE = 10;
@@ -26,7 +26,7 @@ export async function postsList(ctx: Ctx, core: AnnounceCore, guild: string, pag
     "select * from announce_posts where guild_id = ? and (state in ('scheduled', 'paused') or (state in ('sent', 'missed', 'failed') and updated_at > ?)) order by state not in ('scheduled', 'paused'), id desc limit ? offset ?",
     guild, month, PAGE, at * PAGE,
   );
-  const lines = [await pausedNotice(ctx, guild)];
+  const lines = [await pausedNotice(ctx, core, guild)];
   let heading = "";
   for (const post of posts) {
     const active = post.state === "scheduled" || post.state === "paused";
@@ -39,7 +39,7 @@ export async function postsList(ctx: Ctx, core: AnnounceCore, guild: string, pag
   }
   const pick = posts.length && row({ type: "select", customId: "announce:pick", placeholder: TEXT.pickPost, options: posts.map(post => ({ label: `#${post.id} ${postName(post)}`.slice(0, 100), value: String(post.id) })) });
   const pages = pager("announce:posts", at, Math.ceil(total / PAGE));
-  return panel(`## ${TEXT.postsTitle}\n${lines.filter(Boolean).join("\n") || TEXT.noPosts}`, [pick, pages].filter((found): found is Row => !!found), COLORS.brand);
+  return panel(`## ${TEXT.postsTitle}\n${lines.filter(Boolean).join("\n") || named(core, TEXT.noPosts)}`, [pick, pages].filter((found): found is Row => !!found), COLORS.brand);
 }
 
 /** One post's card: the post as it will look, what it is and does, and its buttons. `notice`: the answer to a click. */
@@ -61,7 +61,7 @@ export async function postCard(ctx: Ctx, core: AnnounceCore, post: PostRow, noti
     post.state === "paused" && post.reason ? say(TEXT.pausedReason, { when: timestamp(post.updated_at, "R"), reason: reasonText(post.reason, post.channel_id) }) : "",
     post.state === "failed" || post.state === "missed" ? say(TEXT.failedReason, { when: timestamp(post.updated_at, "R"), reason: reasonText(post.reason || "other", post.channel_id) }) : "",
     post.missed_at && active ? say(TEXT.missedNote, { when: timestamp(post.missed_at, "R") }) : "",
-    outside ? say(TEXT.notAddedHere, { channel: channelMention(post.last_channel_id!) }) : "",
+    outside ? say(named(core, TEXT.notAddedHere), { channel: channelMention(post.last_channel_id!) }) : "",
     post.code_key ? TEXT.codePost : "",
     notice,
   ];
@@ -161,7 +161,7 @@ async function editSent(ctx: Ctx, core: AnnounceCore, post: PostRow, event: Inte
 /** A public alert's buttons (Post now, Resume, Post it somewhere else): the post's author or the server's staff. */
 async function alertClick(event: InteractionEvent, ctx: Ctx, core: AnnounceCore, post: PostRow, action: string): Promise<void> {
   if (event.user.id !== post.author_id && !(await core.isStaff(post.guild_id, event.user.id))) {
-    return void (await ctx.reply(privately(say(TEXT.onlyAuthor, { author: userMention(post.author_id) }))));
+    return void (await ctx.reply(privately(say(named(core, TEXT.onlyAuthor), { author: userMention(post.author_id) }))));
   }
   const value = event.values?.[0];
   if (action === "chan" && value) {

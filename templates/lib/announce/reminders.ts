@@ -9,7 +9,7 @@ import { AI_TIMES, DEFAULT_TIME, DMS, LATE, LIMITS, TEXT } from "./config.ts";
 import type { AnnounceCore } from "./settings.ts";
 import { countRows, deleteRow, getPerson, getRow, insertRow, patch, ruleOf, setPerson, type ReminderRow } from "./store.ts";
 import { checkChannel, passes } from "./channels.ts";
-import { button, describeRule, otherHalf, panel, row, say, show, zoneName, zoneSelect } from "./views.ts";
+import { button, describeRule, named, otherHalf, panel, row, say, show, zoneName, zoneSelect } from "./views.ts";
 
 const DAY = 86_400_000;
 type Shown = { ambiguous?: boolean; askZone?: boolean; ai?: boolean; elsewhere?: boolean; notice?: string };
@@ -20,7 +20,7 @@ export async function remindCommand(event: CommandEvent, ctx: Ctx, core: Announc
   const settings = await core.settings(guild);
   if (!settings.reminders) return void (await answer(TEXT.remindersOff));
   if (await core.cooldown(guild, user, "remind", 5_000)) return void (await answer(TEXT.wait));
-  if ((await countRows(ctx, "select count(*) as n from announce_reminders where guild_id = ? and user_id = ? and state = 'pending'", guild, user)) >= LIMITS.memberReminders) return void (await answer(TEXT.tooManyMine));
+  if ((await countRows(ctx, "select count(*) as n from announce_reminders where guild_id = ? and user_id = ? and state = 'pending'", guild, user)) >= LIMITS.memberReminders) return void (await answer(named(core, TEXT.tooManyMine)));
   if ((await countRows(ctx, "select count(*) as n from announce_reminders where guild_id = ? and state = 'pending'", guild)) >= LIMITS.serverReminders) return void (await answer(TEXT.tooManyServer));
   const typed = String(event.options.when ?? "").trim(), what = fitText(String(event.options.what ?? "").trim(), 500);
   const own = (await getPerson(ctx, guild, user))?.zone ?? null;
@@ -94,7 +94,7 @@ async function settleHalf(ctx: Ctx, typed: string, what: string, zone: string, s
 
 /** A time code can't read (another language, a phrase), read by ctx.ai and checked: ahead, within a year, a real repeat. */
 async function aiTime(ctx: Ctx, typed: string, zone: string): Promise<When | null> {
-  const now = new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short", timeStyle: "short", hourCycle: "h23", weekday: "long" }).format(Date.now());
+  const now = new Intl.DateTimeFormat("en-CA", { timeZone: zone, weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(Date.now());
   try {
     const { json } = await ctx.ai({
       json: true,
@@ -253,7 +253,7 @@ export async function remindersCard(ctx: Ctx, core: AnnounceCore, guild: string,
   const at = Math.max(0, Math.min(page, Math.ceil(total / 10) - 1));
   const mine = await ctx.sql.query<ReminderRow>("select * from announce_reminders where guild_id = ? and user_id = ? and state = 'pending' order by due_at, id limit 10 offset ?", guild, user, at * 10);
   const zone = (await getPerson(ctx, guild, user))?.zone ?? (await core.timezone(guild));
-  if (!mine.length) return panel([notice, TEXT.noReminders].filter(Boolean).join("\n"), [], COLORS.brand);
+  if (!mine.length) return panel([notice, named(core, TEXT.noReminders)].filter(Boolean).join("\n"), [], COLORS.brand);
   const lines = mine.map((reminder, index) => {
     const rule = ruleOf(reminder);
     const when = rule ? `🔁 ${describeRule(rule).replace(" at ", " ")}` : timestamp(reminder.due_at, "R");

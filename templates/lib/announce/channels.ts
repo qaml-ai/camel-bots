@@ -24,12 +24,12 @@ export async function checkChannel(ctx: Ctx, guild: string, channel: string, fre
     // Anything else (no permission to read back, a 5xx) is no proof the bot can't post: let it save, softly.
     result = kind === "not_added" || kind === "no_access" || kind === "gone" ? kind : "busy";
   }
-  if (result !== "busy") {
-    await ctx.sql.exec(
-      "insert into announce_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at",
-      guild, channel, result, Date.now(),
-    );
-  }
+  // A busy answer proves nothing either way: it isn't kept, and an older answer it replaces goes.
+  if (result === "busy") await ctx.sql.exec("delete from announce_checks where guild_id = ? and channel_id = ?", guild, channel);
+  else await ctx.sql.exec(
+    "insert into announce_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at",
+    guild, channel, result, Date.now(),
+  );
   return result;
 }
 

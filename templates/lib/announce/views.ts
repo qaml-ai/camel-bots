@@ -15,8 +15,14 @@ export const jump = (guild: string, channel: string, message: string) => `https:
 /** A private card: one container, its text and rows. */
 export const panel = (text: string, rows: Row[] = [], color: number = COLORS.muted): Message =>
   ({ layout: [{ type: "container", accentColor: color, components: [{ type: "text", content: text }, ...rows] }], ephemeral: true });
-/** A click's answer: its own message edited in place (through the interaction), or a new private one. */
-export const show = (event: InteractionEvent, ctx: Ctx, message: Message) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
+/** A click's answer: its own message edited in place (through the interaction; an edit can't say ephemeral), or a new private one. */
+export function show(event: InteractionEvent, ctx: Ctx, message: Message) {
+  if (!event.message || typeof message === "string") return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message);
+  const { ephemeral: _, ...edit } = message;
+  return ctx.discord.edit(event.message.id, edit as Message);
+}
+/** Copy that names one of announce's commands ({post}, {posts}, {remind}, {reminders}), as people type it in this bot. */
+export const named = (core: { command(name: string): string }, text: string) => text.replace(/\{(post|posts|remind|reminders)\}/g, (_, name: string) => `/${core.command(name)}`);
 
 /** "New York" for America/New_York, "UTC+02:00" for an offset. */
 export const zoneName = (zone: string) => (/^[+-]/.test(zone) ? `UTC${zone}` : (zone.split("/").pop() ?? zone).replace(/_/g, " "));

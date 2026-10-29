@@ -18,8 +18,14 @@ export const jump = (guild: string, channel: string, message: string) => `https:
 /** A private card: one container, its text and rows. */
 export const panel = (text: string, rows: Row[] = [], color: number = COLORS.muted): Message =>
   ({ layout: [{ type: "container", accentColor: color, components: [{ type: "text", content: text }, ...rows] }], ephemeral: true });
-/** A click's answer: its own message edited in place (through the interaction), or a new private one. */
-export const show = (event: InteractionEvent, ctx: Ctx, message: Message) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
+/** A click's answer: its own message edited in place (through the interaction; an edit can't say ephemeral), or a new private one. */
+export function show(event: InteractionEvent, ctx: Ctx, message: Message) {
+  if (!event.message || typeof message === "string") return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message);
+  const { ephemeral: _, ...edit } = message;
+  return ctx.discord.edit(event.message.id, edit as Message);
+}
+/** Copy that names one of events' commands ({plan}, {manage}, {upcoming}), as people type it in this bot. */
+export const named = (core: { command(name: string): string }, text: string) => text.replace(/\{(plan|manage|upcoming)\}/g, (_, name: string) => `/${core.command(name)}`);
 export const zoneName = (zone: string) => (/^[+-]/.test(zone) ? `UTC${zone}` : (zone.split("/").pop() ?? zone).replace(/_/g, " "));
 const reasonOf = (problem: string) => TEXT.reasons[problem] ?? TEXT.reasons.other!;
 
@@ -141,9 +147,9 @@ export async function checkChannel(ctx: Ctx, guild: string, channel: string, fre
     const kind = classifyRefusal(errorText(error));
     result = kind === "not_added" || kind === "no_access" || kind === "gone" ? kind : "busy";
   }
-  if (result !== "busy") {
-    await ctx.sql.exec("insert into events_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at", guild, channel, result, Date.now());
-  }
+  // A busy answer proves nothing either way: it isn't kept, and an older answer it replaces goes.
+  if (result === "busy") await ctx.sql.exec("delete from events_checks where guild_id = ? and channel_id = ?", guild, channel);
+  else await ctx.sql.exec("insert into events_checks (guild_id, channel_id, result, at) values (?, ?, ?, ?) on conflict (guild_id, channel_id) do update set result = excluded.result, at = excluded.at", guild, channel, result, Date.now());
   return result;
 }
 

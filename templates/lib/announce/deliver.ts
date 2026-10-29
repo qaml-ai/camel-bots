@@ -8,7 +8,7 @@ import { ALERTS_PER_HOUR, LATE, TEXT, TRIES } from "./config.ts";
 import type { AnnounceCore } from "./settings.ts";
 import { getRow, patch, pingList, ruleOf, type PostRow } from "./store.ts";
 import { checkChannel, passes } from "./channels.ts";
-import { button, channelSelect, mentionLines, postMessage, row, say, variantsOf } from "./views.ts";
+import { button, channelSelect, mentionLines, named, postMessage, row, say, variantsOf } from "./views.ts";
 
 /** A post's name in alerts and lists: its title, or its first words. */
 export const postName = (post: { title: string; body: string }) => post.title || variantsOf(post.body)[0]!.replace(/\s+/g, " ").slice(0, 40);
@@ -145,7 +145,7 @@ export async function sendAlert(ctx: Ctx, core: AnnounceCore, guild: string, fal
   const settings = await core.settings(guild);
   const channels = [...new Set([settings.alertChannel, ...fallbacks.filter(channel => channel !== failing)])].filter((channel): channel is string => !!channel);
   for (const channel of channels) {
-    const sent = await core.post({ guild, channel, purpose: "staff-alerts" }, n === ALERTS_PER_HOUR ? TEXT.alertMore : message);
+    const sent = await core.post({ guild, channel, purpose: "staff-alerts" }, n === ALERTS_PER_HOUR ? named(core, TEXT.alertMore) : message);
     if (sent.ok) return n === ALERTS_PER_HOUR ? null : { id: sent.id, channel };
   }
   return null;
