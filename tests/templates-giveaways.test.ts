@@ -853,3 +853,22 @@ test("composition and limits: giveaways alone and with other modules check clean
     assert.ok(components(dms[0]!.args[1]).some(button => button.customId === `giveaways:claim:1:${IDS.guildA}`));
   } finally { dm.close(); }
 });
+
+test("Ping a role in a bot that can read roles (welcome's `roles`): a role nobody may mention gets the how-to in /settings", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways", "welcome"], pool);
+  try {
+    // The preview server's "Member" role isn't mentionable (welcome's pings picker makes its Giveaways role so too).
+    const member = "100000000000000012";
+    setGiveaways(rig, { pingRole: member });
+    const panel = await rig.command("settings");
+    const page = components(lastMessage(panel)).find(item => JSON.stringify(item).includes("giveaways"))!;
+    const opened = await rig.click(String(page.customId), { messageId: rig.lastMessageId(panel), values: ["giveaways"] });
+    assert.match(said(opened), /<@&100000000000000012> can't be pinged yet\. In Discord, open Server Settings, then Roles, and pick the role\. Turn on "Allow anyone to @mention this role"\./);
+    // A mentionable one ("Moderator") needs no line.
+    setGiveaways(rig, { pingRole: "100000000000000011" });
+    const again = await rig.command("settings");
+    const page2 = components(lastMessage(again)).find(item => JSON.stringify(item).includes("giveaways"))!;
+    const fine = await rig.click(String(page2.customId), { messageId: rig.lastMessageId(again), values: ["giveaways"] });
+    assert.doesNotMatch(said(fine), /can't be pinged|only if anyone may mention/);
+  } finally { rig.close(); }
+});
