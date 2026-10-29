@@ -318,6 +318,41 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+test("stats read numbers, not words: 5,000 closed tickets with long answers; a reopen keeps the first-answer time", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig, { maxOpen: 5 });
+    const now = Date.now(), answers = JSON.stringify([{ label: "What do you need help with?", value: "x".repeat(600) }]);
+    for (let from = 0; from < 5000; from += 50) {
+      const values = Array.from({ length: 50 }, (_, k) => `('${IDS.guildA}', ${from + k + 10}, 'support', '${IDS.bo}', 'closed', ${now - (from + k) * 60_000}, ${now - (from + k) * 60_000 + 3_600_000}, ${now - (from + k) * 60_000 + 600_000}, '${answers}', 4, '["${IDS.cy}","${IDS.ada}","${dee.id}"]')`);
+      rig.exec(`insert into tickets_tickets (guild_id, number, type, opener_id, status, opened_at, closed_at, first_reply_at, answers, rating, helpers) values ${values.join(",")}`);
+    }
+    const queue = await rig.command("ticket queue", {}, { user: cy });
+    ok(queue);
+    const started = await rig.click("tickets:q:stats:0", { messageId: rig.lastMessageId(queue), user: cy });
+    ok(started);
+    assert.match(answer(started), /\*\*5000\*\* opened · \*\*5000\*\* closed/);
+    assert.match(answer(started), /Half got a first answer within \*\*10 minutes\*\*/);
+  } finally { rig.close(); }
+
+  // Closed, reopened and closed again: the first answer is still the first answer, from when staff were asked.
+  const again = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(again);
+    const opened = await openSupport(again, panelId);
+    const thread = madeIn(opened);
+    const now = Date.now();
+    again.exec("update tickets_tickets set opened_at = ?, asked_at = ?, first_reply_at = ?, first_reply_by = ? where number = 1", now - 3 * HOUR, now - 3 * HOUR, now - 3 * HOUR + 20 * 60_000, IDS.cy);
+    const closed = await again.command("ticket close", {}, { channel: thread, user: cy });
+    ok(closed);
+    ok(await again.click("tickets:reopen:1", { messageId: String(ticket(again).closed_message_id), channel: thread, user: bo }));
+    assert.equal(ticket(again).asked_at, now - 3 * HOUR, "a reopen leaves when staff were first asked");
+    ok(await again.command("ticket close", {}, { channel: thread, user: cy }));
+    const stats = await again.click("tickets:q:stats:7", { user: cy });
+    assert.match(answer(stats), /Half got a first answer within \*\*20 minutes\*\*/);
+  } finally { again.close(); }
+});
+
 test("2. taking someone out of a ticket names them in words: a mention would add them to the thread again", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

@@ -10,7 +10,7 @@ import { getState, info, save, type Ticket } from "./store.ts";
 export const fill = fillTemplate;
 export const typeOf = (id: string): TicketType | undefined => TICKET_TYPES.find(type => type.id === id);
 /** Its type's name now, or as it was (a type taken out of TICKET_TYPES since). */
-export const typeName = (t: Ticket) => typeOf(t.type)?.name ?? t.type_name;
+export const typeName = (t: Pick<Ticket, "type" | "type_name">) => typeOf(t.type)?.name ?? t.type_name;
 export const formName = (type: TicketType) => `tickets-${type.id}`;
 /** Mentions of people (and a role's), for a ping line. */
 export const mentions = (ids: readonly string[], role = "") => [...ids.map(userMention), role].filter(Boolean).join(" ");
@@ -94,9 +94,11 @@ export function answerBlocks(t: Pick<Ticket, "answers" | "extra">, max: number):
 }
 
 /** When a close request's ticket closes by itself. */
-export const closesAt = (t: Ticket, s: TicketSettings) => t.close_asked_at + (s.quietClose ? s.quietClose / 2 : 86_400_000);
+export const closesAt = (t: Pick<Ticket, "close_asked_at">, s: TicketSettings) =>t.close_asked_at + (s.quietClose ? s.quietClose / 2 : 86_400_000);
+/** How long staff took to answer first, from when they were asked. Never below 0, whatever a reopen did. */
+export const firstAnswer = (t: Pick<Ticket, "first_reply_at" | "asked_at" | "opened_at">) => Math.max(0, t.first_reply_at - (t.asked_at || t.opened_at));
 /** Whether it waits on staff (the member wrote last, or only the form's answers are there). */
-export const waitsOnStaff = (t: Ticket) => t.last_side === "member";
+export const waitsOnStaff = (t: Pick<Ticket, "last_side">) => t.last_side === "member";
 /** How long a closed ticket can be reopened, rated or copied. */
 const windowMs = (t: Ticket, s: TicketSettings) => (t.kind === "channel" ? s.deleteAfter : CLOSED_WINDOW);
 export const inWindow = (t: Ticket, s: TicketSettings, now = Date.now()) => t.status === "closed" && now < t.closed_at + windowMs(t, s);
@@ -107,7 +109,7 @@ function memberStatus(t: Ticket, s: TicketSettings): string {
   if (t.close_asked_at) return fill(TEXT.closesUnless, { when: timestamp(closesAt(t, s)) });
   if (aiAnswering(t)) return TEXT.checkingFaq;
   if (t.claimed_by) return fill(TEXT.helping, { staff: userMention(t.claimed_by) });
-  return fill(TEXT.waitingSince, { since: timestamp(t.asked_at || t.opened_at) });
+  return fill(TEXT.waitingSince, { since: timestamp(Math.max(t.asked_at, t.last_at) || t.opened_at) });
 }
 
 /** Files on a card (`attachment://`): a message keeps its files through every edit that shows them. */
@@ -225,7 +227,7 @@ export function closedCard(t: Ticket, s: TicketSettings, now = Date.now()): Layo
 
 /** The transcript's card in the Transcripts channel. */
 export function logCard(t: Ticket): LayoutMessage {
-  const values = { count: t.message_count, first: span(t.first_reply_at - (t.asked_at || t.opened_at)) };
+  const values = { count: t.message_count, first: span(firstAnswer(t)) };
   return withFiles(card({
     title: fill(TEXT.logTitle, { type: typeName(t), number: t.number }), color: COLORS.muted,
     text: [

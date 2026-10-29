@@ -5,8 +5,8 @@ import type { Ctx, LayoutMessage } from "camel-bots";
 import { card, channelMention, escapeMarkdown, pager, plural, timestamp, userMention } from "../core/index.ts";
 import { PRIORITIES, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
-import { pingRows, ticketsSince, type Ticket } from "./store.ts";
-import { button, closesAt, fill, pingMeButton, row, span, typeName, waitsOnStaff } from "./cards.ts";
+import { pingRows, queueRows, statsRows, type QueueRow, type StatsRow } from "./store.ts";
+import { button, closesAt, fill, firstAnswer, pingMeButton, row, span, typeName, waitsOnStaff } from "./cards.ts";
 import { typesHandled } from "./staff.ts";
 
 const PAGE = 10;
@@ -18,8 +18,8 @@ export async function queueCard(ctx: Ctx, core: TicketsCore, guild: string, user
   if (!types.length) return null;
   const s = await core.settings(guild);
   const now = Date.now();
-  const open = (await ticketsSince(ctx, guild, now)).filter(t => t.status === "open" && types.includes(t.type));
-  const since = (t: Ticket) => (waitsOnStaff(t) ? Math.max(t.last_at, t.asked_at) : Infinity);
+  const open = (await queueRows(ctx, guild)).filter(t => types.includes(t.type));
+  const since = (t: QueueRow) => (waitsOnStaff(t) ? Math.max(t.last_at, t.asked_at) : Infinity);
   open.sort((a, b) => b.priority - a.priority || since(a) - since(b) || a.number - b.number);
   const pages = Math.max(1, Math.ceil(open.length / PAGE)), at = Math.min(page, pages - 1);
   const lines = open.slice(at * PAGE, at * PAGE + PAGE).map(t => {
@@ -45,14 +45,14 @@ export async function statsCard(ctx: Ctx, core: TicketsCore, guild: string, user
   const types = await typesHandled(ctx, core, guild, user);
   if (!types.length) return null;
   const from = days ? Date.now() - days * DAY : 0;
-  const all = (await ticketsSince(ctx, guild, from)).filter(t => types.includes(t.type));
+  const all = (await statsRows(ctx, guild, from)).filter(t => types.includes(t.type));
   const opened = all.filter(t => t.opened_at >= from), closed = all.filter(t => t.status === "closed" && t.closed_at >= from);
-  const firsts = opened.filter(t => t.first_reply_at).map(t => t.first_reply_at - (t.asked_at || t.opened_at)).sort((a, b) => a - b);
+  const firsts = opened.filter(t => t.first_reply_at).map(firstAnswer).sort((a, b) => a - b);
   const closeTimes = closed.map(t => t.closed_at - t.opened_at).sort((a, b) => a - b);
   const rated = closed.filter(t => t.rating > 0);
-  const average = (list: Ticket[]) => (list.reduce((sum, t) => sum + t.rating, 0) / list.length).toFixed(1);
+  const average = (list: StatsRow[]) => (list.reduce((sum, t) => sum + t.rating, 0) / list.length).toFixed(1);
   // Ratings go to the claimer, else the first staff member to answer.
-  const staff = new Map<string, { helped: number; closed: number; ratings: Ticket[] }>();
+  const staff = new Map<string, { helped: number; closed: number; ratings: StatsRow[] }>();
   const of = (id: string) => staff.get(id) ?? staff.set(id, { helped: 0, closed: 0, ratings: [] }).get(id)!;
   for (const t of all) {
     for (const id of t.helpers) of(id).helped++;

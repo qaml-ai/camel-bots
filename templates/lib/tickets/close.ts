@@ -120,7 +120,7 @@ export const reopen: Action = async (event, ctx, core, t) => {
   const before = { ...t }, now = Date.now();
   const opened = await save(ctx, t, {
     status: "open", closed_at: 0, closed_by: "", close_reason: "", outcome: "", reopens: t.reopens + 1, closed_message_id: "",
-    last_side: "member", last_at: now, asked_at: now, reminders: 0,
+    last_side: "member", last_at: now, reminders: 0, ai_state: "off",
   }, "closed");
   if (!opened) return;
   if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { archived: false, locked: false }).catch(() => undefined);

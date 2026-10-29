@@ -89,6 +89,11 @@ export function info(t: Ticket): TicketInfo {
   };
 }
 
+/** A JSON list stored as text; [] when it is missing or broken. */
+function list(text?: unknown) {
+  try { return JSON.parse(String(text ?? "[]")); } catch { return []; }
+}
+
 const JSON_FIELDS = ["answers", "members", "joined", "helpers", "pinged", "notes", "extra"] as const;
 
 function parsed(row: Record<string, unknown> | undefined): Ticket | null {
@@ -153,10 +158,37 @@ export async function openOf(ctx: Ctx, guild: string, user: string, type: string
   return rows.map(row => parsed(row)!);
 }
 
-/** A server's open tickets and those opened or closed since `since` (the queue, stats). */
-export async function ticketsSince(ctx: Ctx, guild: string, since: number): Promise<Ticket[]> {
-  const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and (status = 'open' or opened_at >= ? or closed_at >= ?) order by number desc limit 5000", guild, since, since);
-  return rows.map(row => parsed(row)!);
+/**
+ * What the queue and the stats read of a ticket: numbers, ids and names, never people's words (answers and notes run
+ * to kilobytes a ticket). A query returns 1 MB at most, so they are read 500 at a time, newest first, up to 5,000.
+ * Column names only: SQL is never built from values.
+ */
+const QUEUE_COLUMNS = ["number", "type", "type_name", "opener_name", "channel_id", "claimed_by", "priority", "last_side", "last_at", "asked_at", "close_asked_at"] as const;
+const STATS_COLUMNS = ["number", "type", "status", "opened_at", "closed_at", "asked_at", "first_reply_at", "first_reply_by", "rating", "solved_by_ai", "helpers", "closed_by", "opener_id", "claimed_by"] as const;
+export type QueueRow = Pick<Ticket, (typeof QUEUE_COLUMNS)[number]>;
+export type StatsRow = Pick<Ticket, (typeof STATS_COLUMNS)[number]>;
+
+async function pages(ctx: Ctx, guild: string, columns: readonly string[], where: string, ...params: number[]): Promise<Array<Record<string, unknown>>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let before = Number.MAX_SAFE_INTEGER; rows.length < 5000;) {
+    const page = await ctx.sql.query<Record<string, unknown> & { number: number }>(
+      `select ${columns.join(", ")} from tickets_tickets where guild_id = ? and number < ? and ${where} order by number desc limit 500`, guild, before, ...params);
+    rows.push(...page);
+    if (page.length < 500) break;
+    before = page[page.length - 1]!.number;
+  }
+  return rows;
+}
+
+/** A server's open tickets, for the queue. */
+export async function queueRows(ctx: Ctx, guild: string): Promise<QueueRow[]> {
+  return (await pages(ctx, guild, QUEUE_COLUMNS, "status = 'open'")) as QueueRow[];
+}
+
+/** A server's open tickets and those opened or closed since `since` (all time: 0), for the stats. */
+export async function statsRows(ctx: Ctx, guild: string, since: number): Promise<StatsRow[]> {
+  const rows = await pages(ctx, guild, STATS_COLUMNS, "(status = 'open' or opened_at >= ? or closed_at >= ?)", since, since);
+  return rows.map(row => ({ ...row, helpers: list(row.helpers) })) as StatsRow[];
 }
 
 export interface State {
@@ -172,7 +204,6 @@ const FIRST_NUMBER = "(select coalesce(max(number), 0) + 1 from tickets_tickets 
 
 export async function getState(ctx: Ctx, guild: string): Promise<State> {
   const [row] = await ctx.sql.query<Record<string, string>>("select * from tickets_state where guild_id = ?", guild);
-  const list = (text?: string) => { try { return JSON.parse(text ?? "[]"); } catch { return []; } };
   const first = row ? 0 : (await ctx.sql.query<{ n: number }>("select coalesce(max(number), 0) + 1 as n from tickets_tickets where guild_id = ?", guild))[0]!.n;
   return {
     next_number: row ? Number(row.next_number) : first, setup_by: row?.setup_by ?? "", ai_off_day: row?.ai_off_day ?? "", made_channel: row?.made_channel ?? "",
