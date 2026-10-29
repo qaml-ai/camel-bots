@@ -36,6 +36,10 @@ test("announce and events, alone and together, check clean within their budgets"
     console.log(JSON.stringify({ ids, own, budget: ids.length === 1 ? BUNDLE_BUDGET.module(ids[0]!) : undefined, commands: checked.commands?.characters, typecheckMs: checked.typecheckMs, problems: checked.problems, warnings: checked.warnings }));
     assert.deepEqual(checked.problems, [], `${ids}: problems`);
     assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
+    // Scenario 34: no message handler (chat costs nothing), and the forms in the manifest.
+    assert.ok(!checked.handlers!.includes("message"), `${ids}: a message handler`);
+    const forms = Object.keys(checked.manifest!.modals ?? {}).filter(name => !name.startsWith("core-")).sort();
+    assert.deepEqual(forms, [...(ids.includes("announce") ? ["announce-edit", "announce-post"] : []), ...(ids.includes("events") ? ["events-event", "events-ping"] : [])]);
     if (ids.length === 1 && own > BUNDLE_BUDGET.module(ids[0]!)) over.push(`${ids[0]} is ${own} bytes of its own`);
   }
   assert.deepEqual(over, []);

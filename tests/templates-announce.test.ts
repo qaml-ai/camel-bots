@@ -226,11 +226,11 @@ test("11. Busy is tried again a minute later and posts once, with no alert", { s
   } finally { rig.close(); }
 });
 
-/** Make post 1's occurrence (and its timer) `ago` ms in the past. */
-function late(rig: TemplateRig, ago: number) {
+/** Make a post's occurrence (and its timer) `ago` ms in the past. */
+function late(rig: TemplateRig, ago: number, id = 1) {
   const at = Date.now() - ago;
-  rig.exec("update announce_posts set next_at = ? where guild_id = ? and id = 1", at, G);
-  rig.exec("update core_timers set due = ?, data = ? where module = 'announce' and key = '1'", at, JSON.stringify({ at }));
+  rig.exec("update announce_posts set next_at = ? where guild_id = ? and id = ?", at, G, id);
+  rig.exec("update core_timers set due = ?, data = ? where module = 'announce' and key = ?", at, JSON.stringify({ at }), String(id));
 }
 
 test("12-13. Late: a daily post 3 hours late is skipped and noted (next one tomorrow), 90 minutes late it posts; a one-off posts 90 minutes late, 3 hours late it's missed and staff told", { skip, timeout: 90_000 }, async () => {
@@ -253,8 +253,7 @@ test("12-13. Late: a daily post 3 hours late is skipped and noted (next one tomo
     late(once, 90 * 60_000);
     assert.equal(sends(await once.schedule("core:timer"), NEWS).length, 1);
     await schedule(once, { text: "Second poster", when: "tomorrow 9am" }, NEWS);
-    once.exec("update announce_posts set next_at = ? where id = 2", Date.now() - 3 * 3_600_000);
-    once.exec("update core_timers set due = ?, data = ? where module = 'announce' and key = '2'", Date.now() - 3 * 3_600_000, JSON.stringify({ at: Date.now() - 3 * 3_600_000 }));
+    late(once, 3 * 3_600_000, 2);
     const missed = await once.schedule("core:timer");
     assert.equal(sends(missed, NEWS).length, 0);
     assert.equal(post(once, 2)!.state, "missed");
@@ -477,5 +476,26 @@ test("27-28. Mentions of others are defused; a daily reminder that can't be deli
     const list = await rig.command("announce reminders");
     assert.match(says(list), /^⚠️ 1 reminder couldn't reach you\. “drink water” was due <t:\d+:R>, but the bot can't post in <#200000000000000001> any more\./);
     assert.doesNotMatch(says(await rig.command("announce reminders")), /couldn't reach you/, "once");
+  } finally { rig.close(); }
+});
+
+test("Ping a role: a post pings the server's role at its top (the manifest asks for mentionRoles), with its own On and Off; the settings page says when it may not ping", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    assert.equal(rig.version.manifest.mentionRoles, true);
+    setSettings(rig, "announce", { pingRole: IDS.roleA });
+    const preview = await compose(rig, { text: "Patch notes" });
+    assert.match(says(preview.run), /📣 Pings <@&400000000000000001>\./);
+    assert.ok(components(lastMessage(preview.run)).some(component => component.label === "📣 Role ping: On"));
+    const posted = await press(rig, preview, "send");
+    assert.match(textOf(sends(posted, IDS.general)[0]!.message), /^<@&400000000000000001>\n/);
+    const quiet = await compose(rig, { text: "Quiet notes" });
+    const toggled = await press(rig, quiet, "role");
+    assert.ok(components(lastMessage(toggled)).some(component => component.label === "📣 Role ping: Off"));
+    assert.doesNotMatch(textOf(sends(await press(rig, quiet, "send"), IDS.general)[0]!.message), /<@&/);
+    // This bot can't read roles (no `roles` or `moderation`), so the page says when the role is pinged.
+    const settings = await rig.command("settings");
+    const page = await rig.click("core:s:go", { messageId: rig.lastMessageId(settings), values: ["announce"] });
+    assert.match(says(page), /<@&400000000000000001> is pinged only if the server lets everyone mention it/);
   } finally { rig.close(); }
 });
