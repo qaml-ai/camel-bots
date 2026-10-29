@@ -7,7 +7,7 @@ import { fillTemplate, fitText, privately, roleMention } from "../core/index.ts"
 import { COMMON_RULES, COPY, MAX_RULES, REJOIN_MS, RULE_MAX } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
 import { getJoin, getState, listMenus, setState } from "./store.ts";
-import { box, button, row, say, text } from "./cards.ts";
+import { answer, box, button, defaults, row, say, text } from "./cards.ts";
 import { changeRole, checkPicks } from "./roles.ts";
 import { welcome } from "./batch.ts";
 import { welcomeWhen } from "./join.ts";
@@ -47,12 +47,11 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
   const settings = await core.settings(guild);
   const member = await core.member(guild, event.user.id);
   const role = settings.agreeRole;
-  const answer = (words: string, ...rows: Row[]) => (event.message ? ctx.discord.edit(event.message.id, say(words, ...rows)) : ctx.reply(say(words, ...rows)));
   // With verification in the bot its check is the agreement. Without a role, once a day at most; with one, having it
   // is having agreed.
   const verifies = core.module("verification") !== null;
   if (verifies || (role ? member?.roles.includes(role) : (await core.cooldown(guild, event.user.id, "agree", DAY)) > 0)) {
-    await answer(verifies ? COPY.agreeVerify : COPY.agreedAgain);
+    await answer(event, ctx, say(verifies ? COPY.agreeVerify : COPY.agreedAgain));
     return;
   }
   const words = role ? await giveAgreeRole(ctx, core, guild, event.user.id, role) : COPY.agreed;
@@ -63,8 +62,8 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
     }
   }
   const menus = (await listMenus(ctx, guild)).some(menu => menu.roles.length);
-  if (!menus) await answer(words);
-  else await answer(`${words}\n${COPY.agreedNext}`, row(button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", style: "primary" })));
+  if (!menus) await answer(event, ctx, say(words));
+  else await answer(event, ctx, say(`${words}\n${COPY.agreedNext}`, row(button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", style: "primary" }))));
 }
 
 /** The agreeing role, now (or queued when Discord is busy): what to tell them. */
@@ -99,7 +98,7 @@ export async function rulesPanel(ctx: Ctx, core: WelcomeCore, guild: string, not
   return box([
     text(`## 📜 Rules\n-# Members see these when they press Rules. ${MAX_RULES} at most.${notice ? `\n> ${notice}` : ""}`),
     text(rules.length ? numbered(rules) : "No rules yet. Add your own, or start from common ones."), text(agreeing),
-    !verifies && { type: "row", components: [{ type: "roleSelect", customId: "welcome:ru:role", placeholder: "Role for agreeing (optional)", min: 0, max: 1, defaults: settings.agreeRole ? [settings.agreeRole] : [] }] },
+    !verifies && { type: "row", components: [{ type: "roleSelect", customId: "welcome:ru:role", placeholder: "Role for agreeing (optional)", min: 0, max: 1, ...defaults(settings.agreeRole ? [settings.agreeRole] : []) }] },
     { type: "row", components: [{ type: "select", customId: "welcome:ru:when", placeholder: `Welcome them: ${WHEN_LABELS[settings.when]} (change)`, options: whens.map(when => ({ label: WHEN_LABELS[when], value: when })) }] },
     row(
       button("welcome:ru:add", "➕ Add a rule", { style: "primary", modal: "welcome-rule" }),

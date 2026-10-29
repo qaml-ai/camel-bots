@@ -7,7 +7,7 @@ import { channelMention, escapeMarkdown, fitText, formatNumber, joinList, plural
 import { MAX_MENUS, MAX_MENU_ROLES, PRESETS, type MenuMode } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, listMenus, saveMenu, type Menu, type MenuRole } from "./store.ts";
-import { box, button, row, text } from "./cards.ts";
+import { box, button, defaults, row, text } from "./cards.ts";
 import { checkPicks, colorAbove, staffSounding } from "./roles.ts";
 import { postedMenu, refreshPosted, ruleLine } from "./picker.ts";
 import { refreshStart } from "./start.ts";
@@ -62,10 +62,10 @@ export async function menuPanel(ctx: Ctx, guild: string, menu: Menu, here: strin
   const preview = box([text(`-# Preview\n## ${menu.title}\n${[menu.text, menu.roles.length ? list : "", `-# ${ruleLine(menu)}`].filter(Boolean).join("\n")}`)]);
   const panel = box([
     text(lines.filter(Boolean).join("\n")),
-    { type: "row", components: [{ type: "roleSelect", customId: `${id}:roles`, placeholder: "Roles in this menu", min: 1, max: MAX_MENU_ROLES, defaults: ids }] },
+    { type: "row", components: [{ type: "roleSelect", customId: `${id}:roles`, placeholder: "Roles in this menu", min: 1, max: MAX_MENU_ROLES, ...defaults(ids) }] },
     select(`${id}:mode`, `${mode(menu)[2]} (change how many)`, Object.entries(MODES).map(([value, [, , label]]) => ({ label, value }))),
     select(`${id}:look`, `${LOOKS[menu.look]} (change the look)`, Object.entries(LOOKS).map(([value, label]) => ({ label, value }))),
-    { type: "row", components: [{ type: "roleSelect", customId: `${id}:only`, placeholder: "Only for members with… (optional)", min: 0, max: 1, defaults: menu.only ? [menu.only] : [] }] },
+    { type: "row", components: [{ type: "roleSelect", customId: `${id}:only`, placeholder: "Only for members with… (optional)", min: 0, max: 1, ...defaults(menu.only ? [menu.only] : []) }] },
     menu.roles.length > 0 && select(`${id}:role`, "Give a role an emoji or a note…", menu.roles.map(role => ({
       label: fitText(`${role.emoji ? `${role.emoji} ` : ""}${role.name}`, 100), value: role.id, ...(role.note ? { description: fitText(role.note, 100) } : {}),
     })), "welcome-menu-role"),

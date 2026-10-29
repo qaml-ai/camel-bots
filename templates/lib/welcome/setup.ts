@@ -8,7 +8,7 @@ import { GUIDE_NOTES } from "./config.ts";
 import { SETTINGS, type WelcomeCore, type WelcomeSettings } from "./settings.ts";
 import { getState, setState, type State } from "./store.ts";
 import { welcomeChannel } from "./batch.ts";
-import { box, button, cardBase, isDiscordFile, pictureUrl, row, singleCard, text, type CardBase } from "./cards.ts";
+import { box, button, cardBase, defaults, isDiscordFile, pictureUrl, row, singleCard, text, type CardBase } from "./cards.ts";
 import { checkPicks, staffSounding } from "./roles.ts";
 import { welcomeWhen } from "./join.ts";
 import { postStart, refreshStart } from "./start.ts";
@@ -95,9 +95,9 @@ export async function setupPanel(ctx: Ctx, core: WelcomeCore, guild: string, sta
   ];
   const panel = box([
     text(head.filter(Boolean).join("\n\n")),
-    { type: "row", components: [{ type: "channelSelect", customId: "welcome:su:channel", placeholder: "Where welcomes go", channelTypes: ["text", "announcement"], min: 0, max: 1, defaults: channel ? [channel] : [] }] },
-    { type: "row", components: [{ type: "channelSelect", customId: "welcome:su:guide", placeholder: "Channels to point new members to", min: 0, max: 5, defaults: settings.guide }] },
-    { type: "row", components: [{ type: "roleSelect", customId: "welcome:su:roles", placeholder: "Roles everyone gets on joining", min: 0, max: 5, defaults: settings.autoRoles }] },
+    { type: "row", components: [{ type: "channelSelect", customId: "welcome:su:channel", placeholder: "Where welcomes go", channelTypes: ["text", "announcement"], min: 0, max: 1, ...defaults(channel ? [channel] : []) }] },
+    { type: "row", components: [{ type: "channelSelect", customId: "welcome:su:guide", placeholder: "Channels to point new members to", min: 0, max: 5, ...defaults(settings.guide) }] },
+    { type: "row", components: [{ type: "roleSelect", customId: "welcome:su:roles", placeholder: "Roles everyone gets on joining", min: 0, max: 5, ...defaults(settings.autoRoles) }] },
     row(button("welcome:su:message", "✏️ Message", { modal: "welcome-message" }), button("welcome:su:notes", "📝 Channel notes", { modal: "welcome-notes" }), button("welcome:su:rules", "📜 Rules"), button("welcome:su:menus", "🎭 Role menus")),
     row(button("welcome:su:start", "📌 Post Start here card"), button("welcome:su:test", "📨 Send a test"), button("core:s:go:welcome:0", "⚙️ More settings")),
   ]);

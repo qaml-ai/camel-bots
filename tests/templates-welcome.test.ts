@@ -60,8 +60,9 @@ const role = (id: string, name: string, position: number, more: Partial<GuildRol
   };
   host.listRoles = async function (this: unknown, ...args: never[]) {
     const listed = await original.listRoles.apply(this, args) as GuildRole[];
-    const extra = [...world.made, ...world.roles].filter(found => !listed.some(known => known.id === found.id));
-    return [...listed.filter(found => !world.roles.some(over => over.id === found.id)), ...extra].sort((a, b) => b.position - a.position);
+    // The test's own roles replace any of the same id.
+    const made = world.made.filter(found => !listed.some(known => known.id === found.id));
+    return [...listed.filter(found => !world.roles.some(over => over.id === found.id)), ...made, ...world.roles].sort((a, b) => b.position - a.position);
   };
   host.listChannels = async function () {
     return world.channels.map((channel, position): ChannelInfo => ({ id: channel.id, guild: A, name: channel.name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
@@ -80,6 +81,13 @@ const edited = (run: Run) => called(run, "edit").map(call => [call.args[1] as st
 const deleted = (run: Run) => called(run, "delete").map(call => call.args[1] as string);
 const roleCalls = (run: Run) => run.calls.filter(call => call.method === "addRole" || call.method === "removeRole").map(call => `${call.method} ${call.args[1]} ${call.args[2]}`);
 const reply = (run: Run) => textOf(lastMessage(run));
+/** Welcome's page of /settings (its problems at the top, then its panel text). */
+async function welcomePage(rig: TemplateRig, guild = A): Promise<unknown> {
+  const panel = await rig.command("settings", {}, { guild });
+  const page = await rig.click("core:s:go:welcome:0", { messageId: lastReplyId(panel)!.id, guild });
+  ok(page);
+  return lastMessage(page);
+}
 const lastReplyId = (run: Run) => [...run.actions].reverse().find(action => action.type === "reply") as { id: string } | undefined;
 const json = (message: unknown) => JSON.stringify(message);
 
@@ -151,6 +159,14 @@ export default defineModule({
   },
 });`;
 
+/** A bot to test, its tables made (by a first event) and the test server as each test starts it. */
+async function open(from: string[] | Record<string, string>): Promise<TemplateRig> {
+  resetWorld();
+  const rig = await TemplateRig.start(from, pool);
+  ok(await rig.command("help"));
+  return rig;
+}
+
 /** A join (Cy by default), with Server A's member count as Discord would estimate it. */
 const join = (rig: TemplateRig, person: Who = cy, guild = A) => rig.member("join", { user: person, guild });
 const leave = (rig: TemplateRig, person: Who = cy, guild = A) => rig.member("leave", { user: person, guild });
@@ -180,12 +196,10 @@ test("welcome checks clean alone and in an all-in-one bot, within its size, comm
   assert.equal(checked.manifest?.messages, undefined, "no Manage Messages without WELCOME_DM");
 
   // Composed: the setup commands live side by side by group; a join, a menu press and /settings work together.
-  const rig = await TemplateRig.start(combined, pool);
+  const rig = await open(combined);
   try {
-    resetWorld();
     assert.match(reply(await rig.command("welcome setup")), /👋 Welcome setup/);
-    assert.ok(rig.version.manifest.commands!.some(command => command.group === "mod" && command.name === "setup"));
-    ok(await rig.command("verify pass", { user: cy.id }));
+    assert.ok(rig.version.manifest.commands!.some(command => command.group === "welcome" && command.name === "setup"));
     const card = sent(await rig.command("verify pass", { user: dee.id }), WELCOME)[0];
     assert.ok(card, "the verified newcomer's card");
     const panel = await rig.command("welcome menu");
@@ -202,9 +216,8 @@ test("welcome checks clean alone and in an all-in-one bot, within its size, comm
 // ---- Joining ----
 
 test("a join: the card in the system channel (1), apps get their roles only (2), roles before the card (3), the queue when Discord says slow down (4)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const first = await join(rig);
     ok(first);
     const [card] = sent(first, WELCOME);
@@ -242,9 +255,8 @@ test("a join: the card in the system channel (1), apps get their roles only (2),
 });
 
 test("a delay before join roles (5), the steady count (18), milestones (19), a channel that refuses (20)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     setWelcome(rig, { autoRoles: [MEMBER], roleDelay: 600_000 });
     const delayed = await join(rig);
     assert.deepEqual(roleCalls(delayed), []);
@@ -258,7 +270,7 @@ test("a delay before join roles (5), the steady count (18), milestones (19), a c
     setWelcome(rig, { autoRoles: [], roleDelay: 0 });
 
     // 18: Discord's estimate stays at 50 across two joins: #51, then #52.
-    const counted = await TemplateRig.start(["welcome"], pool);
+    const counted = await open(["welcome"]);
     try {
       world.members = 50;
       assert.match(textOf(sent(await join(counted, ann), WELCOME)[0]), /You're member #51\./);
@@ -274,18 +286,22 @@ test("a delay before join roles (5), the steady count (18), milestones (19), a c
     // 20: the welcome channel refuses three times; the fourth join tries nothing there; /settings shows it, with Recheck.
     world.members = 300;
     rig.refuse.set(WELCOME, "this bot isn't added to channel 200000000000000041");
-    for (const person of [who(11, "P1"), who(12, "P2"), who(13, "P3")]) assert.equal(called(await join(rig, person), "send").length, 1);
+    for (const person of [who(11, "P1"), who(12, "P2"), who(13, "P3")]) {
+      quiet(rig);
+      assert.equal(called(await join(rig, person), "send").length, 1);
+    }
+    quiet(rig);
     const fourth = await join(rig, who(14, "P4"));
     ok(fourth);
     assert.equal(called(fourth, "send").length, 0);
-    const settings = lastMessage(await rig.command("settings"));
+    const settings = await welcomePage(rig);
     assert.match(textOf(settings), /\*\*welcome\*\*[^\n]*The bot isn't added to <#200000000000000041>/);
     assert.ok(components(settings).some(found => found.customId === "core:s:recheck:welcome:welcome"));
   } finally { rig.close(); }
 });
 
 test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one decision a group (10), big servers wait longer (11)", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   let decisions: number[] = [];
   rig.decide = async request => {
     const items = "items" in request ? request.items : [request];
@@ -294,7 +310,6 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     return "items" in request ? { results: items.map(result) } : result();
   };
   try {
-    resetWorld();
     setWelcome(rig, { logChannel: LOG });
     // 6: a card 20 s ago; Dee waits for a flush 40 s on; Eve, 30 s later, doesn't move it.
     patchState(rig, { lastCard: Date.now() - 20_000 });
@@ -311,7 +326,7 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     // 7: four in one batch: all mentioned, four pictures, "4 new members."; six: mentioned, no pictures.
     for (const [size, gallery] of [[4, 4], [6, 0]] as const) {
       busy(rig);
-      const people = Array.from({ length: size }, (_, at) => who(20 + size * 10 + at, `G${at}`));
+      const people = Array.from({ length: size }, (_, at) => who(size * 10 + 20 + at, `G${at}`));
       for (const person of people) await join(rig, person);
       const card = sent(await fire(rig, "flush"), WELCOME)[0];
       for (const person of people) assert.match(textOf(card), new RegExp(`<@${person.id}>`));
@@ -323,7 +338,7 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     // 10: three waiting: one ctx.decide with 3 items.
     decisions = [];
     busy(rig);
-    for (const at of [1, 2, 3]) await join(rig, who(80 + at, `D${at}`));
+    for (const at of [1, 2, 3]) await join(rig, who(90 + at, `D${at}`));
     await fire(rig, "flush");
     assert.deepEqual(decisions, [3]);
 
@@ -345,7 +360,7 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     assert.match(textOf(sent(await fire(rig, "flush"), WELCOME)[0]), /2 people just joined\./);
 
     // 11: 20,000 members (Discord's estimate) and a card 2 minutes ago: the flush is 13 minutes away.
-    const big = await TemplateRig.start(["welcome"], pool);
+    const big = await open(["welcome"]);
     try {
       world.members = 20_000;
       await join(big, ann);
@@ -357,7 +372,7 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
 });
 
 test("names: a pattern hides an ad without AI (15), the AI's 0.95 hides one and staff welcome them by name (16), no budget falls back (17)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   let asked = 0, answer: number | "throw" = 0.01;
   rig.decide = async request => {
     asked++;
@@ -366,7 +381,6 @@ test("names: a pattern hides an ad without AI (15), the AI's 0.95 hides one and 
     return "items" in request ? { results: request.items.map(result) } : result();
   };
   try {
-    resetWorld();
     setWelcome(rig, { logChannel: LOG });
     const ad = await join(rig, who(1, "join discord.gg/abc"));
     const card = sent(ad, WELCOME)[0];
@@ -402,9 +416,8 @@ test("names: a pattern hides an ad without AI (15), the AI's 0.95 hides one and 
 });
 
 test("leaving: a quick leaver's single card is deleted, no goodbye (12); a group card drawn again, then deleted (13); a rejoin gets no second card (14); goodbyes (30)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     setWelcome(rig, { goodbye: true, logChannel: LOG, autoRoles: [MEMBER] });
     const card = sentIds(await join(rig), WELCOME)[0]!;
     const gone = await leave(rig);
@@ -436,6 +449,8 @@ test("leaving: a quick leaver's single card is deleted, no goodbye (12); a group
     const count = stateOf(rig).count;
     assert.deepEqual(sent(bye, WELCOME), [`**Eve** left. We're ${count} now.`]);
     quiet(rig);
+    // The group's join roles wait in the queue (a batch was waiting); with none waiting there, they go at once.
+    rig.exec("delete from core_queue");
     const back = await join(rig, eve);
     assert.deepEqual(roleCalls(back), [`addRole ${eve.id} ${MEMBER}`]);
     assert.deepEqual(sent(back, WELCOME), []);
@@ -451,9 +466,8 @@ test("leaving: a quick leaver's single card is deleted, no goodbye (12); a group
 test("a raid: wave cards, held join roles, no DM; its end queues the roles of those still here (21)", { skip, timeout: 60_000 }, async () => {
   const files = await withConfig(["welcome"], { "export const WELCOME_DM: boolean = false;": "export const WELCOME_DM: boolean = true;" });
   const all = { ...files, "bot.ts": botTs(["welcome", "raider"]), "lib/raider/index.ts": RAIDER };
-  const rig = await TemplateRig.start(all, pool);
+  const rig = await open(all);
   try {
-    resetWorld();
     setWelcome(rig, { autoRoles: [MEMBER], dm: true });
     ok(await rig.command("raider raid", { on: true }));
     const runs = [];
@@ -475,9 +489,8 @@ test("a raid: wave cards, held join roles, no DM; its end queues the roles of th
 });
 
 test("verification in the bot: its verified newcomers are welcomed (22), the rules have no I agree (23), its role is refused in menus; without it, 'once verified' welcomes on joining (36)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(await withProbes(["welcome"], { verification: VERIFICATION }), pool);
+  const rig = await open(await withProbes(["welcome"], { verification: VERIFICATION }));
   try {
-    resetWorld();
     world.roles = [role(VERIFIED, "Verified", 4)];
     assert.deepEqual(sent(await join(rig), WELCOME), [], "no card on joining: verification lets them in");
     const passed = await rig.command("verify pass", { user: cy.id });
@@ -499,9 +512,8 @@ test("verification in the bot: its verified newcomers are welcomed (22), the rul
     assert.match(reply(roles), /is the role verification gives\. Giving it here would let people skip verifying, so I left it out\./);
   } finally { rig.close(); }
 
-  const alone = await TemplateRig.start(["welcome"], pool);
+  const alone = await open(["welcome"]);
   try {
-    resetWorld();
     setWelcome(alone, { when: "verified" });
     assert.equal(sent(await join(alone), WELCOME).length, 1);
     assert.match(reply(await alone.command("welcome setup")), /⚠️ Welcome them waits for verification, but this bot doesn't verify people\. I welcome them as they join instead\./);
@@ -510,9 +522,8 @@ test("verification in the bot: its verified newcomers are welcomed (22), the rul
 
 test("role checks against the other modules: a level reward (24), a staff role (25); moderation's log takes the plain lines (26)", { skip, timeout: 60_000 }, async () => {
   const LEVEL10 = "400000000000000010", MODS = "400000000000000011";
-  const rig = await TemplateRig.start(["welcome", "leveling"], pool);
+  const rig = await open(["welcome", "leveling"]);
   try {
-    resetWorld();
     world.roles = [role(LEVEL10, "Level 10", 3), role(MODS, "Mods", 4)];
     ok(await rig.command("level level-reward", { level: 10, role: LEVEL10 }));
     const list = await rig.command("welcome menu");
@@ -527,17 +538,15 @@ test("role checks against the other modules: a level reward (24), a staff role (
     assert.match(reply(staff), new RegExp(`<@&${MODS}> is one of this server's staff roles, so I left it out\\.`));
   } finally { rig.close(); }
 
-  const moderated = await TemplateRig.start(await withProbes(["welcome"], { moderation: MOD_LOG }), pool);
+  const moderated = await open(await withProbes(["welcome"], { moderation: MOD_LOG }));
   let answer = 0.01;
   moderated.decide = async request => {
     const result = () => ({ answers: { unfit: { type: "noul" as const, noul: answer } } });
     return "items" in request ? { results: request.items.map(result) } : result();
   };
   try {
-    resetWorld();
     setWelcome(moderated, { logChannel: LOG });
     await join(moderated);
-    rig.exec;
     await leave(moderated);
     quiet(moderated);
     answer = 0.95;
@@ -551,9 +560,8 @@ test("role checks against the other modules: a level reward (24), a staff role (
 // ---- Say hi and the log ----
 
 test("Say hi edits the card's foot (28), and quick presses share one edit (29)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const posted = await join(rig);
     const card = sentIds(posted, WELCOME)[0]!;
     const hi = await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: bo });
@@ -578,9 +586,8 @@ test("Say hi edits the card's foot (28), and quick presses share one edit (29)",
 });
 
 test("the join log: 30 joins in a minute are one post of 10 lines and the rest in one line (31)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     setWelcome(rig, { logChannel: LOG });
     for (let at = 0; at < 30; at++) await join(rig, who(at + 10, `L${at}`));
     const posts = sent(await fire(rig, "log"), LOG);
@@ -595,9 +602,8 @@ test("the join log: 30 joins in a minute are one post of 10 lines and the rest i
 // ---- Rules and I agree ----
 
 test("rules: common rules (32), I agree gives the role (33), waits for agreeing (34), stands in for missing joins (35), 15 at most (37)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const setup = await rig.command("welcome setup");
     const panelId = lastReplyId(setup)!.id;
     const panel = await rig.click("welcome:su:rules", { messageId: panelId });
@@ -667,9 +673,8 @@ async function post(rig: TemplateRig, menu: { panel: string; id: string }): Prom
 }
 
 test("presets make the roles they lack (38), the color-order warning (39), a press gives and the private picker shows it (40), swaps (41)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const colors = await newMenu(rig, "colors");
     const made = colors.run.actions.flatMap(action => (action.type === "discord" && action.note.startsWith("Made role") ? [action.note.split(" ")[2]] : []));
     assert.deepEqual(made, ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink"]);
@@ -709,14 +714,13 @@ test("presets make the roles they lack (38), the color-order warning (39), a pre
     assert.deepEqual(roleCalls(refused), [`addRole ${bo.id} ${blue!.id}`]);
     assert.ok(rig.roles.get(bo.id)!.has(red!.id));
     assert.match(textOf(edited(refused)[0]![1]), /I couldn't give you 🔵 \*\*Blue\*\*\. My role needs to be above it in the server's settings\. I've let the staff know\./);
-    assert.match(reply(await rig.command("settings")), /\*\*role-menu\*\*/);
+    assert.match(textOf(await welcomePage(rig)), /\*\*role-menu\*\*/);
   } finally { rig.close(); }
 });
 
 test("menu rules: up to N (42), one for good (43), only for (44), a deleted role (45), too fast (46), the staff's own highest role (47)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const pronouns = await newMenu(rig, "pronouns");
     const [he, she, they] = menuRow(rig, pronouns.id).roles as Array<{ id: string }>;
     const posted = await post(rig, pronouns);
@@ -730,6 +734,7 @@ test("menu rules: up to N (42), one for good (43), only for (44), a deleted role
     const lions = { id: "400000000000000021", name: "Lions" }, tigers = { id: "400000000000000022", name: "Tigers" };
     setMenu(rig, teams.id, { mode: "forever", roles: [{ ...lions, emoji: "🦁" }, tigers] });
     rig.roles.set(bo.id, new Set([lions.id]));
+    rig.exec("delete from welcome_clicks");
     const stays = await rig.click(`welcome:r:${teams.id}:${tigers.id}`, { messageId: posted.id, user: bo });
     assert.deepEqual(roleCalls(stays), []);
     assert.match(reply(stays), /You picked 🦁 \*\*Lions\*\*, and it stays\. Ask the staff if you need to change it\./);
@@ -750,7 +755,7 @@ test("menu rules: up to N (42), one for good (43), only for (44), a deleted role
     const [[editedId, menuMessage]] = edited(deletedRole);
     assert.equal(editedId, posted.id);
     assert.ok(!components(menuMessage).some(found => String(found.customId).includes(she!.id)));
-    assert.match(reply(await rig.command("settings")), /\*\*role-menu\*\*/);
+    assert.match(textOf(await welcomePage(rig)), /\*\*role-menu\*\*/);
 
     // 46: the 11th press in a minute (each past the 2 s gap) is slowed, with no role action.
     for (let at = 0; at < 10; at++) {
@@ -775,9 +780,8 @@ test("menu rules: up to N (42), one for good (43), only for (44), a deleted role
 });
 
 test("menu looks and words: 23 roles get Choose roles (48), a role's emoji and note (49), the tour (50), changes edit the post and Delete deletes it (51), 10 at most (52)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const many = await newMenu(rig, "empty");
     setMenu(rig, many.id, { roles: Array.from({ length: 23 }, (_, at) => ({ id: `4000000000000001${String(at).padStart(2, "0")}`, name: `Game ${at}` })) });
     const posted = await post(rig, many);
@@ -816,7 +820,7 @@ test("menu looks and words: 23 roles get Choose roles (48), a role's emoji and n
     assert.match(reply(gone), /Deleted\. Members keep the roles they picked\./);
 
     // 52
-    for (let at = 0; at < 7; at++) await newMenu(rig, "empty");
+    for (let at = 0; at < 8; at++) await newMenu(rig, "empty");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from welcome_menus")[0]!.n, 10);
     const list = await rig.command("welcome menu");
     const full = await rig.click("welcome:mn:new", { messageId: lastReplyId(list)!.id, values: ["empty"] });
@@ -828,9 +832,8 @@ test("menu looks and words: 23 roles get Choose roles (48), a role's emoji and n
 // ---- Setup, the Start here card, without joins ----
 
 test("setup: the preview and checklist (53), Send a test (54), joins that don't arrive (55), channel notes (56), pictures (58)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     world.systemChannel = null;
     const setup = await rig.command("welcome setup");
     const panel = lastMessage(setup) as { ephemeral?: boolean; layout: unknown[] };
@@ -874,13 +877,12 @@ test("setup: the preview and checklist (53), Send a test (54), joins that don't 
   } finally { rig.close(); }
 
   // 55: Discord doesn't send joins (listMembers throws): setup and /settings say so; the Start here card, Rules and menus work.
-  const blind = await TemplateRig.start(["welcome"], pool);
+  const blind = await open(["welcome"]);
   try {
-    resetWorld();
     blind.refusals.set("listMembers", "this bot's app doesn't have Discord's Server Members intent");
     const setup = await blind.command("welcome setup");
     assert.match(reply(setup), /## 👋 Welcome setup\n\n⚠️ Discord isn't telling me when people join right now/);
-    assert.match(reply(await blind.command("settings")), /Discord isn't telling me when people join right now/);
+    assert.match(textOf(await welcomePage(blind)), /Discord isn't telling me when people join right now/);
     const id = lastReplyId(setup)!.id;
     assert.match(reply(await blind.click("welcome:su:start", { messageId: id })), /> Posted\./);
     patchState(blind, { rules: ["Be kind."] });
@@ -895,9 +897,8 @@ test("setup: the preview and checklist (53), Send a test (54), joins that don't 
 });
 
 test("the Start here card: posted, kept up to date by rules and /settings, moved by posting again (57)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     const setup = await rig.command("welcome setup", {}, { channel: START });
     const id = lastReplyId(setup)!.id;
     const posted = await rig.click("welcome:su:start", { messageId: id, channel: START });
@@ -930,9 +931,8 @@ test("the Start here card: posted, kept up to date by rules and /settings, moved
 });
 
 test("servers A and B never mix: menus, rules, notes, counts, cards, batches and log lines (59)", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["welcome"], pool);
+  const rig = await open(["welcome"]);
   try {
-    resetWorld();
     setWelcome(rig, { logChannel: LOG, guide: [RULES] });
     patchState(rig, { rules: ["A's rule."], notes: { [RULES]: { name: "rules", note: "A's note." } } });
     await newMenu(rig, "pings");

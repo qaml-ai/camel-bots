@@ -7,7 +7,7 @@ import { errorText, escapeMarkdown, fillTemplate, fitText, formatNumber, roleMen
 import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
-import { box, button, row, say, text } from "./cards.ts";
+import { answer, box, button, row, say, text } from "./cards.ts";
 import { BUSY, changeRole, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
 
@@ -50,12 +50,6 @@ export function picker(menu: Menu, held: readonly string[], line: string, step: 
   ], true);
 }
 
-/** Answer: a new private message for a press on a public one, else the picker edited in place. */
-async function show(event: InteractionEvent | CommandEvent, ctx: Ctx, message: LayoutMessage, inPlace: boolean): Promise<void> {
-  if (inPlace && "message" in event && event.message) await ctx.discord.edit(event.message.id, message);
-  else await ctx.reply(message);
-}
-
 /** The menus in someone's tour: every menu with roles they may use, in order. */
 async function tourMenus(ctx: Ctx, guild: string, held: readonly string[]): Promise<Menu[]> {
   return (await listMenus(ctx, guild)).filter(menu => menu.roles.length && (!menu.only || held.includes(menu.only)));
@@ -66,7 +60,7 @@ export async function tour(event: InteractionEvent | CommandEvent, ctx: Ctx, cor
   const held = (await core.member(event.guild!, event.user.id))?.roles ?? [];
   const menus = await tourMenus(ctx, event.guild!, held);
   const step = Math.min(Math.max(0, at), menus.length - 1);
-  await show(event, ctx, menus.length ? picker(menus[step]!, held, "", { at: step, of: menus.length }) : say(COPY.noMenus), inPlace);
+  await answer(event, ctx, menus.length ? picker(menus[step]!, held, "", { at: step, of: menus.length }) : say(COPY.noMenus), inPlace);
 }
 
 /** A menu only for members with a role, opened by someone without it: what to show them (null: they may use it). */
@@ -85,10 +79,10 @@ async function onlyFor(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, h
 export async function press(event: InteractionEvent, ctx: Ctx, core: WelcomeCore, menuId: number, roleId: string | null, inPlace: boolean, at: number | null): Promise<void> {
   const guild = event.guild!;
   const menu = await getMenu(ctx, guild, menuId);
-  if (!menu) return show(event, ctx, say(COPY.menuGone), inPlace);
+  if (!menu) return answer(event, ctx, say(COPY.menuGone), inPlace);
   const held = (await core.member(guild, event.user.id))?.roles ?? [];
   const gate = await onlyFor(ctx, core, guild, menu, held);
-  if (gate) return show(event, ctx, gate, inPlace);
+  if (gate) return answer(event, ctx, gate, inPlace);
   const role = roleId ? menu.roles.find(found => found.id === roleId) : undefined;
   let done = { line: "", held: [...held] };
   if (roleId && !role) done.line = COPY.notInMenu;
@@ -96,7 +90,7 @@ export async function press(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
   else if (role) done = await applyPress(ctx, core, guild, menu, role, held, event.user.id);
   const shown = (await getMenu(ctx, guild, menuId)) ?? menu;
   const step = at === null ? null : { at, of: Math.max(at + 1, (await tourMenus(ctx, guild, done.held)).length) };
-  await show(event, ctx, picker(shown, done.held, done.line, step), inPlace);
+  await answer(event, ctx, picker(shown, done.held, done.line, step), inPlace);
 }
 
 /** What a press does, by the menu's rule: a line saying so, and their roles after it. */

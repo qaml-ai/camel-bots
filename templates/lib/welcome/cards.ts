@@ -1,7 +1,7 @@
 // What a newcomer sees: the welcome card for one person, the group card (2 to 9), the wave card (10 or more, or in a
 // raid), and the Start here card staff post; and the small layout helpers every panel here uses. The words are
 // config.ts's COPY.
-import type { Button, Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row, ServerInfo } from "camel-bots";
+import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Row, ServerInfo } from "camel-bots";
 import { channelMention, escapeMarkdown, fillTemplate, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
 import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
 import type { WelcomeSettings } from "./settings.ts";
@@ -24,6 +24,21 @@ export function box(parts: ReadonlyArray<Part | null | false>, ephemeral = false
 
 /** A short private answer, as a card. */
 export const say = (words: string, ...rows: Row[]) => box([text(words), ...rows], true);
+
+/** Answer a press: the private message it is on edited in place (a panel, a picker), else a new private reply. */
+export async function answer(event: InteractionEvent | CommandEvent, ctx: Ctx, message: LayoutMessage, inPlace = true): Promise<void> {
+  const on = "message" in event ? event.message : undefined;
+  if (!inPlace || !on) {
+    await ctx.reply({ ...message, ephemeral: true });
+    return;
+  }
+  // An edit keeps the message as it is (private or not): it can't say so again.
+  const { ephemeral: _, ...edit } = message;
+  await ctx.discord.edit(on.id, edit);
+}
+
+/** A picker's starting picks: none at all when there are none (Discord refuses an empty list). */
+export const defaults = (ids: readonly string[]) => (ids.length ? { defaults: [...ids] } : {});
 
 // ---- The cards ----
 

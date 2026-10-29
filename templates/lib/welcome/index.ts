@@ -2,7 +2,7 @@
 // Say hi, roles on joining, goodbyes, a join log, a Start here card with the channels to begin in and the rules (with
 // I agree when nothing else lets people in), and role menus staff build in Discord. No message handler: it costs
 // nothing per message. README.md says what to change where.
-import type { Command, Ctx, InteractionEvent, LayoutMessage, Modal } from "camel-bots";
+import type { Command, Modal } from "camel-bots";
 import { defineModule, plural, privately, timestamp } from "../core/index.ts";
 import { COPY, PING_ROLE, REJOIN_MS, WELCOME_DM } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
@@ -17,7 +17,7 @@ import { menuClick, menuList, newMenu } from "./menus.ts";
 import { checkPicks, roleJob } from "./roles.ts";
 import { NO_JOINS, pingProblem, saveGuide, setupClick, setupPanel } from "./setup.ts";
 import { refreshStart } from "./start.ts";
-import { say } from "./cards.ts";
+import { answer, say } from "./cards.ts";
 
 const COMMANDS: Command[] = [
   { name: "setup", group: "welcome", description: "Set up welcomes, rules and the Start here card", requires: ["manageServer"], ephemeral: true },
@@ -53,12 +53,6 @@ const MODALS: Record<string, Modal> = {
     ],
   },
 };
-
-/** A staff panel's next view, in place of the panel the button is on. */
-async function redraw(event: InteractionEvent, ctx: Ctx, message: LayoutMessage): Promise<void> {
-  if (event.message) await ctx.discord.edit(event.message.id, message);
-  else await ctx.reply(message);
-}
 
 export default defineModule({
   id: "welcome",
@@ -102,19 +96,19 @@ export default defineModule({
       case "rules": return showRules(event, ctx, core);
       case "agree": return agree(event, ctx, core);
       case "tour": return tour(event, ctx, core, Number(a) || 0, b === "e");
-      case "done": return redraw(event, ctx, say(COPY.allSet));
+      case "done": return answer(event, ctx, say(COPY.allSet));
       case "r": return press(event, ctx, core, Number(a), b, false, null);
       case "open": return press(event, ctx, core, Number(a), null, false, null);
       case "p": return press(event, ctx, core, Number(a), b, true, c === "s" ? null : Number(c));
       case "log": return welcomeByName(event, ctx, core, b);
-      case "ru": return redraw(event, ctx, await rulesPanel(ctx, core, guild, await rulesClick(event, ctx, core, a)));
-      case "mn": return redraw(event, ctx, a === "list" ? await menuList(ctx, guild) : await newMenu(event, ctx, core));
-      case "mb": return redraw(event, ctx, await menuClick(event, ctx, core, Number(a), b));
+      case "ru": return answer(event, ctx, await rulesPanel(ctx, core, guild, await rulesClick(event, ctx, core, a)));
+      case "mn": return answer(event, ctx, a === "list" ? await menuList(ctx, guild) : await newMenu(event, ctx, core));
+      case "mb": return answer(event, ctx, await menuClick(event, ctx, core, Number(a), b));
       case "su":
-        if (a === "rules") return redraw(event, ctx, await rulesPanel(ctx, core, guild));
+        if (a === "rules") return answer(event, ctx, await rulesPanel(ctx, core, guild));
         // Role menus open as a panel of their own, so setup stays as it was.
         if (a === "menus") return ctx.reply(await menuList(ctx, guild));
-        return redraw(event, ctx, await setupPanel(ctx, core, guild, event.user, await setupClick(event, ctx, core, a)));
+        return answer(event, ctx, await setupPanel(ctx, core, guild, event.user, await setupClick(event, ctx, core, a)));
     }
   },
 
