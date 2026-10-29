@@ -4,7 +4,7 @@
 import type { Ctx, Row as ButtonRow } from "camel-bots";
 import type { TicketInfo } from "../core/index.ts";
 
-/** The prototype's table and indexes (shipped), then v1's columns, then its other tables. Append only: never edit one. */
+/** Columns v1 added to the prototype's table, in their fixed place in MIGRATIONS. */
 const COLUMNS = [
   "type_name text not null default ''", "parent_id text not null default ''", "staff_message_id text not null default ''",
   "staff_channel_id text not null default ''", "joined text not null default '[]'", "helpers text not null default '[]'",
@@ -19,6 +19,7 @@ const COLUMNS = [
   "closed_message_id text not null default ''", "message_count integer not null default 0", "renamed_at integer not null default 0",
 ];
 
+/** The prototype's table and indexes (shipped), v1's columns, then its other tables. Never edit one: add at the end. */
 export const MIGRATIONS = [
   "create table if not exists tickets_tickets (guild_id text not null, number integer not null, type text not null, opener_id text not null, opener_name text not null default '', kind text not null default 'thread', channel_id text not null default '', message_id text not null default '', status text not null default 'open', claimed_by text not null default '', answers text not null default '[]', members text not null default '[]', opened_at integer not null default 0, closed_at integer not null default 0, closed_by text not null default '', primary key (guild_id, number))",
   "create index if not exists tickets_tickets_opener on tickets_tickets (guild_id, opener_id, type, status)",
@@ -34,17 +35,19 @@ export const MIGRATIONS = [
 
 export type Answer = { label: string; value: string };
 export type Note = { by: string; name: string; at: number; text: string };
-/** What another module put on a ticket (tickets:open, tickets:update), and the files its form brought. */
+/** What another module put on a ticket (tickets:open, tickets:update), and tickets' own extras. */
 export type Extra = {
-  heading?: string; lines?: string[]; rows?: ButtonRow[]; files?: string[]; tooBig?: string[]; timedOut?: boolean;
-  /** The AI cards posted, by message id, so "I need a person" can take their buttons off. */
+  heading?: string; lines?: string[]; rows?: ButtonRow[];
+  /** The form's files kept on the welcome card, and those too big to keep. */
+  files?: string[]; tooBig?: string[];
+  /** The opener was timed out when it opened. */
+  timedOut?: boolean;
+  /** The AI's cards, by message id, so "I need a person" can take their buttons off. */
   ai?: Record<string, string>;
 };
-/** Who we wait on: "member" (they wrote last: staff should answer), else staff or the AI did. */
-export type Side = "member" | "staff" | "bot" | "";
 
 export interface Ticket {
-  number: number; type: string; type_name: string;
+  guild_id: string; number: number; type: string; type_name: string;
   opener_id: string; opener_name: string;
   /** How it was made: a private thread or a private channel. */
   kind: "thread" | "channel";
@@ -53,26 +56,28 @@ export interface Ticket {
   message_id: string; staff_message_id: string; staff_channel_id: string; closed_message_id: string;
   /** People let in who aren't staff (the opener, add-member's); staff added to its thread; staff who wrote in it. */
   members: string[]; joined: string[]; helpers: string[];
-  /** Who is pinged for it (its type's ping list when it opened, or the owner). */
+  /** Who is pinged for it: its type's ping list when it opened (or moved), else the server's owner. */
   pinged: string[];
   from_module: string; ref: string; extra: Extra;
   answers: Answer[]; notes: Note[];
   status: "open" | "closed"; claimed_by: string;
-  /** 0-3 (PRIORITIES); set by "ai" or "staff". */
+  /** 0-3 (PRIORITIES), set by "ai" or "staff". */
   priority: number; priority_by: string;
   /** "" no triage yet, "waiting" an AI answer is coming, "answering" it answered, "off" no more AI here. */
   ai_state: string; ai_answers: number;
-  /** When staff were asked (opening, or the AI's hand-off; 0 while the AI answers first). */
+  /** When staff were asked: its opening, or the AI's hand-off (0 while the AI answers first). */
   asked_at: number; opened_at: number;
   first_reply_at: number; first_reply_by: string;
-  /** Who wrote last, and since when we wait on the other side. */
-  last_side: Side; last_at: number; last_member_at: number;
+  /** Who wrote last ("member": it waits on staff), and since when it waits on that side. */
+  last_side: "member" | "staff" | "bot" | ""; last_at: number; last_member_at: number;
   reminders: number; close_asked_at: number; reopens: number; renamed_at: number;
+  /** While a close request is out, `close_reason` holds the reason staff gave with it. */
   closed_at: number; closed_by: string; close_reason: string; outcome: string;
   /** 0 not rated; -1 not asked (the opener left). */
   rating: number; rating_note: string; summary: string;
   transcript_message_id: string; solved_by_ai: number; message_count: number;
 }
+type Fields = Partial<Omit<Ticket, "guild_id" | "number">>;
 
 /** A ticket as other modules see it (the bus's events, the registry's reads). */
 export function info(t: Ticket): TicketInfo {
@@ -83,18 +88,17 @@ export function info(t: Ticket): TicketInfo {
 }
 
 const JSON_FIELDS = ["answers", "members", "joined", "helpers", "pinged", "notes", "extra"] as const;
-type Fields = Partial<Omit<Ticket, "number">>;
 
 function parsed(row: Record<string, unknown> | undefined): Ticket | null {
   if (!row) return null;
-  const ticket = { ...row } as Record<string, unknown>;
+  const ticket: Record<string, unknown> = { ...row };
   for (const key of JSON_FIELDS) {
-    try { ticket[key] = JSON.parse(String(row[key] ?? "")); } catch { ticket[key] = key === "extra" ? {} : []; }
+    try { ticket[key] = JSON.parse(String(row[key])); } catch { ticket[key] = key === "extra" ? {} : []; }
   }
   return ticket as unknown as Ticket;
 }
 
-/** The columns writes may name: SQL is built only from these fixed names, never from values (those are `?`). */
+/** The columns writes may name: their SQL is built only from these fixed names, never from values (those are `?`). */
 const NAMES: readonly string[] = [
   "type", "opener_id", "opener_name", "kind", "channel_id", "message_id", "status", "claimed_by", "answers", "members", "opened_at", "closed_at", "closed_by",
   ...COLUMNS.map(column => column.split(" ")[0]!),
@@ -105,7 +109,7 @@ const NAMES: readonly string[] = [
 function columns(fields: object): [string[], Array<string | number>] {
   const entries = Object.entries(fields).filter(([, value]) => value !== undefined);
   for (const [key] of entries) if (!NAMES.includes(key)) throw new Error(`tickets: no column ${key}`);
-  return [entries.map(([key]) => key), entries.map(([, value]) => (typeof value === "object" ? JSON.stringify(value) : value as string | number))];
+  return [entries.map(([key]) => key), entries.map(([, value]) => (typeof value === "object" ? JSON.stringify(value) : value))];
 }
 
 export async function insertTicket(ctx: Ctx, guild: string, number: number, fields: Fields): Promise<void> {
@@ -114,29 +118,27 @@ export async function insertTicket(ctx: Ctx, guild: string, number: number, fiel
   await ctx.sql.exec(statement, guild, number, ...values);
 }
 
-/** The conditions a conditional update may add: two clicks can't both win. */
+/** The conditions a conditional write may add, so two clicks can't both win. */
 const ONLY = { open: " and status = 'open'", closed: " and status = 'closed'", unclaimed: " and claimed_by = ''" } as const;
 
-/** Change a ticket's columns. `only`: if it still is so (false when it wasn't). */
-export async function updateTicket(ctx: Ctx, guild: string, number: number, fields: Fields, only?: keyof typeof ONLY): Promise<boolean> {
+/** Change a ticket, in the database and in `t`. `only`: if it still is so (false when it wasn't, and `t` is left). */
+export async function save(ctx: Ctx, t: Ticket, fields: Fields, only?: keyof typeof ONLY): Promise<boolean> {
   const [keys, values] = columns(fields);
   if (!keys.length) return true;
   const statement = `update tickets_tickets set ${keys.map(key => `${key} = ?`).join(", ")} where guild_id = ? and number = ?${only ? ONLY[only] : ""}`;
-  return (await ctx.sql.exec(statement, ...values, guild, number)).changes > 0;
+  if (!(await ctx.sql.exec(statement, ...values, t.guild_id, t.number)).changes) return false;
+  Object.assign(t, fields);
+  return true;
 }
 
 export async function getTicket(ctx: Ctx, guild: string, number: number): Promise<Ticket | null> {
   return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and number = ?", guild, number))[0]);
 }
 
-/** The open ticket a thread or channel is: the message handler's one query. */
-export async function openTicketIn(ctx: Ctx, guild: string, channel: string): Promise<Ticket | null> {
-  return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and channel_id = ? and status = 'open'", guild, channel))[0]);
-}
-
-/** The newest ticket a thread or channel is, open or closed. */
-export async function ticketIn(ctx: Ctx, guild: string, channel: string): Promise<Ticket | null> {
-  return parsed((await ctx.sql.query("select * from tickets_tickets where guild_id = ? and channel_id = ? order by number desc limit 1", guild, channel))[0]);
+/** The ticket a thread or channel is (`open`: only an open one; the message handler's one query). */
+export async function ticketIn(ctx: Ctx, guild: string, channel: string, open = false): Promise<Ticket | null> {
+  const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and channel_id = ? and (status = 'open' or ?) order by number desc limit 1", guild, channel, open ? 0 : 1);
+  return parsed(rows[0]);
 }
 
 /** Someone's open tickets of a type. */
@@ -145,70 +147,64 @@ export async function openOf(ctx: Ctx, guild: string, user: string, type: string
   return rows.map(row => parsed(row)!);
 }
 
-/** A server's tickets: open ones, and those opened or closed since `since` (the queue, stats). */
+/** A server's open tickets and those opened or closed since `since` (the queue, stats). */
 export async function ticketsSince(ctx: Ctx, guild: string, since: number): Promise<Ticket[]> {
   const rows = await ctx.sql.query("select * from tickets_tickets where guild_id = ? and (status = 'open' or opened_at >= ? or closed_at >= ?) order by number desc limit 5000", guild, since, since);
   return rows.map(row => parsed(row)!);
 }
 
 export interface State {
-  next_number: number; setup_by: string; overflow: string[]; ai_off_day: string; burst: number[];
+  next_number: number; setup_by: string; overflow: string[]; ai_off_day: string;
+  /** When its recent tickets opened (the last 10 minutes'). */
+  burst: number[];
   /** The staff channel the bot made, and the roles it let in there. */
   made_channel: string; made_roles: string[];
 }
 
+/** The prototype counted tickets with max(number): a server's first state row numbers on from there. */
+const FIRST_NUMBER = "(select coalesce(max(number), 0) + 1 from tickets_tickets where guild_id = ?)";
+
 export async function getState(ctx: Ctx, guild: string): Promise<State> {
-  const [row] = await ctx.sql.query<Record<string, string | number>>("select * from tickets_state where guild_id = ?", guild);
-  const list = (text: unknown) => { try { return JSON.parse(String(text)); } catch { return []; } };
-  if (!row) {
-    // A server from before next_number (the prototype counted with max(number)): carry on from there.
-    const [last] = await ctx.sql.query<{ n: number | null }>("select max(number) as n from tickets_tickets where guild_id = ?", guild);
-    return { next_number: (last?.n ?? 0) + 1, setup_by: "", overflow: [], ai_off_day: "", burst: [], made_channel: "", made_roles: [] };
-  }
-  return { ...row, overflow: list(row.overflow), burst: list(row.burst), made_roles: list(row.made_roles) } as State;
+  const [row] = await ctx.sql.query<Record<string, string>>("select * from tickets_state where guild_id = ?", guild);
+  const list = (text?: string) => { try { return JSON.parse(text ?? "[]"); } catch { return []; } };
+  const first = row ? 0 : (await ctx.sql.query<{ n: number }>(`select ${FIRST_NUMBER} as n`, guild))[0]!.n;
+  return {
+    next_number: row ? Number(row.next_number) : first, setup_by: row?.setup_by ?? "", ai_off_day: row?.ai_off_day ?? "", made_channel: row?.made_channel ?? "",
+    overflow: list(row?.overflow), burst: list(row?.burst), made_roles: list(row?.made_roles),
+  };
 }
 
-/** Change a server's state. Its first row starts numbering after the prototype's tickets, when `next_number` isn't given. */
+/** Change a server's state (its first row numbers on from the prototype's tickets, unless `next_number` is given). */
 export async function saveState(ctx: Ctx, guild: string, fields: Partial<State>): Promise<void> {
   const [keys, values] = columns(fields);
-  const count = keys.includes("next_number") ? "" : "next_number, ";
-  const counted = count ? "(select coalesce(max(number), 0) + 1 from tickets_tickets where guild_id = ?), " : "";
-  const statement = `insert into tickets_state (guild_id, ${count}${keys.join(", ")}) values (?, ${counted}${keys.map(() => "?").join(", ")})
+  const numbered = keys.includes("next_number");
+  const statement = `insert into tickets_state (guild_id, ${numbered ? "" : "next_number, "}${keys.join(", ")})
+    values (?, ${numbered ? "" : `${FIRST_NUMBER}, `}${keys.map(() => "?").join(", ")})
     on conflict (guild_id) do update set ${keys.map(key => `${key} = excluded.${key}`).join(", ")}`;
-  await ctx.sql.exec(statement, guild, ...(count ? [guild] : []), ...values);
+  await ctx.sql.exec(statement, guild, ...(numbered ? [] : [guild]), ...values);
 }
 
 export async function countOpen(ctx: Ctx, guild: string): Promise<number> {
   return (await ctx.sql.query<{ n: number }>("select count(*) as n from tickets_tickets where guild_id = ? and status = 'open'", guild))[0]?.n ?? 0;
 }
 
-/** Everyone pinged for some type in a server (10 at most). */
-export async function pingedPeople(ctx: Ctx, guild: string): Promise<string[]> {
-  return (await ctx.sql.query<{ user_id: string }>("select user_id from tickets_pings where guild_id = ? and \"on\" = 1 group by user_id order by min(rowid) limit 10", guild)).map(row => row.user_id);
+/** Who asked to be pinged for a type (or for any, with `type` null), oldest first. */
+export async function pingList(ctx: Ctx, guild: string, type: string | null): Promise<string[]> {
+  const rows = await ctx.sql.query<{ user_id: string }>("select user_id from tickets_pings where guild_id = ? and \"on\" = 1 and (type = ? or ? is null) group by user_id order by min(rowid) limit 10", guild, type, type);
+  return rows.map(row => row.user_id);
 }
 
-/** Who asked to be pinged for a type, oldest first. */
-export async function pingList(ctx: Ctx, guild: string, type: string): Promise<string[]> {
-  return (await ctx.sql.query<{ user_id: string }>("select user_id from tickets_pings where guild_id = ? and type = ? and \"on\" = 1 order by rowid", guild, type)).map(row => row.user_id);
-}
-
-/** Someone's ping rows: the types they're pinged for (`on` 1), or were offered (0). */
+/** Someone's ping rows: the types they're pinged for (`on` 1), or were offered pings for (0). */
 export async function pingRows(ctx: Ctx, guild: string, user: string): Promise<Array<{ type: string; on: number }>> {
   return ctx.sql.query("select type, \"on\" from tickets_pings where guild_id = ? and user_id = ?", guild, user);
 }
 
-/** Turn someone's pings on or off for these types. `keep`: leave a row that exists as it is (setup, an offer). */
-export async function setPings(ctx: Ctx, guild: string, user: string, types: readonly string[], on: boolean, keep = false): Promise<void> {
+/** Turn someone's pings on or off for these types (`on` null: their row is deleted). `keep`: a row they have stays. */
+export async function setPings(ctx: Ctx, guild: string, user: string, types: readonly string[], on: boolean | null, keep = false): Promise<void> {
   for (const type of types) {
-    await ctx.sql.exec(
-      "insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, ?, ?) on conflict (guild_id, user_id, type) do update set \"on\" = case when ? then \"on\" else excluded.\"on\" end",
-      guild, user, type, on ? 1 : 0, keep ? 1 : 0);
+    if (on === null) await ctx.sql.exec("delete from tickets_pings where guild_id = ? and user_id = ? and type = ?", guild, user, type);
+    else await ctx.sql.exec("insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, ?, ?) on conflict (guild_id, user_id, type) do update set \"on\" = case when ? then \"on\" else excluded.\"on\" end", guild, user, type, on ? 1 : 0, keep ? 1 : 0);
   }
-}
-
-/** Someone found not to be staff for a type any more. */
-export async function dropPing(ctx: Ctx, guild: string, user: string, type: string): Promise<void> {
-  await ctx.sql.exec("delete from tickets_pings where guild_id = ? and user_id = ? and type = ?", guild, user, type);
 }
 
 export type PanelRow = { message_id: string; panel_id: string; channel_id: string; posted_at: number; version: string };
@@ -218,15 +214,15 @@ export async function listPanels(ctx: Ctx, guild: string): Promise<PanelRow[]> {
   return ctx.sql.query("select message_id, panel_id, channel_id, posted_at, version from tickets_panels where guild_id = ? order by posted_at desc", guild);
 }
 
-export async function savePanel(ctx: Ctx, guild: string, panel: PanelRow & { posted_by: string }): Promise<void> {
-  await ctx.sql.exec(
-    `insert into tickets_panels (guild_id, message_id, panel_id, channel_id, posted_by, posted_at, version) values (?, ?, ?, ?, ?, ?, ?)
-     on conflict (guild_id, message_id) do update set version = excluded.version, posted_at = excluded.posted_at`,
-    guild, panel.message_id, panel.panel_id, panel.channel_id, panel.posted_by, panel.posted_at, panel.version);
-}
-
 export async function dropPanel(ctx: Ctx, guild: string, message: string): Promise<void> {
   await ctx.sql.exec("delete from tickets_panels where guild_id = ? and message_id = ?", guild, message);
+}
+
+export async function savePanel(ctx: Ctx, guild: string, panel: PanelRow, by = ""): Promise<void> {
+  await ctx.sql.exec(
+    `insert into tickets_panels (guild_id, message_id, panel_id, channel_id, posted_by, posted_at, version) values (?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id, message_id) do update set version = excluded.version`,
+    guild, panel.message_id, panel.panel_id, panel.channel_id, by, panel.posted_at, panel.version);
 }
 
 export type Faq = { text: string; channel_text: string; channel_id: string; read_at: number };
@@ -253,6 +249,6 @@ export async function forgetOld(ctx: Ctx, now: number, retention: { words: numbe
 }
 
 /** Open tickets quiet for a while (the sweep checks their thread or channel still exists). */
-export async function quietTickets(ctx: Ctx, before: number): Promise<Array<{ guild_id: string; number: number; channel_id: string }>> {
-  return ctx.sql.query("select guild_id, number, channel_id from tickets_tickets where status = 'open' and last_at < ? order by last_at limit 25", before);
+export async function quietTickets(ctx: Ctx, before: number): Promise<Ticket[]> {
+  return (await ctx.sql.query("select * from tickets_tickets where status = 'open' and last_at < ? order by last_at limit 25", before)).map(row => parsed(row)!);
 }
