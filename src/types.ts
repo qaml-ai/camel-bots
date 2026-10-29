@@ -30,7 +30,7 @@ export interface EventBase {
 export interface MessageEvent extends EventBase {
   kind: "message";
   message: {
-    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[];
+    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[];
     /**
      * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
      * wrote it, when one did; `webhook` when it came through one; its chain depth.
@@ -180,7 +180,7 @@ export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
 export interface MessageEditedEvent extends EventBase {
   kind: "messageEdited";
   /** `editedAt`: epoch ms. */
-  message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[] };
+  message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[]; embeds?: ReceivedEmbed[] };
 }
 
 /**
@@ -344,6 +344,15 @@ export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
   authorized: "authorized",
 };
+
+/**
+ * An embed on a message a bot received or read back (a bot's, or a link's preview), in a sent embed's shape, so it can
+ * be sent again; with its author and time (ISO 8601), which a bot's own embeds don't set.
+ */
+export interface ReceivedEmbed {
+  title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>;
+  footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string }; author?: { name: string; url?: string }; timestamp?: string;
+}
 
 /**
  * A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids):
@@ -772,6 +781,7 @@ export interface FetchedMessage {
   editedAt?: number;
   replyTo?: Snowflake;
   attachments?: Attachment[];
+  embeds?: ReceivedEmbed[];
 }
 
 /** `agent.send`'s options, as the bridge checked them. */

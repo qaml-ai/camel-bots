@@ -219,11 +219,26 @@ export interface RawMessage {
   /** IS_VOICE_MESSAGE (8192) among them: its one attachment is the recording. */
   flags?: number;
   attachments?: RawAttachment[];
+  embeds?: RawEmbed[];
   webhook_id?: Snowflake;
   mentions?: RawUser[];
   /** What it replies to (type 0, or none), or what it forwards (type 1). */
   message_reference?: { type?: number; message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;
+}
+
+export interface RawEmbed {
+  type?: string;
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: number;
+  timestamp?: string;
+  fields?: Array<{ name?: string; value?: string; inline?: boolean }>;
+  footer?: { text?: string };
+  image?: { url?: string };
+  thumbnail?: { url?: string };
+  author?: { name?: string; url?: string };
 }
 
 export interface RawAttachment {

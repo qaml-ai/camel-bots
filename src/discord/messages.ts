@@ -22,7 +22,7 @@
  * again for a release since (src/app/dispatcher.ts).
  */
 
-import type { Attachment, BotManifest, HandlerName, MessageEvent, Snowflake } from "../types.ts";
+import type { Attachment, BotManifest, HandlerName, MessageEvent, ReceivedEmbed, Snowflake } from "../types.ts";
 import { person, snowflakeTime, type RawMessage } from "./api.ts";
 import { hears, type BotDirectory, type BotProfile, type DmTalk, type GuildBot } from "./directory.ts";
 import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
@@ -85,12 +85,32 @@ export function attachmentsOf(message: Pick<RawMessage, "flags" | "attachments">
   }));
 }
 
+const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+/** A message's embeds as bots see them: a sent embed's fields, its author and time; parts without text left out. */
+export function embedsOf(message: Pick<RawMessage, "embeds">): ReceivedEmbed[] {
+  return (message.embeds ?? []).flatMap((raw): ReceivedEmbed[] => {
+    const fields = (raw.fields ?? []).filter(field => text(field.name) && typeof field.value === "string")
+      .map(field => ({ name: field.name!, value: field.value!, ...(field.inline ? { inline: true } : {}) }));
+    const embed: ReceivedEmbed = {
+      ...(text(raw.title) ? { title: raw.title } : {}), ...(text(raw.description) ? { description: raw.description } : {}), ...(text(raw.url) ? { url: raw.url } : {}),
+      ...(typeof raw.color === "number" ? { color: raw.color } : {}), ...(fields.length ? { fields } : {}),
+      ...(text(raw.footer?.text) ? { footer: { text: raw.footer.text } } : {}), ...(text(raw.image?.url) ? { image: { url: raw.image.url } } : {}),
+      ...(text(raw.thumbnail?.url) ? { thumbnail: { url: raw.thumbnail.url } } : {}),
+      ...(text(raw.author?.name) ? { author: { name: raw.author.name, ...(text(raw.author.url) ? { url: raw.author.url } : {}) } } : {}),
+      ...(text(raw.timestamp) ? { timestamp: raw.timestamp } : {}),
+    };
+    return Object.keys(embed).length ? [embed] : [];
+  });
+}
+
 /** The event's `message`. */
 function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined, forOtherBot = false, author: BotAuthor | null = null): MessageEvent["message"] {
   const attachments = attachmentsOf(message);
+  const embeds = embedsOf(message);
   return {
     id: message.id, content: message.content, mentionsBot, ...(forOtherBot ? { forOtherBot: true as const } : {}),
-    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(author ? { fromBot: fromBotOf(author) } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}), ...(author ? { fromBot: fromBotOf(author) } : {}),
   };
 }
 

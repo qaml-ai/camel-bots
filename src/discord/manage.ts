@@ -10,7 +10,7 @@ import type {
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { Permissions, avatarUrl, displayName, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
-import { attachmentsOf } from "./messages.ts";
+import { attachmentsOf, embedsOf } from "./messages.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
@@ -525,13 +525,14 @@ export function guildMember(raw: {
 /** A message from Discord's REST API as `fetchMessages` gives it. */
 export function fetchedMessage(raw: RawMessage & { timestamp?: string; edited_timestamp?: string | null }): FetchedMessage {
   const attachments = attachmentsOf(raw);
+  const embeds = embedsOf(raw);
   const at = raw.timestamp ? Date.parse(raw.timestamp) : NaN;
   const edited = raw.edited_timestamp ? Date.parse(raw.edited_timestamp) : NaN;
   const replyTo = raw.message_reference?.message_id;
   return {
     id: raw.id, content: raw.content ?? "", author: { id: raw.author.id, name: displayName(raw.author, raw.member), avatar: avatarUrl(raw.author, raw.member, raw.guild_id), bot: raw.author.bot === true },
     at: Number.isFinite(at) ? at : 0, ...(Number.isFinite(edited) ? { editedAt: edited } : {}), ...(replyTo ? { replyTo } : {}),
-    ...(attachments.length ? { attachments } : {}),
+    ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}),
   };
 }
 

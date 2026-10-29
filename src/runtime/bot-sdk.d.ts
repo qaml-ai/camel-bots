@@ -43,6 +43,8 @@ declare module "camel-bots" {
       forOtherBot?: true;
       replyTo?: Snowflake;
       attachments?: Attachment[];
+      /** Its embeds (a bot's, or a link's preview), as `send` takes them: copy one, or read its fields. */
+      embeds?: ReceivedEmbed[];
       /**
        * Set when a bot or a webhook wrote it (only with `hearBots`): `camelBot`, the id of the camel bot that did (camel
        * bots post as webhooks, so `webhook` alone doesn't mean another app); `depth`, how far down a chain of bots
@@ -194,7 +196,7 @@ declare module "camel-bots" {
   export interface MessageEditedEvent extends EventBase {
     kind: "messageEdited";
     /** `editedAt`: epoch ms. */
-    message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[] };
+    message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[]; embeds?: ReceivedEmbed[] };
   }
 
   /**
@@ -411,6 +413,11 @@ declare module "camel-bots" {
     footer?: { text: string };
     image?: { url: string };
     thumbnail?: { url: string };
+  }
+  /** An embed on a message the bot received or read back, as `send` takes it, with its author and time (ISO 8601). */
+  export interface ReceivedEmbed extends Embed {
+    author?: { name: string; url?: string };
+    timestamp?: string;
   }
   /**
    * `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId.
@@ -1038,6 +1045,7 @@ declare module "camel-bots" {
     editedAt?: number;
     replyTo?: Snowflake;
     attachments?: Attachment[];
+    embeds?: ReceivedEmbed[];
   }
 
   export interface AgentSendOptions {
