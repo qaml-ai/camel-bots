@@ -280,7 +280,9 @@ export class Shard extends EventEmitter {
         if (payload.t === "READY" || payload.t === "RESUMED") {
           this.#clearHandshake();
           this.#live = true;
-          if (this.#presenceUnsent && this.#presence) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
+          // A RESUME carries no presence: the session shows what was last sent on it, by this process or by the one
+          // that handed it over (which may not have sent a change made meanwhile), so a resumed one is sent it again.
+          if (this.#presence && (this.#presenceUnsent || payload.t === "RESUMED")) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
           this.#presenceUnsent = false;
         }
         if (payload.t === "READY") {
