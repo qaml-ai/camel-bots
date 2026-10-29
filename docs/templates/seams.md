@@ -19,17 +19,18 @@ come last; and agents (section 2). Every order is unique, so the list reads one 
 bundled code (its bot's bundle less core alone's) is held to its tier: tier 1 90 KB, tier 2 60 KB, tier 3 45 KB. These
 were raised on 2026-10-29 from 60/45/35 after the first full builds: the specs' must-haves came to 80-130 KB, and the
 founder's bar is the best version, not the smallest. Every must-have is built; code is tightened for reading, never
-packed; a module over its tier cuts its spec's section 14 "later" items in order, only as far as needed, and reports
-its size. `tests/templates.test.ts` prints each. A tier is how much of its kind a template covers: the more popular
+packed; a module aims for its tier, cuts its spec's section 14 "later" items in order before going past it, and with
+only must-haves left may reach 1.5 times it, reporting its size (`BUNDLE_BUDGET.module` in the harness). `tests/templates.test.ts` prints each. A tier is how much of its kind a template covers: the more popular
 the kind, the more it does. The commonest all-in-one (`ALL_IN_ONE` in the harness: moderation, welcome, leveling,
-tickets, verification, economy, giveaways, character) must leave 64 KB of the bundle limit for the bot's own code; at
-these tiers it needs the platform's script limit raised from 512 KB to 1 MB (about 15 ms of CPU to parse a 1 MB
-bundle), which lands with the templates PR.
+tickets, verification, economy, giveaways, character) must leave 64 KB of the bundle limit for the bot's own code. The
+platform's script limit is 1 MB (raised from 512 KB with the templates, d1a09ae8; about 15 ms of CPU to parse a 1 MB
+bundle). Two exceptions: moderation, the flagship (a quarter of all published bots, the fullest spec), has 190 KB; trivia's question bank is data beside its code, 90 KB on top of its tier.
 
 | Order | Module id | Spec | Tier (budget) | Needs | Why here |
 |---|---|---|---|---|---|
-| 10 | `moderation` | moderation.md | 1 (90 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
+| 10 | `moderation` | moderation.md | flagship (190 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
 | 20 | `verification` | verification.md | 2 (60 KB) | | No message handler. Before welcome, which waits on it. |
+| 25 | `roblox` | roblox.md | 1 (90 KB) | | Passive message handler (never `STOP`s). After verification, whose gate it serves; before welcome, so a joining linked member has roles first. |
 | 30 | `welcome` | welcome.md | 1 (90 KB) | | No message handler. |
 | 50 | `leveling` | (built: `templates/lib/leveling/`) | 1 (90 KB) | | XP for every message moderation let through. |
 | 55 | `economy` | economy.md | 2 (60 KB) | | Chat coins, after moderation. |
@@ -48,16 +49,18 @@ bundle), which lands with the templates PR.
 | 72 | `discipline` | rp-community.md | 3 (45 KB) | | No message handler. |
 | 73 | `shifts` | rp-community.md | 3 (45 KB) | | No message handler. |
 | 74 | `sessions` | rp-community.md | 3 (45 KB) | | No message handler. |
-| 75 | `erlc` | rp-community.md | 3 (45 KB) | | Opt-in plug-in. |
+| 75 | `erlc` | rp-community.md | 3 (45 KB) | | Opt-in plug-in. Hears `erlc` events. |
+| 76 | `streams` | streams.md | 3 (45 KB) | | No message handler. Hears `twitch` and `feed` events. |
 | 78 | `helpdesk` | ai-helpdesk.md (file name kept) | 2 (60 KB) | | `STOP`s the help-channel questions it judged, before the character. |
 | 80 | `character` | ai-character.md | 1 (90 KB) | | Answers last. The commonest single-purpose kind (162 bots). |
 | last | `custom` | | | | The bot's own code (`lib/core/README.md`). |
 
-Tiers stated in the specs: economy 2; giveaways, collecting, store, events and rp-community 3; welcome 1. The character
-moved to tier 1 on 2026-10-29: it is the commonest single-purpose kind. The harness's `BUNDLE_BUDGET` holds every tier,
-and the commonest all-in-one (`ALL_IN_ONE`) must leave 32 KB for the bot's own code. The rest are
-set here by how common the kind is (tickets 20% of published bots, moderation and welcome the most common; mini-games
-13%, verification, voice and the AI ones 8-10%; applications 5%).
+Tiers stated in the specs: economy 2; giveaways, collecting, store, rp-community and streams 3; welcome 1; roblox 1
+(13% of published bots are Roblox bots). events.md says 3, but since the split announce and events are 2 each. The
+character moved to tier 1 on 2026-10-29: it is the commonest single-purpose kind. The harness's `BUNDLE_BUDGET` holds
+every tier, and the commonest all-in-one (`ALL_IN_ONE`) must leave 64 KB for the bot's own code. The rest are set here
+by how common the kind is (tickets 20% of published bots, moderation and welcome the most common; mini-games 13%,
+verification, voice and the AI ones 8-10%; applications 5%).
 
 Combos: `games` = trivia, counting, dice. `rp-community` = applications, roster, shifts, sessions, discipline (erlc
 only on request).
@@ -116,8 +119,8 @@ Rules every module keeps:
   owner asks the others names what it asks for (`roster:profile`, `shifts:may-clock-in`). No `data.result` and no
   `data.out`: answers come back from `emit`.
 - **Data** always has `guild`. People are user ids, with `name` (their display name) where a listener shows or
-  records them. Two events carry a person as an object (`tickets:open`'s `user: { id, name }`,
-  `verification:verified`'s `user: { id, name, avatar }`).
+  records them. Three events carry a person as an object (`tickets:open`'s `user: { id, name }`,
+  `verification:verified`'s and `roblox:linked`'s `user: { id, name, avatar }`).
 - **Emit after your own writes**, so a listener sees things as they are now.
 - **A listener acts only on its own things**: tickets whose `from` is its id or whose type it brought, applications
   whose position gives its role.
@@ -155,8 +158,17 @@ event) instead of listening: welcome, tickets, applications, helpdesk, character
 
 | Event | Data | Emitted by | Listens |
 |---|---|---|---|
-| `verification:verified` | `{ guild, user: { id, name, avatar }, via, newHere }`. `via`: `emoji`, `button`, `question`, `roblox`, `minecraft`, `staff`, `application`, `before-setup`, `returning`, `manual`. `newHere` is false for `before-setup` and `returning`. | verification, on every pass (staff approvals and granted applications too) | welcome (its card, when Welcome them waits for verification) |
+| `verification:verified` | `{ guild, user: { id, name, avatar }, via, newHere }`. `via`: `emoji`, `button`, `question`, `roblox`, `minecraft`, `staff`, `application`, `before-setup`, `returning`, `manual`. `newHere` is false for `before-setup` and `returning`. | verification, on every pass (staff approvals and granted applications too) | welcome (its card, when Welcome them waits for verification), roblox (a check of that member) |
 | `verification:grant` | `{ guild, user, by }` → `true` when it let them in | applications, at Accept, when the position's roles include verification's Verified role (`verifiedRole(guild)`) | verification (gives the Verified and Also give roles, takes the Unverified role, records `via: "application"`, emits `verification:verified`) |
+
+**Roblox**
+
+| Event | Data | Emitted by | Listens |
+|---|---|---|---|
+| `roblox:linked` | `{ guild, user: { id, name, avatar }, account: { id, name, displayName }, first }` (`first`: never linked here before) | roblox, when a member's link is new here or changed | nobody in v1 |
+| `roblox:rank-changed` | `{ guild, user, account, group, from: { rank, name }, to: { rank, name }, by, reason }` (`user` null for someone not in Discord; `by` a staff id, `applications:<n>`, a module id, or "" when seen on Roblox) | roblox, after each group rank it set or saw | nobody in v1 |
+| `roblox:set-rank` | `{ guild, user, rank, by, reason, from }` (`rank` a number or a rank's name) → `{ ok: true, from, to }` or `{ ok: false, text }` | the bot's `custom` | roblox (with `RANKING` and a key) |
+| `roblox:sync` | `{ guild, user }` → `{ text }` | the bot's `custom` | roblox (a check now) |
 
 **Leveling** (the built module gets these lines)
 
@@ -184,8 +196,8 @@ event) instead of listening: welcome, tickets, applications, helpdesk, character
 | Event | Data | Emitted by | Listens |
 |---|---|---|---|
 | `applications:sent` | `{ guild, number, user, name, position: { id, name } }` | applications, at Send | nobody in v1 |
-| `applications:decided` | `{ guild, number, user, name, position: { id, name }, outcome: "accepted" \| "denied", by, gaveRoles, tookRoles }` | applications, at Accept or Deny | roster (joins the department the roles name), the bot's own `custom` module (a coin bonus, through `economy:reward`) |
-| `applications:reopened` | `{ guild, number, user, name, position: { id, name }, by, was }` | applications, at Reopen | nobody in v1 |
+| `applications:decided` | `{ guild, number, user, name, position: { id, name }, outcome: "accepted" \| "denied", by, gaveRoles, tookRoles }` | applications, at Accept or Deny | roster (joins the department the roles name), roblox (with Rank from accepted applications on: sets the group rank of a single-rank bound role it gave, or keeps it pending), the bot's own `custom` module (a coin bonus, through `economy:reward`) |
+| `applications:reopened` | `{ guild, number, user, name, position: { id, name }, by, was }` | applications, at Reopen | roblox (drops a pending rank from that application) |
 
 **Economy.** Other modules pay and charge through these two requests. Nobody imports economy's ledger.
 
@@ -242,7 +254,7 @@ Economy listens to `trivia:points`, `leveling:level-up` and `tickets:closed`. It
 
 | Event | Data | Emitted by | Listens |
 |---|---|---|---|
-| `roster:changed` | `{ guild, user, dept, kind }` | roster | shifts (clocks them out if they left the department they're on duty for) |
+| `roster:changed` | `{ guild, user, dept, kind }` | roster | shifts (clocks them out if they left the department they're on duty for), roblox (a nickname check, when its Nickname uses `{callsign}`) |
 | `roster:left` | `{ guild, user, at }` | roster | shifts (the shift ends at the leave) |
 | `roster:profile` | `{ guild, user, viewer }` → one line, or null | roster, drawing a member's card | shifts, sessions, discipline (only for those who may see the record) |
 | `roster:suspend` | `{ guild, user, dept, until, case }` (`dept` null: all) → `{ taken, text }` | discipline | roster |
@@ -253,7 +265,15 @@ Economy listens to `trivia:points`, `leveling:level-up` and `tickets:closed`. It
 | `discipline:suspended` | `{ guild, user, dept }` | discipline | shifts (clocks them out) |
 | `sessions:started` | `{ guild, n, host }` | sessions, when a session goes live | nobody in v1 |
 | `sessions:ended` | `{ guild, n }` | sessions | shifts (with `endWithSession`: clocks everyone out) |
-| `erlc:status` | `{ guild }` → `{ players, queue, code }`, or null | sessions, at its `refresh:{n}` timer while a session is live | erlc |
+| `erlc:status` | `{ guild }` → `{ players, max, queue, code }`, or null (not connected, or the game didn't answer) | sessions, at its `refresh:{n}` timer while a session is live | erlc (from `ctx.roblox.erlc`'s shared read) |
+
+**Streams**
+
+| Event | Data | Emitted by | Listens |
+|---|---|---|---|
+| `streams:live` | `{ guild, channel, message, platform, streamer: { key, name, url }, member, title, game, list: "server" \| "members" }` (`member`: the linked member for members' channels, else null; `title` null when it was left out) | streams, after each live alert it posts (not a Back live edit, not a test) | character (with `STREAM_LINES`, proposed in streams.md), the bot's own `custom` module (a reward through `economy:reward`) |
+| `streams:video` | `{ guild, channel, message, streamer: { key, name, url }, title, url, short }` | streams, after each new video post | character (with `STREAM_LINES = "all"`) |
+| `streams:ended` | `{ guild, platform, streamer: { key, name, url }, member, ms }` | streams, when a live alert ends | nobody in v1 (`custom`, for a role while live) |
 
 ## 4. The registry
 
@@ -271,7 +291,7 @@ here, even a small one.
 | Module | Function | Gives | Read by |
 |---|---|---|---|
 | leveling | `levelOf(guild, user)` | `{ level, xp }`, or null (no XP yet: level 0) | giveaways (level rule), collecting (`NEEDS_LEVEL`), applications (minimum level, later) |
-| leveling | `rewardRoles(guild)` | the roles levels give | welcome (refused in menus and join roles), economy (kept apart from shop roles) |
+| leveling | `rewardRoles(guild)` | the roles levels give | welcome (refused in menus and join roles), economy (kept apart from shop roles), roblox (refused as binds) |
 | tickets | `isTicketStaff(guild, user, type?)` | boolean: owner, General's staff roles, the type's team, else Ticket staff | store (`"order"`) |
 | tickets | `ticketIn(guild, channel)` | the ticket in that thread or channel, or null | anyone (unused in v1) |
 | tickets | `getTicket(guild, number)` | that ticket, or null | anyone (unused in v1) |
@@ -279,13 +299,24 @@ here, even a small one.
 | helpdesk | `notesFor(guild, text, maxChars)` | the best notes for `text` as "Q: …\nA: …" blocks | tickets (its FAQ) |
 | helpdesk | `handoffFor(guild, user)` | `{ question, answer, link }` from their last Ask the staff in 15 minutes, or null | tickets |
 | helpdesk | `noteCount(guild)` | how many notes | tickets (its setup card) |
-| verification | `verifiedRole(guild)` | the role that opens the server, or null before setup | welcome (refused in join roles and menus), applications (which positions ask `verification:grant`), giveaways and store (as role rules) |
+| verification | `verifiedRole(guild)` | the role that opens the server, or null before setup | welcome (refused in join roles and menus), applications (which positions ask `verification:grant`), giveaways and store (as role rules), roblox (its gate, and refused as a bind) |
+| roblox | `account(guild, user, { live? })` | `{ id, name, displayName, via, inGroup, rank, rankName, checkedAt }`, or null (not linked) | verification (the review card, lookup), roster (the member card's Roblox line and headshot), shifts (later), applications and tickets (later) |
+| roblox | `namesOf(guild, users)` | `{ [user]: Roblox username }` for those linked, one query | roster (the panel's lines) |
+| roblox | `check(guild, user)` | `{ ok: true, account }` or `{ ok: false, why, text, staffText }` | verification (its Roblox gate) |
+| roblox | `discordOf(guild, robloxId)` | the member linked to that Roblox account here, or null | erlc (its players as members) |
+| roblox | `boundRoles(guild)` | the roles it keeps in sync | welcome (join roles, menus), leveling (rewards), economy and store (shop and product roles), roster (refused as rank roles), applications (a position's roles, unless `ranksFromDiscord`) |
+| roblox | `group(guild)` | `{ id, name, url }`, or null | anyone (unused in v1) |
+| roblox | `ranksFromDiscord(guild)` | true when Rank from accepted applications is on and a key is saved | applications |
+| roster | `rankRoles(guild)` | every department's rank roles | roblox (refused as binds) |
+| roster | `callsignOf(guild, user)` | their callsign (first department), or null | roblox (`{callsign}`) |
 | welcome | `rules(guild)` | the rules list, in order (strings) | verification (its agree step), moderation (Import, a source) |
 | moderation | `joinLog(guild)` | `"all"`, `"new"` or `"off"`: which joins and leaves its server log shows (off with no log channel) | welcome (leaves out its own plain lines only when this is `"all"`) |
 | economy | `balanceOf(guild, user)` | coins, or 0 | collecting (cards show coins in place of shards) |
 | store | `catalogText(guild)` | products, prices, stock, payment methods and terms, 6,000 characters at most | helpdesk, character (agent tools, later) |
 | trivia | `currentQuestion(guild, channel)` | `{ number, of, text, choices, endsAt }`, or null | voice (its `trivia_question` tool) |
 | trivia | `roundScores(guild, channel)` | `[{ name, points }]` of the round there | voice (its `trivia_scores` tool) |
+| streams | `pingRoles(guild)` | the server's ping role and the channels' own ping roles (ids) | welcome (its 🔔 Pings preset may offer them, proposed in streams.md) |
+| streams | `liveNow(guild)` | `[{ name, platform, url, title, game, startedAt, member }]` | anyone (unused in v1; voice's `server_info` later) |
 | character | `notesAbout(guild, user)` | that person's notes (strings) | voice (`recall`) |
 | character | `serverNotes(guild)` | What it should know | voice (`server_info`) |
 | character | `memoryOn(guild, user)` | false when the server or the person turned memory off | voice |
@@ -345,7 +376,8 @@ clash stay renamed (`trivia play`, `trivia scores`, `count stats`, `fun coinflip
 |---|---|---|---|
 | core | none | `settings` (Manage Server), `help` | |
 | moderation | `mod` | `setup` (Manage Server), `rules` (Manage Server), `warn`, `timeout`, `history` (Timeout Members), `kick` (Kick), `ban`, `unban` (Ban), `purge` (Manage Messages), `lockdown` (Manage Channels; only with `LOCKDOWN`) | `setup` → `mod-setup` |
-| verification | `verify` | `setup` (Manage Server), `pending`, `lookup`, `raid` (Timeout Members), `update` (anyone; only with `GAME`) | `setup` → `verify-setup` |
+| verification | `verify` | `setup` (Manage Server), `pending`, `lookup`, `raid` (Timeout Members) | `setup` → `verify-setup` |
+| roblox | `roblox` | `verify`, `whois`, `game` (anyone), `update`, `rank` (staff roles: "Staff: …"; `rank` also Can change ranks), `setup` (Manage Server) | `setup` → `roblox-setup`, `rank` → `set-rank` (leveling has `rank`) |
 | welcome | `welcome` | `setup` (Manage Server), `menu` (Manage Roles), `roles` (anyone) | `setup` → `welcome-setup` |
 | leveling | `level` | `rank`, `leaderboard` (anyone), `xp` (Manage Server), `level-reward` (Manage Roles) | |
 | economy | `coins` | `balance`, `daily`, `work`, `give`, `shop`, `items`, `coin-history`, `richest`, `flip`, `slots` (anyone), `change`, `manage` (Manage Server) | |
@@ -363,12 +395,14 @@ clash stay renamed (`trivia play`, `trivia scores`, `count stats`, `fun coinflip
 | discipline | `discipline` | `issue` (issuers: "Staff: …"), `record` (anyone for their own) | |
 | shifts | `duty` | `clock`, `hours`, `top` (anyone), `shifts` (staff: "Staff: …"), `board` (Manage Server) | |
 | sessions | `session` | `host` (hosts: "Staff: …"), `pings` (anyone) | |
-| erlc | `erlc` | `connect` (Manage Server), `server` (anyone) | |
+| erlc | `erlc` | `connect` (Manage Server), `server` (anyone), `command` (Manage Server; only with `COMMANDS`) | |
+| streams | `stream` | `setup` (Manage Server), `list` (anyone) | `setup` → `stream-setup`, `list` → `stream-list` |
 | helpdesk | `faq` | `ask` (anyone), `note`, `notes`, `import-notes`, `export-notes`, `unanswered` (Manage Messages) | |
 | character | `chat`, and `memories` alone | `memories` (anyone, also in DMs), `restart`, `quiet`, `say`, `intro` (Manage Messages) | |
 
-Plain names two modules share: `setup` (moderation, verification, welcome) and `notes` (voice, helpdesk). Those are
-the fallback renames. A new module checks this table before naming a command.
+Plain names two or more modules share: `setup` (moderation, verification, welcome, roblox, streams), `notes` (voice,
+helpdesk), `rank` (leveling, roblox) and `list` (giveaways, streams). Those are the fallback renames. A new module
+checks this table before naming a command.
 
 ## 7. Shared settings
 
@@ -402,8 +436,18 @@ the fallback renames. A new module checks this table before naming a command.
 | Verified role, join roles, menus | verification, welcome | Join roles and menus refuse the Verified role and leveling's reward roles. |
 | Log channels | every module with one | Each has its own setting. Two may name the same channel. |
 | The `moderation` queue lane | moderation, verification, welcome, leveling, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
+| Nicknames | roblox (`NICKNAMES`), roster (`NICKNAMES`) | With roblox's on, it is the bot's only nickname writer: roster's stays off, and its callsign reaches the name through `{callsign}`. |
+| Roblox accounts | roblox, verification, rp-community | roblox's, from camel's link page. Others read `account`, `namesOf`, `check` and `discordOf`, never its tables. |
+| The gate with Roblox | roblox, verification | With verification, its Verified role opens the server and roblox gives Roblox roles only to verified members; roblox's Role for linked members and panel are hidden. Alone, roblox's Role for linked members. |
+| Roles kept in sync | verification (Verified), leveling (rewards), roblox (binds), roster (rank roles) | Each refuses the others' roles. Welcome, economy and store refuse all of them; applications refuses binds unless `ranksFromDiscord`. |
+| Group ranks from Discord | roblox, applications | Only roblox calls `setRank`: its own command, an accepted application's single-rank bound role (with Rank from accepted applications on), and `custom`'s `roblox:set-rank`. Roster promotions setting group ranks are later (roblox.md and rp-community.md, section 14). |
+| The `other` queue lane | roblox, roster (fetches without the intent) | roblox's checks; raid mode pauses its bulk ones. |
+| camel's breaker | moderation, roblox, roster and anything else that bans, kicks or ranks | One per bot: rank changes and removals pause together. ER:LC's in-game kicks and bans (erlc, with `COMMANDS`) have camel's separate `erlc` kind. |
+| Ping roles | welcome, streams | Proposed: welcome's 🔔 Pings preset offers streams' ping roles, and makes its own ping roles mentionable now that bots ping roles (`mentionRoles`, decision 16); welcome.md still says bots can't. |
+| Feeds | streams, `custom` | camel allows 20 feeds a bot (100 an owner). Streams' YouTube channels use them, so a bot's own feeds share that cap. Each module's `feed` handler keeps to its own URLs. |
 
-core can't hide a setting yet: "leaves its page" means the help text says it isn't used, until core v2 can hide one.
+"Leaves its page" means the module's `hidden(guild, ctx, core)` leaves the setting out of /settings in that server
+(core's README). Specs written before it say the help text says it isn't used; either is fine until each is built.
 
 ## 8. Default permissions
 
@@ -413,7 +457,8 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | Module | Default flags (what servers are asked for) | Opt-in |
 |---|---|---|
 | moderation | `moderation` (Kick, Ban, Timeout, Manage Nicknames), `messages` (Manage Messages), `channels` (Manage Channels, Manage Threads), `audit`, `history`, `edits`, `members` | `LOCKDOWN`: `manageChannels` (Manage Channels and Manage Roles), the lockdown settings and `/mod lockdown` |
-| verification | `roles`, `members` | `CHANNELS`: makes #verify (Manage Channels, Manage Threads, Create Threads); `KICKS`, `NICKNAMES`: `moderation` |
+| verification | `roles`, `members` | `CHANNELS`: makes #verify (Manage Channels, Manage Threads, Create Threads); `KICKS`: `moderation` |
+| roblox | `roles`, `members`, `robloxRanks` (with `RANKING`, on: shown on the publish card, asks servers for nothing) | `NICKNAMES`: `moderation` (camel-builder turns it on when the bot already asks for it); `GAME_EVENTS`: `webhooks: [{ name: "roblox" }]` |
 | welcome | `members`, `roles` | `WELCOME_DM`: `messages`; `INVITES`: `invites` (Manage Server) |
 | leveling | `roles` | |
 | economy | `roles` (shop roles) | change 11: `voice` (voice coins); later `members` |
@@ -430,7 +475,8 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | roster | `roles`, `members` | `NICKNAMES`: `moderation` |
 | shifts (the on-duty role), discipline (suspension roles) | `roles` | `DM_NOTICES`: `messages` |
 | sessions | nothing (hosts are checked with `fetchMember`, no flag) | |
-| erlc | nothing | the module itself is opt-in |
+| erlc | `erlc` (the private server's logs; asks servers for nothing) | the module itself is opt-in; `COMMANDS`: `erlcCommands` (shown on the publish card) |
+| streams | `roles` (Notify me, Make a ping role), `mentionRoles`, `twitch`, `feeds` (YouTube, from `FEATURED`; the rest with `ctx.feeds.watch`) | `PING_EVERYONE`: `mentionEveryone`; `NOTIFY_ME = false`: no `roles` |
 | helpdesk | `history`, `edits` | `ADDRESSED_ONLY`: `messageEvents: "addressed"` |
 | character | nothing beyond reading and sending | `DM_CHAT`: `dmChat`; `HEAR_BOTS`: `hearBots` |
 
@@ -462,6 +508,12 @@ ask for `"addressed"`.
 | Ticket threads, transcripts, reminders, quiet close | tickets | Store orders, appeals, prizes and requests are tickets of their own types. Applications run their own threads and are not a ticket type. |
 | Applications | applications (rp-community's departments included) | Roster and `custom` listen to `applications:decided`; a position that gives the Verified role lets people in through `verification:grant`. |
 | Discipline of staff | rp-community's `discipline` | Members' warnings, timeouts and bans are moderation's. |
+| Roblox accounts and binds | roblox (from camel's link page) | Verification asks `check` for its gate; roster reads `account` and `namesOf`; erlc reads `discordOf`. |
+| Group ranks | the Roblox group; roblox is the only module that changes them | Applications asks by giving a bound rank role (with the toggle on); `custom` asks with `roblox:set-rank`. |
+| Nicknames | roblox when it's in the bot with `NICKNAMES` | Roster's callsign through `{callsign}`. |
+| The game's status and in-game events | roblox, for a game the server makes | ER:LC private servers are rp-community's `erlc` (`ctx.roblox.erlc`, the `erlc` feed). |
+| Stream alerts and the stream ping roles | streams | Others hear `streams:live`, `streams:video` and `streams:ended`. |
+| Stream schedules | events (a repeating post or a planned event) | Streams posts no schedule. |
 
 ## 10. Staff checks, in one place
 
@@ -480,13 +532,22 @@ economy, collecting, trivia, events, welcome and character requests; the rp-comm
 trivia and `character.memoryOn`. `character.persona` stays, though nothing reads it in v1: the persona is read at
 load, from the file (section 2).
 
+Also done: compose routes `webhook` events to the module whose hook is named `<id>` or `<id>-…` (af0ce75f). Since
+7ccc00d8 it fans `feed` and `erlc` events out to every module with that handler (each keeps to its own feeds), joins
+manifest `feeds` by URL, names one ER:LC key secret for the bot and joins the log kinds (an `erlc` handler alone gets
+`erlc: {}`), and keeps `robloxRanks`, `erlcCommands`, `pins`, `scheduledEvents`, `manageEvents` and
+`manageExpressions`. Modules hide settings with `hidden(guild, ctx, core)`.
+
 Still asked:
 
 - core's README says a timer should "set your own retry first", but a throw undoes that retry with everything else
   (section 5). Either the README says to catch, or core keeps a retry a handler set before it threw.
 - A writer for General's settings from a module's setup (moderation's staff roles, events' time zone).
-- Hiding a setting that another module makes unused.
 - `mayActOn` (the highest-role rule) as a shared helper: moderation and discipline both use it. Until then
   discipline keeps its own copy in `discipline/rules.ts`.
 - The built leveling module gets its `api` (`levelOf`, `rewardRoles`) and the `leveling:level-up` emit at the end of
   `earnXp`; events.ts already types both.
+- events.ts gets the roblox and streams events (section 3.1), the roblox and streams `Apis` and roster's `rankRoles`
+  and `callsignOf` (section 4), and `max` in `erlc:status`'s answer.
+- Optional: a failure in a guild-less event or timer (`isolated()` with no server counts it under `""`) shows on the
+  module's /settings page in every server, rather than in the logs only (streams' `twitch` and `feed` fan-outs).
