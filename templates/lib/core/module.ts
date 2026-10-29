@@ -3,7 +3,7 @@
 import type {
   AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, GuildMember, InteractionEvent, Json, Manifest,
   MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, PresenceEvent, ReactionEvent, RecordingEvent, ScheduleEvent,
-  SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent,
+  SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent, FeedEvent, ErlcEvent,
 } from "camel-bots";
 import type { AnswerOf, ApiOf, Apis, EventName, Events } from "./events.ts";
 
@@ -150,6 +150,11 @@ export interface Core<S extends Settings = Settings> {
    * by the order of roles. Reads roles: `roles` or `moderation` in the manifest.
    */
   mayActOn(guild: string, actor: string, target: string, verb: string): Promise<string | null>;
+  /**
+   * One of this module's own commands as people type it after the bot's name, for copy that names it: "end" in a bot of
+   * this module alone, "giveaway end" once the bot has two (COMMAND_NAMES). `group` picks between two of one name.
+   */
+  command(name: string, group?: string): string;
   /** Into the bot's logs, starting with the module's id. */
   log(...values: unknown[]): void;
 }
@@ -242,6 +247,10 @@ export interface Module<S extends Settings = Settings> {
   presence?(event: PresenceEvent, ctx: Ctx, core: Core<S>): Result;
   /** A Twitch channel the bot hears going live or offline (`twitch` in its manifest, or channels its code follows): not a server's, so look up which servers want it. */
   twitch?(event: TwitchEvent, ctx: Ctx, core: Core<S>): Result;
+  /** A new item in a feed the bot watches (manifest `feeds`, or ctx.feeds.watch): every module that has one hears each, and keeps to its own URLs. */
+  feed?(event: FeedEvent, ctx: Ctx, core: Core<S>): Result;
+  /** New entries in the ER:LC private server's logs (manifest `erlc`): every module that has one hears each. */
+  erlc?(event: ErlcEvent, ctx: Ctx, core: Core<S>): Result;
   tools?: Readonly<Record<string, ModuleTool<S>>>;
 }
 
