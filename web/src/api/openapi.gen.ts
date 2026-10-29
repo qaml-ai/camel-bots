@@ -1473,10 +1473,10 @@ export interface components {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
             shown: boolean;
             /**
-             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on
+             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
              * @enum {string}
              */
-            why: "plan" | "paid" | "shown" | "short";
+            why: "plan" | "paid" | "shown" | "short" | "paying";
             /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
             until: string | null;
             /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
@@ -1486,6 +1486,8 @@ export interface components {
                 /** @description How many it covers at most */
                 of: number;
             } | null;
+            /** @description What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect` */
+            price: 0 | 100;
             /** @description Where credits and camelBot Plus are sold (Discord's store page) */
             storeUrl: string;
         };

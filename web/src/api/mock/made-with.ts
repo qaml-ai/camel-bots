@@ -22,10 +22,12 @@ export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefine
   if (!mode) return undefined;
   const plan = mode === "plan" ? { used: planned(), of: PLAN_BOTS } : null;
   const entry = bots.get(bot);
-  if (plan && entry?.off && entry.plan) return { shown: false, why: "plan", until: null, plan, storeUrl: STORE };
+  if (plan && entry?.off && entry.plan) return { shown: false, why: "plan", until: null, plan, price: 0, storeUrl: STORE };
   const until = entry && entry.until > now ? new Date(entry.until).toISOString() : null;
-  if (entry?.off && until) return { shown: false, why: "paid", until, plan, storeUrl: STORE };
-  return { shown: true, why: "shown", until, plan, storeUrl: STORE };
+  if (entry?.off && until) return { shown: false, why: "paid", until, plan, price: 0, storeUrl: STORE };
+  // What off costs now, as the server works it out (no payment is ever under way here).
+  const price = (plan && plan.used < plan.of) || until ? 0 : COST;
+  return { shown: true, why: "shown", until, plan, price, storeUrl: STORE };
 }
 
 /** The server's words when off costs another price than the page showed (409 price_changed): nothing is charged. */

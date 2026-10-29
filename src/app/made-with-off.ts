@@ -55,8 +55,13 @@ const VIEW_WALLET_MS = 3_000;
  */
 const SPEND_UNDER_WAY_MS = 5 * 60_000;
 
-/** Why a bot's line shows or not: `plan`, one of the bots camelBot Plus covers; `paid`, switched off and paid for; `short`, back on since a renewal found too few credits; `shown`, on. */
-export type MadeWithWhy = "plan" | "paid" | "shown" | "short";
+/**
+ * Why a bot's line shows or not: `plan`, one of the bots camelBot Plus covers; `paid`, switched off and paid for;
+ * `short`, back on since a renewal found too few credits; `paying`, on, with a payment for it still going through
+ * (SPEND_UNDER_WAY_MS; off would ask again with its key, and once it's older a free place in the plan can take it);
+ * `shown`, on.
+ */
+export type MadeWithWhy = "plan" | "paid" | "shown" | "short" | "paying";
 
 /** A bot's line as its Settings show it (the API's `madeWith`). */
 export interface MadeWithView {
@@ -66,6 +71,12 @@ export interface MadeWithView {
   until: string | null;
   /** With camelBot Plus: how many of the bots it covers are taken (`used`, this one too when it's one), of how many. Else null. */
   plan: { used: number; of: number } | null;
+  /**
+   * What switching the line off costs now, in credits, by the checks set() makes (viewOf): 0 with a free place in the
+   * plan (none while a payment for it is going through) or paid days left, or when it's off already; else a period's.
+   * The page shows it and sends it back as `expect`.
+   */
+  price: MadeWithPrice;
   /** Where to buy credits or the plan. */
   storeUrl: string;
 }
@@ -120,7 +131,8 @@ export interface MadeWithOffOptions {
 
 export interface MadeWithRound { owners: number; renewed: number; short: number; apps: number }
 
-interface OffRow { off: boolean; paid_through: Date | null; short_at: Date | null; plan_at: Date | null }
+/** A bot's row, with `spending`: a payment for it under way (its kept start under SPEND_UNDER_WAY_MS old), as #takePlace decides. */
+interface OffRow { off: boolean; paid_through: Date | null; short_at: Date | null; plan_at: Date | null; spending: boolean }
 
 /** A person's wallet as just read, and whether they have the plan as kept (made_with_owners): what decisions go by. */
 interface OwnerState { wallet: Wallet; plan: boolean }
@@ -568,21 +580,27 @@ export class MadeWithOff {
   }
 
   async #row(bot: string): Promise<OffRow | null> {
-    const { rows } = await this.#db.query<OffRow>("select off, paid_through, short_at, plan_at from made_with_off where bot = $1", [bot]);
+    const { rows } = await this.#db.query<OffRow>(`
+      select off, paid_through, short_at, plan_at, coalesce(renewing_from > now() - make_interval(secs => $2), false) as spending
+      from made_with_off where bot = $1`, [bot, SPEND_UNDER_WAY_MS / 1000]);
     return rows[0] ?? null;
   }
 }
 
 /**
  * What a bot's Settings say, from the plan, its row and how many bots the plan covers now (`taken`; src/discord/
- * made-with-off.ts's rule).
+ * made-with-off.ts's rule), with what switching it off costs: the same checks, in the same order, as set() (a place
+ * in the plan unless a payment for it is under way, then paid days left, else a period's price).
  */
 function viewOf(plan: boolean, row: OffRow | null, taken: number): Omit<MadeWithView, "storeUrl"> {
   const now = Date.now();
   const paid = row?.paid_through && row.paid_through.getTime() > now ? row.paid_through.toISOString() : null;
   const places = plan ? { used: taken, of: MADE_WITH_PLAN_BOTS } : null;
-  if (plan && row?.off && row.plan_at) return { shown: false, why: "plan", until: null, plan: places };
-  if (row?.off && paid) return { shown: false, why: "paid", until: paid, plan: places };
-  if (row?.short_at) return { shown: true, why: "short", until: null, plan: places };
-  return { shown: true, why: "shown", until: paid, plan: places };
+  if (plan && row?.off && row.plan_at) return { shown: false, why: "plan", until: null, plan: places, price: 0 };
+  if (row?.off && paid) return { shown: false, why: "paid", until: paid, plan: places, price: 0 };
+  const free = (plan && taken < MADE_WITH_PLAN_BOTS && !row?.spending) || paid !== null;
+  const price: MadeWithPrice = free ? 0 : MADE_WITH_OFF_CREDITS;
+  if (row?.spending && !free) return { shown: true, why: "paying", until: null, plan: places, price };
+  if (row?.short_at) return { shown: true, why: "short", until: null, plan: places, price };
+  return { shown: true, why: "shown", until: paid, plan: places, price };
 }

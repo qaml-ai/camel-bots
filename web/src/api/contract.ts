@@ -151,7 +151,7 @@ export interface Api {
   /**
    * Show its "Made with camelAI" line, or take it off (paid credits): off is free on up to 3 bots with camelBot Plus,
    * else 100 credits every 30 days, the first now (402 credits_short when there aren't enough); 503
-   * credits_unavailable while they're off. `expect`: the price the page showed for off (madeWithPrice); another price
+   * credits_unavailable while they're off. `expect`: the price the page showed for off (the bot's `madeWith.price`); another price
    * now is 409 price_changed, with nothing charged.
    */
   setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;

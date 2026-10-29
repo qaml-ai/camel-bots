@@ -141,7 +141,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   assert.equal(w.bio(G1), aboutMeForDiscord("Rolls dice.", "camelApp"));
   assert.equal(dicey.app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
   w.credits.balance.set(ANA, 150);
-  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: null, plan: null, price: 100, storeUrl: STORE });
 
   // Off with enough: the first 30 days are paid now, once, with the period's key; its servers get the text alone.
   const before = Date.now();
@@ -164,7 +164,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   await assert.rejects(w.madeWith.set(ANA, dicey.id, false), (error: unknown) => error instanceof MadeWithCreditsShort && error.credits === 50
     && error.message === `Turning off “Made with camelAI” costs 100 credits for 30 days, and you have 50. Get more credits, or camelBot Plus, in our store: ${STORE}`);
   assert.equal(dicey.app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
-  assert.deepEqual(await w.madeWith.view(ANA, dicey.id), { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, dicey.id), { shown: true, why: "shown", until: null, plan: null, price: 100, storeUrl: STORE });
   // With more: its own app's About me goes without the line at once, and a save keeps it so.
   w.credits.balance.set(ANA, 250);
   await w.madeWith.set(ANA, dicey.id, false);
@@ -178,7 +178,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   await w.madeWith.set(ANA, pebble, true);
   await w.run();
   assert.equal(w.bio(G1), aboutMeForDiscord("Rolls dice.", "camelApp"));
-  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: paid.until, plan: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: paid.until, plan: null, price: 0, storeUrl: STORE });
   assert.equal(w.credits.balance.get(ANA), 150);
   await w.madeWith.set(ANA, pebble, false);
   await w.run();
@@ -230,7 +230,7 @@ test("renewal: before the period ends, once per period (a lost answer spends the
   assert.deepEqual([round.renewed, round.short], [1, 1]);
   assert.equal(w.credits.balance.get(ANA), 0);
   const shortBot = (await w.madeWith.view(ANA, pebble)).why === "short" ? pebble : dicey.id;
-  assert.deepEqual(await w.madeWith.view(ANA, shortBot), { shown: true, why: "short", until: null, plan: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, shortBot), { shown: true, why: "short", until: null, plan: null, price: 100, storeUrl: STORE });
   // Its paid time ends now, so switching off again starts a new period (and costs again).
   assert.equal((await w.db.query("select paid_through <= now() as ended from made_with_off where bot = $1", [shortBot])).rows[0].ended, true);
   // Then the other, at its next end: both back on, with the line on both apps.
@@ -259,10 +259,10 @@ test("camelBot Plus: switching off is free on 3 bots and the 4th is charged; on 
   // None is live, so the plan's start fills no place: each is switched off by hand.
   await w.madeWith.refreshOwner(ANA);
   assert.deepEqual(await w.covered(ANA), []);
-  assert.deepEqual(await w.madeWith.view(ANA, a), { shown: true, why: "shown", until: null, plan: { used: 0, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, a), { shown: true, why: "shown", until: null, plan: { used: 0, of: 3 }, price: 0, storeUrl: STORE });
   for (const bot of [a, b, c]) await w.madeWith.set(ANA, bot, false);
   assert.equal(w.credits.asked.length, 0, "the plan's 3: nothing charged");
-  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, price: 0, storeUrl: STORE });
   // Off again: one it covers already, nothing changes.
   await w.madeWith.set(ANA, a, false);
   assert.deepEqual([await w.covered(ANA), w.credits.asked.length], [[a, b, c], 0]);
@@ -270,7 +270,7 @@ test("camelBot Plus: switching off is free on 3 bots and the 4th is charged; on 
   // The 4th: as without the plan, and its words say the plan's 3 are in use.
   await assert.rejects(w.madeWith.set(ANA, d, false), (error: unknown) => error instanceof MadeWithCreditsShort && error.credits === 0
     && error.message === `camelBot Plus covers 3 bots, and all 3 are in use. Turning off “Made with camelAI” on this one costs 100 credits for 30 days, and you have 0. Get more credits in our store: ${STORE}`);
-  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: true, why: "shown", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: true, why: "shown", until: null, plan: { used: 3, of: 3 }, price: 100, storeUrl: STORE });
   w.credits.balance.set(ANA, 100);
   await w.madeWith.set(ANA, d, false);
   assert.equal(w.credits.balance.get(ANA), 0);
@@ -283,7 +283,7 @@ test("camelBot Plus: switching off is free on 3 bots and the 4th is charged; on 
   // birch back on: its place is free, the line comes back.
   await w.madeWith.set(ANA, b, true);
   assert.deepEqual(await w.covered(ANA), [a, c]);
-  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: true, why: "shown", until: null, plan: { used: 2, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: true, why: "shown", until: null, plan: { used: 2, of: 3 }, price: 0, storeUrl: STORE });
   await w.run();
   assert.equal(w.bio(G2), aboutMeForDiscord("Two.", "camelApp"));
   // dogwood's paid days end: its renewal takes the free place, nothing charged, and it stays without the line.
@@ -291,7 +291,7 @@ test("camelBot Plus: switching off is free on 3 bots and the 4th is charged; on 
   await w.madeWith.round();
   assert.equal(w.credits.asked.length, asked);
   assert.deepEqual(await w.covered(ANA), [a, c, d]);
-  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, price: 0, storeUrl: STORE });
   // A bot the plan covers is never due while it lasts, whatever its paid days say.
   await w.db.query("update made_with_off set paid_through = now() - interval '1 day' where bot = $1", [d]);
   assert.deepEqual([(await w.madeWith.round()).renewed, w.credits.asked.length], [0, asked]);
@@ -374,7 +374,7 @@ test("camelBot Plus starts: paid bots take its places first (longest off first),
   w.credits.plans.set(ANA, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
   await w.madeWith.refreshOwner(ANA);
   assert.deepEqual(await w.covered(ANA), [two, mid, young].sort());
-  assert.deepEqual(await w.madeWith.view(ANA, two), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, two), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, price: 0, storeUrl: STORE });
   assert.equal((await w.madeWith.view(ANA, old)).why, "shown");
 
   // Switched back on, then the plan renews: not filled again; it stays on.
@@ -483,7 +483,9 @@ test("a switch-off whose spend got no answer: asked again (days later, renamed),
     w.credits.failNext = { posted: false };
     await assert.rejects(w.madeWith.set(ANA, pebble, false), /didn't answer/);
     assert.equal(w.credits.balance.get(ANA), 300);
-    assert.equal((await w.madeWith.view(ANA, pebble)).why, "shown");
+    // Its Settings say a payment is going through, at a period's price (asked again, it's the same spend).
+    const paying = await w.madeWith.view(ANA, pebble);
+    assert.deepEqual([paying.shown, paying.why, paying.price], [true, "paying", 100]);
     await w.db.query("update made_with_off set renewing_from = renewing_from - interval '3 days' where bot = $1", [pebble]);
     const { rows: [{ start }] } = await w.db.query("select renewing_from as start from made_with_off where bot = $1", [pebble]);
     // Renamed since, and switched off now: the kept start's key, the same words, paid once, for 30 days from now.
@@ -599,7 +601,7 @@ test("the API: a bot's madeWith, its switch, 402 credits_short with words, and 5
   const deps = (madeWith?: MadeWithOff) => ({ db: w.db, admin: { directory: w.directory }, rest: new DiscordRest({ token: "bot-token", baseUrl: w.discord.url }), ...(madeWith ? { madeWith } : {}) }) as unknown as BotsDeps;
   const bots = new Bots(deps(w.madeWith));
   const bot = await bots.withMadeWith(ANA, await bots.get(ANA, pebble));
-  assert.deepEqual(bot.madeWith, { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
+  assert.deepEqual(bot.madeWith, { shown: true, why: "shown", until: null, plan: null, price: 100, storeUrl: STORE });
   await assert.rejects(bots.setMadeWith(ANA, pebble, false), (error: unknown) => error instanceof ApiError && error.status === 402 && error.code === "credits_short" && error.message.includes(STORE));
   w.credits.balance.set(ANA, MADE_WITH_OFF_CREDITS);
   const off = await bots.setMadeWith(ANA, pebble, false);
@@ -944,4 +946,72 @@ test("a renewal refused while a click pays for the bot keeps the period the clic
   const view = await w.madeWith.view(ANA, x);
   assert.equal(view.why, "paid");
   assert.ok(Date.parse(view.until!) > Date.now() + 29 * DAY_MS, view.until!);
+});
+
+test("a bot's price in its Settings is what switching it off then charges, in every state, and sending it back never gets a 409", { timeout: 60_000 }, async () => {
+  const w = await world();
+  /** Its view's price, then off with that price as `expect`: what was taken must be that price. */
+  const offAtShownPrice = async (owner: string, bot: string) => {
+    const view = await w.madeWith.view(owner, bot);
+    const before = w.credits.balance.get(owner) ?? 0;
+    await w.madeWith.set(owner, bot, false, view.price);
+    assert.equal(before - (w.credits.balance.get(owner) ?? 0), view.price, `${bot}: ${view.why}`);
+    return view;
+  };
+  const quiet = console.error;
+  console.error = () => {};
+  const lostAnswer = async (owner: string, bot: string) => {
+    w.credits.failNext = { posted: false };
+    await assert.rejects(w.madeWith.set(owner, bot, false), /didn't answer/);
+  };
+  try {
+    // Without the plan: nothing paid (100); paid days left (0); back on after a short renewal (100); off already (0).
+    const [a1, a2, a3] = [
+      await w.lookBot("b0000000000000121", ANA, "a1", G1, "A1."),
+      await w.lookBot("b0000000000000122", ANA, "a2", G2, "A2."),
+      await w.lookBot("b0000000000000123", ANA, "a3", G3, "A3."),
+    ] as const;
+    w.credits.balance.set(ANA, 1_000);
+    assert.equal((await offAtShownPrice(ANA, a1)).price, 100);
+    assert.equal((await offAtShownPrice(ANA, a1)).price, 0, "off already");
+    await w.madeWith.set(ANA, a2, false);
+    await w.madeWith.set(ANA, a2, true);
+    assert.equal((await offAtShownPrice(ANA, a2)).price, 0, "paid days left");
+    await w.madeWith.set(ANA, a3, false);
+    await w.db.query("update made_with_off set paid_through = now() + interval '5 minutes' where bot = $1", [a3]);
+    w.credits.balance.set(ANA, 0);
+    assert.equal((await w.madeWith.round()).short, 1);
+    w.credits.balance.set(ANA, 1_000);
+    const short = await offAtShownPrice(ANA, a3);
+    assert.deepEqual([short.why, short.price], ["short", 100]);
+
+    // With the plan: a payment going through (100, and it says so), a free place (0), one whose payment's answer was
+    // lost long ago (0), a place held (0), all places in use (100), all in use but paid days left (0).
+    const [c1, c2, c3, c4, c5, c6] = [
+      await w.lookBot("b0000000000000131", BO, "c1", G1, "C1."),
+      await w.lookBot("b0000000000000132", BO, "c2", G2, "C2."),
+      await w.lookBot("b0000000000000133", BO, "c3", G3, "C3."),
+      await w.lookBot("b0000000000000134", BO, "c4", G4, "C4."),
+      await w.lookBot("b0000000000000135", BO, "c5", G5, "C5."),
+      await w.lookBot("b0000000000000136", BO, "c6", G1, "C6."),
+    ] as const;
+    w.credits.balance.set(BO, 1_000);
+    await w.madeWith.set(BO, c6, false);
+    await w.madeWith.set(BO, c6, true);
+    await lostAnswer(BO, c1);
+    await lostAnswer(BO, c3);
+    await w.db.query("update made_with_off set renewing_from = renewing_from - interval '1 hour' where bot = $1", [c3]);
+    w.credits.plans.set(BO, PLAN());
+    await w.madeWith.refreshOwner(BO);
+    const paying = await offAtShownPrice(BO, c1);
+    assert.deepEqual([paying.why, paying.price, paying.plan], ["paying", 100, { used: 0, of: 3 }]);
+    assert.equal((await offAtShownPrice(BO, c2)).price, 0, "a free place");
+    assert.equal((await offAtShownPrice(BO, c3)).price, 0, "an old lost answer takes a free place");
+    assert.equal((await offAtShownPrice(BO, c4)).price, 0, "the last free place");
+    assert.deepEqual(await w.covered(BO), [c2, c3, c4]);
+    assert.equal((await offAtShownPrice(BO, c2)).price, 0, "a place held");
+    const full = await offAtShownPrice(BO, c5);
+    assert.deepEqual([full.why, full.price, full.plan], ["shown", 100, { used: 3, of: 3 }]);
+    assert.equal((await offAtShownPrice(BO, c6)).price, 0, "all in use, paid days left");
+  } finally { console.error = quiet; }
 });

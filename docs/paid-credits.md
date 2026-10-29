@@ -134,7 +134,9 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   taken under a lock per person, only while the plan kept there lasts, so two clicks can't both take the last and
   none is taken after the plan's end; a bot whose spend is under way (kept start under 5 minutes old) takes none, and
   one whose spend's answer was lost longer ago can, keeping its key for a later charge. A click that is the first to
-  find the plan started gets its bot the first place. The page sends the price it showed (`expect`: 0 or 100); if
+  find the plan started gets its bot the first place. A bot's `madeWith.price` is what off costs now, worked out on
+  the server by the same checks the switch makes (so a payment still going through, `why: paying`, shows 100 until
+  it's older, not "free"); the page shows it and sends it back (`expect`: 0 or 100); if
   off costs otherwise now (the plan started or ended, or another tab took the last place), nothing is charged or
   changed: 409 `price_changed`, whose words say the price now, and the page reads the bot again. Otherwise off spends 100
   credits at once with the key `made-with:<bot>:<period start>`; too few is 402 `credits_short`, nothing taken. The

@@ -4244,9 +4244,10 @@
               "plan",
               "paid",
               "shown",
-              "short"
+              "short",
+              "paying"
             ],
-            "description": "plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"
+            "description": "plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"
           },
           "until": {
             "nullable": true,
@@ -4276,6 +4277,23 @@
               "of"
             ]
           },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  0
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  100
+                ]
+              }
+            ],
+            "description": "What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"
+          },
           "storeUrl": {
             "type": "string",
             "description": "Where credits and camelBot Plus are sold (Discord's store page)"
@@ -4286,6 +4304,7 @@
           "why",
           "until",
           "plan",
+          "price",
           "storeUrl"
         ]
       },

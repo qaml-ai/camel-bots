@@ -3,22 +3,22 @@ import { useId } from "react";
 import { ApiError, api, type Bot } from "@/api";
 import { errorText, keys, storeBot } from "@/api/queries";
 import { Switch } from "@/components/ui/switch";
-import { madeWithNote, madeWithPrice, withoutStoreAddress } from "@/lib/made-with";
+import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
 
 /**
  * "Show “Made with camelAI”" near a bot's About me, while paid credits are on (the bot's `madeWith`;
  * docs/paid-credits.md): off is free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first at
- * once; on again frees its place in the plan. One plain line under it says which. Off sends the price that line
- * showed: if it changed since the page loaded (the plan started or ended, another tab took the last place), nothing
- * is charged, the bot is read again and the server's words say the price now. Too few credits: the server's words,
- * with the store a click away.
+ * once; on again frees its place in the plan. One plain line under it says which, from the server's `price`. Off
+ * sends that price back: if it changed since the page loaded (the plan started or ended, another tab took the last
+ * place), nothing is charged, the bot is read again and the server's words say the price now. Too few credits: the
+ * server's words, with the store a click away.
  */
 export function MadeWithSwitch({ bot }: { bot: Bot }) {
   const client = useQueryClient();
   const switchId = useId();
   const noteId = useId();
   const change = useMutation({
-    mutationFn: (shown: boolean) => api.setMadeWith(bot.id, shown, shown || !bot.madeWith ? undefined : madeWithPrice(bot.madeWith)),
+    mutationFn: (shown: boolean) => api.setMadeWith(bot.id, shown, shown ? undefined : bot.madeWith?.price),
     onSuccess: (fresh) => storeBot(client, fresh),
     onError: (error) => {
       if (error instanceof ApiError && error.code === "price_changed") void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
