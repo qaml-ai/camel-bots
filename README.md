@@ -18,6 +18,8 @@ Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/REA
 Coding agents (and people new to the repo): start with [AGENTS.md](AGENTS.md), which covers building, testing, the
 conventions and the alert-triage agent's GitHub issues.
 
+New Postgres migrations come from `npm run migration:new -- name` ([docs/migrations.md](docs/migrations.md)).
+
 ## Discord help
 
 `/camel help` gives a private guide to creating bots, adding them to channels and removing them, with links to the

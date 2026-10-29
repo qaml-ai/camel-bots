@@ -69,9 +69,11 @@ npm test                    # every tests/*.test.ts, four files at a time
 
 ## Conventions that matter
 
-- **Migrations** (`migrations/NNN_name.sql`, applied in order when a node starts): take the next free number on
-  **origin/main** at the time you merge, and check again after rebasing. Two files with one number have happened
-  (019, 020, 066); don't add another.
+- **Migrations**: make each one with `npm run migration:new -- add_bot_labels`, which creates an empty
+  `migrations/YYYYMMDDHHMM_add_bot_labels.sql` stamped with the current UTC minute, so parallel branches never collide.
+  Don't add numbered (`NNN_`) files, and never rename or edit a merged migration. Each file runs once, even when it
+  merges after a newer one has run, so it must not depend on another branch's unmerged migration.
+  [docs/migrations.md](docs/migrations.md) has the details.
 - **Never print a secret**: no tokens, keys or `.env` values in output, logs, tests, commits, issues or PR text. Don't go
   looking for credentials (Secrets Manager, `~/.config/camel-bots/`, shell history). If a command needs one, stop and
   ask the human to run it or to give you access.
