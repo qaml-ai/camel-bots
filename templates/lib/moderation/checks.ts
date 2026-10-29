@@ -1,7 +1,7 @@
 // The built-in checks: plain code with no AI, no query and no Discord call, so they run on every message first. Each
 // takes what a message says (and what its server allows) and says what it found, or null. Their lists are in
 // config.ts. `found` is shown to staff on the card ("Found dlscord-gift.com, which looks like Discord but isn't.").
-import { BAIT_WORDS, BLOCKED_WORDS, BRANDS, CAPS, DISCORD_SITES, NEW_LINKS, RISKY_FILES, SCAM_PHRASES } from "./config.ts";
+import { BAIT_WORDS, BLOCKED_WORDS, BRANDS, CAPS, DISCORD_SITES, NEW_LINKS, REPORT_PHRASES, RISKY_FILES, SCAM_PHRASES } from "./config.ts";
 import type { ModSettings } from "./settings.ts";
 
 /** A link's site and the rest, lowercase, without its scheme or "www.": { host: "youtube.com", path: "/watch?v=1" }. */
@@ -84,17 +84,20 @@ export function fakeOf(host: string): string | null {
   return brand ? (brand.name === "discord" ? "Discord" : "Steam") : null;
 }
 
-/** A scam: a link dressed up as Discord's or Steam's, or a fake-gift line ("free nitro") with a link to anywhere else. */
-export function findScam(text: string): Found | null {
-  const links = linksIn(text);
+/**
+ * A scam link: `strong` for a link dressed up as Discord's or Steam's (a lookalike site) sent as bait, the "scam"
+ * rule's (timeout, sweep). Weaker, the "scamline" rule's (the message only): a free-gift line with a link elsewhere,
+ * or a lookalike link in a message that warns about it or asks about it. Sites on `allowed` are never touched.
+ */
+export function findScam(text: string, allowed: readonly string[] = []): (Found & { strong: boolean }) | null {
+  const lower = text.toLowerCase();
+  const links = linksIn(text).filter(link => !allowedBy(allowed, link));
   for (const link of links) {
     const brand = fakeOf(link.host);
-    if (brand) return { found: link.host, site: brand };
+    if (brand) return { found: link.host, site: brand, strong: !REPORT_PHRASES.some(phrase => phrase.test(lower)) };
   }
   const elsewhere = links.find(link => !BRANDS.some(brand => onSites(link.host, brand.sites)));
-  if (!elsewhere) return null;
-  const lower = text.toLowerCase();
-  return SCAM_PHRASES.some(phrase => phrase.test(lower)) ? { found: elsewhere.host } : null;
+  return elsewhere && SCAM_PHRASES.some(phrase => phrase.test(lower)) ? { found: elsewhere.host, strong: false } : null;
 }
 
 /** Text as words are compared: lowercase, accents and fancy letters folded ("Ｈéck" → "heck"). */
@@ -175,7 +178,10 @@ export function runCheck(id: string, facts: Facts, settings: ModSettings): Found
   const allowed = listOf(settings.allowedSites);
   const hit = (found: string | null) => (found ? { found } : null);
   switch (id) {
-    case "scam": return findScam(text);
+    case "scam": case "scamline": {
+      const scam = findScam(text, allowed);
+      return scam && scam.strong === (id === "scam") ? { found: scam.found, ...(scam.site ? { site: scam.site } : {}) } : null;
+    }
     case "files": return hit(facts.files.find(name => RISKY_FILES.some(type => name.toLowerCase().endsWith(type))) ?? null);
     case "invites": return hit(findInvite(text, allowed));
     case "links": return hit(findLink(text, allowed));

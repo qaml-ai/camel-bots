@@ -218,7 +218,7 @@ async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKi
   const strikes = facts.strikes || (await activeStrikes(ctx, guild, message.user.id, 30 * 86_400_000));
   const sure = Math.round((verdict?.sure ?? 0) * 100);
   const why = verdict ? (verdict.act ? CARD.whyAi(sure, verdict.before) : CARD.whyUnsure(sure, Math.round(actLine(rule, server) * 100)))
-    : rule.id === "scam" && found ? CARD.whyScam(found.found, found.site) : CARD.whyCode(rule.name, found?.found ?? "");
+    : (rule.id === "scam" || rule.id === "scamline") && found ? CARD.whyScam(found.found, found.site) : CARD.whyCode(rule.name, found?.found ?? "");
   const color = kind === "unsure" ? COLORS.warn : kind === "safety" ? 0x9b59b6 : kind === "urgent" || kind === "minorsHeld" ? 0x992d22 : COLORS.bad;
   const title = kind === "unsure" ? CARD.unsure(rule.name) : kind === "safety" ? CARD.checkOn(escapeMarkdown(message.user.name)) : kind === "urgent" || kind === "minorsHeld" ? CARD.urgent(rule.name)
     : facts.timedOutUntil ? CARD.removedTimedOut(rule.name) : CARD.removed(rule.name);

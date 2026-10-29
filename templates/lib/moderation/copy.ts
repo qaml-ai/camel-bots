@@ -36,6 +36,7 @@ export const quoted = (text: string, spoiler = false) => {
 
 export const REASONS: Readonly<Record<string, string>> = {
   scam: "It has a scam link.",
+  scamline: "It has a link that looks like a scam.",
   files: "It has a file type that can carry viruses.",
   invites: "It has an invite to another server.",
   links: "It has a link to a site that isn't allowed here.",

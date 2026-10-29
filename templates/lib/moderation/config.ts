@@ -129,9 +129,11 @@ export const BREAKER = {
 
 /**
  * Blocked wherever the words check is on, with each server's own. Whole words, any case, with light leetspeak and
- * stretched letters ("heeeck", "h3ck"). "kys" is here because the AI skips texts under 4 letters.
+ * stretched letters ("heeeck", "h3ck"). "kys" is here because the AI skips texts under 4 letters. Only words that
+ * are a slur wherever they appear: "chink" (a gap), "spic" and "tranny" (a gearbox) are everyday words too, so
+ * the AI judges those in context.
  */
-export const BLOCKED_WORDS: readonly string[] = ["nigger", "nigga", "faggot", "retard", "kike", "chink", "spic", "tranny", "kys"];
+export const BLOCKED_WORDS: readonly string[] = ["nigger", "nigga", "faggot", "retard", "kike", "kys"];
 
 /** Discord's own sites: never a scam, and never a "link" for the links check. */
 export const DISCORD_SITES: readonly string[] = [
@@ -147,13 +149,28 @@ export const BRANDS: ReadonlyArray<{ name: string; sites: readonly string[]; nam
   { name: "steampowered", sites: ["steampowered.com", "steamstatic.com"], nameIsEnough: true },
 ];
 export const BAIT_WORDS: readonly string[] = ["gift", "nitro", "claim", "promo", "airdrop", "app"];
-/** A line like these with a link (not to Discord's or Steam's own sites) is a scam. Lowercase. */
+/**
+ * A line like these with a link to a site that isn't on Allowed sites is a scam-like line (the "scamline" rule: the
+ * message goes, nobody is timed out). Lowercase. Wide enough to catch the usual bait, narrow enough to leave "free
+ * game on Steam" and "ETH news" alone.
+ */
 export const SCAM_PHRASES: readonly RegExp[] = [
-  /\b(free|claim|gift|get)\b[^\n]{0,40}\bnitro\b/,
-  /\bnitro\b[^\n]{0,40}\b(free|gift|giveaway|claim)\b/,
-  /\bsteam\b[^\n]{0,40}\b(gift|free|giveaway)\b/,
-  /\b(free|gift)\b[^\n]{0,40}\bsteam\b/,
-  /\b(airdrop|giveaway)\b[^\n]{0,40}\b(crypto|nft|eth|btc|usdt)\b/,
+  /\b(free|claim|gifts?|giveaway)\b\W+(?:\w+\W+){0,3}nitro\b/,
+  /\bnitro\b\W+(?:\w+\W+){0,3}(?:free|gifts?|giveaway|claim)\b/,
+  /\bsteam\b[^\n]{0,20}\b(gifts?|wallet|giveaway)\b/,
+  /\b(gifts?|giveaway)\b[^\n]{0,20}\bsteam\b/,
+  /\bairdrop\b[^\n]{0,40}\b(crypto|nft|eth|btc|usdt)\b/,
+  /\b(crypto|nft|eth|btc|usdt)\b[^\n]{0,40}\bairdrop\b/,
+];
+/**
+ * Someone warning about or asking about a scam link, not sending one: a lookalike link in a message like these is
+ * taken down (it is live phishing) but the poster isn't timed out and their other messages stay. Lowercase.
+ */
+export const REPORT_PHRASES: readonly RegExp[] = [
+  /\b(scam|scammer|scammers|scamming|phish\w*)\b/,
+  /\bis (this|that|it) (a )?(real|legit|fake|safe|true)\b/,
+  /\b(don'?t|do not|never) (click|open|trust)\b/,
+  /\b(beware|watch out|be careful)\b/,
 ];
 /** File types that can carry viruses. */
 export const RISKY_FILES: readonly string[] = [".exe", ".scr", ".bat", ".cmd", ".msi", ".apk", ".jar", ".vbs", ".ps1", ".com", ".pif", ".lnk", ".hta", ".js", ".wsf"];
@@ -192,7 +209,8 @@ const DAY = 86_400_000;
 
 /** The built-in checks, in the order they run (checks.ts has their patterns). Staff can't add code checks. */
 export const CODE_RULES: readonly RuleBase[] = [
-  { id: "scam", kind: "code", name: "No scam links", meaning: "Links dressed up as Discord's or Steam's, and free-Nitro, free-gift or airdrop lines with a link. Also deletes their other messages of the last 10 minutes.", response: "timeout", timeoutFor: DAY },
+  { id: "scam", kind: "code", name: "No scam links", meaning: "Links dressed up as Discord's or Steam's. Also deletes their other messages of the last 10 minutes.", response: "timeout", timeoutFor: DAY },
+  { id: "scamline", kind: "code", name: "No scam-like lines", meaning: "Free-Nitro, Steam-gift or airdrop lines with a link to a site that isn't on Allowed sites. Also a scam link sent by someone who is warning about it. Deletes the message only.", response: "delete" },
   { id: "files", kind: "code", name: "No risky files", meaning: "Files that can carry viruses, such as .exe, .scr, .bat and .apk.", response: "delete" },
   { id: "invites", kind: "code", name: "No invites to other servers", meaning: "Invites to other servers, unless they're on Allowed sites.", response: "strike", firstFree: true },
   { id: "links", kind: "code", name: "Only allowed links", meaning: "Links to sites that aren't on Allowed sites. Discord's own sites are always fine.", response: "delete", on: false },
