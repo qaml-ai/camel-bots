@@ -7,8 +7,8 @@ import { card, channelMention, errorText, fitText, hasAnyRole, joinList, timesta
 import { BURST, BURST_MS, COOLDOWN_MS, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
-import { answerBlocks, fill, fillInCard, mentions, noPings, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
-import { addToTicket, handlersOf, pingedFor, rolePing, stillStaff } from "./staff.ts";
+import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
+import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
 import { hasFaq } from "./ai.ts";
 import { setCheck } from "./timers.ts";
 
@@ -123,9 +123,9 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   if (refused.text) return refuse(refused.text, refused.back);
 
   const number = state.next_number;
-  const pinged = await pingedFor(ctx, guild, type.id, !!s.logChannel);
-  // With no staff channel, the pinged are let in at once and pinged there (each still staff for this type).
-  const addNow = s.logChannel ? [] : await stillStaff(ctx, core, guild, pinged.ids, type.id);
+  const pinged = await pingedFor(ctx, core, guild, type.id, !!s.logChannel);
+  // With no staff channel, the pinged (staff for this type, a thread holds 10) are let in at once and pinged there.
+  const addNow = s.logChannel ? [] : pinged.ids.slice(0, 9);
   const name = fill(NAME_FORMAT, { type: type.id, number, user: req.user.name }).slice(0, 100);
   let place: { id: string; parent: string };
   try {
@@ -175,24 +175,28 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
  * With no staff channel, or one that refuses, the pinged are in the ticket and pinged there.
  */
 async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, pinged: { ids: string[]; owner: boolean }, held: boolean, aiOff: boolean): Promise<void> {
-  const people = mentions(pinged.ids, await rolePing(ctx, t.guild_id, s));
+  const role = await rolePing(ctx, t.guild_id, s);
   if (s.logChannel) {
-    const pings = held ? [] : [`🔔 ${people}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
+    const pings = held ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
     const posted = await core.post({ guild: t.guild_id, channel: s.logChannel, purpose: "staff" }, staffCard(t, s, { aiOff, pings, pingMe: pinged.owner && !held }));
     if (posted.ok) return void (await save(ctx, t, { staff_message_id: posted.id, staff_channel_id: s.logChannel }));
-    // A staff channel that stopped working: the no-staff-channel way, so nobody misses it.
-    const joined = await stillStaff(ctx, core, t.guild_id, pinged.ids, t.type);
-    for (const user of joined) await addToTicket(ctx, t, user, true).catch(error => core.log(`ticket #${t.number}: couldn't add ${user}: ${errorText(error)}`));
-    await save(ctx, t, { joined: [...new Set([...t.joined, ...joined])] });
+    // A staff channel that stopped working: the no-staff-channel way, so nobody misses it. Those it adds are the ones named.
+    const added: string[] = [];
+    for (const user of pinged.ids.slice(0, 9)) {
+      if (t.joined.includes(user)) continue;
+      if (await addToTicket(ctx, t, user, true).then(() => true, error => { core.log(`ticket #${t.number}: couldn't add ${user}: ${errorText(error)}`); return false; })) added.push(user);
+    }
+    await save(ctx, t, { joined: [...t.joined, ...added] });
   }
-  if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people }));
+  // Inside the ticket, only people who are in it are named: a mention adds someone to a private thread.
+  if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), role) || TEXT.staffWord }));
 }
 
-/** A thread made where no panel is (another module's button): members who can't write in threads there are said. */
+/** A thread made where no panel is (another module's button): the staff are told when members can't write in threads there. */
 async function checkThreads(ctx: Ctx, core: TicketsCore, t: Ticket, parent: string): Promise<void> {
-  const channel = await ctx.discord.getChannel(parent).catch(() => null);
+  const channel = await ctx.discord.getChannel(parent).catch(orNull);
   if (!channel?.overwrites.some(found => "role" in found && found.role === t.guild_id && found.deny.includes("threads"))) return;
-  await sendIn(ctx, core, t, fill(TEXT.cantWrite, { people: mentions(t.pinged), user: userMention(t.opener_id), channel: channelMention(parent) }));
+  await notify(ctx, core, t, here => fill(TEXT.cantWrite, { people: here.people, user: userMention(t.opener_id), channel: channelMention(parent) }));
 }
 
 /** A form's answers, by its questions: text and choices, picks, ticks, and files (by name). */

@@ -149,3 +149,107 @@ test("1. the AI hands a ticket over: it waits on staff since then, staff are rem
     assert.match(textOf(edits(human).find(edit => edit.messageId === row.staff_message_id)!.message), /Waiting for staff since/);
   } finally { rig.close(); }
 });
+
+/** Whether a message names someone with a live mention (not the defused `<` + zero-width space + `@` form). */
+const mentioned = (text: string, id: string) => text.includes(`<@${id}>`) || text.includes(`<@&${id}>`);
+const noLiveMention = (text: string) => assert.doesNotMatch(text, /<@&?\d/, text);
+
+test("2. a mention never pulls anyone into a private thread: former staff, staff not in it, people named in reasons, outcomes and summaries", { skip, timeout: 90_000 }, async () => {
+  // No staff channel: the pinged are let in and pinged in the ticket, but only those who are staff right now.
+  const small = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(small);
+    set(small, { staffRoles: [IDS.roleA], maxOpen: 5 });
+    small.roles.set(dee.id, new Set([IDS.roleA]));
+    // Cy opted in for Report and lost the role since; Dee is staff and opted in.
+    small.exec("insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, 'report', 1)", IDS.guildA, IDS.cy);
+    small.exec("insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, 'report', 1)", IDS.guildA, dee.id);
+    decides(small, 1, 0.1);
+    const opened = await openReport(small, panelId);
+    ok(opened);
+    const thread = madeIn(opened);
+    const members = (called(opened, "createThread")[0]!.args[1] as { members: string[] }).members;
+    assert.ok(!members.includes(IDS.cy), "former staff aren't added");
+    assert.ok(members.includes(dee.id), "current staff on the list are");
+    assert.ok(!mentioned(sendText(opened, thread), IDS.cy), "and aren't named");
+    assert.deepEqual(JSON.parse(String(ticket(small).pinged)).sort(), [IDS.ada, dee.id].sort());
+    assert.equal(small.query("select * from tickets_pings where user_id = ?", IDS.cy).length, 0, "they leave the ping list");
+
+    // A reminder in the ticket names those in it, and not Eve, who is staff now but isn't in the thread.
+    const eve = { id: "300000000000000005", name: "Eve" };
+    small.roles.set(eve.id, new Set([IDS.roleA]));
+    small.exec("update tickets_tickets set pinged = ? where number = 1", JSON.stringify([dee.id, eve.id, IDS.cy]));
+    const reminded = await fire(small, 1, Number(ticket(small).opened_at) + HOUR);
+    const said = sendText(reminded, thread);
+    assert.ok(mentioned(said, dee.id), said);
+    assert.ok(!mentioned(said, eve.id) && !mentioned(said, IDS.cy), said);
+    assert.deepEqual(JSON.parse(String(ticket(small).pinged)), [dee.id, eve.id], "the list keeps the staff who are left, in or out of the thread");
+
+    // Nobody in it is staff: the word Staff, no mention at all.
+    small.exec("update tickets_tickets set pinged = ?, joined = '[]', reminders = 0 where number = 1", JSON.stringify([eve.id]));
+    const none = await fire(small, 1, Number(ticket(small).opened_at) + HOUR);
+    const noneSaid = sendText(none, thread);
+    assert.match(noneSaid, /⏰ Staff, this ticket has waited 1 hour for an answer\./);
+    noLiveMention(noneSaid);
+  } finally { small.close(); }
+
+  // A staff channel that refuses: the reminder falls back to the ticket, where Cy (pinged, staff) isn't, so isn't named.
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5 });
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    rig.exec("insert into tickets_pings (guild_id, user_id, type, \"on\") values (?, ?, 'support', 1)", IDS.guildA, IDS.cy);
+    const opened = await openSupport(rig, panelId);
+    const thread = madeIn(opened);
+    rig.refuse.set(STAFF, "Missing Access (50001)");
+    const reminded = await fire(rig, 1, Number(ticket(rig).opened_at) + HOUR);
+    const said = sendText(reminded, thread);
+    assert.match(said, /⏰ Staff, this ticket has waited 1 hour for an answer\./);
+    noLiveMention(said);
+    rig.refuse.delete(STAFF);
+
+    // Words typed by staff, another module or the AI are shown, never pinged: the close reason (and its closed cards).
+    const stranger = "300000000000000009";
+    const closed = await rig.click("tickets:sclose:1", { messageId: sentId(opened, STAFF), channel: STAFF, modal: "tickets-staff-close", fields: { reason: `Banned <@${stranger}> @everyone`, when: "now" }, user: cy });
+    ok(closed);
+    const inThread = sends(closed, thread).map(words).join("\n");
+    assert.match(inThread, /Closed by Staff\. Reason: Banned/, "Cy closed it from the staff card and isn't in the thread");
+    noLiveMention(inThread);
+    assert.doesNotMatch(inThread, /@everyone/);
+    const staffEdit = edits(closed).filter(edit => edit.messageId === sentId(opened, STAFF)).map(edit => words(edit.message)).join("\n");
+    assert.match(staffEdit, /Closed by <@300000000000000003>/, "the staff channel may name who closed it");
+    assert.doesNotMatch(staffEdit, new RegExp(`<@${stranger}>`));
+  } finally { rig.close(); }
+
+  // The outcome (another module's) and the AI's summary are shown the same way, on the closed card and the staff card.
+  const done = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(done);
+    const opened = await openSupport(done, panelId);
+    const thread = madeIn(opened);
+    ok(await done.command("ticket close", { reason: "Done" }, { channel: thread, user: bo }));
+    done.exec("update tickets_tickets set outcome = ?, summary = ? where number = 1", "<@&400000000000000002> Accepted", "Cy banned <@300000000000000009> @here.");
+    const rated = await done.click("tickets:rate:1:5", { messageId: String(ticket(done).closed_message_id), channel: thread, user: bo });
+    ok(rated);
+    const shown = edits(rated).map(edit => words(edit.message)).join("\n");
+    assert.match(shown, /Outcome: .*Accepted/);
+    assert.match(shown, /Summary: Cy banned/);
+    noLiveMention(shown.replace(/<@300000000000000002>|<@300000000000000003>/g, ""));
+    assert.doesNotMatch(shown, /@here/, "@here is defused too");
+  } finally { done.close(); }
+});
+
+test("2. taking someone out of a ticket names them in words: a mention would add them to the thread again", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    const guest = "300000000000000009";
+    ok(await rig.command("ticket add-member", { member: guest }, { channel: thread, user: cy }));
+    const removed = await rig.command("ticket remove-member", { member: guest }, { channel: thread, user: cy });
+    ok(removed);
+    assert.match(answer(removed), /➖ .* was taken out of this ticket by <@300000000000000003>\./);
+    assert.ok(!mentioned(answer(removed), guest), answer(removed));
+  } finally { rig.close(); }
+});

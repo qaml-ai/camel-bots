@@ -7,7 +7,7 @@ import { errorText, timestamp, userMention, type Sweep, type Timer } from "../co
 import { PRIORITY_FACTORS, RETENTION, TEXT } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { forgetOld, getTicket, quietTickets, save, ticketIn, type Ticket } from "./store.ts";
-import { closeRequest, closedCard, closesAt, fill, isGone, joinClaimRow, markGone, mentions, refreshCards, sendIn, span, staffCard, typeName, waitsOnStaff } from "./cards.ts";
+import { closeRequest, closedCard, closesAt, fill, isGone, joinClaimRow, markGone, named, refreshCards, sendIn, span, staffCard, typeName, waitsOnStaff } from "./cards.ts";
 import { notify } from "./staff.ts";
 import { closeTicket } from "./close.ts";
 
@@ -70,7 +70,7 @@ export async function checkTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Pro
   if (next.at > timer.due) return core.timers.set({ guild: timer.guild, kind: "check", key: timer.key, when: new Date(next.at) });
   // camel's shared app has no member-leave events, so the opener is looked up when it matters.
   if (!(await core.member(t.guild_id, t.opener_id))) {
-    return void (await closeTicket(ctx, core, t, { by: "", reason: fill(TEXT.leftReason, { user: userMention(t.opener_id) }), left: true }));
+    return void (await closeTicket(ctx, core, t, { by: "", reason: fill(TEXT.leftReason, { user: t.opener_name }), left: true }));
   }
   if (next.what === "close") return void (await closeTicket(ctx, core, t, { by: "", reason: t.close_reason || fill(TEXT.quietReason, { wait: span(next.at - t.last_at) }) }));
   if (next.what === "ask") await askToClose(ctx, core, t, s, null, timer.due);
@@ -81,7 +81,7 @@ export async function checkTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Pro
 /** The close request: from staff ("Ask them first", their reason kept for the close) or for a quiet ticket. */
 export async function askToClose(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, staff: string | null, at: number, reason = ""): Promise<void> {
   await save(ctx, t, { close_asked_at: at, close_reason: reason });
-  const values = { opener: userMention(t.opener_id), staff: userMention(staff ?? ""), wait: span(s.quietClose / 2), when: timestamp(closesAt(t, s)) };
+  const values = { opener: userMention(t.opener_id), staff: staff ? named(t, staff) : "", wait: span(s.quietClose / 2), when: timestamp(closesAt(t, s)) };
   await sendIn(ctx, core, t, closeRequest(t.number, fill(staff ? TEXT.askStaff : TEXT.askQuiet, values)));
   await refreshCards(ctx, core, t);
 }
@@ -90,9 +90,11 @@ export async function askToClose(ctx: Ctx, core: TicketsCore, t: Ticket, s: Tick
 async function remind(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings): Promise<void> {
   const wait = span(s.remindStaff * (FACTORS[t.priority] ?? 1) * (t.reminders ? 4 : 1));
   await save(ctx, t, { reminders: t.reminders + 1 });
-  const values = { type: typeName(t), number: t.number, wait, people: mentions(t.pinged), staff: userMention(t.claimed_by) };
-  const inStaff = t.claimed_by ? fill(TEXT.remindClaimer, values) : { content: fill(TEXT.remindTeam, values), components: [joinClaimRow(t.number)] };
-  await notify(ctx, core, t, inStaff, fill(t.claimed_by ? TEXT.remindClaimerIn : TEXT.remindTeamIn, values));
+  await notify(ctx, core, t, here => {
+    const text = fill((here.claimer ? [TEXT.remindClaimer, TEXT.remindClaimerIn] : [TEXT.remindTeam, TEXT.remindTeamIn])[here.inTicket ? 1 : 0]!,
+      { type: typeName(t), number: t.number, wait, people: here.people, staff: here.people });
+    return here.inTicket || here.claimer ? text : { content: text, components: [joinClaimRow(t.number)] };
+  }, { purpose: "remind", claimer: true });
 }
 
 /** A closed ticket's window is over: its buttons go, a thread is archived (still locked), a channel deleted. */

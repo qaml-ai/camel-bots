@@ -2,11 +2,11 @@
 // staff do on it: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me. Who may
 // press each button is checked once, in index.ts (ACTIONS), before these run.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, channelMention, errorText, fitText, hasAnyRole, joinList, roleMention, userMention } from "../core/index.ts";
+import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, joinList, roleMention, userMention } from "../core/index.ts";
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
-import { button, fill, joinClaimRow, mentions, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
+import { button, fill, isIn, joinClaimRow, mentions, named, orNull, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
 import { setCheck } from "./timers.ts";
 
 const ALL_TYPES = TICKET_TYPES.map(type => type.id);
@@ -37,40 +37,72 @@ export async function isTicketStaff(ctx: Ctx, core: TicketsCore, guild: string, 
   return (await typesHandled(ctx, core, guild, user, type ? [type] : ALL_TYPES)).length > 0;
 }
 
-/** Who is pinged for a new ticket of a type: its ping list, else the server's owner, so a ticket always reaches someone. */
-export async function pingedFor(ctx: Ctx, guild: string, type: string, staffChannel: boolean): Promise<{ ids: string[]; owner: boolean }> {
-  const ids = [...new Set([...PING_USERS, ...(await pingList(ctx, guild, type))])].slice(0, PING_MAX);
-  if (ids.length || (OWNER_FALLBACK === "no-staff-channel" && staffChannel)) return { ids, owner: false };
-  return { ids: [(await ctx.discord.getServer(guild)).owner], owner: true };
-}
-
-/** Those of `ids` still staff for the type (9 at most: a thread is made with 10). Someone who isn't leaves its ping list. */
-export async function stillStaff(ctx: Ctx, core: TicketsCore, guild: string, ids: readonly string[], type: string): Promise<string[]> {
+/** Those of `ids` still staff for the type (`limit` at most: a thread is made with 10). Someone who isn't leaves its ping list. */
+export async function stillStaff(ctx: Ctx, core: TicketsCore, guild: string, ids: readonly string[], type: string, limit = 9): Promise<string[]> {
   const kept: string[] = [];
-  for (const id of ids.slice(0, 9)) {
+  for (const id of ids.slice(0, limit)) {
     if (await isTicketStaff(ctx, core, guild, id, type)) kept.push(id);
     else await setPings(ctx, guild, id, [type], null);
   }
   return kept;
 }
 
+/**
+ * Who is pinged for a new ticket of a type: the staff on its ping list, else the server's owner, so a ticket always
+ * reaches someone. Only people who are staff for the type right now (the list can be out of date).
+ */
+export async function pingedFor(ctx: Ctx, core: TicketsCore, guild: string, type: string, staffChannel: boolean): Promise<{ ids: string[]; owner: boolean }> {
+  const listed = [...new Set([...PING_USERS, ...(await pingList(ctx, guild, type))])].slice(0, PING_MAX);
+  const ids = await stillStaff(ctx, core, guild, listed, type, PING_MAX);
+  if (ids.length || (OWNER_FALLBACK === "no-staff-channel" && staffChannel)) return { ids, owner: false };
+  return { ids: [(await ctx.discord.getServer(guild)).owner], owner: true };
+}
+
 /** The Ping a role setting's mention, or "" (none set, or a role the server doesn't let anyone mention). */
 export async function rolePing(ctx: Ctx, guild: string, s: TicketSettings): Promise<string> {
   if (!s.pingRole) return "";
-  const role = (await ctx.discord.listRoles(guild).catch(() => [])).find(found => found.id === s.pingRole);
+  const role = (await ctx.discord.listRoles(guild).catch(orNull))?.find(found => found.id === s.pingRole);
   return role?.mentionable === false ? "" : roleMention(s.pingRole);
 }
 
-/** Tell staff about a ticket: under its staff card in the staff channel, else (none, or it refuses) in the ticket. */
-export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, inStaff: Message, inTicket: Message = inStaff, purpose = "remind"): Promise<void> {
-  if (t.staff_channel_id && (await core.post({ guild: t.guild_id, channel: t.staff_channel_id, purpose }, inStaff)).ok) return;
-  await sendIn(ctx, core, t, inTicket);
+/** Who a ping reaches and where: its mentions (or "Staff" when none may be named), whether they are the claimer, and whether it goes in the ticket. */
+export interface Reach { people: string; claimer: boolean; inTicket: boolean }
+
+/**
+ * The one place a ticket's staff are mentioned. A mention in a private thread adds the person to it, so it names only:
+ * - staff for the ticket's type right now (the claimer first with `claimer`, else its pinged; the owner when none is
+ *   left), and the staff who are left stay in `t.pinged`;
+ * - and, in the ticket itself, only those already in it.
+ * `role`: also the Ping a role mention (only the ping for a new ticket asks for it).
+ */
+async function reach(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: boolean, claimer: boolean, role: string): Promise<Reach> {
+  const pinged = await stillStaff(ctx, core, t.guild_id, t.pinged, t.type, PING_MAX);
+  if (pinged.length < t.pinged.length) await save(ctx, t, { pinged });
+  const holder = claimer && t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, t.type)) ? t.claimed_by : "";
+  const owner = pinged.length ? [] : [(await ctx.discord.getServer(t.guild_id)).owner];
+  const who = holder ? [holder] : [...pinged, ...owner];
+  return { people: mentions(inTicket ? who.filter(id => isIn(t, id)) : who, role) || TEXT.staffWord, claimer: !!holder, inTicket };
 }
 
-/** Ping a ticket's people (and the Ping a role role): the AI handed off, the member asked for a person. */
-export async function pingStaff(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: string = TEXT.needsPerson): Promise<void> {
-  const values = { people: mentions(t.pinged, await rolePing(ctx, t.guild_id, await core.settings(t.guild_id))), type: typeName(t), number: t.number };
-  await notify(ctx, core, t, { content: fill(TEXT.needsPerson, values), components: [joinClaimRow(t.number)] }, fill(inTicket, values), "staff");
+/**
+ * Tell staff about a ticket: under its staff card in the staff channel, else (none, or it refuses) in the ticket. `say`
+ * makes the message for the people it may name. A busy Discord throws, so the timer, job or event runs again later and
+ * nothing is moved into the ticket by mistake.
+ */
+export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, say: (here: Reach) => Message, how: { purpose?: string; claimer?: boolean; role?: string } = {}): Promise<void> {
+  const role = how.role ?? "", claimer = !!how.claimer;
+  if (t.staff_channel_id) {
+    const posted = await core.post({ guild: t.guild_id, channel: t.staff_channel_id, purpose: how.purpose ?? "staff" }, say(await reach(ctx, core, t, false, claimer, role)));
+    if (posted.ok) return;
+    if (posted.problem === "busy") throw new Error(posted.text);
+  }
+  await sendIn(ctx, core, t, say(await reach(ctx, core, t, true, claimer, role)));
+}
+
+/** Ping a ticket's people: the AI handed off (`role`: the Ping a role mention, when this is the new ticket's ping), or the member asked for a person. */
+export async function pingStaff(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: string = TEXT.needsPerson, role = ""): Promise<void> {
+  const values = (people: string) => ({ people, type: typeName(t), number: t.number });
+  await notify(ctx, core, t, here => (here.inTicket ? fill(inTicket, values(here.people)) : { content: fill(TEXT.needsPerson, values(here.people)), components: [joinClaimRow(t.number)] }), { role });
 }
 
 /** Into a ticket's thread (unarchived first: Discord adds nobody to an archived one) or channel. */
@@ -123,7 +155,7 @@ async function haveIt(ctx: Ctx, core: TicketsCore, t: Ticket, user: string): Pro
   if (t.kind === "thread") await letIn(ctx, t, user);
   await lockClaim(ctx, core, t, user);
   await refreshCards(ctx, core, t);
-  await sendIn(ctx, core, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: userMention(user) }));
+  await sendIn(ctx, core, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: named(t, user) }));
 }
 
 /** Claim, from either card: a conditional write, so two claims can't both win; the loser may take it over. */
@@ -196,7 +228,7 @@ export const move: Action = async (event, ctx, core, t) => {
   // Discord allows two renames in 10 minutes, and the bot renames only here.
   const rename = now - t.renamed_at > 10 * 60_000;
   const claimed = t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, to.id)) ? t.claimed_by : "";
-  const { ids } = await pingedFor(ctx, t.guild_id, to.id, !!t.staff_channel_id);
+  const { ids } = await pingedFor(ctx, core, t.guild_id, to.id, !!t.staff_channel_id);
   await save(ctx, t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: claimed, renamed_at: rename ? now : t.renamed_at });
   const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
   if (rename) await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).catch(() => undefined);
@@ -206,8 +238,7 @@ export const move: Action = async (event, ctx, core, t) => {
   }
   await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
   await refreshCards(ctx, core, t);
-  const people = mentions(ids, await rolePing(ctx, t.guild_id, s));
-  await notify(ctx, core, t, fill(TEXT.movedPing, { old, number: t.number, type: to.name, people }), undefined, "staff");
+  await notify(ctx, core, t, here => fill(TEXT.movedPing, { old, number: t.number, type: to.name, people: here.people }));
   await tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
 };
 
@@ -228,7 +259,9 @@ export async function memberCommand(event: CommandEvent, ctx: Ctx, core: Tickets
   }
   const members = adding ? [...new Set([...t.members, user])] : t.members.filter(id => id !== user);
   await save(ctx, t, { members, joined: t.joined.filter(id => id !== user) });
-  await ctx.reply(fill(adding ? TEXT.added : TEXT.removed, { user: userMention(user), by: userMention(event.user.id) }));
+  // Someone taken out is named in words: a mention would add them to the thread again.
+  const who = adding ? userMention(user) : escapeMarkdown(event.resolved?.users?.[user]?.name ?? TEXT.someone);
+  await ctx.reply(fill(adding ? TEXT.added : TEXT.removed, { user: who, by: userMention(event.user.id) }));
 }
 
 /** Ping me: the presser's pings on (or off) for every type they handle now. What to tell them. */

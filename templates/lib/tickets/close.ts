@@ -7,7 +7,7 @@ import { channelMention, fitText, privately, timestamp, userMention } from "../c
 import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { info, save, ticketIn, type Ticket } from "./store.ts";
-import { closedCard, closesAt, fill, inWindow, logCard, mentions, refreshCards, sendIn, tell, typeName } from "./cards.ts";
+import { closedCard, closesAt, fill, inWindow, logCard, named, refreshCards, sendIn, tell, typeName } from "./cards.ts";
 import { isTicketStaff, notify } from "./staff.ts";
 import { askToClose, setCheck } from "./timers.ts";
 import { copyFile } from "./transcript.ts";
@@ -32,6 +32,8 @@ export async function closeTicket(ctx: Ctx, core: TicketsCore, t: Ticket, how: C
   const closed = await save(ctx, t, {
     status: "closed", closed_by: how.by, closed_at: Date.now(), close_reason: fitText(how.reason, 200), outcome: how.outcome ?? "", close_asked_at: 0,
     solved_by_ai: how.solvedByAi ? 1 : t.solved_by_ai, rating: how.left ? -1 : t.rating,
+    // Closed from inside the ticket: whoever did it is there, so the closed card may name them.
+    extra: { ...t.extra, closedHere: how.reply || undefined },
   }, "open");
   if (!closed) return how.reply ? tell(ctx, TEXT.alreadyClosed).then(() => false) : false;
   const guild = t.guild_id, s = await core.settings(guild), shown = closedCard(t, s);
@@ -80,7 +82,7 @@ export const solvedByAi: Action = async (event, ctx, core, t) => {
 
 /** The close request's "Yes, close it": with the staff member's reason, else the member's word. */
 export const closeYes: Action = async (event, ctx, core, t) => {
-  await closeTicket(ctx, core, t, { by: event.user.id, reason: t.close_reason || fill(TEXT.saidSorted, { opener: userMention(t.opener_id) }), reply: true });
+  await closeTicket(ctx, core, t, { by: event.user.id, reason: t.close_reason || fill(TEXT.saidSorted, { opener: t.opener_name }), reply: true });
 };
 
 /** "I still need help": the request is off, it waits on staff again, and they're pinged. */
@@ -88,8 +90,7 @@ export const stillNeed: Action = async (event, ctx, core, t) => {
   await save(ctx, t, { close_asked_at: 0, close_reason: "", last_side: "member", last_at: Date.now(), reminders: 0 });
   await ctx.reply(TEXT.staysOpen);
   await refreshCards(ctx, core, t);
-  const ping = fill(TEXT.needsPerson, { people: mentions(t.claimed_by ? [t.claimed_by] : t.pinged), type: typeName(t), number: t.number });
-  await notify(ctx, core, t, ping, ping, "staff");
+  await notify(ctx, core, t, here => fill(TEXT.needsPerson, { people: here.people, type: typeName(t), number: t.number }), { claimer: true });
   await setCheck(ctx, core, t);
 };
 
@@ -121,12 +122,11 @@ export const reopen: Action = async (event, ctx, core, t) => {
   else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "send", "history", "attach", "embed"] }).catch(() => undefined);
   await core.timers.cancel({ guild: t.guild_id, kind: "after", key: String(t.number) });
   if (before.closed_message_id) await ctx.discord.edit(before.closed_message_id, closedCard(before, s, Infinity), t.channel_id).catch(() => undefined);
-  const line = fill(TEXT.reopened, { user: userMention(event.user.id) });
+  const line = fill(TEXT.reopened, { user: event.channel === t.channel_id ? userMention(event.user.id) : named(t, event.user.id) });
   if (event.channel === t.channel_id) await ctx.reply(line);
   else if (await sendIn(ctx, core, t, line)) await tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) }));
   await refreshCards(ctx, core, t);
-  const ping = fill(TEXT.reopenedPing, { people: mentions(t.claimed_by ? [t.claimed_by] : t.pinged), type: typeName(t), number: t.number, user: userMention(event.user.id) });
-  await notify(ctx, core, t, ping, ping, "staff");
+  await notify(ctx, core, t, here => fill(TEXT.reopenedPing, { people: here.people, type: typeName(t), number: t.number, user: here.inTicket ? named(t, event.user.id) : userMention(event.user.id) }), { claimer: true });
   await setCheck(ctx, core, t, s);
 };
 

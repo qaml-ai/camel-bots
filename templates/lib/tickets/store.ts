@@ -42,6 +42,8 @@ export type Extra = {
   files?: string[]; tooBig?: string[];
   /** The opener was timed out when it opened. */
   timedOut?: boolean;
+  /** It was closed from inside the ticket (by someone who is in it). */
+  closedHere?: boolean;
   /** The AI's cards, by message id, so "I need a person" can take their buttons off. */
   ai?: Record<string, string>;
 };

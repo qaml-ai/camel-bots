@@ -2,7 +2,7 @@
 // closed card and the transcript's log card, each drawn from a ticket's row (core's `card`). Change the look here; the
 // words are TEXT in config.ts. `refreshCards` redraws a ticket's two cards after a change; `sendIn` posts in a ticket.
 import type { BotFile, Ctx, LayoutMessage, Message, Row } from "camel-bots";
-import { COLORS, card, channelMention, errorText, fillTemplate, fitText, privately, timestamp, userMention } from "../core/index.ts";
+import { COLORS, card, channelMention, errorText, fillTemplate, fitText, isBusy, privately, timestamp, userMention } from "../core/index.ts";
 import { CLOSED_WINDOW, PRIORITIES, TEXT, TICKET_TYPES, type Panel, type TicketType } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, info, save, type Ticket } from "./store.ts";
@@ -17,8 +17,18 @@ export const mentions = (ids: readonly string[], role = "") => [...ids.map(userM
 export const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 /** A sentence with its full stop: "Refund sent" → "Refund sent." */
 export const sentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
-/** Mentions typed into forms are shown, never pinged: a zero-width space after the "<" (and the "@"). */
+/** Mentions typed into forms, reasons, outcomes and summaries are shown, never pinged: a zero-width space after the "<" (and the "@"). */
 export const noPings = (text: string) => text.replace(/<@/g, "<​@").replace(/@(everyone|here)/g, "@​$1");
+/** Whether naming someone in the ticket adds nobody to it: they are in it, or it is a channel (a mention adds no one there). */
+export const isIn = (t: Pick<Ticket, "kind" | "opener_id" | "members" | "joined" | "helpers">, user: string) =>
+  t.kind === "channel" || [t.opener_id, ...t.members, ...t.joined, ...t.helpers].includes(user);
+/** Who a message in the ticket may mention: them, or the word "Staff" for someone who isn't in it yet. */
+export const named = (t: Ticket, user: string) => (isIn(t, user) ? userMention(user) : TEXT.staffWord);
+/** For a `.catch`: null for a Discord error that is a plain "no". A busy one is thrown again, so the run happens later. */
+export const orNull = (error: unknown): null => {
+  if (isBusy(error)) throw error;
+  return null;
+};
 /** A private answer to a click or command. */
 export const tell = async (ctx: Ctx, text: string) => void (await ctx.reply(privately(text)));
 /** Today, as the AI budget counts days (UTC). */
@@ -141,9 +151,9 @@ function notesBlock(t: Ticket): string {
 /** How a closed ticket ended, for the closed staff card and the log card. */
 function endLines(t: Ticket): string[] {
   return [
-    t.close_reason ? fill(TEXT.reason, { reason: sentence(t.close_reason) }) : "", t.outcome ? fill(TEXT.outcome, { outcome: t.outcome }) : "",
+    t.close_reason ? fill(TEXT.reason, { reason: noPings(sentence(t.close_reason)) }) : "", t.outcome ? fill(TEXT.outcome, { outcome: noPings(t.outcome) }) : "",
     t.rating > 0 ? fill(TEXT.rated, { stars: stars(t.rating), user: userMention(t.opener_id) }) : "", t.rating_note ? `> ${noPings(fitText(t.rating_note, 500))}` : "",
-    t.summary ? fill(TEXT.summary, { summary: t.summary }) : "",
+    t.summary ? fill(TEXT.summary, { summary: noPings(t.summary) }) : "",
   ];
 }
 
@@ -201,13 +211,13 @@ export const closeRequest = (n: number, text: string) =>
 export function closedCard(t: Ticket, s: TicketSettings, now = Date.now()): LayoutMessage {
   const open = inWindow(t, s, now), n = t.number;
   const asks = open && s.ratings && typeOf(t.type)?.rating !== false && t.rating >= 0;
-  const by = userMention(t.closed_by);
-  const said = !t.closed_by ? sentence(t.close_reason) : t.close_reason ? fill(TEXT.closedByReason, { user: by, reason: sentence(t.close_reason) }) : fill(TEXT.closedByOnly, { user: by });
+  const by = t.extra.closedHere ? userMention(t.closed_by) : named(t, t.closed_by), reason = noPings(sentence(t.close_reason));
+  const said = !t.closed_by ? reason : t.close_reason ? fill(TEXT.closedByReason, { user: by, reason }) : fill(TEXT.closedByOnly, { user: by });
   const rate = !asks ? null : t.rating > 0 ? row(button(`tickets:rnote:${n}`, TEXT.addComment, "💬", "secondary", "tickets-rating"))
     : row(...[1, 2, 3, 4, 5].map(stars => button(`tickets:rate:${n}:${stars}`, "★".repeat(stars))));
   return card({
     title: TEXT.closedCard, color: COLORS.muted,
-    text: [said, t.outcome ? fill(TEXT.outcome, { outcome: t.outcome }) : "", asks ? (t.rating > 0 ? fill(TEXT.thanksRating, { stars: stars(t.rating) }) : TEXT.rateAsk) : ""],
+    text: [said, t.outcome ? fill(TEXT.outcome, { outcome: noPings(t.outcome) }) : "", asks ?(t.rating > 0 ? fill(TEXT.thanksRating, { stars: stars(t.rating) }) : TEXT.rateAsk) : ""],
     rows: [rate, open ? row(button(`tickets:reopen:${n}`, TEXT.reopen, "🔓"), button(`tickets:copy:${n}`, TEXT.getCopy, "📄")) : null],
     footer: open ? fill(TEXT.window, { when: timestamp(t.closed_at + windowMs(t, s)) }) : fill(TEXT.closedLast, { when: timestamp(t.closed_at) }),
   });
@@ -251,11 +261,12 @@ export async function markGone(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<
   await core.emit("tickets:closed", { guild: t.guild_id, ticket: info(t), by: "", reason: TEXT.deletedReason });
 }
 
-/** Post in a ticket's thread or channel (the bot's own, so not through core.post): its message's id, or null. */
+/** Post in a ticket's thread or channel (the bot's own, so not through core.post): its message's id, or null. A busy Discord throws, so it runs again later. */
 export async function sendIn(ctx: Ctx, core: TicketsCore, t: Ticket, message: Message): Promise<string | null> {
   try {
     return (await ctx.discord.send(t.channel_id, message)).id;
   } catch (error) {
+    if (isBusy(error)) throw error;
     core.log(`ticket #${t.number}: not sent in its ${t.kind}: ${errorText(error)}`);
     if (isGone(error) && t.status === "open") await markGone(ctx, core, t);
     return null;

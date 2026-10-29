@@ -286,6 +286,8 @@ export const TEXT = {
   ticketStaff: "Ticket staff",
   closedPrivately: "Closed.",
   asked: "Asked. It closes by itself {when} if nobody writes.",
+  staffWord: "Staff",
+  someone: "Someone",
   added: "➕ {user} was added to this ticket by {by}.",
   removed: "➖ {user} was taken out of this ticket by {by}.",
   isOpener: "That's who opened this ticket. Close it instead.",

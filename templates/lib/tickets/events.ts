@@ -5,7 +5,7 @@
 import { fitText, type Listener } from "../core/index.ts";
 import type { SETTINGS } from "./settings.ts";
 import { getTicket, save } from "./store.ts";
-import { mentions, refreshCards } from "./cards.ts";
+import { refreshCards } from "./cards.ts";
 import { openTicket } from "./open.ts";
 import { closeTicket } from "./close.ts";
 import { notify } from "./staff.ts";
@@ -38,7 +38,6 @@ export const LISTENERS: On = {
 
   "tickets:ping": async (data, ctx, core) => {
     const t = await getTicket(ctx, data.guild, data.number);
-    const line = t && `🔔 ${mentions(t.claimed_by ? [t.claimed_by] : t.pinged)}, ${data.text}`;
-    if (t && line) await notify(ctx, core, t, line, line, "staff");
+    if (t) await notify(ctx, core, t, here => `🔔 ${here.people}, ${data.text}`, { claimer: true });
   },
 };

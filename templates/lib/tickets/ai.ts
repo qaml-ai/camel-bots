@@ -8,7 +8,7 @@ import { AI_ANSWER_AT, AI_INSTRUCTIONS, AI_MAX_ANSWERS, BURST, BURST_MS, FAQ, TE
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getFaq, getState, getTicket, save, saveFaq, saveState, type State, type Ticket } from "./store.ts";
 import { aiCard, fill, refreshCards, sendIn, today, typeName, typeOf } from "./cards.ts";
-import { pingStaff } from "./staff.ts";
+import { pingStaff, rolePing } from "./staff.ts";
 import { setCheck } from "./timers.ts";
 
 /** The most of the FAQ the AI reads, in characters. */
@@ -68,7 +68,8 @@ export async function handOff(ctx: Ctx, core: TicketsCore, t: Ticket, said: stri
   const asked = held || ping ? { asked_at: t.asked_at || now, last_side: "member" as const, last_at: now, reminders: 0 } : {};
   await save(ctx, t, { ai_state: "off", ...asked });
   if (said) await sendIn(ctx, core, t, said);
-  if (ping || held) await pingStaff(ctx, core, t, held && !ping ? TEXT.waiting : TEXT.needsPerson);
+  // The held first ping is the new ticket's, so it carries the Ping a role mention.
+  if (ping || held) await pingStaff(ctx, core, t, held && !ping ? TEXT.waiting : TEXT.needsPerson, held ? await rolePing(ctx, t.guild_id, await core.settings(t.guild_id)) : "");
   await setCheck(ctx, core, t);
   await refreshCards(ctx, core, t);
 }

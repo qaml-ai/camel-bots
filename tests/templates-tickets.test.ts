@@ -641,7 +641,7 @@ test("48-51: reminders by priority, the close request for a quiet ticket and its
     ok(await openSupport(rig, panelId));
     MEMBERS.set(IDS.bo, null);
     await fire(rig, 2, Number(ticket(rig, 2).opened_at) + 3_600_000);
-    assert.deepEqual([ticket(rig, 2).status, ticket(rig, 2).close_reason], ["closed", "Closed because <@300000000000000002> left the server."]);
+    assert.deepEqual([ticket(rig, 2).status, ticket(rig, 2).close_reason], ["closed", "Closed because Bo left the server."]);
     // With no staff channel, the reminder is in the ticket.
     MEMBERS.clear();
     set(rig, { staffRoles: [IDS.roleA], maxOpen: 5 });
