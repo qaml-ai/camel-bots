@@ -331,3 +331,251 @@ test("points leave on the bus at a round's end, for scorers only; staff changes 
     assert.equal(logged(given, /\[probe\] points/).length, 0);
   } finally { rig.close(); }
 });
+
+/** Seven written questions: one dated, one with two equal options, one giving its answer away, and four good ones. */
+const WRITTEN = { qs: [
+  { q: "Which volcano is currently the most active in Hawaii?", a: "Kilauea", w: ["Mauna Loa", "Haleakala", "Mauna Kea"], d: "e", why: "x" },
+  { q: "What is molten rock under the ground called?", a: "Magma", w: ["Lava", "Lava", "Basalt"], d: "e", why: "x" },
+  { q: "Mount Vesuvius erupted onto which city, Pompeii or Rome?", a: "Pompeii", w: ["Rome", "Naples", "Capua"], d: "m", why: "x" },
+  { q: "What is molten rock called once it reaches the surface?", a: "Lava", w: ["Magma", "Ash", "Pumice"], d: "e", why: "Magma becomes lava at the surface." },
+  { q: "Which country has Mount Fuji?", a: "Japan", w: ["China", "Korea", "Philippines"], d: "e", why: "Fuji is Japan's highest peak." },
+  { q: "What is the ring of volcanoes around the Pacific called?", a: "Ring of Fire", w: ["Ring of Ash", "Pacific Belt", "Fire Line"], d: "m", why: "It circles the Pacific Ocean." },
+  { q: "Which gas makes up most volcanic gas?", a: "Water vapor", w: ["Helium", "Neon", "Ozone"], d: "h", why: "Steam is the main volcanic gas." },
+] };
+
+test("AI questions: written in a timer, checked by code and six AI checks, cached bot-wide; the topic check, caps and failures (scenarios 23-27)", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  let wrote = 0;
+  rig.ai = async () => { wrote++; return { text: "", json: WRITTEN }; };
+  // The topic is fine; every check passes but "correct" for the Ring of Fire question.
+  rig.decide = decideWith((state, question) => (question === "correct" && String(state.question).includes("ring of volcanoes") ? 0.3 : 0.97));
+  try {
+    // 23: the command answers at once; ctx.ai writes in the gen timer; the 3 that pass are cached and asked.
+    const play = await rig.command("trivia play", { topic: "volcanoes", questions: 3 }, { user: bo });
+    assert.match(reply(play), /## Trivia about volcanoes[\s\S]*I'm writing the questions now\. The first one comes in about 20 seconds\./);
+    assert.equal(wrote, 0, "never in the command");
+    const gen = ok(await rig.alarm());
+    assert.equal(wrote, 1);
+    assert.match(textOf(edits(gen)[0]!.message), /The first question comes <t:\d+:R>\./);
+    const cached = rig.query<{ question: string }>("select question from trivia_questions where guild_id = '' and topic = 'volcanoes'").map(row => row.question);
+    assert.deepEqual(cached.sort(), ["What is molten rock called once it reaches the surface?", "Which country has Mount Fuji?", "Which gas makes up most volcanic gas?"]);
+    const keys = rig.query<{ qkey: string }>("select qkey from trivia_round_questions where channel_id = ?", IDS.general);
+    assert.equal(keys.length, 3);
+    assert.ok(keys.every(row => row.qkey.startsWith("a:")));
+    const first = await fireUntil(rig, asksQuestion(1));
+    assert.match(textOf(sends(first)[0]!.message), /Question 1 of 3 · volcanoes/);
+    await rig.command("trivia stop", {}, { user: bo });
+
+    // 24: a topic the check refuses: no round, no writing.
+    rig.decide = decideWith(0.1);
+    assert.equal(reply(await rig.command("trivia play", { topic: "something rude" })), "I can't make questions about that topic. Try another one.");
+    assert.equal(wrote, 1);
+
+    // 25: the day's AI rounds used up.
+    rig.exec("insert into trivia_usage (guild_id, date, ai_rounds, ai_checks) values (?, ?, 20, 0) on conflict (guild_id, date) do update set ai_rounds = 20", IDS.guildA, new Date().toISOString().slice(0, 10));
+    assert.equal(reply(await rig.command("trivia play", { topic: "rivers" })), "This server has used its 20 AI rounds for today. Pick a category instead, or try again tomorrow.");
+    setTrivia(rig, { aiRounds: 0 });
+    assert.equal(reply(await rig.command("trivia play", { topic: "rivers" })), "AI rounds are off in this server. Pick a category instead.");
+    // A topic that names a category plays the bank.
+    assert.match(reply(await rig.command("trivia play", { topic: "movies" }, { channel: IDS.levels })), /## Film & TV trivia/);
+
+    // 26: another server's round on the same topic uses the cache: no writing.
+    rig.decide = decideWith(0.97);
+    for (let n = 0; n < 5; n++) {
+      rig.exec(`insert into trivia_questions (guild_id, id, source, topic, language, category, difficulty, kind, question, answer, also, wrong, why, at)
+        values ('', ?, 'ai', 'volcanoes', 'English', '', 'e', 'any', ?, ?, '[]', ?, 'x', 0)`, 100 + n, `Cached volcano question ${n}?`, `Answer ${n}`, JSON.stringify([`W${n}a`, `W${n}b`, `W${n}c`]));
+    }
+    ok(await rig.command("trivia play", { topic: "Volcanoes", questions: 5 }, { guild: IDS.guildB, channel: IDS.otherGeneral }));
+    await fireUntil(rig, () => rig.query("select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length > 0);
+    assert.equal(wrote, 1);
+    assert.equal(rig.query("select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length, 5);
+
+    // 27: the AI fails: the lobby says so and Mixed bank questions follow.
+    rig.ai = async () => { throw new Error("the model didn't answer in time"); };
+    setTrivia(rig, { aiRounds: 20 }, IDS.guildA);
+    rig.exec("delete from trivia_usage");
+    rig.exec("delete from trivia_questions where guild_id = ''");
+    await rig.command("trivia stop", {}, { channel: IDS.levels });
+    await rig.command("trivia play", { topic: "volcanoes" }, { user: cy, channel: IDS.levels });
+    const failed = await fireUntil(rig, run => edits(run).some(edit => /couldn.t write/.test(textOf(edit.message))));
+    assert.match(textOf(edits(failed).find(edit => /couldn.t write/.test(textOf(edit.message)))!.message), /I couldn't write good questions about “volcanoes” this time, so this round uses Mixed questions\./);
+    assert.ok(rig.query<{ qkey: string }>("select qkey from trivia_round_questions where channel_id = ?", IDS.levels).every(row => row.qkey.startsWith("b:")));
+  } finally { rig.close(); }
+});
+
+const settingsPanel = async (rig: TemplateRig) => rig.lastMessageId(await rig.command("settings"));
+const nextDue = (rig: TemplateRig, kind: string) => rig.query<{ due: number }>("select due from core_timers where module = 'trivia' and kind = ?", kind)[0]?.due;
+const postsDaily = (day: number) => (run: Run) => sends(run).some(send => textOf(send.message).includes(`Day ${day} ·`));
+
+test("the daily question: armed by /settings, one try, streaks, yesterday closed, Notify me, the time zone (scenarios 28-32)", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    // 28: staff pick the channel: the timer is for the next 18:00 UTC; it posts Day 1 there.
+    const panel = await settingsPanel(rig);
+    ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
+    const due = new Date(nextDue(rig, "daily")!);
+    assert.deepEqual([due.getUTCHours(), due.getUTCMinutes()], [18, 0]);
+    assert.ok(due.getTime() > Date.now() && due.getTime() <= Date.now() + 86_400_000);
+    // 31: Ada asks to be told before it posts.
+    assert.equal(reply(await rig.click("trivia:notify", { user: ada })), "Done. I'll mention you when each daily question posts. Press 🔔 again to stop.");
+    const day1 = await fireUntil(rig, postsDaily(1));
+    const card1 = sends(day1).find(send => send.channel === IDS.levels)!;
+    assert.match(textOf(card1.message), /## Question of the day\n-# Day 1 · [^·]+ · (Easy|Medium|Hard)\n### .+[\s\S]*One try each, and only you see how you did\. Closes <t:\d+:R>\./);
+    assert.match(textOf(card1.message), new RegExp(`For <@${IDS.ada}>, who asked to be told\\.`));
+    const today = JSON.parse(rig.query<{ snap: string }>("select snap from trivia_daily where day = 1")[0]!.snap) as { right: number; options: string[] };
+
+    // 29: right on day 1, then on day 2: a 2-day streak for 110 points; a second try is refused.
+    assert.match(reply(await rig.click(`trivia:d:1:${today.right}`, { user: ada })), /^Right! The answer is \*\*.+\*\*\. That's 100 points\. 1 of 1 have it right so far\.$/);
+    assert.match(reply(await rig.click(`trivia:d:1:${today.right}`, { user: ada })), /^You've answered today's question\. The next one comes <t:\d+:R>\.$/);
+    assert.match(reply(await rig.click(`trivia:d:1:${today.right === 0 ? 1 : 0}`, { user: bo })), /^Not this time\. The answer is \*\*.+\*\*\. Try again tomorrow\.$/);
+    const day2 = await fireUntil(rig, postsDaily(2));
+    // 30: day 1's card is closed with how many got it.
+    const closed = edits(day2).find(edit => edit.messageId === card1.id)!;
+    assert.match(textOf(closed.message), /## Yesterday's question\n-# Day 1 · [^\n]+\n### [\s\S]*The answer was \*\*.+\*\*\. 1 of 2 got it right\./);
+    assert.deepEqual(components(closed.message), []);
+    const second = JSON.parse(rig.query<{ snap: string }>("select snap from trivia_daily where day = 2")[0]!.snap) as { right: number };
+    assert.match(reply(await rig.click(`trivia:d:2:${second.right}`, { user: ada })), /That's 2 days in a row, for 110 points\./);
+    assert.equal(reply(await rig.click(`trivia:d:1:${today.right}`, { user: cy })), `This question has closed. Today's is in <#${IDS.levels}>.`);
+    assert.equal(points(rig, IDS.ada), 210);
+
+    // 32: the server's time zone and hour move the timer; a change of zone moves it again.
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify({ timezone: "America/New_York" }));
+    ok(await rig.click("core:s:set:trivia:dailyHour", { messageId: panel, values: ["20"] }));
+    const ny = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(nextDue(rig, "daily")!);
+    assert.equal(ny, "20");
+    ok(await rig.click("core:s:set:core:timezone", { messageId: panel, values: ["Europe/London"] }));
+    assert.equal(new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", hour: "numeric", hourCycle: "h23" }).format(nextDue(rig, "daily")!), "20");
+  } finally { rig.close(); }
+});
+
+test("leaderboards, weekly results, the champion role behind TRIVIA_CHAMPION (scenarios 33-34)", { skip, timeout: 120_000 }, async () => {
+  const { files } = await assembleTemplate(["trivia"]);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    await rig.command("help");
+    const now = periodsAt(Date.now(), "UTC"), last = periodsAt(Date.now() - 7 * 86_400_000, "UTC");
+    rig.exec("insert into trivia_scores (guild_id, user_id, name, points) values (?, ?, 'Ada', 300), (?, ?, 'Bo', 500)", IDS.guildA, IDS.ada, IDS.guildA, IDS.bo);
+    rig.exec("insert into trivia_periods (guild_id, period, user_id, points) values (?, ?, ?, 300), (?, ?, ?, 500)", IDS.guildA, now.week, IDS.ada, IDS.guildA, last.week, IDS.bo);
+    // 33: this week lists Ada only; all time both, Bo first.
+    const week = await rig.command("trivia scores");
+    assert.match(textOf(lastMessage(week)), /## Trivia leaderboard\n-# This week · since Monday\n\*\*1\.\*\* Ada · 300 points[\s\S]*-# 1 player this week/);
+    assert.doesNotMatch(textOf(lastMessage(week)), /Bo/);
+    const all = await rig.click("trivia:top:a:0", { messageId: rig.lastMessageId(week) });
+    assert.match(textOf(lastMessage(all)), /-# All time\n\*\*1\.\*\* Bo · 500 points\n\*\*2\.\*\* Ada · 300 points/);
+    assert.match(reply(await rig.click("trivia:me", { user: ada })), /This week you have \*\*300 points\*\* \(#1 of 1\)\. In all you have \*\*300 points\*\* \(#2\)\./);
+    assert.match(reply(await rig.click("trivia:me", { user: cy })), /^## Your trivia\nYou have no trivia points yet\. Play a round with `\/play`/);
+
+    // 34: weekly results on Monday a minute before the daily hour, with mentions; no roles asked for or changed.
+    assert.equal(rig.version.manifest.roles, undefined);
+    const panel = await settingsPanel(rig);
+    ok(await rig.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
+    const weekDue = new Date(nextDue(rig, "week")!);
+    assert.deepEqual([weekDue.getUTCDay(), weekDue.getUTCHours(), weekDue.getUTCMinutes()], [1, 17, 59]);
+    // The week that just ended is the one the timer reports: move the points there.
+    const reported = periodsAt(weekDue.getTime() - 86_400_000, "UTC").week;
+    rig.exec("delete from trivia_periods");
+    rig.exec("insert into trivia_periods (guild_id, period, user_id, points) values (?, ?, ?, 500), (?, ?, ?, 300)", IDS.guildA, reported, IDS.bo, IDS.guildA, reported, IDS.ada);
+    const results = await fireUntil(rig, run => sends(run).some(send => /Last week's trivia champions/.test(textOf(send.message))), 12);
+    assert.match(textOf(sends(results).find(send => /champions/.test(textOf(send.message)))!.message), new RegExp(`## Last week's trivia champions\\n🥇 <@${IDS.bo}> · 500 points\\n🥈 <@${IDS.ada}> · 300 points\\n-# 2 people played\\. A new week has started\\.`));
+    assert.ok(!results.calls.some(call => call.method === "addRole"));
+  } finally { rig.close(); }
+  // With TRIVIA_CHAMPION on: roles asked for, and the role moves from last week's holder to the new winner.
+  const champion = { ...files, "lib/trivia/config.ts": files["lib/trivia/config.ts"]!.replace("export const TRIVIA_CHAMPION = false;", "export const TRIVIA_CHAMPION = true;") };
+  const on = await TemplateRig.start(champion, pool);
+  try {
+    assert.equal(on.version.manifest.roles, true);
+    const panel = await settingsPanel(on);
+    ok(await on.click("core:s:set:trivia:championRole", { messageId: panel, values: [IDS.roleA] }));
+    ok(await on.click("core:s:set:trivia:dailyChannel", { messageId: panel, values: [IDS.levels] }));
+    const reported = periodsAt(nextDue(on, "week")! - 86_400_000, "UTC").week;
+    on.exec("insert into trivia_weeks (guild_id, period, posted, winner_id) values (?, 'w2000-01', 1, ?)", IDS.guildA, IDS.ada);
+    on.roles.set(IDS.ada, new Set([IDS.roleA]));
+    on.exec("insert into trivia_periods (guild_id, period, user_id, points) values (?, ?, ?, 400)", IDS.guildA, reported, IDS.cy);
+    const results = await fireUntil(on, run => sends(run).some(send => /champions/.test(textOf(send.message))), 12);
+    assert.match(textOf(sends(results).find(send => /champions/.test(textOf(send.message)))!.message), new RegExp(`<@${IDS.cy}> has the .+ role this week\\.`));
+    assert.ok(!on.roles.get(IDS.ada)?.has(IDS.roleA) && on.roles.get(IDS.cy)?.has(IDS.roleA));
+  } finally { on.close(); }
+});
+
+test("staff: the server's own questions (add, import, remove, bench, keep), reports, points (scenarios 35-38)", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    // 35: the add form: two wrong options are refused; three are stored, and an Our questions round asks it.
+    const card = await rig.command("trivia questions");
+    assert.match(reply(card), /## This server's questions\nYou have no questions yet\. Add one, or import a file of them\./);
+    assert.deepEqual(components(lastMessage(card)).map(component => [component.customId, component.modal ?? null]), [["trivia:q:add", "trivia-add"], ["trivia:q:import", "trivia-import"]]);
+    const add = (fields: Record<string, string>) => rig.click("trivia:q:add", { modal: "trivia-add", fields, messageId: rig.lastMessageId(card) });
+    assert.equal(reply(await add({ question: "Who founded this server?", answer: "Mochi", wrong: "Bo\nCy" })), "Give three wrong options, or leave them empty.");
+    assert.equal(reply(await add({ question: "Who founded this server?", answer: "Mochi", wrong: "Bo\nCy\nMochi" })), "One of the wrong options is the right answer.");
+    assert.equal(reply(await add({ question: "Who founded this server?", answer: "Mochi", wrong: "Bo\nCy\nDee", category: "Server history" })), "Added question 1. It plays in Our questions rounds.");
+    assert.equal(reply(await add({ question: "Who founded this server?", answer: "Mochi" })), "That question is in your list already (question 1).");
+    assert.equal(reply(await add({ question: "What is our mascot?", answer: "A camel" })), "Added question 2. It's asked typed only, since it has no wrong options.");
+    const own = await rig.command("trivia play", { category: "own" });
+    assert.match(reply(own), /## Trivia with our questions/);
+    assert.deepEqual(rig.query<{ qkey: string }>("select qkey from trivia_round_questions order by qkey").map(row => row.qkey), ["q:1", "q:2"]);
+    await rig.command("trivia stop");
+
+    // 36: import: the file's lines (as planImport reads them; the rig serves no files, so a real file is unreadable here).
+    const plan = planImport("question|answer|wrong|wrong|wrong\nWhat color is our logo?|Orange|Red|Blue|Green\nWho runs events?|Bo;Bobby\nWhat is 2+2?|4|3|5\nWho founded this server?|Mochi\nOur birthday month?|May|June|July|April|Server history", ["Who founded this server?"]);
+    assert.equal(plan.reply, "Imported 3 questions. Skipped 2.\nLine 4 has two wrong options, so give three or none.\nLine 5 is in your list already.");
+    assert.deepEqual(plan.adding.map(item => [item.question, item.answer, item.also, item.wrong.length, item.category]), [
+      ["What color is our logo?", "Orange", [], 3, ""], ["Who runs events?", "Bo", ["Bobby"], 0, ""], ["Our birthday month?", "May", [], 3, "Server history"],
+    ]);
+    assert.equal(planImport('"Which, of these?",Yes,No,Maybe,Never', []).adding[0]!.question, "Which, of these?");
+    assert.equal(reply(await rig.click("trivia:q:import", { modal: "trivia-import", messageId: rig.lastMessageId(card) })), "I couldn't read that file. Use a .txt or .csv file under 1 MB.");
+
+    // 37: two people's reports bench a question in this server; it isn't picked again; the card shows it.
+    await startRound(rig, { category: "sci", questions: 3 });
+    const reportKey = rig.query<{ qkey: string }>("select qkey from trivia_round_questions where n = 1")[0]!.qkey;
+    const end = await rig.command("trivia stop", {}, { user: bo });
+    const select = components(lastMessage(end)).find(component => String(component.customId).startsWith("trivia:report:"))!;
+    assert.equal(reply(await rig.click(String(select.customId), { values: [reportKey], user: bo })), "Thanks. Staff will see it in `/questions`.");
+    assert.equal(reply(await rig.click(String(select.customId), { values: [reportKey], user: cy })), "Thanks. I've taken that question out of this server's rounds until staff look at it.");
+    const benchedCard = await rig.command("trivia questions");
+    assert.match(reply(benchedCard), /\*\*1 benched\.\*\* People reported them/);
+    for (let n = 0; n < 4; n++) {
+      await rig.command("trivia play", { category: "sci" }, { user: bo });
+      assert.ok(!rig.query<{ qkey: string }>("select qkey from trivia_round_questions").some(row => row.qkey === reportKey));
+      await rig.command("trivia stop", {}, { user: bo });
+    }
+    const view = await rig.click("trivia:q:bench", { values: [reportKey], messageId: rig.lastMessageId(benchedCard) });
+    assert.match(textOf(lastMessage(view)), /The answer is \*\*.+\*\*\. Wrong options: .+\.[\s\S]*Reported by 2 people\./);
+    assert.match(textOf(lastMessage(await rig.click(`trivia:q:keep:${reportKey}`, { messageId: rig.lastMessageId(benchedCard) }))), /Kept\. It's back in rounds\./);
+    // One report from the owner benches at once.
+    assert.match(reply(await rig.click(String(select.customId), { values: ["q:2"], user: ada })), /taken that question out/);
+    assert.match(textOf(lastMessage(await rig.click("trivia:q:remove:0", { values: ["2"], messageId: rig.lastMessageId(benchedCard) }))), /Removed question 2\./);
+
+    // 38: points: give 500 to Bo (all time and this week), take, reset; amounts and bots checked.
+    assert.equal(reply(await rig.command("trivia points", { action: "give", member: IDS.bo, amount: 0 })), "Give an amount from 1 to 100,000.");
+    const before = points(rig, IDS.bo);
+    assert.match(reply(await rig.command("trivia points", { action: "give", member: IDS.bo, amount: 500 })), new RegExp(`^<@${IDS.bo}> has ${(before + 500).toLocaleString("en-US")} points now \\(\\d[\\d,]* this week\\)\\.$`));
+    assert.equal(points(rig, IDS.bo), before + 500);
+    assert.ok(rig.query<{ points: number }>("select points from trivia_periods where user_id = ? and period = ?", IDS.bo, periodsAt(Date.now(), "UTC").week)[0]!.points >= 500);
+    ok(await rig.command("trivia points", { action: "take", member: IDS.bo, amount: 100_000 }));
+    assert.equal(points(rig, IDS.bo), 0);
+    assert.equal(reply(await rig.command("trivia points", { action: "reset", member: IDS.bo })), `<@${IDS.bo}>'s trivia points and streaks are reset.`);
+    const confirm = await rig.command("trivia points", { action: "reset" });
+    assert.match(reply(confirm), /## Reset everyone's trivia points\?[\s\S]*This can't be undone\./);
+    assert.match(textOf(lastMessage(await rig.click("trivia:reset-all", { messageId: rig.lastMessageId(confirm) }))), /Trivia points reset for \d+ members\./);
+    assert.equal((await rig.command("trivia points", { action: "give", member: IDS.bo, amount: 5 }, { user: bo })).outcome.reason, "refused");
+  } finally { rig.close(); }
+});
+
+test("the games combo: grouped names, history and no other flags, the hot path, command budgets (scenarios 46, 49, 50)", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["games"], pool);
+  try {
+    const manifest = rig.version.manifest;
+    assert.deepEqual((manifest.commands ?? []).filter(command => command.group).map(command => `${command.group} ${command.name}`).sort(),
+      ["count restore", "count stats", "fun coinflip", "fun pick", "fun roll", "trivia play", "trivia points", "trivia questions", "trivia scores", "trivia stop"]);
+    assert.equal(manifest.history, true);
+    for (const flag of ["edits", "messages", "moderation", "roles", "channels", "members", "manageChannels"] as const) assert.equal(manifest[flag], undefined, flag);
+    // 49: a plain message in a channel with no round and no counting: core's two queries and trivia's one, no Discord call.
+    await rig.command("help");
+    const plain = await rig.message("hello everyone", { user: bo });
+    ok(plain);
+    assert.equal(plain.sql.length, 3, plain.sql.join("\n"));
+    assert.deepEqual(plain.calls, []);
+    // In the combo, copy names grouped commands.
+    assert.match(reply(await rig.click("trivia:me", { user: cy })), /`\/trivia play`/);
+  } finally { rig.close(); }
+});

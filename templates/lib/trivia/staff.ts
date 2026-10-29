@@ -35,7 +35,7 @@ export async function questionsCard(ctx: Ctx, guild: string, page: number, notic
     options: await Promise.all(benched.map(async row => ({ label: fitText((await questionByKey(ctx, guild, row.qkey))?.q ?? row.qkey, 100), value: row.qkey }))),
   }] } : null;
   return card({
-    title: COPY.ownTitle, ephemeral: true,
+    title: COPY.ownTitle,
     text: [
       notice ?? "", total ? COPY.ownCount(total) : COPY.ownNone, benched.length ? COPY.ownBenched(benched.length) : "",
       rows.map(row => COPY.ownLine(row.id, fitText(row.question, 80), fitText(row.answer, 40), row.state === "benched")).join("\n"),
@@ -49,7 +49,7 @@ async function benchedCard(ctx: Ctx, guild: string, key: string): Promise<Layout
   const question = await questionByKey(ctx, guild, key);
   const [reports] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_reports where guild_id = ? and qkey = ?", guild, key);
   return card({
-    title: COPY.ownTitle, ephemeral: true,
+    title: COPY.ownTitle,
     text: question ? COPY.benchedView(question.q, question.a, question.wrong.join(", "), reports?.count ?? 0) : [key],
     rows: [{ type: "row", components: [
       { type: "button", customId: `trivia:q:keep:${key}`, label: COPY.keepButton, style: "success" },
@@ -238,7 +238,7 @@ export async function pointsCommand(event: CommandEvent, ctx: Ctx, core: TriviaC
 export async function resetAll(event: InteractionEvent, ctx: Ctx, guild: string): Promise<void> {
   const { changes } = await ctx.sql.exec("delete from trivia_scores where guild_id = ?", guild);
   await ctx.sql.exec("delete from trivia_periods where guild_id = ?", guild);
-  const done = card({ text: COPY.resetAllDone(changes), color: COLORS.good, ephemeral: true });
+  const done = card({ text: COPY.resetAllDone(changes), color: COLORS.good });
   if (event.message) await ctx.discord.edit(event.message.id, done);
   else await ctx.reply(done);
 }
