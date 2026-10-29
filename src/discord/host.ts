@@ -404,9 +404,26 @@ export class DiscordBotHost implements DiscordHost {
     // A server where it hears every channel: each of its channels and threads is the bot's.
     const all = await this.#directory.allChannelGuilds(this.#bot);
     if (!all.length) return null;
-    const guild = channel === this.#event.channel ? this.#event.guild : (await this.#rest.get<RawChannel>(`/channels/${channel}`).catch(() => null))?.guild_id;
+    const guild = channel === this.#event.channel ? this.#event.guild : await this.#everyChannelGuild(channel);
     if (!guild || !all.includes(guild)) return null;
     return parent ? { kind: "thread", parent, made: null } : { kind: "bound" };
+  }
+
+  /**
+   * The server of a channel, for a bot in every channel of some: null when Discord knows no such channel. One hidden
+   * from the app is said as that (its role needs View Channel there), and a lookup that got no answer (a rate limit,
+   * a timeout, Discord's 5xx) as it is: neither means the bot isn't in that channel.
+   */
+  async #everyChannelGuild(channel: Snowflake): Promise<Snowflake | null> {
+    try {
+      return (await this.#rest.get<RawChannel>(`/channels/${channel}`)).guild_id ?? null;
+    } catch (error) {
+      if (error instanceof DiscordApiError && error.status === 403) {
+        throw new HostError(`channel ${channel} is hidden from the bot's app: its role needs View Channel there (the channel's settings, Permissions) before the bot can use it`);
+      }
+      if (error instanceof DiscordApiError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
