@@ -7,16 +7,17 @@ import { COPY } from "./copy.ts";
 import type { AppsCore } from "./settings.ts";
 import { getApp, getState, listPositions, type App } from "./store.ts";
 
-const isOwner = async (ctx: Ctx, guild: string, user: string) => (await ctx.discord.getServer(guild)).owner === user;
+/** Whether they own the server: core.isStaff with no roles to match is the owner check, read once an event. */
+const isOwner = (core: AppsCore, guild: string, user: string) => core.isStaff(guild, user, []);
 
 /** Whether `user` may review applications for a position with these reviewer roles (empty: the usual reviewers). */
 export async function canReview(ctx: Ctx, core: AppsCore, guild: string, user: string, positionRoles: readonly string[]): Promise<boolean> {
   const roles = positionRoles.length ? positionRoles : (await core.settings(guild)).reviewerRoles;
   const member = await core.member(guild, user);
-  if (roles.length) return hasAnyRole(member?.roles ?? [], roles) || isOwner(ctx, guild, user);
+  if (roles.length) return hasAnyRole(member?.roles ?? [], roles) || isOwner(core, guild, user);
   // core.isStaff is the staff roles or the owner.
   if ((await core.staffRoles(guild)).length) return core.isStaff(guild, user, member?.roles ?? []);
-  return (await getState(ctx, guild)).setup_by === user || isOwner(ctx, guild, user);
+  return (await getState(ctx, guild)).setup_by === user || isOwner(core, guild, user);
 }
 
 /** Whether `user` reviews any position here (the ping list, records). */

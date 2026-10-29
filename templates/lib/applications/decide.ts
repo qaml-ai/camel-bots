@@ -15,18 +15,21 @@ import { quote, roleList, safe } from "./views.ts";
 
 const OPEN = ["waiting", "interview"] as const;
 
-/** The result in the thread, pinging the applicant (added back first, in case they left it). Whether it was told. */
-async function tellApplicant(ctx: Ctx, core: AppsCore, app: App, lines: string[], details: string[], thread: { archived: boolean; locked?: boolean }): Promise<boolean> {
+/**
+ * The result in the thread, pinging the applicant (added back first, in case they left it), then the thread archived
+ * (and locked, with `lock`). Whether it was told.
+ */
+async function tellApplicant(ctx: Ctx, core: AppsCore, app: App, line: string, details: string[], lock: boolean): Promise<boolean> {
   if (!app.thread_id) return false;
   await ctx.discord.addMember(app.thread_id, app.user_id).catch(() => undefined);
   // The Sent message's Withdraw button goes first: a locked thread's buttons are best gone.
   if (app.sent_message_id) await ctx.discord.edit(app.sent_message_id, { content: COPY.sent, components: [] }, app.thread_id).catch(() => undefined);
   // Role mentions go in an embed, which never pings (another module may make role mentions ping).
-  const told = await say(ctx, core, app, { content: lines.join("\n"), ...(details.length ? { embeds: [{ description: details.join("\n") }] } : {}) });
+  const told = await say(ctx, core, app, { content: line, ...(details.length ? { embeds: [{ description: details.join("\n") }] } : {}) });
   try {
-    await ctx.discord.editThread(app.thread_id, thread);
+    await ctx.discord.editThread(app.thread_id, { archived: true, ...(lock ? { locked: true } : {}) });
   } catch (error) {
-    core.log(`application ${app.number}: thread not ${thread.locked ? "locked" : "archived"}: ${errorText(error)}`);
+    core.log(`application ${app.number}: thread not ${lock ? "locked" : "archived"}: ${errorText(error)}`);
   }
   return told !== null;
 }
@@ -77,11 +80,11 @@ export async function decide(event: InteractionEvent, ctx: Ctx, core: AppsCore, 
   const settings = await core.settings(guild);
   const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
   const user = userMention(app.user_id);
-  const roles = outcome === "accepted" ? await changeRoles(ctx, core, app, position, `Accepted as ${app.position_name} by ${event.user.name}`) : null;
   const words = reason ? [quote(safe(reason))] : [];
-  const told = outcome === "accepted"
-    ? await tellApplicant(ctx, core, app, [COPY.accepted(user, app.position_name)], [...(roles?.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], { archived: true, ...(LOCK_ACCEPTED ? { locked: true } : {}) })
-    : await tellApplicant(ctx, core, app, [COPY.denied(user, app.position_name)], [...words, againLine(app, settings)], { archived: true, ...(LOCK_DENIED ? { locked: true } : {}) });
+  const roles = outcome === "accepted" ? await changeRoles(ctx, core, app, position, `Accepted as ${app.position_name} by ${event.user.name}`) : null;
+  const told = roles
+    ? await tellApplicant(ctx, core, app, COPY.accepted(user, app.position_name), [...(roles.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], LOCK_ACCEPTED)
+    : await tellApplicant(ctx, core, app, COPY.denied(user, app.position_name), [...words, againLine(app, settings)], LOCK_DENIED);
   await saveApp(ctx, app, {
     given_roles: roles?.given ?? [], taken_roles: roles?.taken ?? [], failed_roles: roles?.failed ?? [],
     outcome: { ...roles?.outcome, ...(told ? {} : { threadGone: true }) },

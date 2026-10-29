@@ -181,7 +181,6 @@ export const COPY = {
   reminder: (user: string, name: string, waited: string, mentions: string) => `⏰ ${user}'s ${name} application has waited ${waited}. ${mentions}`.trim(),
   openIt: "Open it",
   answersGone: (at: number, kept: string) => `The answers were deleted ${day(at)}, ${kept} after the decision.`,
-  welcome: "🎉 Welcome to the team, {user}! They're our new **{position}**.",
   roleProblem: (roles: string) => `I couldn't give ${roles} to an accepted member. Drag my role above it in Server Settings › Roles.`,
   pingRoleOff: (role: string) => `${role} can't be pinged: it isn't mentionable. Turn on Allow anyone to @mention this role in its settings (Server Settings › Roles), or pick another role.`,
 
