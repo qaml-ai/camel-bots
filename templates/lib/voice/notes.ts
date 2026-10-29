@@ -6,7 +6,7 @@
 import type { CommandEvent, Ctx, LayoutMessage, SpeechEvent } from "camel-bots";
 import { card, fitText, privately, type Timer } from "../core/index.ts";
 import { callIn, isBudget } from "./calls.ts";
-import { LINES_MS, NOTES_AFTER_MS, NOTES_CHARS } from "./config.ts";
+import { LINES_MS, NOTES_AFTER_MS, NOTES_CHARS, SUMMARY_FRESH_MS } from "./config.ts";
 import { NOTES, nextMidnight } from "./copy.ts";
 import type { VoiceCore } from "./settings.ts";
 
@@ -19,13 +19,16 @@ const PROMPT = "You write short notes of a Discord voice call from its transcrip
   "Leave a list empty when nothing fits it. Only what was said: no guesses, no advice.";
 
 /** A call's summary as kept: its card's parts, and the last line it covers (a later line means it's written again). */
-interface Summary { channel_id: string; ended_at: number; people: number; minutes: number; sections: string; posted: number }
+interface Summary { channel_id: string; ended_at: number; people: number; minutes: number; sections: string; posted: number; written_at: number }
 
-/** One thing said, kept, and the summary's timer moved to NOTES_AFTER_MS after it (the call's start is its key). */
-export async function keepLine(ctx: Ctx, core: VoiceCore, event: SpeechEvent, since: number, now: number): Promise<void> {
+/**
+ * One thing said, kept (by when they stopped speaking, so the same speech delivered twice is kept once), and the
+ * summary's timer moved to NOTES_AFTER_MS after it (the call's start is its key).
+ */
+export async function keepLine(ctx: Ctx, core: VoiceCore, event: SpeechEvent, since: number): Promise<void> {
   await ctx.sql.exec(
     "insert into voice_lines (guild_id, at, user_id, call_since, name, channel_id, text) values (?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
-    event.guild, now, event.user.id, since, event.user.name, event.channel, fitText(event.text, 2_000),
+    event.guild, event.at, event.user.id, since, event.user.name, event.channel, fitText(event.text, 2_000),
   );
   await core.timers.set({ guild: event.guild, kind: NOTES_TIMER, key: String(since), when: NOTES_AFTER_MS });
 }
@@ -36,14 +39,17 @@ export async function dropLines(ctx: Ctx, guild: string): Promise<void> {
   await ctx.sql.exec("delete from voice_summaries where guild_id = ?", guild);
 }
 
-/** A call's summary: the one kept when no line came after it, else written now (it throws when the budget is used). */
+/**
+ * A call's summary: the one kept when no line came after it or it was written in the last SUMMARY_FRESH_MS (several
+ * people asking mid-call), else written now (it throws when the day's AI budget is used).
+ */
 async function summaryOf(ctx: Ctx, guild: string, since: number): Promise<Summary | null> {
   const newest = await ctx.sql.query<{ at: number; user_id: string; name: string; text: string; channel_id: string }>(
     "select at, user_id, name, text, channel_id from voice_lines where guild_id = ? and call_since = ? order by at desc limit 2000", guild, since);
   const last = newest[0];
   if (!last) return null;
   const [kept] = await ctx.sql.query<Summary>("select * from voice_summaries where guild_id = ? and call_since = ?", guild, since);
-  if (kept && kept.ended_at >= last.at) return kept;
+  if (kept && (kept.ended_at >= last.at || Date.now() - kept.written_at < SUMMARY_FRESH_MS)) return kept;
   // The newest NOTES_CHARS of what was said, oldest first.
   const lines: typeof newest = [];
   let size = 0;
@@ -56,12 +62,13 @@ async function summaryOf(ctx: Ctx, guild: string, since: number): Promise<Summar
   const summary: Summary = {
     channel_id: last.channel_id, ended_at: last.at, people: new Set(newest.map(line => line.user_id)).size, posted: kept?.posted ?? 0,
     minutes: lines.length < newest.length ? Math.max(1, Math.round((last.at - lines[0]!.at) / 60_000)) : 0,
-    sections: JSON.stringify(sectionsOf(answer)),
+    sections: JSON.stringify(sectionsOf(answer)), written_at: Date.now(),
   };
   await ctx.sql.exec(
-    `insert into voice_summaries (guild_id, call_since, channel_id, ended_at, people, minutes, sections, posted) values (?, ?, ?, ?, ?, ?, ?, ?)
-     on conflict (guild_id, call_since) do update set ended_at = excluded.ended_at, people = excluded.people, minutes = excluded.minutes, sections = excluded.sections`,
-    guild, since, summary.channel_id, summary.ended_at, summary.people, summary.minutes, summary.sections, summary.posted,
+    `insert into voice_summaries (guild_id, call_since, channel_id, ended_at, people, minutes, sections, posted, written_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id, call_since) do update set ended_at = excluded.ended_at, people = excluded.people, minutes = excluded.minutes, sections = excluded.sections,
+       written_at = excluded.written_at`,
+    guild, since, summary.channel_id, summary.ended_at, summary.people, summary.minutes, summary.sections, summary.posted, summary.written_at,
   );
   return summary;
 }

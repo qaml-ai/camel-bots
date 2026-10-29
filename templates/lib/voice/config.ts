@@ -19,14 +19,6 @@ export const TEXT_REPLIES: boolean = true;
 /** It says hello aloud when someone brings it in with `voice join` (ctx.voice.prompt: a cent or so of AI budget). */
 export const GREET_ON_JOIN: boolean = true;
 
-/**
- * The realtime voice model calls run on (founder decision #15: try the mini model by ear first, then decide). "default"
- * is camelRun's default model, about $2.30 an hour of talk on the $5 daily budget; "mini" is about 2.5 times the talk
- * for the same money. Bot code can't pick the model yet (camel-bots passes none to camelRun), so this records the
- * choice for the team and changes nothing in a call until the platform reads it.
- */
-export const VOICE_MODEL: "default" | "mini" = "default";
-
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -56,6 +48,8 @@ export const QUIET_CALL_MS = MINUTE;
 export const LINES_MS = 7 * DAY;
 export const NOTES_AFTER_MS = 10 * MINUTE;
 export const NOTES_CHARS = 12_000;
+/** `voice notes` mid-call reuses a summary written this recently, rather than writing it again. */
+export const SUMMARY_FRESH_MS = MINUTE;
 /** People rows (who spoke, no words) go this long after they last spoke; saved notes a year after last saved or read. */
 export const PEOPLE_MS = DAY;
 export const SAVED_NOTES_MS = 365 * DAY;

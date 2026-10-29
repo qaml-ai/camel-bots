@@ -48,7 +48,7 @@ export const JOIN = {
 export const IGNORE = {
   on: (words: CommandWords) => `Got it. I won't hear you in voice calls in this server, so nothing you say there reaches me. Use ${words.ignoreMe} again to undo.`,
   firstWords: "-# If you're the first to speak when I join a call by myself, I may hear that once.",
-  full: `I can tune out ${IGNORE_MAX} people in a call, and this server has more. Yours applies when there's room.`,
+  full: (whose: "yours" | "theirs") => `I can tune out ${IGNORE_MAX} people in a call, and this server has more. ${whose === "yours" ? "Yours" : "Theirs"} applies when there's room.`,
   off: "Okay, I can hear you in voice calls here again.",
   nextCall: "-# That starts the next time I join a call.",
   byModerator: "A moderator tuned you out of voice calls here already. Only a moderator can undo that.",

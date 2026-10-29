@@ -3,7 +3,7 @@
 // text side: commands, what's said in calls (speech.ts), text replies, call notes. README.md says what to change where.
 import type { CommandEvent, Ctx, Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
-import { callIn, joinCommand, leaveCommand } from "./calls.ts";
+import { QUIET_TIMER, callIn, joinCommand, leaveCommand, quietTimer } from "./calls.ts";
 import { textReply } from "./chat.ts";
 import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
 import { AUTO_JOIN, TALKS, TEXT_REPLIES } from "./config.ts";
@@ -57,6 +57,7 @@ export default defineModule({
 
   async timer(timer, ctx, core) {
     if (timer.kind === NOTES_TIMER) await notesTimer(timer, ctx, core);
+    if (timer.kind === QUIET_TIMER) await quietTimer(timer, ctx, core);
   },
 
   // Turning notes off deletes every line kept in that server.

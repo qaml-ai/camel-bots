@@ -1,12 +1,15 @@
-// Being in a call: `voice join` and `voice leave`, and the helpers the rest share (its call in a server, tuning people
-// out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by itself and saying why.
+// Being in a call: `voice join` and `voice leave`, the quiet-call timer, and the helpers the rest share (its call in a
+// server, tuning people out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by
+// itself and saying why.
 import type { CommandEvent, Ctx, Message, VoiceCall } from "camel-bots";
-import { errorText, privately } from "../core/index.ts";
+import { errorText, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
 import { BUSY_CALL_MS, GREET_ON_JOIN, TALKS } from "./config.ts";
 import { CALL, JOIN, resting } from "./copy.ts";
 import type { VoiceCore } from "./settings.ts";
-import { endCall, getCall, ignoreList, queuePost } from "./store.ts";
+import { endCall, getCall, ignoreList, joinedCall, queuePost } from "./store.ts";
+
+export const QUIET_TIMER = "quiet";
 
 /** camel's refusals that mean the day's AI budget is used up. */
 export const isBudget = (error: unknown) => /budget/i.test(errorText(error));
@@ -17,14 +20,16 @@ export async function callIn(ctx: Ctx, guild: string): Promise<VoiceCall | null>
 }
 
 /**
- * Tune out everyone on the server's list, now: a join to the channel it's in (camel adds them to the call's ignore
- * list, and never takes anyone off). With `whenListed`, only if that person is on it (not waiting for room). A refusal
- * is logged: the next call starts with the list anyway.
+ * Tune out everyone on the server's list in the call it's in now (`live`; none: nothing, so it never joins a call it
+ * left): a join to its own channel, which adds them to the call's ignore list (camel never takes anyone off). With
+ * `whenListed`, only if that person is on the list (not waiting for room). A refusal is logged: the next call starts
+ * with the list anyway.
  */
-export async function applyIgnore(ctx: Ctx, core: VoiceCore, guild: string, channel: string, whenListed?: string): Promise<void> {
-  const ignore = await ignoreList(ctx, guild);
+export async function applyIgnore(ctx: Ctx, core: VoiceCore, live: VoiceCall | null, whenListed?: string): Promise<void> {
+  if (!live) return;
+  const ignore = await ignoreList(ctx, live.guild);
   if (!ignore.length || (whenListed && !ignore.includes(whenListed))) return;
-  await ctx.voice.join(channel, { ignore }).catch(error => core.log("the call didn't take the ignore list:", errorText(error)));
+  await ctx.voice.join(live.channel, { ignore }).catch(error => core.log("the call didn't take the ignore list:", errorText(error)));
 }
 
 /**
@@ -51,18 +56,22 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
   const stored = here ? await getCall(ctx, guild) : null;
   if (here && stored?.channel_id === here.channel && Date.now() - stored.last_speech_at < BUSY_CALL_MS) return ctx.reply(privately(JOIN.elsewhere(here.channel)));
   const ignore = await ignoreList(ctx, guild);
-  // The next speech starts a new call record (its how-to and notes lines, cleanup).
-  await endCall(ctx, guild);
   try {
     // No style or voice: calls it joins by itself take none, so every call sounds the same.
     await ctx.voice.join(picked ?? undefined, ignore.length ? { ignore } : undefined);
   } catch (error) {
+    // camel refused: the call it was in (if any) goes on as it was.
     return ctx.reply(privately(isBudget(error) ? resting() : JOIN.refused(errorText(error))));
   }
+  // In: the next speech starts a new call record (cleanup, the notes line), and the quiet clock starts now.
+  const now = Date.now();
+  const settings = await core.settings(guild);
+  await joinedCall(ctx, guild, target, now);
+  await armQuiet(core, guild, now, settings.idleLeave);
   if (here) return ctx.reply(JOIN.moved(target));
   // It can speak first now (ctx.voice.prompt): a hello in its own words, so people hear it arrive.
   if (TALKS && GREET_ON_JOIN) await ctx.voice.prompt(CALL.greeting, { guild }).catch(error => core.log("no greeting:", errorText(error)));
-  return ctx.reply(JOIN.joined(target, (await core.settings(guild)).notes, commandWords(core)));
+  return ctx.reply(JOIN.joined(target, settings.notes, commandWords(core)));
 }
 
 export async function leaveCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
@@ -73,8 +82,34 @@ export async function leaveCommand(event: CommandEvent, ctx: Ctx, core: VoiceCor
   return ctx.reply(JOIN.bye(commandWords(core)));
 }
 
-/** Leave the server's call (`voice leave`, a tool, `voice forget`): false when it wasn't in one. */
+/** Leave the server's call (`voice leave`, a tool, `voice forget`, a quiet call): false when it wasn't in one. */
 export async function leaveCall(ctx: Ctx, guild: string): Promise<boolean> {
   await endCall(ctx, guild);
   return (await ctx.voice.leave(guild)).left;
+}
+
+/**
+ * The quiet clock of the server's call, from `from` (when it joined, or a call's first speech): due when nobody will
+ * have talked to it for "Leaves a quiet call after". A silent call makes no speech events, so this is what frees
+ * the server's voice slot then, rather than camel's 30 minutes of silence. A listen-only bot has none.
+ */
+export async function armQuiet(core: VoiceCore, guild: string, from: number, idleLeave: number): Promise<void> {
+  if (!TALKS || idleLeave <= 0) return;
+  await core.timers.set({ guild, kind: QUIET_TIMER, key: "call", when: new Date(from + idleLeave), data: { from } });
+}
+
+/** The quiet clock ran out: someone talked to it since (set it again from then), or it leaves the call it's still in. */
+export async function quietTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promise<void> {
+  const { guild } = timer;
+  const idleLeave = (await core.settings(guild)).idleLeave;
+  const live = await callIn(ctx, guild);
+  if (!TALKS || idleLeave <= 0 || !live) return;
+  const stored = await getCall(ctx, guild);
+  const from = Number((timer.data as { from?: number } | null)?.from ?? 0);
+  const lastTalk = Math.max(from, stored?.channel_id === live.channel ? stored.last_addressed_at : 0);
+  // Judged by when it was due (a preview fires timers early), not the clock.
+  if (timer.due - lastTalk < idleLeave) return armQuiet(core, guild, lastTalk, idleLeave);
+  // Out first, then say so: run again, it says nothing twice (it's no longer in the call).
+  await leaveCall(ctx, guild).catch(error => core.log("couldn't leave the quiet call:", errorText(error)));
+  await ctx.discord.send(live.channel, CALL.quiet(commandWords(core))).catch(() => undefined);
 }

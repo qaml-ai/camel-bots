@@ -55,12 +55,12 @@ export async function keepScore(args: Record<string, unknown>, guild: string, ct
   return { ended: game.name, scores: spoken(scores), posted: await postInCall(ctx, guild, game.channel_id, board) };
 }
 
-/** The final scores, most first: medals for the first three, the winner (or a tie), when and where it was played. */
+/** The final scores, most first: medals for the first three who scored, the winner (or a tie), when and where it was played. */
 export function scoreboard(game: string, scores: Score[], channel: string, start: number, end: number): LayoutMessage {
   const top = scores[0]?.points ?? 0;
   const winners = scores.filter(score => score.points === top).map(score => escapeMarkdown(score.name));
   return card({
     title: SCORES.title(escapeMarkdown(game.charAt(0).toUpperCase() + game.slice(1))), color: COLORS.warn, footer: SCORES.footer(channel, start, end),
-    text: [scores.map((score, index) => `${SCORES.medals[index] ?? `${index + 1}.`} **${escapeMarkdown(score.name)}** ${score.points}`).join("\n"), top > 0 ? SCORES.wins(winners) : SCORES.noPoints],
+    text: [scores.map((score, index) => `${(score.points > 0 && SCORES.medals[index]) || `${index + 1}.`} **${escapeMarkdown(score.name)}** ${score.points}`).join("\n"), top > 0 ? SCORES.wins(winners) : SCORES.noPoints],
   });
 }

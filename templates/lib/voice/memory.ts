@@ -7,6 +7,7 @@ import type { Ctx } from "camel-bots";
 import { fitText } from "../core/index.ts";
 import { NOTE_CHARS, NOTES_PER_PERSON } from "./config.ts";
 import { TOOL } from "./copy.ts";
+import { nameKey } from "./people.ts";
 import type { VoiceCore } from "./settings.ts";
 
 export type Saved = { saved: true } | { saved: false; why: string };
@@ -46,16 +47,18 @@ export async function notesAbout(ctx: Ctx, core: VoiceCore, guild: string, user:
   return rows.map(row => row.text);
 }
 
-/** Forget their notes that contain `contains` (any case), or all of them: how many went. */
+/** Forget their notes that contain `contains` (case and accents aside: "jose" forgets "José"), or all of them: how many went. */
 export async function forgetNotes(ctx: Ctx, core: VoiceCore, guild: string, user: string, contains?: string): Promise<number> {
   if (characterNotes(core)) {
     const counts = await core.emit("character:forget", { guild, user, from: "voice", ...(contains ? { contains } : {}) });
     return counts.reduce((sum, count) => sum + count, 0);
   }
-  const done = contains
-    ? await ctx.sql.exec("delete from voice_notes where guild_id = ? and user_id = ? and instr(lower(text), ?) > 0", guild, user, contains.toLowerCase())
-    : await ctx.sql.exec("delete from voice_notes where guild_id = ? and user_id = ?", guild, user);
-  return done.changes;
+  if (!contains) return (await ctx.sql.exec("delete from voice_notes where guild_id = ? and user_id = ?", guild, user)).changes;
+  // Matched here, not in SQL: SQLite's lower() knows only A to Z.
+  const notes = await ctx.sql.query<{ id: number; text: string }>("select id, text from voice_notes where guild_id = ? and user_id = ?", guild, user);
+  const matching = notes.filter(note => nameKey(note.text).includes(nameKey(contains)));
+  for (const note of matching) await ctx.sql.exec("delete from voice_notes where guild_id = ? and user_id = ? and id = ?", guild, user, note.id);
+  return matching.length;
 }
 
 /** Every note in the server (staff's `voice forget`): how many; null when the character keeps them (each person clears theirs). */

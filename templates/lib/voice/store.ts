@@ -15,7 +15,7 @@ export const MIGRATIONS = [
   "create table if not exists voice_game (guild_id text primary key not null, name text not null, channel_id text not null, started_at integer not null, scores text not null)",
   "create table if not exists voice_lines (guild_id text not null, at integer not null, user_id text not null, call_since integer not null, name text not null, channel_id text not null, text text not null, primary key (guild_id, at, user_id))",
   "create index if not exists voice_lines_call on voice_lines (guild_id, call_since)",
-  "create table if not exists voice_summaries (guild_id text not null, call_since integer not null, channel_id text not null, ended_at integer not null, people integer not null, minutes integer not null default 0, sections text not null, posted integer not null default 0, primary key (guild_id, call_since))",
+  "create table if not exists voice_summaries (guild_id text not null, call_since integer not null, channel_id text not null, ended_at integer not null, people integer not null, minutes integer not null default 0, sections text not null, posted integer not null default 0, written_at integer not null default 0, primary key (guild_id, call_since))",
   "create table if not exists voice_chats (guild_id text not null, channel_id text not null, primary key (guild_id, channel_id))",
 ];
 
@@ -66,9 +66,20 @@ export async function saveCall(ctx: Ctx, guild: string, call: Omit<CallRow, "hin
   return row!;
 }
 
-/** It left (or is about to join afresh): the next speech starts a new call. The how-to line's time stays. */
+/** It left: the next speech it hears starts a new call. The how-to line's time stays. */
 export async function endCall(ctx: Ctx, guild: string): Promise<void> {
   await ctx.sql.exec("update voice_calls set since = 0, last_speech_at = 0 where guild_id = ?", guild);
+}
+
+/**
+ * `voice join` brought it into `channel`: the next speech starts a new call record, without the how-to line (the
+ * join's reply said how to talk to it).
+ */
+export async function joinedCall(ctx: Ctx, guild: string, channel: string, now: number): Promise<void> {
+  await ctx.sql.exec(
+    "insert into voice_calls (guild_id, channel_id, hint_at) values (?, ?, ?) on conflict (guild_id) do update set since = 0, last_speech_at = 0, hint_at = excluded.hint_at",
+    guild, channel, now,
+  );
 }
 
 /** At a call's start: rows past their time, one statement each. */
@@ -92,8 +103,9 @@ export async function ignoreList(ctx: Ctx, guild: string): Promise<string[]> {
 
 /** Keep a post for the call's next speech: OUTBOX_MAX wait at most, the oldest dropped. */
 export async function queuePost(ctx: Ctx, guild: string, channel: string, message: Message, now: number): Promise<void> {
-  const waiting = [...waitingPosts(await getCall(ctx, guild)), { channel, message, at: now }].slice(-OUTBOX_MAX);
-  await ctx.sql.exec("update voice_calls set outbox = ? where guild_id = ?", JSON.stringify(waiting), guild);
+  const waiting = JSON.stringify([...waitingPosts(await getCall(ctx, guild)), { channel, message, at: now }].slice(-OUTBOX_MAX));
+  // A server's first call may have no row yet (nobody has spoken in it).
+  await ctx.sql.exec("insert into voice_calls (guild_id, channel_id, outbox) values (?, ?, ?) on conflict (guild_id) do update set outbox = excluded.outbox", guild, channel, waiting);
 }
 
 /** The posts waiting for this call's chat (none older than OUTBOX_MS), taken out. */

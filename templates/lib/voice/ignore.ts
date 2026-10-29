@@ -29,8 +29,8 @@ export async function ignoreMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   await setIgnored(ctx, guild, id, name, was === SELF ? 0 : SELF);
   if (was === SELF) return ctx.reply(privately(here ? `${IGNORE.off}\n${IGNORE.nextCall}` : IGNORE.off));
   const listed = (await ignoreList(ctx, guild)).includes(id);
-  if (here && listed) await applyIgnore(ctx, core, guild, here.channel);
-  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, listed ? "" : `-# ${IGNORE.full}`].filter(Boolean).join("\n")));
+  if (listed) await applyIgnore(ctx, core, here);
+  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
 }
 
 export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
@@ -42,7 +42,7 @@ export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: V
   if (was === SELF) return ctx.reply(privately(IGNORE.theyAsked(name)));
   await setIgnored(ctx, guild, target, resolved?.name ?? "", was === MODERATOR ? 0 : MODERATOR);
   if (was === MODERATOR) return ctx.reply(privately(IGNORE.memberOff(name)));
-  const here = await callIn(ctx, guild);
-  if (here) await applyIgnore(ctx, core, guild, here.channel);
-  return ctx.reply(privately(IGNORE.member(name)));
+  const listed = (await ignoreList(ctx, guild)).includes(target);
+  if (listed) await applyIgnore(ctx, core, await callIn(ctx, guild));
+  return ctx.reply(privately([IGNORE.member(name), listed ? "" : `-# ${IGNORE.full("theirs")}`].filter(Boolean).join("\n")));
 }

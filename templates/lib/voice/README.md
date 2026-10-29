@@ -15,8 +15,10 @@ It shapes who the character is, gives its agent tools, and does the text side. T
 - **Talking.** Alone with one person it talks freely. In a group it answers only when named (`CHARACTER.names`, its wake
   words) or already talking with someone. Short spoken answers; lists, links and recipes go in the chat.
 - **Leaving.** "Mochi, you can go" (its `leave_call` tool), `voice leave`, or by itself after 15 minutes of nobody
-  talking to it (the **Leaves a quiet call after** setting). camel also leaves an empty or silent call, after 4 hours,
-  or when the day's AI budget is used, and says why in the call's chat.
+  talking to it (the **Leaves a quiet call after** setting): a `quiet` timer from when it joined or the call's first
+  speech, so a silent call doesn't hold the server's voice slot either. camel also leaves an empty or silent call,
+  after 4 hours, or when the day's AI budget is used, and says why in the call's chat. A speech that arrives after it
+  left (camel isn't in that channel) is ignored.
 - **What's said** comes to `speech.ts` as text. It keeps who spoke (no words), starts each call's record, posts what
   the tools left waiting, leaves a quiet call, keeps call notes when they're on, and posts a crisis line (`safety.ts`).
   A speech in a call going on costs four queries in all (core's two, the person, the call) and no Discord or voice call.
@@ -47,13 +49,13 @@ standard daily allowance that's about 50 minutes of calls a day, against about 2
 then call `search_voices`, show 2–3 with their preview links, save `voiceCharacter` with what it returned (never an id
 from memory), and ask for a live voice test before publishing.
 
-`VOICE_MODEL` in `config.ts` records which realtime model calls should use (founder decision #15: the mini model is
-tried by ear first). Bot code can't pick it yet; the platform does.
+Which realtime model calls run on is the platform's choice, not the code's: camelRun's default (about $2.30 an hour), or
+its mini model (about 2.5 times the talk for the money), which the founder wants tried by ear first (decision #15).
 
 ## Commands
 
-Alone in a bot they are `/mochi join` and so on; with other template modules, `/mochi voice join`. Every line of copy
-names them as they are in this bot (below).
+Alone in a bot they are `join` and so on (`/mochi join` on camel's shared app); with other template modules,
+`voice join`. Every line of copy names them as they are in this bot (below).
 
 - `join [channel]`: join the caller's voice channel, or the one picked. `leave`: leave (only someone in the call).
 - `ignore-me`: stop hearing me in calls here, or undo it. `ignore member` (Moderate Members): the same for someone else.
@@ -88,13 +90,13 @@ the end of `MIGRATIONS`.
 | A listen-only note taker | `TALKS = false` and `AUTO_JOIN = false` in `config.ts`, and `notes` on by default in `settings.ts` |
 | The notes' summary | `PROMPT` in `notes.ts`; the card's words in `copy.ts` (`NOTES`) |
 | Any message, reply or line | `copy.ts` |
+| What it says when someone brings it in, or not to say anything | `CALL.greeting` in `copy.ts`; `GREET_ON_JOIN` in `config.ts` |
 | Command names | `NAMES` in `commands.ts`; every line of copy follows. To make them flat beside other modules, drop `group` and prefix the generic ones (`notes` → `call-notes`, `forget` → `forget-calls`). |
 | Voice-only (no text answers) | `TEXT_REPLIES = false` in `config.ts` |
 | Limits (notes a person, cooldowns, how long things are kept) | `config.ts` |
 
 **Command words in copy.** `commandWords(core)` (`commands.ts`) is how every line names a command: `core.command`
-says whether this bot has them in the `voice` group, so nothing changes when a module is added. `BOT_NAME` is the
-bot's name on camel's shared app (`/mochi …`); set it to `""` on the bot's own app, where commands are top level.
+says whether this bot has them in the `voice` group (or moved out of it), so nothing changes when a module is added.
 Settings help is fixed text, so it names commands by their own name ("its notes command").
 
 ## Things the platform can do now

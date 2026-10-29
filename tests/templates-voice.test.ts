@@ -32,8 +32,8 @@ const isPrivate = (run: Run) => (lastMessage(run) as { ephemeral?: boolean } | u
 const sends = (run: Run, channel?: string) => run.calls.filter(call => call.method === "send" && (channel === undefined || call.args[0] === channel));
 const nextMidnight = () => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1); };
 const restLine = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${Math.floor(nextMidnight() / 1000)}:R>.\n-# This bot's AI budget for today is used up.`;
-const HINT = "-# Say “Mochi” to talk to me. To send me away, use `/mochi leave`. To stop me hearing you, use `/mochi ignore-me`.";
-const NOTES_LINE = "-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use `/mochi ignore-me`.";
+const HINT = "-# Say “Mochi” to talk to me. To send me away, use `/leave`. To stop me hearing you, use `/ignore-me`.";
+const NOTES_LINE = "-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use `/ignore-me`.";
 
 /** Voice's settings in a server, stored as /settings stores them. */
 const setVoice = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
@@ -99,8 +99,7 @@ test("1, 3. The manifest: listen, speak, autoJoin, wake words, addressed message
   assert.match(INSTRUCTIONS, /Answer in the language people speak to you\./);
   for (const [name, tool] of Object.entries(TOOLS)) assert.ok(tool.description.length <= 160, `${name}: ${tool.description.length} characters`);
   const characters = commandCharacters(COMMAND_LIST);
-  // The checklist aims for 600 a module; the spec's exact words come to a few more.
-  assert.ok(characters < 650, `voice's commands are ${characters} characters`);
+  assert.ok(characters < 600, `voice's commands are ${characters} characters`);
   console.log(JSON.stringify({ instructions: INSTRUCTIONS.length, commandCharacters: characters, longestTool: Math.max(...Object.values(TOOLS).map(tool => tool.description.length)) }));
 
   const quiet = await TemplateRig.start(await voiceWith({ "lib/voice/config.ts": ["export const TALKS: boolean = true;", "export const TALKS: boolean = false;"] }), pool);
@@ -203,7 +202,7 @@ test("4-8. voice join and leave: the caller's channel with no style or voice and
     assert.equal(voiceCalls(notYours, "leave").length, 0);
     const left = await rig.command("voice leave", {}, { user: cy });
     assert.deepEqual(voiceCalls(left, "leave").map(call => call.args[0]), [IDS.guildA]);
-    assert.deepEqual(replies(left), ["Bye! I'll stay out for 10 minutes unless someone uses `/mochi join`."]);
+    assert.deepEqual(replies(left), ["Bye! I'll stay out for 10 minutes unless someone uses `/join`."]);
     assert.equal(isPrivate(left), false);
     assert.deepEqual(replies(await rig.command("voice leave", {}, { user: cy })), ["I'm not in a voice call here."]);
 
@@ -242,7 +241,7 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
     ok(on);
     assert.equal(rig.query<{ ignored: number }>("select ignored from voice_people where user_id = ?", IDS.bo)[0]?.ignored, 1);
     assert.deepEqual(voiceCalls(on, "join").map(call => call.args), [[IDS.lounge, { ignore: [IDS.bo] }]]);
-    assert.deepEqual(replies(on), ["Got it. I won't hear you in voice calls in this server, so nothing you say there reaches me. Use `/mochi ignore-me` again to undo.\n-# If you're the first to speak when I join a call by myself, I may hear that once."]);
+    assert.deepEqual(replies(on), ["Got it. I won't hear you in voice calls in this server, so nothing you say there reaches me. Use `/ignore-me` again to undo.\n-# If you're the first to speak when I join a call by myself, I may hear that once."]);
     assert.equal(isPrivate(on), true);
     // 10. A moderator can't undo it.
     const mod = await rig.command("voice ignore", { member: IDS.bo }, { user: ada });
@@ -270,8 +269,8 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
     assert.ok(grouped.version.manifest.commands!.filter(command => command.name === "ignore-me").every(command => command.group === "voice"));
     inCall(grouped);
     const first = await grouped.speech("hello everyone", { user: ada, addressed: false });
-    assert.deepEqual(replies(first), ["-# Say “Mochi” to talk to me. To send me away, use `/mochi voice leave`. To stop me hearing you, use `/mochi voice ignore-me`."]);
-    assert.match(replies(await grouped.command("voice ignore-me", {}, { user: bo }))[0]!, /Use `\/mochi voice ignore-me` again to undo\./);
+    assert.deepEqual(replies(first), ["-# Say “Mochi” to talk to me. To send me away, use `/voice leave`. To stop me hearing you, use `/voice ignore-me`."]);
+    assert.match(replies(await grouped.command("voice ignore-me", {}, { user: bo }))[0]!, /Use `\/voice ignore-me` again to undo\./);
   } finally { grouped.close(); }
 });
 
@@ -332,7 +331,7 @@ test("15-16. It leaves a call where nobody has talked to it for a while (not at 
     setVoice(rig, {});
     rig.exec("update voice_calls set last_addressed_at = ? where guild_id = ?", Date.now() - 16 * MINUTE, IDS.guildA);
     const quiet = await rig.speech("so anyway", { user: cy, addressed: false });
-    assert.deepEqual(replies(quiet), ["I'll head out, since nobody has talked to me for a while. Use `/mochi join` to bring me back."]);
+    assert.deepEqual(replies(quiet), ["I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back."]);
     assert.deepEqual(voiceCalls(quiet, "leave").map(call => call.args[0]), [IDS.guildA]);
 
     // 16.
@@ -529,7 +528,7 @@ test("26. voice forget: call memory leaves the call and resets the call's agent 
     ok(forgot);
     assert.deepEqual(voiceCalls(forgot, "leave").map(call => call.args[0]), [IDS.guildA]);
     assert.ok(forgot.logs.some(line => line.includes(`reset voice-${IDS.guildA}, chat-${IDS.general}, chat-${IDS.spam}`) || line.includes(`reset voice-${IDS.guildA}, chat-${IDS.spam}, chat-${IDS.general}`)), forgot.logs.join("\n"));
-    assert.deepEqual(replies(forgot), ["Done. I forgot what was asked in this server's calls and chats.\nI left the call to start fresh. Use `/mochi join` to bring me back."]);
+    assert.deepEqual(replies(forgot), ["Done. I forgot what was asked in this server's calls and chats.\nI left the call to start fresh. Use `/join` to bring me back."]);
     assert.equal(rig.query("select * from voice_notes").length, 1, "call memory leaves saved notes");
     assert.equal((await rig.command("voice forget", { what: "calls" }, { user: bo })).outcome.reason, "refused");
     assert.deepEqual(replies(await rig.command("voice forget", { what: "notes" })), ["Done. I forgot 1 note about people here."]);
@@ -594,5 +593,183 @@ test("Call notes when the day's AI budget is used: voice notes says when, and th
     assert.deepEqual(sends(waited, IDS.general), []);
     const [timer] = rig.query<{ due: number }>("select due from core_timers where module = 'voice' and kind = 'notes'");
     assert.equal(timer?.due, nextMidnight() + 5 * MINUTE);
+  } finally { rig.close(); }
+});
+
+// Critic round 1.
+
+test("A speech that arrives after it left starts nothing: no join for the tuned-out, no lines kept, nothing said (after voice leave, and after a quiet-call leave)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("voice ignore-me", {}, { user: bo }));
+    setVoice(rig, { notes: true, notesChannel: IDS.general });
+    inCall(rig);
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    ok(await rig.command("voice leave", {}, { user: ada }));
+    const lines = rig.query("select * from voice_lines").length;
+    // Still in flight when it left: camel isn't in the lounge any more.
+    const late = await rig.speech("bye mochi!", { user: cy, addressed: false });
+    ok(late);
+    assert.deepEqual(voiceCalls(late, "join"), []);
+    assert.deepEqual(replies(late), []);
+    assert.equal(rig.query("select * from voice_lines").length, lines);
+    assert.equal(rig.calls.has(IDS.guildA), false);
+
+    // The quiet-call leave, then people go on talking among themselves for a moment.
+    inCall(rig);
+    ok(await rig.speech("mochi hi again", { user: ada }));
+    rig.exec("update voice_calls set last_addressed_at = ? where guild_id = ?", Date.now() - 16 * MINUTE, IDS.guildA);
+    const quiet = await rig.speech("so anyway", { user: cy, addressed: false });
+    assert.equal(voiceCalls(quiet, "leave").length, 1);
+    const after = await rig.speech("yeah lol", { user: ada, addressed: false });
+    assert.deepEqual(after.voice.map(call => call.method), ["list"]);
+    assert.deepEqual(replies(after), []);
+    // The same speech delivered again (a retry): it doesn't say it's leaving twice.
+    assert.deepEqual(replies(await rig.speech("so anyway", { user: cy, addressed: false })), []);
+  } finally { rig.close(); }
+});
+
+test("The quiet clock: a move keeps camel's start, but the new channel's clock starts at its first speech; a refused move leaves the call it was in as it was", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    const start = Date.now() - 30 * MINUTE;
+    inCall(rig, IDS.lounge, start);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    rig.exec("update voice_calls set last_speech_at = ?, last_addressed_at = ? where guild_id = ?", Date.now() - 6 * MINUTE, Date.now() - 6 * MINUTE, IDS.guildA);
+    rig.inVoice.set(IDS.cy, GAMING);
+    assert.deepEqual(replies(await rig.command("voice join", {}, { user: cy })), ["I moved to <#200000000000000022>."]);
+    // camel keeps the call's start through a move.
+    rig.calls.set(IDS.guildA, { channel: GAMING, speaks: true, since: start });
+    const first = await rig.speech("oh nice it's here", { user: bo, channel: GAMING, addressed: false });
+    ok(first);
+    assert.deepEqual(voiceCalls(first, "leave"), []);
+    assert.deepEqual(replies(first), [], "no how-to line right after voice join");
+  } finally { rig.close(); }
+
+  const refused = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await refused.command("help"));
+    setVoice(refused, { notes: true });
+    inCall(refused);
+    assert.deepEqual(replies(await refused.speech("mochi hi", { user: ada })), [`${HINT}\n${NOTES_LINE}`]);
+    refused.exec("update voice_calls set last_speech_at = ? where guild_id = ?", Date.now() - 6 * MINUTE, IDS.guildA);
+    refused.inVoice.set(IDS.cy, GAMING);
+    const lounge = refused.calls.get(IDS.guildA)!;
+    (refused as unknown as { calls: Map<string, unknown> }).calls = new class extends Map<string, unknown> {
+      override set(key: string, value: unknown): this {
+        if ((value as { channel: string }).channel === GAMING) throw new Error("It may be full (it holds 2). Try again in a minute");
+        return super.set(key, value);
+      }
+    }([[IDS.guildA, lounge]]);
+    assert.match(replies(await refused.command("voice join", {}, { user: cy }))[0]!, /^I can't join\. It may be full/);
+    // The old call goes on: no how-to or notes line again.
+    assert.deepEqual(replies(await refused.speech("still here mochi?", { user: ada })), []);
+  } finally { refused.close(); }
+});
+
+test("A silent call: the quiet timer leaves after Leaves a quiet call after, unless someone talked to it since (then it waits again), and does nothing once it's out", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.command("voice join", {}, { user: ada }));
+    const [armed] = rig.query<{ due: number; data: string }>("select due, data from core_timers where module = 'voice' and kind = 'quiet'");
+    assert.ok(armed && Math.abs(armed.due - (Date.now() + 15 * MINUTE)) < 5_000, JSON.stringify(armed));
+    const from = (JSON.parse(armed!.data) as { from: number }).from;
+    // Someone talked to it 10 minutes in: it waits 15 more from then.
+    rig.exec("update voice_calls set last_addressed_at = ? where guild_id = ?", from + 10 * MINUTE, IDS.guildA);
+    const later = (await rig.alarm())!;
+    ok(later);
+    assert.deepEqual(voiceCalls(later, "leave"), []);
+    assert.equal(rig.query<{ due: number }>("select due from core_timers where module = 'voice' and kind = 'quiet'")[0]?.due, from + 25 * MINUTE);
+    // Nobody since: out, and it says so in the call's chat.
+    const out = (await rig.alarm())!;
+    ok(out);
+    assert.deepEqual(voiceCalls(out, "leave").map(call => call.args[0]), [IDS.guildA]);
+    assert.equal(sends(out, IDS.lounge)[0]?.args[1], "I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back.");
+    // After it left some other way: nothing.
+    ok(await rig.command("voice join", {}, { user: ada }));
+    rig.calls.delete(IDS.guildA);
+    const gone = (await rig.alarm())!;
+    assert.deepEqual(gone.voice.map(call => call.method), ["list"]);
+    assert.deepEqual(sends(gone), []);
+  } finally { rig.close(); }
+});
+
+test("The README's rename recipe (no group, prefixed generic names) checks clean beside leveling, and every line names the new commands", { skip, timeout: 120_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["voice", "leveling"]);
+  files["lib/voice/commands.ts"] = files["lib/voice/commands.ts"]!.replace(/group: GROUP, /g, "").replace('forget: "forget", notes: "notes"', 'forget: "forget-calls", notes: "call-notes"');
+  files["bot.ts"] = botTs(modules);
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(checked.warnings, []);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    const names = rig.version.manifest.commands!.map(command => (command.group ? `${command.group} ${command.name}` : command.name));
+    assert.ok(names.includes("call-notes") && names.includes("forget-calls") && names.includes("level rank"), names.join(", "));
+    inCall(rig);
+    assert.deepEqual(replies(await rig.speech("hi mochi", { user: ada })), [HINT]);
+    assert.match(replies(await rig.command("ignore-me", {}, { user: bo }))[0]!, /Use `\/ignore-me` again to undo\./);
+    assert.deepEqual(replies(await rig.command("call-notes", {}, { user: ada })), ["I'm not taking notes in this server. Staff can turn notes on in /settings."]);
+  } finally { rig.close(); }
+});
+
+test("Its spoken rules keep teens safe: no flirting, roasts never about who people are, never a real person; no model switch that does nothing", { skip, timeout: 10_000 }, async () => {
+  assert.match(INSTRUCTIONS, /No sexual talk, flirting or romance, slurs or cruelty/);
+  assert.match(INSTRUCTIONS, /never about anyone's looks, race, religion, gender, sexuality or disability/);
+  assert.match(INSTRUCTIONS, /Don't pretend to be a real person or someone in this server\./);
+  assert.ok(INSTRUCTIONS.length < 2_500);
+  const { files } = await assembleTemplate(["voice"]);
+  assert.doesNotMatch(files["lib/voice/config.ts"]!, /VOICE_MODEL/);
+});
+
+test("Past 40 tuned out: whoever asks next (or a moderator's next) waits for room, and is told so", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    for (let i = 0; i < 40; i += 1) {
+      rig.exec("insert into voice_people (guild_id, user_id, name, ignored, ignored_at) values (?, ?, 'x', 1, ?)", IDS.guildA, `31000000000000${String(i).padStart(4, "0")}`, Date.now() - 1_000 + i);
+    }
+    inCall(rig);
+    const mine = await rig.command("voice ignore-me", {}, { user: ada });
+    assert.match(replies(mine)[0]!, /\n-# I can tune out 40 people in a call, and this server has more\. Yours applies when there's room\.$/);
+    assert.deepEqual(voiceCalls(mine, "join"), []);
+    const theirs = await rig.command("voice ignore", { member: IDS.cy }, { user: ada });
+    assert.deepEqual(replies(theirs), ["I won't hear **Cy** in voice calls here. Use this again to undo.\n-# I can tune out 40 people in a call, and this server has more. Theirs applies when there's room."]);
+    assert.deepEqual(voiceCalls(theirs, "join"), []);
+  } finally { rig.close(); }
+});
+
+test("Smaller things: a line delivered twice is kept once; voice notes reuses a summary a minute old; forget matches accents; no medal for 0 points; a post waits even before the call's first speech", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  let written = 0;
+  rig.ai = async () => { written += 1; return { text: "", json: { cameUp: ["Plans"], decided: [], toDo: [] } }; };
+  try {
+    ok(await rig.command("help"));
+    // Before anyone speaks: the post waits in a row of its own.
+    inCall(rig);
+    rig.refuse.set(IDS.lounge, "this bot isn't added to channel 200000000000000021");
+    assert.deepEqual(result(await callTool(rig, "post_in_chat", { text: "The rules" })), { posted: "soon" });
+    assert.match(String(callRow(rig)?.outbox), /The rules/);
+    rig.refuse.delete(IDS.lounge);
+
+    setVoice(rig, { notes: true });
+    const speech = { kind: "speech", bot: BOT, at: Date.now(), guild: IDS.guildA, channel: IDS.lounge, user: ada, text: "mochi, José plays drums", seconds: 2, language: "en", addressed: true };
+    const run = (event: unknown) => (rig as unknown as { run(event: unknown): Promise<Run> }).run(event);
+    ok(await run(speech));
+    ok(await run(speech));
+    assert.equal(rig.query("select * from voice_lines").length, 1);
+    ok(await rig.command("voice notes", {}, { user: ada }));
+    ok(await rig.speech("and Bo sings", { user: bo, addressed: false }));
+    ok(await rig.command("voice notes", {}, { user: ada }));
+    assert.equal(written, 1, "a summary written seconds ago is reused");
+
+    ok(await callTool(rig, "remember", { asker: "Ada", note: "José is my brother" }));
+    assert.deepEqual(result(await callTool(rig, "forget", { asker: "Ada", note: "jose" })), { forgot: 1 });
+
+    ok(await callTool(rig, "keep_score", { action: "start", game: "riddles", players: ["Ada", "Bo", "Cy"] }));
+    ok(await callTool(rig, "keep_score", { action: "point", player: "Ada" }));
+    const board = textOf(sends(await callTool(rig, "keep_score", { action: "end" }), IDS.lounge)[0]!.args[1]);
+    assert.match(board, /🥇 \*\*Ada\*\* 1\n2\. \*\*Bo\*\* 0\n3\. \*\*Cy\*\* 0/);
   } finally { rig.close(); }
 });

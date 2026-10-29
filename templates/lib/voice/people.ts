@@ -6,7 +6,7 @@ import type { Ctx, ToolCall } from "camel-bots";
 import { IN_CALL_MS } from "./config.ts";
 import { recentSpeakers } from "./store.ts";
 
-/** A name as compared: case, accents and extra spaces aside ("Zoë " is "zoe"). */
+/** A name (or a note's words) as compared: case, accents and extra spaces aside ("Zoë " is "zoe"). */
 export const nameKey = (name: string) => name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Whether a tool call comes from a voice call (camel's agent conversation "voice-<server>"), not a text chat. */

@@ -1,7 +1,6 @@
 // Voice's slash commands, and how people type them: every line of copy names a command through commandWords, so
 // renaming one here changes it everywhere.
 import type { Command } from "camel-bots";
-import { CHARACTER } from "./persona.ts";
 import type { VoiceCore } from "./settings.ts";
 
 export const GROUP = "voice";
@@ -12,17 +11,12 @@ export const NAMES = {
 } as const;
 
 /**
- * The bot's name, before its commands on camel's shared app (`/mochi join`). On the bot's own app its commands are top
- * level: set it to "" there (`/join`).
- */
-export const BOT_NAME: string = CHARACTER.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
-
-/**
- * How people type its commands now, in backticks, for copy: `/mochi join` in a bot of voice alone, `/mochi voice join`
- * once it has another template module (core.command follows how compose registered them: founder decision #6).
+ * How people type its commands now, in backticks, for copy: `/join` in a bot of voice alone, `/voice join` once it has
+ * another template module (core.command follows how compose registered them: founder decision #6). A command moved out
+ * of the group (README.md, "Command names") is named as it is.
  */
 export function commandWords(core: VoiceCore): Record<keyof typeof NAMES, string> {
-  const typed = (name: string) => `\`/${[BOT_NAME, core.command(name, GROUP)].filter(Boolean).join(" ")}\``;
+  const typed = (name: string) => `\`/${core.command(name)}\``;
   return {
     join: typed(NAMES.join), leave: typed(NAMES.leave), ignoreMe: typed(NAMES.ignoreMe), ignore: typed(NAMES.ignore),
     forgetMe: typed(NAMES.forgetMe), forget: typed(NAMES.forget), notes: typed(NAMES.notes),
@@ -39,9 +33,9 @@ export const COMMAND_LIST: Command[] = [
     options: [{ name: "channel", description: "A voice channel", type: "channel", channelTypes: ["voice"] }],
   },
   { name: NAMES.leave, group: GROUP, description: "Leave the voice call" },
-  { name: NAMES.ignoreMe, group: GROUP, description: "Stop me hearing you in voice calls here, or undo it", ephemeral: true },
+  { name: NAMES.ignoreMe, group: GROUP, description: "Stop me hearing you in calls here, or undo it", ephemeral: true },
   {
-    name: NAMES.ignore, group: GROUP, description: "Stop me hearing a member in voice calls, or undo it", requires: ["timeout"], ephemeral: true,
+    name: NAMES.ignore, group: GROUP, description: "Stop me hearing a member in calls, or undo it", requires: ["timeout"], ephemeral: true,
     options: [{ name: "member", description: "Who", type: "user", required: true }],
   },
   { name: NAMES.forgetMe, group: GROUP, description: "Forget what I saved about you", ephemeral: true },
