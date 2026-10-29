@@ -143,7 +143,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
-  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio"] as const;
+  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -348,6 +348,10 @@ class EventFiles {
  */
 function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
+  const roblox = () => {
+    if (!host.roblox) throw new Error("ctx.roblox isn't set up on this server");
+    return host.roblox;
+  };
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
   const message = (value: unknown): OutgoingMessage | string => {
@@ -628,6 +632,22 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
     },
     // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
+    // ctx.roblox: ids and names are checked by the host (src/app/roblox.ts), which says what it wants.
+    roblox_user: async args => roblox().user(args.user as never),
+    roblox_users: async args => roblox().users(args.ids as never),
+    roblox_avatar: async args => roblox().avatar(args.user as never, record(args.options ?? {}, "options")),
+    roblox_groups: async args => roblox().groups(args.user as never),
+    roblox_group: async args => roblox().group(args.group as never),
+    roblox_game: async args => roblox().game(args.game as never, record(args.options ?? {}, "options")),
+    roblox_linked: async args => roblox().linked(string(args.user, "user")),
+    roblox_link_url: async () => roblox().linkUrl(),
+    roblox_set_rank: async args => {
+      const options = record(args.options ?? {}, "options");
+      return roblox().setRank(args.group as never, args.user as never, args.role as never, {
+        ...(options.reason !== undefined ? { reason: options.reason as string } : {}), ...(options.secret !== undefined ? { secret: options.secret as string } : {}),
+        ...(options.guild !== undefined && options.guild !== null ? { guild: string(options.guild, "guild") } : {}),
+      });
+    },
     voice_join: async args => {
       if (!host.voice) throw new Error(VOICE_OFF);
       // Its options are checked by the host, which knows the voices and limits.

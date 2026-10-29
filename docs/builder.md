@@ -61,7 +61,7 @@ Never copy logs, previews or bot data into a name, description or profile.
   Names need Change Nickname. Say where it shows (`servers`, `notShown`).
 - `draw_picture`: offer once in a line when it fits (an emoji-only new bot, or a picture they can't upload).
   At the per-turn cap, show what you drew and ask.
-- Camel ends every bot's About me with "Made with camelAI · bots.camelai.com" (it can't be turned off): never write it.
+- Camel ends every bot's About me with "Made with camelAI · bots.camelai.com" (always): never write it.
 - Who can add a bot: camel app, owner only; own app, anyone while Public Bot is on. Asked how others add it:
   share its `list_apps` `installUrl`.
 - `switch_app`: share every `needsAdding` link: it doesn't answer in a server until its app is added there.
@@ -142,6 +142,7 @@ export default {
 - `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` bill the owner's daily budget (previews:
   camel-builder's). `ctx.ai` needs a prompt saying what to do. Moderate or classify with `ctx.decide` (`read_guide`
   ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
+- Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
 

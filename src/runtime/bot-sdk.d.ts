@@ -1110,11 +1110,57 @@ declare module "camel-bots" {
         delete(id: string): Promise<{ deleted: boolean }>;
       };
     };
+    roblox: Roblox;
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
   }
+
+  /**
+   * ctx.roblox: use it, never ctx.fetch to roblox.com (all bots share camel's addresses, and Roblox limits each
+   * address; these are cached and wait out its limit). Ids are numbers; null when there is none. A read throws when
+   * Roblox's limit is used up for a while ("try again in N s"): say so.
+   *
+   * - `user(id | "username")` (description, created, banned too); `users(ids)` up to 100 at once (names only).
+   * - `avatar(user, { type: "headshot" | "bust" | "full", size: 48 | 60 | 75 | 100 | 150 | 180 | 352 | 420 })`: a PNG
+   *   URL for an embed or layout thumbnail.
+   * - `groups(user)` with their role in each; `rank(user, group)`: their role there, or null; `group(id)` with its roles.
+   * - `game(universeId)`, or `game(placeId, { place: true })` (the number in a roblox.com/games/ link): name,
+   *   `playing`, `visits`, `maxPlayers`, `updated`.
+   * - Verification: `linked(event.user)` is the Roblox account that person linked on camel's page, or null: send
+   *   `await linkUrl()` in a link button ("Link Roblox") and let them press Verify again. One link per person,
+   *   every camel bot, made and unlinked by them; no codes to check in the bot. Only for the event's person or members
+   *   of the bot's servers. Previews: everyone is linked to Roblox's own account (id 1).
+   * - `setRank(group, robloxUser, role, { reason, guild, secret })`: `role` is a rank (1-254) or a role's name. Needs
+   *   `robloxRanks: true` and the group's Open Cloud API key (group:write) in the bot's secret ROBLOX_API_KEY (or
+   *   `secret`). 30 a minute; past 60 in 10 minutes camel stops it for 30 minutes. `changed` false: they had it.
+   *   `guild`: the server it's for, when the event has none.
+   */
+  export interface Roblox {
+    user(idOrName: number | string): Promise<RobloxUser | null>;
+    users(ids: number[]): Promise<RobloxUser[]>;
+    avatar(user: number, options?: { type?: "headshot" | "bust" | "full"; size?: number }): Promise<string | null>;
+    groups(user: number): Promise<RobloxMembership[]>;
+    rank(user: number, group: number): Promise<RobloxRole | null>;
+    group(id: number): Promise<RobloxGroup | null>;
+    game(id: number, options?: { place?: boolean }): Promise<RobloxGame | null>;
+    linked(user: Snowflake | { id: Snowflake }): Promise<RobloxLink | null>;
+    linkUrl(): Promise<string>;
+    setRank(group: number, user: number, role: number | string, options?: { reason?: string; guild?: Snowflake; secret?: string }): Promise<RankChange>;
+  }
+
+  interface RobloxUser { id: number; name: string; displayName: string; verified: boolean; description?: string; created?: string; banned?: boolean }
+  interface RobloxRole { id: number; name: string; rank: number; memberCount?: number }
+  interface RobloxMembership { group: { id: number; name: string; memberCount: number; verified: boolean }; role: RobloxRole }
+  interface RobloxGroup { id: number; name: string; description: string; owner: { id: number; type: string } | null; created: string; verified: boolean; roles: RobloxRole[] }
+  interface RobloxGame {
+    id: number; rootPlaceId: number; name: string; description: string; creator: { id: number; name: string; type: string };
+    playing: number; visits: number; maxPlayers: number; favorites: number; created: string; updated: string;
+  }
+  /** A person's linked Roblox account: `via` how they proved it (Roblox's sign-in, or a code in their profile). */
+  interface RobloxLink { id: number; name: string; displayName: string; via: "oauth" | "profile"; linkedAt: string }
+  interface RankChange { group: number; user: number; from: RobloxRole; to: RobloxRole; changed: boolean }
 
   /** Why, for the server's audit log: 400 characters at most. */
   export interface ModerationOptions { reason?: string }
@@ -1560,6 +1606,11 @@ declare module "camel-bots" {
      * are asked for Move Members and Connect, and its owner sees that when publishing it.
      */
     moveMembers?: boolean;
+    /**
+     * It changes ranks in Roblox groups (ctx.roblox.setRank) with the group owner's Open Cloud key in its secrets; its
+     * owner sees that when publishing it.
+     */
+    robloxRanks?: boolean;
   }
 }
 

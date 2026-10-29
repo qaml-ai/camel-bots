@@ -1537,6 +1537,28 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  /**
+   * An action outside Discord done for one of the bot's servers (`guild`: the event's when null, or the bot's only one),
+   * such as a Roblox rank change (src/app/roblox-host.ts): taken once per key, rate-limited, in the ledger and the bot's
+   * logs, and through the breaker when its action is destructive (breaker.ts), as a moderation action is.
+   */
+  async actOutside(call: string, action: string, guild: Snowflake | null, target: string, reason: string | undefined, said: string, act: () => Promise<unknown>): Promise<void> {
+    const guilds = await this.#directory.botGuilds(this.#bot);
+    const where = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
+    if (!where) throw new HostError(`${call}: pass \`guild\`, the server it is for (this event has none, and the bot is in several)`);
+    if (!guilds.includes(where)) throw new HostError(`${call} acts only for servers the bot is added to`);
+    await this.#act({ guild: where, action, target, reason: reason ?? null }, `${said} (for server ${where})`, act);
+  }
+
+  /** Whether `user` is the event's person, or a member of one of the bot's servers. */
+  async sharesServer(user: Snowflake): Promise<boolean> {
+    const id = snowflake(user, "user");
+    const own = (this.#event as { user?: unknown }).user;
+    if (id === (typeof own === "string" ? own : (own as { id?: string } | null | undefined)?.id)) return true;
+    this.#take();
+    return (await this.#sharedGuild(id)) !== null;
+  }
+
   async #role(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions, add: boolean): Promise<void> {
     const call = add ? "addRole" : "removeRole";
     requireCapability(this.#capabilities, "roles", call);

@@ -53,6 +53,11 @@ const MENTION_CAP = (count: number) => `Mentions capped at ${count} (\`.slice(0,
   "so isn't notified (an \"and N more\" names no one). If the person asked for everyone (everyone going, every member of " +
   "a role), mention them all: a message holds 2,000 characters (about 80 mentions), so send the rest in more messages. " +
   "Keep a cap only if they agreed to one, and say it in your summary.";
+const ROBLOX_API = /\b(?:users|groups|thumbnails|games|apis|presence|friends|badges)\.(?:roblox|roproxy)\.com\b/i;
+const ROBLOX = "Roblox's API by hand: use `ctx.roblox` (`read_guide` roblox): `user`, `avatar`, `groups`/`rank`, `group`, `game`, " +
+  "`linked(event.user)` for verification and `setRank`. Every bot shares camel's addresses and Roblox limits each one (30 user " +
+  "reads a minute): ctx.roblox caches and waits out the limit, ctx.fetch fails when it's spent. Proxies like roproxy.com are " +
+  "the same problem and someone else's server.";
 /** A list cut this short or shorter is a top-N (a leaderboard), not everyone. */
 const MENTION_CAP_MIN = 20;
 
@@ -234,6 +239,7 @@ function fileHits(path: string, content: string): Hit[] {
     const text = literal(node);
     if (text && !sqlCalls.has(node)) {
       if (CREATE_TABLE.test(text.text)) sqlHits(text.text, (message, rule) => hit(node, message, rule));
+      if (ROBLOX_API.test(text.text)) hit(node, ROBLOX, "roblox-fetch");
       const shape = SECRET_SHAPES.find(([pattern]) => pattern.test(text.text.trim()));
       if (shape) hit(node, SECRET(shape[1]), "secret");
       else if (!text.interpolated && /^[A-Za-z0-9._~+/=-]{16,}$/.test(text.text) && !PLACEHOLDER.test(text.text)) {

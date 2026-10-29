@@ -184,6 +184,9 @@ const node = await createNode({
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES,
   // _MESSAGES, _JOINS, _VOICE (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),
+  // camel's Roblox OAuth app for the link page (src/api/roblox-link.ts): both or neither. Without it the page links by
+  // a code in the person's Roblox profile only (docs/operations/roblox.md).
+  ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET ? { roblox: { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } } } : {}),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),

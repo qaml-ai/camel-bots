@@ -332,6 +332,24 @@
       // Removed with realtime voice (the model asks the agent itself): it fails, saying what to do instead.
       converse: () => call("voice_removed", { api: "converse" }),
     }),
+    // Roblox's public data (cached by camel), the Roblox accounts people linked on camel's page, and rank changes.
+    roblox: Object.freeze({
+      user: idOrName => call("roblox_user", { user: idOrName }),
+      users: ids => call("roblox_users", { ids }),
+      avatar: (user, options) => call("roblox_avatar", { user, options: options ?? {} }),
+      groups: user => call("roblox_groups", { user }),
+      // Their role in one group, from their groups: null when they aren't in it.
+      rank: async (user, group) => {
+        const found = (await call("roblox_groups", { user })).find(entry => entry.group.id === Number(group));
+        return found ? found.role : null;
+      },
+      group: group => call("roblox_group", { group }),
+      game: (game, options) => call("roblox_game", { game, options: options ?? {} }),
+      // A Discord user: an id, or event.user or a member (anything with an id).
+      linked: user => call("roblox_linked", { user: user && typeof user === "object" ? user.id : user }),
+      linkUrl: () => call("roblox_link_url", {}),
+      setRank: (group, user, role, options) => call("roblox_set_rank", { group, user, role, options: options ?? {} }),
+    }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({
       send: (text, options = {}) => {

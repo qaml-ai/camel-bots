@@ -16,14 +16,15 @@ import { SAFETY_DEFAULTS, type SafetyLimits } from "../shared/safety-limits.ts";
  *   joins: each person added to a server (addToServer): not destructive, but pulling people into servers en masse is
  *     the abuse the feature invites, so it trips the same way;
  *   voice: each member moved to another voice channel or disconnected (moveMember with `moveMembers`): emptying calls
- *     over and over is that feature's abuse.
+ *     over and over is that feature's abuse;
+ *   ranks: each Roblox group rank changed (ctx.roblox.setRank with `robloxRanks`): demoting a whole group is its abuse.
  * An action counts once its name is in DESTRUCTIVE.
  *
  * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
- * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE and _COOLOFF_MIN. A bot's
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE, _RANKS and _COOLOFF_MIN. A bot's
  * owner can raise a kind's limit for that bot (src/shared/safety-limits.ts; `withOwnerLimits`).
  */
-export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins" | "voice";
+export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins" | "voice" | "ranks";
 
 /** The ledger's actions that destroy something, and what kind. */
 export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
@@ -36,6 +37,7 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   addToServer: "joins",
   moveMember: "voice",
   disconnectMember: "voice",
+  robloxRank: "ranks",
 });
 
 export interface BreakerLimits {
@@ -70,6 +72,7 @@ export function breakerLimits(env: Record<string, string | undefined> = {}): Bre
       messages: over("MODERATION_BREAKER_MESSAGES", max.messages),
       joins: over("MODERATION_BREAKER_JOINS", max.joins),
       voice: over("MODERATION_BREAKER_VOICE", max.voice),
+      ranks: over("MODERATION_BREAKER_RANKS", max.ranks),
     },
   };
 }
@@ -101,8 +104,8 @@ export interface BreakerTrip {
 /** The ledger's actions of one kind. */
 export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
 
-const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice" };
-const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice" };
+const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice", ranks: "Roblox rank changes" };
+const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice", ranks: "Roblox ranks changed" };
 
 /** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
 export function stoppedActions(): string {

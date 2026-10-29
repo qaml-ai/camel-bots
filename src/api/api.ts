@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
+import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
 import { avatarUrl } from "../discord/api.ts";
 import type { AuthorizedEvent } from "../types.ts";
@@ -51,6 +52,8 @@ export interface ApiConfig {
   authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
+  /** camel's Roblox link page (src/api/roblox-link.ts): Discord's sign-in for it comes back to the install callback. */
+  robloxLink?: Pick<RobloxLinkPages, "discordBack">;
   /**
    * The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts), with camelRun's REST calls for
    * camel-builder's turns. Absent: neither is served.
@@ -439,6 +442,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
     if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
+    // Someone on camel's Roblox link page, saying who they are on Discord (src/api/roblox-link.ts).
+    if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(url, claim as unknown as RobloxLinkClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;

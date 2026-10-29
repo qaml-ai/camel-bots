@@ -71,6 +71,9 @@ import { channelAs, postAsBot } from "../discord/post-as.ts";
 import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
+import { Roblox } from "./roblox.ts";
+import { RobloxLinks } from "./roblox-links.ts";
+import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
 import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
 
@@ -244,6 +247,12 @@ export interface NodeConfig {
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   outbound?: OutboundPolicy;
+  /**
+   * ctx.roblox and camel's Roblox link page (src/app/roblox.ts, src/api/roblox-link.ts), on with `web`. `oauth`: camel's
+   * Roblox OAuth app (ROBLOX_CLIENT_ID, ROBLOX_CLIENT_SECRET): without it the page links by a profile code only. The
+   * bases point Roblox's hosts at fakes (tests).
+   */
+  roblox?: { oauth?: { clientId: string; clientSecret: string }; apiBase?: string; oauthBase?: string };
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
@@ -425,6 +434,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
   const outbound = new Outbound(config.outbound);
+  // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
+  const roblox = config.web
+    ? { client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl }
+    : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
   const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
@@ -468,6 +481,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
     outbound,
     ai,
+    ...(roblox ? { roblox } : {}),
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
@@ -580,6 +594,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     return new Response("not found", { status: 404 });
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let robloxLink: RobloxLinkPages | undefined;
   let reports: IssueReports | undefined;
   let help: Help | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
@@ -725,7 +740,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
       });
     }
-    api = createApi({ auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
+    robloxLink = roblox && robloxLinkPages({
+      links: roblox.links, roblox: roblox.client, publicUrl: config.web.publicUrl, seal: value => auth.seal(value), unseal: value => auth.unseal(value),
+      discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
+      ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
+    });
+    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -777,6 +797,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (operator) return operator;
     const answered = api && await api(request);
     if (answered) return answered;
+    if (robloxLink && path.startsWith(LINK_PATH)) {
+      const linking = await robloxLink.handle(request);
+      if (linking) return linking;
+    }
     if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) return previewFiles.serve(path.slice("/preview-files/".length));
     const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
     if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });

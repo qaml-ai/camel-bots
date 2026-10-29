@@ -1,0 +1,332 @@
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { HostError } from "../discord/index.ts";
+import { cookies } from "./http.ts";
+import { PAGE_STYLE, escape } from "./install-page.ts";
+import type { Roblox } from "../app/roblox.ts";
+import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
+
+/**
+ * camel's Roblox link page (ctx.roblox.linkUrl; docs/guides.md "Roblox"): where a person links their Roblox account to
+ * their Discord account, once for every camel bot, and unlinks it.
+ *
+ * 1. **Discord** says who they are: its sign-in for camel's app with `identify` only, through camel's install redirect
+ *    (/auth/install/callback, state kind `rblx`: no new redirect in Discord's portal, and no camel bots account made).
+ *    The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes) naming their Discord account; the token is
+ *    revoked at once.
+ * 2. **Roblox** says which account is theirs: its OAuth 2.0 sign-in (`openid profile`, with PKCE) when camel has a
+ *    Roblox app (ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET; without them the page offers only the code), or a code of
+ *    words they put in their Roblox profile's About, which the page reads back. The state carries the Discord account
+ *    and must match the cookie's, so nobody can finish a link in someone else's browser. Roblox's token is revoked as
+ *    soon as it said who they are: nothing of Roblox's is kept.
+ * 3. The link (roblox_links) replaces any they had. The page shows it, says who sees it, and unlinks it.
+ *
+ * Every outcome is logged (`roblox_link`); codes, tokens and states never are.
+ */
+
+export const LINK_PATH = "/roblox/link";
+const ROBLOX_PATH = `${LINK_PATH}/roblox`;
+/** Roblox's redirect: the URL its OAuth app lists (docs/operations/roblox.md). */
+export const ROBLOX_CALLBACK_PATH = `${LINK_PATH}/callback`;
+const CODE_PATH = `${LINK_PATH}/code`;
+const CHECK_PATH = `${LINK_PATH}/check`;
+const UNLINK_PATH = `${LINK_PATH}/unlink`;
+const WHO_COOKIE = "__Host-camel_rblx";
+const CODE_COOKIE = "__Host-camel_rblx_code";
+/** How long the page knows who they are, and how long a step's state (Discord's, Roblox's, a code) lasts. */
+export const LINK_MS = 30 * 60_000;
+/** Plain words Roblox's text filter leaves alone (it hides numbers and odd strings in profiles). */
+const WORDS = ["apple", "river", "candle", "tiger", "maple", "rocket", "garden", "silver", "pepper", "falcon", "harbor", "meadow", "lantern", "orange",
+  "pillow", "thunder", "violet", "walnut", "yellow", "anchor", "basket", "cactus", "dolphin", "engine", "forest", "giraffe", "helmet", "island",
+  "jacket", "kitten", "ladder", "mirror", "noodle", "otter", "planet", "quilt", "rabbit", "saddle", "teapot", "button", "valley", "window", "zebra"];
+
+/** Discord's step's state: k `rblx`, e when it expires, n a nonce. */
+export interface RobloxLinkClaim { k: "rblx"; e: number; n: string }
+/**
+ * Who the page is for (its cookie): k `rbxw`, d their Discord id, u their name there, e when it expires. Each sealed
+ * value has its own `k`, so none passes for another (or for an install's state, which has none).
+ */
+interface Who { k: "rbxw"; d: string; u: string; e: number }
+
+export interface RobloxLinkConfig {
+  links: RobloxLinks;
+  roblox: Roblox;
+  publicUrl: string;
+  /** The web's seal (src/api/auth.ts): signed, so nobody changes a state or cookie. */
+  seal(value: string): string;
+  unseal(sealed: string | undefined): string | null;
+  /** camel's Discord app, for its sign-in (identify). */
+  discord: { clientId: string; clientSecret: string; apiBase?: string; oauthBase?: string };
+  /** camel's Roblox OAuth app; without it, the page links by a profile code only. */
+  oauth?: { clientId: string; clientSecret: string; base?: string };
+  fetch?: typeof globalThis.fetch;
+}
+
+const log = (outcome: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "roblox_link", outcome, ...fields }));
+
+/** A code of five plain words. */
+export const linkCode = () => Array.from({ length: 5 }, () => WORDS[randomInt(WORDS.length)]).join(" ");
+
+interface Page {
+  title: string;
+  detail: string;
+  ok?: boolean;
+  notice?: string;
+  code?: string;
+  /** Forms, each a button posting to `action`, with an optional text field. */
+  forms?: Array<{ action: string; label: string; secondary?: boolean; input?: { name: string; label: string; placeholder?: string; value?: string } }>;
+  links?: Array<{ label: string; href: string }>;
+  /** Lines under it, smaller. */
+  small?: string;
+}
+
+function page(content: Page, status = 200, headers: Record<string, string> | Array<[string, string]> = []): Response {
+  const forms = (content.forms ?? []).map(form => `<form method="post" action="${escape(form.action)}">${form.input
+    ? `<label for="${escape(form.input.name)}">${escape(form.input.label)}</label><input id="${escape(form.input.name)}" name="${escape(form.input.name)}" autocomplete="off" required${form.input.placeholder ? ` placeholder="${escape(form.input.placeholder)}"` : ""}${form.input.value ? ` value="${escape(form.input.value)}"` : ""}>`
+    : ""}<button class="${form.secondary ? "secondary" : "primary"}" type="submit">${escape(form.label)}</button></form>`).join("");
+  const links = (content.links ?? []).map(link => `<a class="secondary" href="${escape(link.href)}">${escape(link.label)}</a>`).join("");
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link Roblox · camel bots</title>
+<style>${PAGE_STYLE}form+form{margin-top:12px}small{display:block;color:var(--muted);font-size:13px;margin-top:16px}</style></head>
+<body><main><h1>${content.ok ? "✅ " : ""}${escape(content.title)}</h1><p>${escape(content.detail)}</p>${content.notice ? `<div class="notice" role="alert">${escape(content.notice)}</div>` : ""}${content.code ? `<div class="code">${escape(content.code)}</div>` : ""}${forms}${links}${content.small ? `<small>${escape(content.small)}</small>` : ""}</main></body></html>`;
+  const response = new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  for (const [name, value] of Array.isArray(headers) ? headers : Object.entries(headers)) response.headers.append(name, value);
+  return response;
+}
+
+const cookie = (name: string, value: string, maxAgeMs: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.round(maxAgeMs / 1000)}`;
+const redirect = (location: string, setCookie?: string) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store", ...(setCookie ? { "set-cookie": setCookie } : {}) } });
+
+export interface RobloxLinkPages {
+  /** /roblox/link and its steps; null for any other path. */
+  handle(request: Request): Promise<Response | null>;
+  /** Discord's sign-in came back (the install callback, state kind `rblx`). */
+  discordBack(url: URL, claim: RobloxLinkClaim): Promise<Response>;
+}
+
+export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
+  const fetch = config.fetch ?? globalThis.fetch;
+  const origin = new URL(config.publicUrl).origin;
+  const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
+  const robloxRedirect = new URL(ROBLOX_CALLBACK_PATH, config.publicUrl).toString();
+  const discordApi = (config.discord.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
+  const discordSite = (config.discord.oauthBase ?? "https://discord.com").replace(/\/$/, "");
+  const robloxOAuth = (config.oauth?.base ?? "https://apis.roblox.com/oauth").replace(/\/$/, "");
+
+  const sealJson = (value: object) => config.seal(Buffer.from(JSON.stringify(value)).toString("base64url"));
+  const unsealJson = <T>(sealed: string | undefined): T | null => {
+    const value = config.unseal(sealed);
+    if (!value) return null;
+    try { return JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as T; } catch { return null; }
+  };
+  const who = (request: Request): Who | null => {
+    const found = unsealJson<Who>(cookies(request)[WHO_COOKIE]);
+    return found && found.k === "rbxw" && typeof found.d === "string" && typeof found.e === "number" && found.e > Date.now() ? found : null;
+  };
+  /** A form of this page's own: its Origin, or without one Sec-Fetch-Site same-origin (as the install picker's). */
+  const ownForm = (request: Request) => {
+    const from = request.headers.get("origin");
+    return from === null ? request.headers.get("sec-fetch-site") === "same-origin" : from === origin;
+  };
+  /** PKCE's verifier for a Roblox sign-in, from its state's nonce: nothing to keep between the two requests. */
+  const verifier = (nonce: string) => createHash("sha256").update(config.seal(`roblox-pkce\0${nonce}`)).digest("base64url");
+
+  const toDiscord = (again = false) => {
+    const claim: RobloxLinkClaim = { k: "rblx", e: Date.now() + LINK_MS, n: randomBytes(12).toString("base64url") };
+    const url = new URL(`${discordSite}/oauth2/authorize`);
+    url.search = new URLSearchParams({
+      client_id: config.discord.clientId, response_type: "code", redirect_uri: installRedirect, scope: "identify",
+      // Someone who allowed camel before isn't asked again, unless they asked to switch accounts.
+      prompt: again ? "consent" : "none", state: sealJson(claim),
+    }).toString();
+    return redirect(url.toString(), again ? cookie(WHO_COOKIE, "", 0) : undefined);
+  };
+
+  const expired = () => page({ title: "This page expired", detail: "Open the link again to start over.", links: [{ label: "Start over", href: LINK_PATH }] }, 400, { "set-cookie": cookie(WHO_COOKIE, "", 0) });
+
+  const linkedLine = (link: RobloxLink) => `${link.displayName} (@${link.name}, id ${link.id}), linked ${link.linkedAt.slice(0, 10)}${link.via === "profile" ? " with a profile code" : " with Roblox's sign-in"}.`;
+  const SEEN = "camel bots bots in the Discord servers you're in can see the Roblox account you link (its name and id), to verify you and give you roles there. Unlink it here any time.";
+
+  /** The page for someone Discord has said who they are. */
+  const home = async (person: Who, notice?: string, status = 200): Promise<Response> => {
+    const link = await config.links.get(person.d);
+    const ways: Page["forms"] = [
+      ...(config.oauth ? [{ action: ROBLOX_PATH, label: link ? "Link another Roblox account" : "Link with Roblox" }] : []),
+      { action: CODE_PATH, label: config.oauth ? "Use a code in my Roblox profile instead" : "Get my code", secondary: !!config.oauth || !!link,
+        input: { name: "username", label: "Your Roblox username", placeholder: "e.g. builderman" } },
+    ];
+    return page({
+      title: link ? "Your Roblox account is linked" : "Link your Roblox account",
+      detail: link ? `Discord @${person.u} is linked to ${linkedLine(link)}` : `You're @${person.u} on Discord. Link the Roblox account that's yours.${config.oauth ? "" : " You'll put a short code in your Roblox profile's About, and we'll check it."}`,
+      ...(notice ? { notice } : {}),
+      forms: [...ways, ...(link ? [{ action: UNLINK_PATH, label: "Unlink", secondary: true }] : [])],
+      links: [{ label: `Not @${person.u}? Use another Discord account`, href: `${LINK_PATH}?switch=1` }],
+      small: SEEN,
+    }, status);
+  };
+
+  const done = (person: Who, link: RobloxLink, extra = "") => page({
+    ok: true, title: `Linked to ${link.displayName}`, detail: `Discord @${person.u} is now linked to ${linkedLine(link)} Go back to Discord and press the bot's button again.${extra}`,
+    links: [{ label: "Done: back to this page", href: LINK_PATH }], small: SEEN,
+  }, 200, { "set-cookie": cookie(CODE_COOKIE, "", 0) });
+
+  async function discordBack(url: URL, claim: RobloxLinkClaim): Promise<Response> {
+    if (typeof claim.e !== "number" || claim.e < Date.now()) {
+      log("discord_expired");
+      return expired();
+    }
+    const code = url.searchParams.get("code");
+    if (!code) {
+      // prompt=none for someone who never allowed camel's app: ask once with its screen.
+      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true);
+      log("discord_declined", { error: url.searchParams.get("error") });
+      return page({ title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] }, 400);
+    }
+    type Me = { id?: string; username?: string; global_name?: string | null };
+    let me: Me | null = null;
+    try {
+      const answer = await fetch(`${discordApi}/oauth2/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: installRedirect }),
+      });
+      const token = answer.ok ? (await answer.json() as { access_token?: string }).access_token : undefined;
+      if (token) {
+        const user = await fetch(`${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+        me = user.ok ? await user.json() as Me : null;
+        // Nothing of Discord's is kept: its token goes now.
+        void fetch(`${discordApi}/oauth2/token/revoke`, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+          body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, token, token_type_hint: "access_token" }),
+        }).catch(() => {});
+      } else log("discord_exchange_failed", { status: answer.status });
+    } catch (error) {
+      log("discord_exchange_failed", { error: (error as Error).message });
+    }
+    if (!me?.id) return page({ title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] }, 502);
+    const person: Who = { k: "rbxw", d: me.id, u: me.global_name || me.username || me.id, e: Date.now() + LINK_MS };
+    log("discord_ok", { discordUser: person.d });
+    return redirect(LINK_PATH, cookie(WHO_COOKIE, sealJson(person), LINK_MS));
+  }
+
+  /** Roblox's sign-in came back: who they are there, and the link. */
+  async function robloxBack(request: Request, url: URL): Promise<Response> {
+    const person = who(request);
+    const state = unsealJson<{ k: string; d: string; e: number; n: string }>(url.searchParams.get("state") ?? "");
+    if (!config.oauth) return page({ title: "Not linked", detail: "Linking with Roblox's sign-in isn't on here.", links: [{ label: "Back", href: LINK_PATH }] }, 404);
+    if (!state || state.k !== "rbxo" || state.e < Date.now() || !person) {
+      log("roblox_expired");
+      return expired();
+    }
+    // Finished in the browser it started in, by the Discord account it started for.
+    if (state.d !== person.d) {
+      log("roblox_wrong_person", { discordUser: person.d });
+      return page({ title: "Not linked", detail: "This sign-in was started for another Discord account. Start again here.", links: [{ label: "Start over", href: LINK_PATH }] }, 400);
+    }
+    const code = url.searchParams.get("code");
+    if (!code) {
+      log("roblox_declined", { discordUser: person.d, error: url.searchParams.get("error") });
+      return home(person, "Roblox didn't link your account (you may have cancelled). Nothing changed.", 400);
+    }
+    const credentials = { client_id: config.oauth.clientId, client_secret: config.oauth.clientSecret };
+    type Account = { sub?: string; preferred_username?: string; nickname?: string };
+    let account: Account | null = null;
+    try {
+      const answer = await fetch(`${robloxOAuth}/v1/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ ...credentials, grant_type: "authorization_code", code, redirect_uri: robloxRedirect, code_verifier: verifier(state.n) }),
+      });
+      const tokens = answer.ok ? await answer.json() as { access_token?: string; refresh_token?: string } : null;
+      if (tokens?.access_token) {
+        const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
+        account = info.ok ? await info.json() as Account : null;
+        // Nothing of Roblox's is kept: revoking the refresh token ends the whole grant.
+        void fetch(`${robloxOAuth}/v1/token/revoke`, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+          body: new URLSearchParams({ ...credentials, token: tokens.refresh_token ?? tokens.access_token }),
+        }).catch(() => {});
+      } else log("roblox_exchange_failed", { discordUser: person.d, status: answer.status });
+    } catch (error) {
+      log("roblox_exchange_failed", { discordUser: person.d, error: (error as Error).message });
+    }
+    const id = Number(account?.sub);
+    if (!account || !Number.isSafeInteger(id) || id <= 0) return home(person, "Roblox didn't say which account is yours. Try again in a moment.", 502);
+    const name = account.preferred_username ?? "", displayName = account.nickname || name;
+    const link = await config.links.set(person.d, { id, name, displayName }, "oauth");
+    log("linked", { discordUser: person.d, robloxUser: id, via: "oauth" });
+    return done(person, link);
+  }
+
+  async function handle(request: Request): Promise<Response | null> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path !== LINK_PATH && !path.startsWith(`${LINK_PATH}/`)) return null;
+    if (request.method === "GET" && path === LINK_PATH) {
+      const person = who(request);
+      if (url.searchParams.has("switch") || !person) return toDiscord(url.searchParams.has("switch"));
+      return home(person);
+    }
+    if (request.method === "GET" && path === ROBLOX_CALLBACK_PATH) return robloxBack(request, url);
+    if (request.method !== "POST" || ![ROBLOX_PATH, CODE_PATH, CHECK_PATH, UNLINK_PATH].includes(path)) {
+      return page({ title: "Not found", detail: "Open the link again.", links: [{ label: "Link Roblox", href: LINK_PATH }] }, 404);
+    }
+    if (!ownForm(request)) return page({ title: "Not linked", detail: "That form came from another site.", links: [{ label: "Start over", href: LINK_PATH }] }, 403);
+    const person = who(request);
+    if (!person) return expired();
+    const form = new URLSearchParams(await request.text());
+
+    if (path === ROBLOX_PATH) {
+      if (!config.oauth) return home(person, "Linking with Roblox's sign-in isn't on here: use a code in your profile.", 404);
+      const state = { k: "rbxo", d: person.d, e: Date.now() + LINK_MS, n: randomBytes(12).toString("base64url") };
+      const to = new URL(`${robloxOAuth}/v1/authorize`);
+      to.search = new URLSearchParams({
+        client_id: config.oauth.clientId, response_type: "code", redirect_uri: robloxRedirect, scope: "openid profile", state: sealJson(state),
+        code_challenge: createHash("sha256").update(verifier(state.n)).digest("base64url"), code_challenge_method: "S256",
+      }).toString();
+      return redirect(to.toString());
+    }
+
+    if (path === UNLINK_PATH) {
+      const had = await config.links.remove(person.d);
+      log("unlinked", { discordUser: person.d, had });
+      return home(person, had ? "Unlinked. Bots no longer see a Roblox account for you." : "There was nothing to unlink.");
+    }
+
+    if (path === CODE_PATH) {
+      const name = (form.get("username") ?? "").trim().replace(/^@/, "");
+      let id: number | null;
+      try { id = await config.roblox.idOf(name); }
+      catch (error) { return home(person, error instanceof HostError ? error.message : "Roblox didn't answer. Try again in a moment.", 502); }
+      if (id === null) return home(person, `There is no Roblox account named “${name}”. Use your username (after the @ on your profile), not your display name.`, 400);
+      const code = linkCode();
+      log("code_started", { discordUser: person.d, robloxUser: id });
+      return codePage(name, code, undefined, cookie(CODE_COOKIE, sealJson({ k: "rbxc", d: person.d, r: id, n: name, c: code, e: Date.now() + LINK_MS }), LINK_MS));
+    }
+
+    // CHECK_PATH: the code they were given, in that account's profile now.
+    const pending = unsealJson<{ k: string; d: string; r: number; n: string; c: string; e: number }>(cookies(request)[CODE_COOKIE]);
+    if (!pending || pending.k !== "rbxc" || pending.d !== person.d || pending.e < Date.now()) return home(person, "That code expired: get a new one.", 400);
+    let description: string | null;
+    try { description = await config.roblox.descriptionNow(pending.r); }
+    catch (error) { return codePage(pending.n, pending.c, error instanceof HostError ? error.message : "Roblox didn't answer. Try again in a moment."); }
+    const words = (text: string) => text.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+    if (description === null || !` ${words(description)} `.includes(` ${pending.c} `)) {
+      log("code_missing", { discordUser: person.d, robloxUser: pending.r });
+      return codePage(pending.n, pending.c, "The code isn't in that profile's About yet. Save it there (it can take a minute to show), then check again.");
+    }
+    const account = await config.roblox.user(pending.r).catch(() => null);
+    const link = await config.links.set(person.d, { id: pending.r, name: account?.name ?? pending.n, displayName: account?.displayName ?? pending.n }, "profile");
+    log("linked", { discordUser: person.d, robloxUser: pending.r, via: "profile" });
+    return done(person, link, " You can take the code out of your profile now.");
+  }
+
+  const codePage = (name: string, code: string, notice?: string, setCookie?: string) => page({
+    title: `Prove @${name} is yours`,
+    detail: "Put these words in that Roblox account's About (roblox.com, your profile, the pencil by About), save, then press Check.",
+    code, ...(notice ? { notice } : {}),
+    forms: [{ action: CHECK_PATH, label: "Check my profile" }],
+    links: [{ label: "Start over", href: LINK_PATH }],
+    small: "The code works for 30 minutes. You can remove it once you're linked.",
+  }, notice ? 400 : 200, setCookie ? { "set-cookie": setCookie } : []);
+
+  return { handle, discordBack };
+}

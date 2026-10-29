@@ -182,6 +182,30 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   list, never re-add people who left. Preview: kind `authorized` (`content`: the data, `as`: who); addToServer is
   recorded there, never done.
 
+## Roblox
+
+- Roblox bots (verification, group ranks, roleplay departments, game stats) use `ctx.roblox`, never `ctx.fetch` to
+  roblox.com or a proxy (roproxy): every bot shares camel's addresses and Roblox limits each, so hand-made calls fail
+  when busy. ctx.roblox caches and waits out the limit; a read that still can't throws "try again in N s": say so.
+- Reads (ids are numbers, null when none): `user(id | "username")` (`name`, `displayName`, `description`, `created`,
+  `banned`), `users(ids)` (100 at once), `avatar(id, { type: "headshot" | "bust" | "full", size })` (a PNG URL for a
+  thumbnail), `groups(id)` (each `{ group, role: { name, rank } }`), `rank(id, groupId)` (their role or null),
+  `group(id)` (with `roles`), `game(universeId)` or `game(placeId, { place: true })` (`playing`, `visits`).
+- Verify with camel's link page, never a code the bot checks itself: `const link = await ctx.roblox.linked(event.user)`
+  is the Roblox account they linked (`id`, `name`, `displayName`), or null. When null, reply (ephemeral) with a link
+  button to `await ctx.roblox.linkUrl()` ("Link Roblox") and a "Done" button that checks again. They sign in with
+  Discord and Roblox there once, for every camel bot, and can unlink there. Then give the verified role, set the
+  nickname (`moderation`), or sync group ranks to roles. Previews: everyone is linked to Roblox's account (id 1).
+- `linked` answers for the event's person or members of the bot's servers. A rank sync (a schedule) pages members
+  (`members: true`, `listMembers`), reads `linked` and `rank` for each, and changes roles only when they differ.
+- Rank changes in a group: `robloxRanks: true` and `await ctx.roblox.setRank(groupId, robloxUserId, "Officer" | 100,
+  { reason })` (`guild` when the event has none). The group's owner makes an Open Cloud API key at create.roblox.com
+  (Creations, the group, Open Cloud, API keys: group:write, for that group) and adds it as the bot's secret
+  ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
+  can't give rank 0 or 255, or roles above the key owner's. 30 a minute; past 60 in 10 minutes camel stops it for 30
+  minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
+- Roleplay APIs that aren't Roblox's (ER:LC's, Melonly's) stay on `ctx.fetch` with the person's key in a secret.
+
 ## Tickets
 
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)

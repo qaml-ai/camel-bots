@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
@@ -11,6 +11,9 @@ import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
+import type { Roblox } from "./roblox.ts";
+import { robloxHost } from "./roblox-host.ts";
+import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
@@ -97,6 +100,8 @@ export interface DispatcherOptions {
   versions: Versions;
   schedules: Schedules;
   outbound: Outbound;
+  /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
+  roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string };
   ai: Ai;
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
@@ -458,6 +463,17 @@ export class Dispatcher {
     return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}) }), shared: false };
   }
 
+  /** A live event's ctx.roblox: each call that answers counts as work done (bot_events.worked), as ctx.fetch does. */
+  private liveRoblox(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, working: <T>(call: Promise<T>) => Promise<T>): RobloxHost {
+    const { client, links, publicUrl } = this.options.roblox!;
+    const host = robloxHost({
+      roblox: client, links, publicUrl, manifest,
+      sharesServer: user => discord.sharesServer(user),
+      act: (call, action, guild, target, reason, said, act) => discord.actOutside(call, action, guild, target, reason, said, act),
+    });
+    return Object.fromEntries(Object.entries(host).map(([name, method]) => [name, (...args: unknown[]) => working((method as (...args: unknown[]) => Promise<unknown>)(...args))])) as unknown as RobloxHost;
+  }
+
   /** A shared-app bot's host options for DMs: its name line, and its button there (src/discord/dm-chat.ts). */
   private inDms(profile: { name: string }) {
     return { dmLine: nameLine(profile), ...(this.options.dmChat ? { dmChat: { chat: this.options.dmChat, name: profile.name } } : {}) };
@@ -562,6 +578,7 @@ export class Dispatcher {
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
       ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
+      ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -863,6 +880,13 @@ export class Dispatcher {
         : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
       agent: this.previewAgents(request, discord, previewLogs),
+      // Roblox's data for real; links and rank changes as samples (src/app/roblox-host.ts).
+      ...(this.options.roblox ? { roblox: robloxHost({
+        roblox: this.options.roblox.client, links: this.options.roblox.links, publicUrl: this.options.roblox.publicUrl, manifest: request.manifest,
+        sharesServer: async () => true,
+        act: async () => { throw new HostError("previews never change ranks"); },
+        preview: { log: message => { previewLogs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); } },
+      }) } : {}),
       // Nothing joins voice from a test channel: what it would do is described, and speech is tried with a `speech` event.
       // Where listening is off, as live: ctx.voice says it isn't available.
       ...(this.options.voice ? { voice: {

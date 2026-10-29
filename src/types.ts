@@ -4,6 +4,9 @@
  * `BotHost`, which the storage and Discord parts implement pieces of.
  */
 
+import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
+import type { RobloxLink } from "./app/roblox-links.ts";
+
 export type Snowflake = string;
 
 /** What every event carries. */
@@ -718,6 +721,11 @@ export interface BotHost {
       file(id: string, name: string): Promise<Uint8Array>;
     };
   };
+  /**
+   * Roblox (ctx.roblox; src/app/roblox-host.ts): public reads cached per node, the Roblox accounts people linked on
+   * camel's link page, and rank changes (the manifest's `robloxRanks`). Absent where it isn't set up.
+   */
+  roblox?: RobloxHost;
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
     stop(name: string | null, key: string): Promise<void>;
@@ -1084,6 +1092,12 @@ export interface BotManifest {
    * asked for Move Members (and Connect), and the owner sees that when publishing and adding it.
    */
   moveMembers?: boolean;
+  /**
+   * It changes people's ranks in Roblox groups (ctx.roblox.setRank) through Open Cloud, with an API key the group's
+   * owner saved as one of the bot's secrets: the owner sees that when publishing. Each change counts toward the
+   * moderation breaker (src/discord/breaker.ts, kind `ranks`).
+   */
+  robloxRanks?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**
@@ -1238,4 +1252,19 @@ export interface EventOutcome {
   /** A tool event's result: what its `run` returned. */
   result?: unknown;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
+}
+
+/** The host's side of ctx.roblox (src/app/roblox-host.ts). Ids are Roblox's; `user` in `linked` is a Discord user. */
+export interface RobloxHost {
+  user(idOrName: number | string): Promise<RobloxUser | null>;
+  users(ids: Array<number | string>): Promise<RobloxUser[]>;
+  avatar(user: number | string, options: { type?: AvatarType; size?: number }): Promise<string | null>;
+  groups(user: number | string): Promise<RobloxMembership[]>;
+  group(group: number | string): Promise<RobloxGroup | null>;
+  game(game: number | string, options: { place?: boolean }): Promise<RobloxGame | null>;
+  /** The Roblox account `user` (a Discord user: the event's, or a member of a server the bot shares with them) linked. */
+  linked(user: Snowflake): Promise<RobloxLink | null>;
+  /** camel's link page. */
+  linkUrl(): Promise<string>;
+  setRank(group: number | string, user: number | string, role: number | string, options: { reason?: string; secret?: string; guild?: Snowflake }): Promise<RankChange>;
 }

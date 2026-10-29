@@ -40,7 +40,7 @@ beforeEach(async () => {
   await directory.bind("rex1", GUILD, [BOUND]);
 });
 
-const LIMITS: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 3, channels: 2, roles: 5, messages: 10, joins: 50, voice: 60 } };
+const LIMITS: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 3, channels: 2, roles: 5, messages: 10, joins: 50, voice: 60, ranks: 60 } };
 const event = (bot = "mod1", delivery = snowflake()): MessageEvent => ({
   kind: "message", bot, guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(), delivery, message: { id: snowflake(), content: "!ban", mentionsBot: true },
 });
@@ -118,11 +118,11 @@ test("once the stop lifts (in time, or by hand) the bot starts from zero", async
 });
 
 test("the limits: 20 members, 5 channels, 5 roles, 500 messages, 50 people added in 10 minutes and a 30 minute cool-off, each with an env override", async () => {
-  assert.deepEqual(breakerLimits({}), { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60 } });
+  assert.deepEqual(breakerLimits({}), { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 60 } });
   assert.deepEqual(breakerLimits({}), { ...BREAKER_DEFAULTS, max: { ...BREAKER_DEFAULTS.max } });
   assert.deepEqual(
     breakerLimits({ MODERATION_BREAKER_MEMBERS: "50", MODERATION_BREAKER_CHANNELS: "1", MODERATION_BREAKER_ROLES: "2", MODERATION_BREAKER_MESSAGES: "1000", MODERATION_BREAKER_JOINS: "5", MODERATION_BREAKER_COOLOFF_MIN: "120" }),
-    { windowMin: 10, cooloffMin: 120, max: { members: 50, channels: 1, roles: 2, messages: 1000, joins: 5, voice: 60 } },
+    { windowMin: 10, cooloffMin: 120, max: { members: 50, channels: 1, roles: 2, messages: 1000, joins: 5, voice: 60, ranks: 60 } },
   );
   // Nonsense keeps the default: the breaker can't be turned off by a typo.
   assert.deepEqual(breakerLimits({ MODERATION_BREAKER_MEMBERS: "0", MODERATION_BREAKER_CHANNELS: "-3", MODERATION_BREAKER_MESSAGES: "lots", MODERATION_BREAKER_COOLOFF_MIN: "1.5" }), breakerLimits({}));

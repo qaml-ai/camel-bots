@@ -245,6 +245,12 @@ test("check warns of a post to a fixed channel id", () => {
   assert.deepEqual(warned(bot("    await ctx.discord.send(event.channel, \"hi\");"), ["command"]), []);
 });
 
+test("check warns of Roblox's API called by hand (or through roproxy), not of a profile link", () => {
+  assert.match(one(bot("    const res = await ctx.fetch(`https://users.roblox.com/v1/users/${id}`);"), /Roblox's API by hand/), /ctx\.roblox/);
+  assert.match(one(bot('    await ctx.fetch("https://groups.roproxy.com/v2/users/1/groups/roles");'), /Roblox's API by hand/), /roproxy\.com/);
+  assert.deepEqual(warned(bot('    await ctx.reply("https://www.roblox.com/users/1/profile");'), ["command"]), []);
+});
+
 test("check warns of moderation nothing checks the user of, and is quiet once a command requires a permission or the code reads roles", () => {
   // 2026-10-12 conversation review: a builder opened prefix ban, kick and timeout commands to everyone in the channel.
   const prefix = bot(`    if (!event.message.mentionsBot) return;

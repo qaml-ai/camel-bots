@@ -88,6 +88,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   mentionEveryone: z.boolean().optional(),
   mentionRoles: z.boolean().optional(),
   moveMembers: z.boolean().optional(),
+  robloxRanks: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
   presence: z.boolean().optional(),

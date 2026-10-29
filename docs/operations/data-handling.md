@@ -32,6 +32,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | camelRun: voice recordings (`ctx.voice.record`, src/app/voice.ts) | The audio of a voice call, everyone in it and the bot (only for a bot whose manifest has `recordVoice`, only while its code records, after camel's notice in the voice channel's chat) | camelRun keeps the audio in its object storage while it records, then the Ogg Opus files for **30 days** after it ends (`RECORDING.retentionDays`, camelRun's `retentionHours`; its hourly prune deletes them), sooner when the bot's code deletes one (`ctx.voice.record.delete`). Where the bot's code puts a file (a Discord message, an agent, a transcript in its database) it is kept as that place keeps things. `voice_recordings` here: ids, bot, server, channel, times; no audio | Yes (camelRun's files and the rows) |
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
+| `roblox_links` (src/app/roblox-links.ts, [roblox.md](roblox.md)) | No: a Discord user's id and the Roblox account they linked on camel's link page (its id, name, display name), how they proved it and when. No Discord or Roblox token: both are revoked as soon as they said who the person is | Until the person unlinks it on the page (or links another, which replaces it). Read by bots in servers they share with them | n/a (no bot owns a row) |
 | CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
@@ -142,3 +143,6 @@ the owner's choice, as with messages), and are never used for training, advertis
   own copy is up to its code.
 - Removing the app from a server does not delete what bots saved: that is the owner's data, deleted with the bot.
 - Account erasure on request is done by an operator by hand (camelRun: its tenant-deletion runbook).
+- A Roblox link is its person's to remove: Unlink on https://bots.camelai.com/roblox/link. An erasure request for
+  someone who can't (they lost the Discord account) is `delete from roblox_links where discord_user = '<id>'`, by an
+  operator.

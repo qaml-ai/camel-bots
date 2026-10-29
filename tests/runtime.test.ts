@@ -1620,3 +1620,41 @@ test("server reads and acts through the host: listChannels, memberPermissions, l
     ["reply", "message", "general view,kick null true"],
   ]);
 });
+
+test("ctx.roblox crosses the bridge: reads, rank from groups, linked by event.user, and setRank's options; without it, it says so", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { robloxRanks: true };
+    export default {
+      async message(event, ctx) {
+        const link = await ctx.roblox.linked(event.user);
+        const rank = await ctx.roblox.rank(link.id, 7);
+        const none = await ctx.roblox.rank(link.id, 8);
+        const user = await ctx.roblox.user("builderman");
+        const face = await ctx.roblox.avatar(link.id, { type: "bust", size: 60 });
+        const change = await ctx.roblox.setRank(7, link.id, "Officer", { reason: "promo", secret: "GROUP_KEY" });
+        await ctx.reply([await ctx.roblox.linkUrl(), rank.name, String(none), user.name, face, change.changed].join(" "));
+      },
+    };
+  `);
+  assert.equal(bot.manifest.robloxRanks, true);
+  const { host, calls } = fakeHost();
+  const roblox: BotHost["roblox"] = {
+    user: async idOrName => (calls.push(["user", idOrName]), { id: 156, name: "builderman", displayName: "B", verified: false }),
+    users: async () => [],
+    avatar: async (user, options) => (calls.push(["avatar", user, options]), "https://tr.rbxcdn.com/x.png"),
+    groups: async () => [{ group: { id: 7, name: "Police", memberCount: 9, verified: false }, role: { id: 10, name: "Cadet", rank: 5 } }],
+    group: async () => null,
+    game: async () => null,
+    linked: async user => (calls.push(["linked", user]), { id: 156, name: "builderman", displayName: "B", via: "oauth", linkedAt: "" }),
+    linkUrl: async () => "https://bots.example/roblox/link",
+    setRank: async (group, user, role, options) => (calls.push(["setRank", group, user, role, options]), { group: 7, user: 156, from: { id: 10, name: "Cadet", rank: 5 }, to: { id: 20, name: "Officer", rank: 100 }, changed: true }),
+  };
+  const outcome = await run(bot, events.message, { ...host, roblox });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.filter(call => call[0] !== "reply"), [
+    ["linked", "u1"], ["user", "builderman"], ["avatar", 156, { type: "bust", size: 60 }], ["setRank", 7, 156, "Officer", { reason: "promo", secret: "GROUP_KEY" }],
+  ]);
+  assert.deepEqual(calls.find(call => call[0] === "reply"), ["reply", "message", "https://bots.example/roblox/link Cadet null builderman https://tr.rbxcdn.com/x.png true"]);
+  const off = await run(bot, events.message, host);
+  assert.match(off.error ?? "", /ctx\.roblox isn't set up on this server/);
+});

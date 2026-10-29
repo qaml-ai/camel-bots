@@ -65,6 +65,7 @@ const CAPABILITY = {
   mentionEveryone: "ping @everyone and @here in its messages, 3 per channel an hour at most (its servers are asked for Mention Everyone)",
   mentionRoles: "ping the roles its messages mention",
   moveMembers: "move members between voice channels and disconnect them (its servers are asked for Move Members and Connect)",
+  robloxRanks: "change people's ranks in Roblox groups, with the group's Open Cloud key from its secrets",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */
