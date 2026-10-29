@@ -7,7 +7,7 @@
 import type { AuditEvent, Ctx, Embed, MemberEvent, MessageDeletedEvent } from "camel-bots";
 import { COLORS, channelMention, fitText, timestamp, userMention } from "../core/index.ts";
 import { LOG, quoted } from "./copy.ts";
-import { cachedMessages, type Cached } from "./store.ts";
+import { cachedMessages, markRemoved, type Cached } from "./store.ts";
 import { newCase } from "./cases.ts";
 import { youngerThan, accountMadeAt } from "./checks.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -41,6 +41,8 @@ export async function onDeleted(event: MessageDeletedEvent, ctx: Ctx, core: ModC
   if (!settings.logDeletes || !logged(settings, event.channel)) return;
   const rows = (await cachedMessages(ctx, event.guild, event.messages)).filter(row => !row.removed);
   if (!rows.length) return;
+  // Gone: nothing deletes them again (a scam's cleanup, a raid's).
+  await markRemoved(ctx, event.guild, rows.map(row => row.message_id));
   if (event.messages.length > 1) {
     const text = rows.map(row => `[${new Date(row.at).toISOString().slice(11, 16)}] ${row.user_name}: ${row.text}`).join("\n");
     await entry(ctx, core, event.guild, { title: LOG.bulk(event.messages.length, channelMention(event.channel)), color: COLORS.bad }, text);

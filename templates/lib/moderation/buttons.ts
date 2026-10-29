@@ -96,7 +96,7 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
     const shown = await historyCard(ctx, server, settings, { id: first, name: c[0]?.user_name || "Member" }, Number(second) || 0);
     // The card's History button opens the record; its page buttons turn its pages.
     if (second && event.message) await ctx.discord.edit(event.message.id, shown);
-    else await ctx.reply(shown);
+    else await ctx.reply({ ...shown, ephemeral: true });
     return true;
   }
   if (action === "unstrike") return await removeStrike(event, ctx, core, server, settings, first), true;

@@ -62,7 +62,7 @@ async function step(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
     if (numbers) rows.push({ type: "row", components: [1, 2, 3, 4].map(at => button(id("go", at), ["Mod alerts", "Staff", "Rules", "Log"][at - 1]!)) });
   }
   rows.push(nav(n));
-  return card({ title, text, rows, color: COLORS.brand, ephemeral: true });
+  return card({ title, text, rows, color: COLORS.brand });
 }
 
 /** Step 5's lines, ✅ or ⚠️. */
@@ -102,7 +102,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   const show = async (n: number, notice?: string) => {
     const message = await step(ctx, core, server, await core.settings(guild), n);
     if (notice) message.layout.unshift({ type: "text", content: notice });
-    return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message);
+    return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply({ ...message, ephemeral: true });
   };
   if (what === "go") return void (await show(Number(arg) || 1));
   if (what === "test") {
@@ -110,7 +110,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   }
   if (what === "done") {
     await saveRow(ctx, guild, "setup_done", Date.now());
-    return void (await (event.message ? ctx.discord.edit(event.message.id, card({ title: "All set", text: "Run /mod setup again any time to see today's numbers or change these.", ephemeral: true })) : ctx.reply(privately("All set."))));
+    return void (await (event.message ? ctx.discord.edit(event.message.id, card({ title: "All set", text: "Run /mod setup again any time to see today's numbers or change these." })) : ctx.reply(privately("All set."))));
   }
   if (what === "make") {
     if (!settings.alertChannel) {

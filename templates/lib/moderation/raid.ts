@@ -68,18 +68,23 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, key: strin
   const senders = await ctx.sql.query<{ user_id: string; user_name: string }>(
     "select distinct user_id, user_name from moderation_messages where guild_id = ? and text_key = ? and at > ?", guild, key, Date.now() - RAID.windowMs);
   const raiders = new Set(JSON.parse(row.raiders) as string[]);
-  const fresh = [...senders, { user_id: message.user.id, user_name: message.user.name }].filter(sender => !raiders.has(sender.user_id));
+  const fresh: Array<{ user_id: string; user_name: string }> = [];
+  for (const sender of [...senders, { user_id: message.user.id, user_name: message.user.name }]) {
+    // Never the owner or staff, who may have said it too.
+    if (raiders.has(sender.user_id) || fresh.some(found => found.user_id === sender.user_id) || (await core.isStaff(guild, sender.user_id))) continue;
+    fresh.push(sender);
+  }
   if (!fresh.length) return;
   const counts = JSON.parse(row.counts) as Counts;
+  // Their last 10 minutes, all of them in one bulk delete per channel (this message isn't in the cache yet).
+  const messages = [{ channel_id: message.channel, message_id: message.id }];
   for (const sender of fresh) {
     raiders.add(sender.user_id);
-    if (deletesNow(server) >= BREAKER.raidDeletes) { counts.left = true; continue; }
-    const recent = await messagesOf(ctx, guild, sender.user_id, Date.now() - RAID.cleanMs);
-    const ids = recent.some(found => found.message_id === message.id) ? recent : [...recent, { channel_id: message.channel, message_id: message.id }];
-    const { deleted, refusal } = await deleteMessages(ctx, server, byChannel(ids), auditReason("Raid", null), "raid");
-    counts.deleted += deleted;
-    if (refusal?.why === "held") counts.left = true;
+    messages.push(...(await messagesOf(ctx, guild, sender.user_id, Date.now() - RAID.cleanMs)));
   }
+  const { deleted, refusal } = await deleteMessages(ctx, server, byChannel(messages), auditReason("Raid", null), "raid");
+  counts.deleted += deleted;
+  if (refusal?.why === "held") counts.left = true;
   await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message" })), "moderation");
   counts.timedOut += fresh.length;
   await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify([...raiders]), JSON.stringify(counts), guild, row.raid_id);

@@ -192,7 +192,7 @@ export async function historyCard(ctx: Ctx, server: Server, settings: ModSetting
     "select * from moderation_cases where guild_id = ? and user_id = ? and strikes > 0 and cleared = 0 and status not in ('undone', 'accepted') and at > ? order by case_id desc limit 25",
     guild, target.id, Date.now() - settings.strikesLast);
   const member = await ctx.discord.fetchMember(guild, target.id).catch(() => null);
-  const name = escapeMarkdown(member?.name ?? cases[0]?.user_name ?? target.name);
+  const name = escapeMarkdown(cases[0]?.user_name || target.name || member?.name || "Member");
   const rows: Row[] = [];
   if (active.length) rows.push({ type: "row", components: [{ type: "select", customId: `moderation:unstrike:${target.id}`, placeholder: "Remove a strike…", options: active.map(c => ({ value: String(c.case_id), label: fitText(`#${c.case_id} · ${c.by_id ? `from ${c.by_name || "staff"}` : ruleNameOf(c)}`, 100) })) }] });
   rows.push({ type: "row", components: [{ type: "button", customId: `moderation:note:${target.id}`, label: "Add a note", style: "secondary", modal: "moderation-note" }, ...actRow(target.id, 0).components] });
@@ -205,7 +205,7 @@ export async function historyCard(ctx: Ctx, server: Server, settings: ModSetting
       `Account made ${agoWords(Date.now() - accountMadeAt(target.id))}.${member?.joinedAt ? ` Joined ${agoWords(Date.now() - member.joinedAt)}.` : ""}`,
       cases.length ? cases.map(historyLine).join("\n") : "No cases yet.",
     ],
-    color: COLORS.brand, rows, ephemeral: true,
+    color: COLORS.brand, rows,
   });
 }
 

@@ -41,7 +41,7 @@ export async function rulesPanel(ctx: Ctx, server: Server, notice?: string): Pro
   const on = server.rules.filter(rule => rule.on).length, gentle = gentleUntil(server);
   const options = [...server.rules.slice(0, 24).map(rule => ({ label: fitText(rule.name, 100), value: rule.id, description: fitText(responseText(rule), 100) })), { label: "Strikes and timeouts", value: "strikes", description: "What each number of strikes brings, and how long they last." }];
   return card({
-    title: "Rules", color: COLORS.brand, ephemeral: true,
+    title: "Rules", color: COLORS.brand,
     text: [
       ...(notice ? [notice] : []),
       `-# ${on} on · ${ai.filter(rule => rule.on).length} checked by the AI${gentle ? ` · gentle until ${dateStamp(gentle)}` : ""}`,
@@ -86,7 +86,7 @@ async function rulePage(ctx: Ctx, server: Server, rule: Rule, notice?: string): 
   const learned = rule.examples.map(example => `'${escapeMarkdown(example.text)}' · from ${escapeMarkdown(example.byName)}'s undo · ${timestamp(example.at)}`);
   const removes = Math.round(actLine(rule, server) * 100), base = Math.round(SENSITIVITY[rule.sensitivity].act * 100);
   return card({
-    title: rule.name, color: rule.on ? COLORS.brand : COLORS.muted, ephemeral: true,
+    title: rule.name, color: rule.on ? COLORS.brand : COLORS.muted,
     text: [
       ...(notice ? [notice] : []),
       rule.meaning,
@@ -108,7 +108,7 @@ function strikesPage(settings: ModSettings, notice?: string): LayoutMessage {
   rows.push({ type: "row", components: [{ type: "select", customId: id("lasts"), placeholder: `Strikes last ${lengthWords(settings.strikesLast)}`, options: [["7 days", 7], ["30 days", 30], ["90 days", 90], ["1 year", 365]].map(([label, days]) => ({ label: String(label), value: String(days) })) }] });
   rows.push({ type: "row", components: [button(id("back"), "Back")] });
   const removes = steps.some(step => step.kind !== "timeout");
-  return card({ title: "Strikes and timeouts", color: COLORS.brand, ephemeral: true, rows, text: [...(notice ? [notice] : []), `Now: ${settings.steps || "nothing"}.`, ...(removes ? ["The bot will then kick or ban by itself. It DMs them first."] : [])] });
+  return card({ title: "Strikes and timeouts", color: COLORS.brand, rows, text: [...(notice ? [notice] : []), `Now: ${settings.steps || "nothing"}.`, ...(removes ? ["The bot will then kick or ban by itself. It DMs them first."] : [])] });
 }
 
 /** A click or form on the panel (customId moderation:rules:<what>:<rule>). */
@@ -121,7 +121,7 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     return void (await ctx.reply(privately("Changing the rules needs Manage Server.")));
   }
   const settings = await core.settings(guild);
-  const show = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
+  const show = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply({ ...message, ephemeral: true }));
   const rule = server.rules.find(found => found.id === (ruleId || event.values?.[0]));
   const value = event.values ?? [];
   if (what === "pick") return void (await show(value[0] === "strikes" ? strikesPage(settings) : rule ? await rulePage(ctx, server, rule) : await rulesPanel(ctx, server)));
@@ -152,7 +152,7 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     await saveRule(ctx, server, rule.id, { ...(name ? { name: fitText(name, 40) } : {}), ...(meaning ? { meaning: fitText(meaning, 300) } : {}), ...(response ? { response } : {}), ...(name || meaning ? { reworded: true, trialUntil: Date.now() + TRIAL_MS } : {}) });
     if (name || meaning) notice = "Saved. For the next 24 hours this rule asks staff before acting.";
   } else if (what === "del" && rule.own) {
-    return void (await show(card({ title: `Delete ${rule.name}?`, ephemeral: true, text: "It stops being checked, and what it learned is gone.", rows: [{ type: "row", components: [button(id("delyes", rule.id), "Delete it", "danger"), button(id("pick", rule.id), "Cancel")] }] })));
+    return void (await show(card({ title: `Delete ${rule.name}?`, text: "It stops being checked, and what it learned is gone.", rows: [{ type: "row", components: [button(id("delyes", rule.id), "Delete it", "danger"), button(id("pick", rule.id), "Cancel")] }] })));
   } else if (what === "delyes" && rule.own) {
     await deleteRow(ctx, guild, `rule:${rule.id}`);
     server.rows.delete(`rule:${rule.id}`);
@@ -194,9 +194,10 @@ export async function testMessage(ctx: Ctx, server: Server, settings: ModSetting
     const first = await ctx.decide({ state: text, questions: questionsFor(ai, false) });
     // Both passes, without the conversation around it: a real message can come out a little different.
     const second = await ctx.decide({ state: { message: text, before: [], replyTo: null }, questions: questionsFor(ai, true) });
-    for (const rule of ai) {
-      const sure = Math.round(Math.max(0, Math.min(1, (second.answers[rule.id] as { noul?: number } | undefined)?.noul ?? (first.answers[rule.id] as { noul?: number } | undefined)?.noul ?? 0)) * 100);
-      if (sure > 30) lines.push(`**${escapeMarkdown(rule.name)}** · ${sure >= Math.round(actLine(rule, server) * 100) ? `the AI is ${sure}% sure · removes from ${Math.round(actLine(rule, server) * 100)}%` : `${sure}% sure`}`);
+    const sureness = (rule: Rule) => Math.round(((second.answers[rule.id] as { noul?: number } | undefined)?.noul ?? (first.answers[rule.id] as { noul?: number } | undefined)?.noul ?? 0) * 100);
+    for (const rule of ai.filter(one => sureness(one) > 30).sort((a, b) => sureness(b) - sureness(a))) {
+      const sure = sureness(rule), line = Math.round(actLine(rule, server) * 100);
+      lines.push(`**${escapeMarkdown(rule.name)}** · ${sure >= line ? `the AI is ${sure}% sure · removes from ${line}%` : `${sure}% sure`}`);
     }
     verdict = outcome(ai, second.answers, server, 0);
   }
@@ -215,7 +216,7 @@ async function importRules(event: InteractionEvent, ctx: Ctx, core: ModCore, ser
   const guild = server.guild;
   if (what === "import") {
     const welcome = await core.module("welcome")?.rules(guild);
-    return void (await show(card({ title: "Import your rules", ephemeral: true, text: "Which channel has your rules?", rows: [
+    return void (await show(card({ title: "Import your rules", text: "Which channel has your rules?", rows: [
       ...(welcome?.length ? [{ type: "row" as const, components: [button(id("imwelcome"), "Use the rules on your welcome card", "primary")] }] : []),
       { type: "row", components: [{ type: "channelSelect", customId: id("imch"), placeholder: "Which channel has your rules?", channelTypes: ["text", "announcement"] }] },
       { type: "row", components: [button(id("back"), "Cancel")] },
@@ -261,7 +262,7 @@ async function importRules(event: InteractionEvent, ctx: Ctx, core: ModCore, ser
   await saveRow(ctx, guild, "import", { rules: fresh, at: Date.now() });
   const names = (rules: typeof found) => rules.map(rule => rule.name).join(", ");
   await show(card({
-    title: "Import your rules", ephemeral: true,
+    title: "Import your rules",
     text: [
       `Found ${found.length} rules in ${where}. ${fresh.length} are new to the bot.${covered.length ? ` ${covered.length} are already covered (${names(covered)}).` : ""}${not.length ? ` ${not.length} can't be checked from one message (${names(not)}).` : ""}`,
       fresh.map(rule => `**${escapeMarkdown(rule.name)}** · ${escapeMarkdown(rule.meaning)}`).join("\n"),
