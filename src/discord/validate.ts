@@ -220,9 +220,14 @@ function imageUrl(value: unknown, field: string, attached: Attached): string {
   return httpsUrl(value, field);
 }
 
-function embed(value: unknown, i: number, total: { chars: number }, attached: Attached): Record<string, unknown> {
+/** What an embed may set; anything else is left out, and `warn` says so. */
+const EMBED_FIELDS = new Set(["title", "description", "url", "color", "fields", "footer", "image", "thumbnail"]);
+
+function embed(value: unknown, i: number, total: { chars: number }, attached: Attached, warn?: (message: string) => void): Record<string, unknown> {
   const e = object(value, `embeds[${i}]`);
   const at = `embeds[${i}]`;
+  const unknown = Object.keys(e).filter(key => !EMBED_FIELDS.has(key));
+  if (unknown.length) warn?.(`${at}.${unknown.join(`, ${at}.`)} left out: an embed sets ${[...EMBED_FIELDS].join(", ")}`);
   const out: Record<string, unknown> = {};
   const count = (s: string | undefined) => {
     total.chars += s?.length ?? 0;
@@ -651,7 +656,7 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
   if (message.embeds !== undefined) {
     const total = { chars: 0 };
     const attached = new Set(out.files?.map(file => file.name));
-    out.embeds = array(message.embeds, "embeds", Limits.embeds).map((e, i) => embed(e, i, total, attached));
+    out.embeds = array(message.embeds, "embeds", Limits.embeds).map((e, i) => embed(e, i, total, attached, ctx.warn));
     if (total.chars > Limits.embedTotal) throw new ValidationError(`embeds have ${total.chars} characters in all; the limit is ${Limits.embedTotal}`);
   }
   if (message.components !== undefined) out.components = components(message.components, ctx);
