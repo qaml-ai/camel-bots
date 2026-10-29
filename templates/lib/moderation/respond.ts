@@ -4,8 +4,8 @@
 // act.ts does the Discord part. The queued jobs (DMs, kicks and bans from steps, deletes Discord said wait to) are
 // here too.
 import type { Ctx, Embed, Row } from "camel-bots";
-import { COLORS, channelMention, escapeMarkdown, fitText, hasAnyRole, userMention, type Job, type Raid } from "../core/index.ts";
-import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID, STAFF_PERMISSIONS } from "./config.ts";
+import { COLORS, channelMention, escapeMarkdown, fitText, userMention, type Job, type Raid } from "../core/index.ts";
+import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID } from "./config.ts";
 import { CARD, DM, DONE, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
 import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./server.ts";
 import type { Found } from "./checks.ts";
@@ -24,34 +24,6 @@ export interface Caught {
   young: boolean; first: boolean;
 }
 export interface Hit { rule: Rule; found?: Found; verdict?: Verdict; message: Caught }
-
-/** Is this person let be: the owner, staff (by role or Discord permission), trusted or skipped roles, a bot? */
-export async function letBe(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, hit: Hit, raid: Raid | null): Promise<boolean> {
-  const guild = server.guild, user = hit.message.user.id;
-  // In a raid, a new account that sent the raid's message isn't staff: no Discord call for it.
-  if (raid && hit.message.young && hit.message.first) return false;
-  if ((await serverFacts(ctx, server)).owner === user) return true;
-  const member = await core.member(guild, user).catch(() => null);
-  if (member?.bot) return true;
-  const roles = member?.roles ?? [];
-  if (hasAnyRole(roles, settings.trustedRoles) || hasAnyRole(roles, hit.rule.skipRoles)) return true;
-  if (await core.isStaff(guild, user, roles)) return true;
-  // Admins and moderators by Discord permission, whatever their roles (the bot reads them now).
-  const permissions = await ctx.discord.memberPermissions(guild, user).catch(() => null);
-  if (permissions?.some(permission => STAFF_PERMISSIONS.includes(permission))) return true;
-  return hit.rule.skipNsfw && (await ageRestricted(ctx, server, hit.message.channel));
-}
-
-/** Whether a channel is age-restricted (getChannel's nsfw), kept per channel for a day. */
-async function ageRestricted(ctx: Ctx, server: Server, channel: string): Promise<boolean> {
-  const kept = rowOf<Record<string, [boolean, number]>>(server.rows, "nsfw", {});
-  const known = kept[channel];
-  if (known && known[1] > Date.now() - 86_400_000) return known[0];
-  const nsfw = await ctx.discord.getChannel(channel).then(info => info.nsfw, () => false);
-  const entries = Object.entries({ ...kept, [channel]: [nsfw, Date.now()] as [boolean, number] }).slice(-200);
-  await saveRow(ctx, server.guild, "nsfw", Object.fromEntries(entries));
-  return nsfw;
-}
 
 /** What a response comes to now. */
 type Plan = { delete: boolean; strikes: number; timeoutMs: number; warned: boolean; card: CardKind | null; unsure: boolean };

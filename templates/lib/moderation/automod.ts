@@ -12,7 +12,8 @@ import { brandNew, hasLinkOrMention, letterCount, runCheck, textKey, youngerThan
 import { aiAnswered, aiFailed, aiPaused, judge, type Judging } from "./ai.ts";
 import { readServer, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage, cachedMessages, markRemoved, noteNewAccount, type Cached } from "./store.ts";
-import { letBe, respond, type Caught, type Hit } from "./respond.ts";
+import { respond, type Caught, type Hit } from "./respond.ts";
+import { letBe } from "./exempt.ts";
 import { deleteMessages } from "./act.ts";
 import { aiPauseCard, aiResumed } from "./status.ts";
 import { STATUS } from "./copy.ts";
@@ -98,14 +99,15 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
     const found = runCheck(rule.id, facts, settings);
     if (found) { hit = { rule, found, message }; break; }
   }
-  // Raid signs, before the AI, so caught messages count too (only for messages that could be one).
-  if (settings.raid !== "off" && !options.edit && (message.young || hasLinkOrMention(message.text))) {
-    await raidSigns(ctx, core, server, settings, message, { key, hit: hit?.rule.id ?? "", raid });
-  }
+  // Raid signs, before the AI, so caught messages count too (only for messages that could be one). When the raid's
+  // cleanup deleted this very message, there is nothing left to judge or answer.
+  const couldBeRaid = message.young || message.first || hasLinkOrMention(message.text);
+  const raided = settings.raid !== "off" && !options.edit && couldBeRaid
+    && (await raidSigns(ctx, core, server, settings, message, { key, hit: hit?.rule.id ?? "", raid }));
   const behind = options.lagMs >= JUDGE_NOW_LAG_MS;
   let ai = "", cost = 0;
   const aiRules = rules.filter(rule => rule.kind === "ai");
-  const asks = !hit && settings.ai && aiRules.length > 0 && letterCount(message.text) >= AI_MIN_LETTERS && counts.clean === 0;
+  const asks = !raided && !hit && settings.ai && aiRules.length > 0 && letterCount(message.text) >= AI_MIN_LETTERS && counts.clean === 0;
   if (asks && !aiPaused(server)) {
     if (behind) ai = "wait";
     else {
@@ -115,9 +117,10 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
       if (judged?.verdict) hit = { rule: judged.verdict.rule, verdict: judged.verdict, message };
     }
   } else if (asks) ai = "skipped";
-  const waits = behind && hit !== null;
-  await remember(ctx, guild, message, key, settings.keepText, { young: message.young, first: message.first, ai: waits ? "wait" : ai, hit: hit && !hit.verdict ? hit.rule.id : "", cost, edit: options.edit === true });
+  const waits = behind && hit !== null && !raided;
+  await remember(ctx, guild, message, key, settings.keepText, { young: message.young, first: message.first, ai: waits ? "wait" : ai, hit: hit && !hit.verdict ? hit.rule.id : "", cost, edit: options.edit === true, removed: raided });
   if (ai === "wait" || waits) await core.timers.set({ guild: "", kind: "ai:batch", key: "batch", when: 1_000, sooner: true });
+  if (raided) return true;
   if (!hit || waits || (await letBe(ctx, core, server, settings, hit, raid))) return false;
   return (await respond(ctx, core, server, settings, hit, settings.raid === "act" ? raid : null)).deleted;
 }
@@ -133,13 +136,13 @@ async function recentCounts(ctx: Ctx, guild: string, user: string, key: string, 
 }
 
 /** Note a message in the cache (an edit updates its text). */
-async function remember(ctx: Ctx, guild: string, message: Caught, key: string, keep: number, state: { young: boolean; first: boolean; ai: string; hit: string; cost: number; edit: boolean }): Promise<void> {
+async function remember(ctx: Ctx, guild: string, message: Caught, key: string, keep: number, state: { young: boolean; first: boolean; ai: string; hit: string; cost: number; edit: boolean; removed: boolean }): Promise<void> {
   await ctx.sql.exec(
-    `insert into moderation_messages (guild_id, message_id, channel_id, user_id, user_name, at, until, text, text_key, reply_to, files, young, first, ai, hit, cost)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `insert into moderation_messages (guild_id, message_id, channel_id, user_id, user_name, at, until, text, text_key, reply_to, files, young, first, ai, hit, cost, removed)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      on conflict (guild_id, message_id) do update set text = excluded.text, text_key = excluded.text_key, ai = excluded.ai, hit = excluded.hit, cost = moderation_messages.cost + excluded.cost`,
     guild, message.id, message.channel, message.user.id, message.user.name, message.at, message.at + keep, message.text, key, message.replyTo,
-    message.files.length ? JSON.stringify(message.files) : "", state.young ? 1 : 0, state.first ? 1 : 0, state.ai, state.hit, state.cost);
+    message.files.length ? JSON.stringify(message.files) : "", state.young ? 1 : 0, state.first ? 1 : 0, state.ai, state.hit, state.cost, state.removed ? 1 : 0);
 }
 
 async function emptyMessage(ctx: Ctx, core: ModCore, server: Server): Promise<void> {

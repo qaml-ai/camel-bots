@@ -663,7 +663,7 @@ test("33a: with Tickets, a timed-out member's appeal opens an appeal ticket (no 
 
 const RAID_TEXT = "join the best server ever at this place now";
 
-test("34, 35a: the same text from 5 members (3 new) starts raid mode: one raid card pinging the list, the senders timed out a day, their messages deleted; no notes or DMs; 5 old accounts cheering is no raid", { skip, timeout: 60_000 }, async () => {
+test("34, 35a: the same text from 5 members (3 new) starts raid mode: one raid card pinging the list, the 3 new senders timed out a day and their messages deleted (established members are let be); no notes or DMs; 5 old accounts cheering is no raid", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     const senders = [BO, CY, newAccount(2, "N1"), newAccount(2, "N2"), newAccount(2, "N3")];
@@ -677,10 +677,11 @@ test("34, 35a: the same text from 5 members (3 new) starts raid mode: one raid c
     assert.match(card.embeds?.[0]?.description ?? "", /5 accounts sent the same message\./);
     assert.match(field(card, "What else to do"), /lock channels by hand, or ask the bot's builder to let it lock them/);
     assert.ok(!components(card).some(found => /Lock/.test(String(found.label))), "35a: no Lock down without LOCKDOWN");
-    assert.equal(jobs(rig, "timeout").length, 5, JSON.stringify(jobs(rig, "timeout")));
+    assert.deepEqual(jobs(rig, "timeout").map(job => JSON.parse(job.data).user).sort(), senders.slice(2).map(user => user.id).sort(), "only the new accounts");
     assert.ok(jobs(rig, "timeout").every(job => JSON.parse(job.data).ms === 86_400_000));
-    assert.equal(deletedIds(last).length, 5);
-    assert.deepEqual(calls(last, "deleteMessages").map(call => call.args[0]).sort(), [A, B].sort(), "per channel");
+    assert.equal(deletedIds(last).length, 3);
+    assert.deepEqual(calls(last, "deleteMessages").map(call => call.args[0]), [B], "bulk where several in one channel");
+    assert.deepEqual(calls(last, "deleteMessage").map(call => call.args[1]).length, 1, "and the one in the other channel alone");
     assert.deepEqual([runs.flatMap(notes), jobs(rig, "dm")], [[], []]);
   } finally { rig.close(); }
 
@@ -736,7 +737,7 @@ test("34b, 35, 38: a join flood starts raid mode and holds new accounts an hour;
     const edited = all(await fireTimers(rig, "raidcard"));
     const card = edits(edited).find(sent => sent.embeds?.[0]?.title === "Possible raid")!;
     assert.match(field(card, "Done so far"), /Banning them also removes their messages\./);
-    assert.ok(components(card).some(found => /^Ban the 5 spam accounts$/.test(String(found.label))));
+    assert.ok(components(card).some(found => /^Ban the 3 spam accounts$/.test(String(found.label))));
     rig.exec("delete from core_queue");
     const not = await rig.click(`moderation:raid:not:${raid.raid_id}`, { user: ADA });
     ok(not);

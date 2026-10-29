@@ -10,6 +10,7 @@ import { BREAKER, LOCKDOWN, RAID } from "./config.ts";
 import { RAID_TEXT, CARD } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { accountMadeAt, youngerThan } from "./checks.ts";
+import { exempt } from "./exempt.ts";
 import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
 import { alertsChannel, pingLine, nameOf } from "./cases.ts";
 import { messagesOf } from "./store.ts";
@@ -20,6 +21,7 @@ interface RaidRow {
   raid_id: number; started_at: number; last_sign_at: number; ends_at: number; by: string; signs: string; counts: string;
   raiders: string; held: string; card_id: string; card_channel: string; state: string;
 }
+type Sender = { user_id: string; user_name: string; newcomer: number };
 type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean };
 
 /** A raid of the server's: `id`, or (0) its latest. */
@@ -28,24 +30,29 @@ async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | n
   return row ?? null;
 }
 
-/** For a message that could be part of a raid: one query over the last minute, and raid mode started (or kept on) on a sign. */
-export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, message: Caught, now: { key: string; hit: string; raid: unknown }): Promise<void> {
+/**
+ * For a message that could be part of a raid: one query over the last minute, and raid mode started (or kept on) on a
+ * sign. True when the raid's cleanup deleted this very message. The same text counts only when new accounts (or
+ * accounts on their first messages here) are among its senders: a crowd of established members wishing someone a
+ * happy birthday is no raid.
+ */
+export async function raidSigns(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, message: Caught, now: { key: string; hit: string; raid: unknown }): Promise<boolean> {
   const guild = server.guild, user = message.user.id;
-  const [row] = await ctx.sql.query<{ same: number; young: number; posters: number; mentioners: number }>(
-    `select count(distinct case when text_key = ? then user_id end) as same, count(distinct case when text_key = ? and young = 1 then user_id end) as young,
+  const [row] = await ctx.sql.query<{ same: number; fresh: number; posters: number; mentioners: number }>(
+    `select count(distinct case when text_key = ? then user_id end) as same, count(distinct case when text_key = ? and (young = 1 or first = 1) then user_id end) as fresh,
        count(distinct case when young = 1 and first = 1 then user_id end) as posters, count(distinct case when hit = 'mentions' then user_id end) as mentioners
      from moderation_messages where guild_id = ? and at > ? and user_id != ?`,
     now.key, now.key, guild, Date.now() - RAID.windowMs, user);
-  if (!row) return;
-  const same = row.same + 1, sameYoung = row.young + (message.young ? 1 : 0);
-  const linked = /https?:\/\/|discord\.gg|<@/.test(message.text);
+  if (!row) return false;
+  const same = row.same + 1, fresh = row.fresh + (message.young || message.first ? 1 : 0);
   const signs: Array<{ text: string; times: number }> = [];
-  if (same >= RAID.same && (linked || sameYoung >= RAID.sameYoung)) signs.push({ text: RAID_TEXT.signs.same(same), times: same / RAID.same });
+  const sameText = same >= RAID.same && fresh >= RAID.sameFresh;
+  if (sameText) signs.push({ text: RAID_TEXT.signs.same(same), times: same / RAID.same });
   if (message.young && message.first && row.posters + 1 >= RAID.newPosters) signs.push({ text: RAID_TEXT.signs.newPosters(row.posters + 1), times: (row.posters + 1) / RAID.newPosters });
   if (now.hit === "mentions" && row.mentioners + 1 >= RAID.mentioners) signs.push({ text: RAID_TEXT.signs.mentions(row.mentioners + 1), times: (row.mentioners + 1) / RAID.mentioners });
-  if (!signs.length) return;
+  if (!signs.length) return false;
   await sign(ctx, core, server, settings, signs.map(found => found.text).join(" "), Math.max(...signs.map(found => found.times)));
-  if (signs.some(found => found.text === RAID_TEXT.signs.same(same)) && settings.raid === "act") await punishRaiders(ctx, core, server, now.key, message);
+  return sameText && settings.raid === "act" ? punishRaiders(ctx, core, server, settings, now.key, message) : false;
 }
 
 /** A sign: raid mode starts (or stays on 15 minutes more); twice the line starts it even within the hour after staff ended one. */
@@ -61,24 +68,29 @@ async function sign(ctx: Ctx, core: ModCore, server: Server, settings: ModSettin
   }
 }
 
-/** The members who sent the raid's message: timed out for a day, their last 10 minutes deleted (bundled per channel). */
-async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, key: string, message: Caught): Promise<void> {
+/**
+ * The new accounts (or first-time posters) who sent the raid's message: timed out for a day, their last 10 minutes
+ * deleted (bundled per channel). Never the owner, staff, trusted roles or established members: those are let be, so
+ * a moderator who repeated the text isn't deleted. True when this message was deleted.
+ */
+async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, key: string, message: Caught): Promise<boolean> {
   const guild = server.guild;
   const row = await raidRow(ctx, guild, 0);
-  if (!row || row.state !== "on") return;
-  const senders = await ctx.sql.query<{ user_id: string; user_name: string }>(
-    "select distinct user_id, user_name from moderation_messages where guild_id = ? and text_key = ? and at > ?", guild, key, Date.now() - RAID.windowMs);
+  if (!row || row.state !== "on") return false;
+  // `newcomer`: a new account on its first messages here, who is let be only if staff (as letBe does, it isn't looked up).
+  const senders = await ctx.sql.query<Sender>(
+    "select user_id, user_name, max(young * first) as newcomer from moderation_messages where guild_id = ? and text_key = ? and at > ? group by user_id having max(young) = 1 or max(first) = 1", guild, key, Date.now() - RAID.windowMs);
   const raiders = new Set(JSON.parse(row.raiders) as string[]);
-  const fresh: Array<{ user_id: string; user_name: string }> = [];
-  for (const sender of [...senders, { user_id: message.user.id, user_name: message.user.name }]) {
-    // Never the owner or staff, who may have said it too.
-    if (raiders.has(sender.user_id) || fresh.some(found => found.user_id === sender.user_id) || (await core.isStaff(guild, sender.user_id))) continue;
+  const fresh: Sender[] = [];
+  const you: Sender = { user_id: message.user.id, user_name: message.user.name, newcomer: message.young && message.first ? 1 : 0 };
+  for (const sender of message.young || message.first ? [...senders, you] : senders) {
+    if (raiders.has(sender.user_id) || fresh.some(found => found.user_id === sender.user_id) || (!sender.newcomer && (await exempt(ctx, core, server, settings, sender.user_id)))) continue;
     fresh.push(sender);
   }
-  if (!fresh.length) return;
+  if (!fresh.length) return false;
   const counts = JSON.parse(row.counts) as Counts;
   // Their last 10 minutes, all of them in one bulk delete per channel (this message isn't in the cache yet).
-  const messages = [{ channel_id: message.channel, message_id: message.id }];
+  const messages = fresh.some(sender => sender.user_id === message.user.id) ? [{ channel_id: message.channel, message_id: message.id }] : [];
   for (const sender of fresh) {
     raiders.add(sender.user_id);
     messages.push(...(await messagesOf(ctx, guild, sender.user_id, Date.now() - RAID.cleanMs)));
@@ -90,6 +102,7 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, key: strin
   counts.timedOut += fresh.length;
   await ctx.sql.exec("update moderation_raids set raiders = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify([...raiders]), JSON.stringify(counts), guild, row.raid_id);
   await editSoon(core, guild, row.raid_id);
+  return messages.some(found => found.message_id === message.id) && !refusal;
 }
 
 /** A join: counted (the join flood sign), and in raid mode a new account is held (a 1-hour timeout, renewed until it ends). */

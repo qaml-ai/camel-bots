@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, newAccount,
+  A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount,
   notes, ok, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
 } from "./templates-moderation-rig.ts";
 
@@ -54,5 +54,45 @@ test("B1: a free-gift line to an unlisted site is taken down and nothing more; s
     assert.deepEqual(cases(rig).map(c => [c.rule_id, c.strikes, c.status]), [["scamline", 0, "open"], ["scamline", 0, "open"], ["scamline", 0, "open"]]);
     const summary = all(await fireTimers(rig, "summary"));
     assert.match(cards(summary)[0]?.embeds?.[0]?.description ?? "", /3 messages removed by No scam-like lines, from 3 members\./);
+  } finally { rig.close(); }
+});
+
+const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
+const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
+
+test("B2: five established members greeting someone with the same mention start no raid, and nothing is deleted or timed out", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const people = Array.from({ length: 6 }, (_, i) => newAccount(400 + i * 30, `Old${i}`));
+    const runs: Run[] = [];
+    for (const person of people) runs.push(await message(rig, `<@${ADA.id}> happy birthday!`, { user: person, channel: A }));
+    assert.deepEqual(runs.map(run => [deletedIds(run).length, timeouts(run), cards(run).length]), runs.map(() => [0, [], 0]));
+    assert.deepEqual([raidRows(rig), rig.query("select value from core_settings where module = 'core.raid'")], [[], []]);
+    assert.deepEqual(jobs(rig, "timeout"), []);
+  } finally { rig.close(); }
+});
+
+test("B2: in a real raid only the new accounts are punished; established members and staff who repeat the text keep their messages, and the message the raid took is a STOP", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation", "leveling"]);
+  try {
+    decideWith(rig, {});
+    setStaff(rig, [IDS.roleA]);
+    const mod = newAccount(400, "Mo");
+    rig.roles.set(mod.id, new Set([MODERATOR]));
+    const staff = newAccount(400, "Sam");
+    rig.roles.set(staff.id, new Set([IDS.roleA]));
+    const old = newAccount(400, "Old");
+    const raiders = [1, 2, 3].map(i => newAccount(2, `Raider${i}`));
+    for (const person of [mod, staff, old]) assert.deepEqual(deletedIds(await message(rig, RAID_LINE, { user: person, channel: A })), [], "nothing is a raid yet");
+    for (const person of raiders) await message(rig, RAID_LINE, { user: person, channel: B });
+    assert.deepEqual(raidRows(rig).map(row => [row.state, new Set(JSON.parse(row.raiders)).size]), [["on", 3]]);
+    assert.deepEqual(new Set(jobs(rig, "timeout").map(job => JSON.parse(job.data).user)), new Set(raiders.map(person => person.id)));
+    assert.deepEqual(rig.query("select xp from leveling_members where user_id = ?", raiders[2]!.id), [], "STOP: the raid took the message, so leveling didn't count it");
+    assert.equal(rig.query("select count(*) as n from moderation_messages where removed = 1")[0]!.n, 3);
+    // An established member repeating it later, in the raid, is still left alone.
+    const later = await message(rig, RAID_LINE, { user: newAccount(500, "Older"), channel: A });
+    assert.deepEqual(deletedIds(later), []);
+    assert.equal(rig.query("select count(*) as n from moderation_messages where removed = 1 and user_id in (?, ?, ?)", mod.id, staff.id, old.id)[0]!.n, 0);
   } finally { rig.close(); }
 });
