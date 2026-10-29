@@ -153,7 +153,7 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
 });
 
 test("a worker that ended aborted was stopped, which camel-builder doesn't report as a fault (#518)", () => {
-  // The person's Stop on a worker's line (or on camel-builder's reply, which stops its workers) ends it "Request was
+  // The person's Stop on a worker's line (Stop on camel-builder's reply leaves its workers running) ends it "Request was
   // aborted" with no reason: camel-builder took that for a platform failure and filed it.
   assert.match(BUILDER_INSTRUCTIONS, /`aborted`: stopped,\s+no fault to report/);
 });

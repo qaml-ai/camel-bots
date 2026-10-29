@@ -149,6 +149,17 @@ export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd:
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
 export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
+/**
+ * The chat handler's fetch: its stop (POST /v1/agents/:id/abort, which the handler sends with no options) ends
+ * camel-builder's reply only, with `children: "keep"`. Its workers (work_on_bot's sub-agents) go on, each with its own
+ * Stop (/api/builder/workers/:agent/stop), and their notifications reach camel-builder as they would have.
+ */
+export const keepWorkers = (doFetch: typeof globalThis.fetch): typeof globalThis.fetch => (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (init?.method !== "POST" || !/\/v1\/agents\/[^/]+\/abort$/.test(new URL(url).pathname)) return doFetch(input, init);
+  return doFetch(input, { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body ?? "{}")), children: "keep" }) });
+};
+
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";
 /** The signup_ref of an account made by a DM to camelBot (Builder.discordUser with no ref of its own). */
@@ -434,7 +445,7 @@ export class Builder {
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
-      ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
+      fetch: keepWorkers(config.camelRun.fetch ?? globalThis.fetch.bind(globalThis)),
       authorize: async request => {
         const session = await this.config.auth.session(request);
         if (!session) return null;
