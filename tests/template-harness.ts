@@ -32,7 +32,7 @@ export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 
 /**
- * What a bot's bundled script may weigh (src/runtime/build.ts's 512 KB, unminified), and the share core and each module
+ * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
  * may take of it (its bot's bundle less core alone's): core 96 KB (with the typed-time parser a module pulls in); a
  * module by its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 90 KB, tier 2 60 KB,
  * tier 3 45 KB; set 2026-10-29 from the first full builds, when specs' must-haves came to 80-130 KB). A module not
