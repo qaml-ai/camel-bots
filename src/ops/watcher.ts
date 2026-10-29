@@ -13,6 +13,7 @@ import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
+import { captureCreditDays } from "./money.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
@@ -1539,6 +1540,8 @@ export interface WatcherOptions {
   external?: ExternalReads;
   /** camelRun's end-user credits, which camel-builder's spend is read from (captureBuilderSpend). */
   credits?: EndUserCredits;
+  /** Paid credits are on (CREDIT_SKUS): people's balances and paid spend are read from `credits` too (captureCreditDays). */
+  paid?: boolean;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
   /**
@@ -1730,7 +1733,8 @@ export class OpsWatcher {
   /**
    * The spend tool's reads, by the lease holder each round, in the background so a slow camelRun never holds up the
    * checks: once, camelRun's meter a year back (backfillUsage); then camel-builder's spend, from camelRun's end-user
-   * credits while the day lasts (captureBuilderSpend), a camelRun read at a time.
+   * credits while the day lasts (captureBuilderSpend), a camelRun read at a time; and while paid credits are on, the
+   * balances and paid spend the money tool shows (captureCreditDays).
    */
   private startSpendCapture() {
     const { credits, db } = this.options;
@@ -1744,6 +1748,11 @@ export class OpsWatcher {
       if (credits && !this.stopping.signal.aborted) {
         await captureBuilderSpend(db, (owner, signal) => creditBuilderSpent(db, credits, owner, signal), { signal: this.stopping.signal })
           .catch(error => console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: clip(error, 200) })));
+      }
+      if (credits && this.options.paid && !this.stopping.signal.aborted) {
+        const reads = { list: credits.endUsers.list.bind(credits.endUsers), days: credits.days.bind(credits) };
+        await captureCreditDays(db, reads, { team: this.options.team, signal: this.stopping.signal })
+          .catch(error => console.error(JSON.stringify({ type: "credit_days_capture_failed", error: clip(error, 200) })));
       }
     })().finally(() => { this.capturing = undefined; });
   }

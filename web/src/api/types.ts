@@ -301,6 +301,42 @@ export const opsSpendSchema = z.object({
 });
 export type OpsSpend = z.infer<typeof opsSpendSchema>;
 /**
+ * What paid credits sell and cost (`money`, src/ops/money.ts), by UTC day (oldest first, today the last): sales by
+ * product at list price and what we keep after Discord's cut, refunds, camelBot Plus months, buyers, paid AI spend and
+ * its cost, the AI bill, and balances held and owed. A figure not read yet that day is null. Test purchases are only in
+ * `tests`. An API from before the tool has no /api/ops/money (404).
+ */
+export const opsMoneyDaySchema = z.object({
+  day: z.string(), pack500: z.number(), pack1000: z.number(), pack2500: z.number(), plan_new: z.number(), plan_renewed: z.number(),
+  gross_usd: z.number(), refunds: z.number(), refunds_usd: z.number(), kept_usd: z.number(), buyers: z.number(), first_buyers: z.number(), plans_ended: z.number(),
+  credits_clawed_back: z.number(), credits_unrecovered: z.number(), credits_expired: z.number(), made_with_credits: z.number(),
+  paid_credits: z.number().nullable(), builder_paid_credits: z.number().nullable(), paid_cost_usd: z.number().nullable(),
+  ai_bill_usd: z.number().nullable(), held_credits: z.number().nullable(), owed_credits: z.number().nullable(), tests: z.number(),
+});
+export type OpsMoneyDay = z.infer<typeof opsMoneyDaySchema>;
+export const opsMoneySchema = z.object({
+  rows: z.array(opsMoneyDaySchema),
+  summary: z.object({
+    days: z.number(), keep_share: z.number(), markup_bps: z.number(), first_sale_at: z.string().nullable(), gross_usd: z.number(), kept_usd: z.number(),
+    sales: z.object({ pack500: z.number(), pack1000: z.number(), pack2500: z.number(), plan_new: z.number(), plan_renewed: z.number() }),
+    refunds: z.number(), refunds_usd: z.number(), credits_clawed_back: z.number(), credits_unrecovered: z.number(),
+    buyers: z.number(), first_buyers: z.number(), active_builders: z.number(), active_buyers: z.number(), buyer_share: z.number().nullable(),
+    plans: z.object({ active: z.number(), cancelling: z.number(), new: z.number(), renewed: z.number(), ended: z.number() }),
+    paid: z.object({
+      read_from: z.string().nullable(), credits: z.number(), builder_credits: z.number(), cost_usd: z.number(), kept_per_credit_usd: z.number().nullable(),
+      kept_usd: z.number().nullable(), margin_usd: z.number().nullable(), credits_expired: z.number(), made_with_credits: z.number(),
+    }),
+    ai_bill: z.object({ known_from: z.string().nullable(), days: z.number(), usd: z.number(), unpaid_usd: z.number() }),
+    /** Balances now, from the watcher's last read of camelRun; null: never read. */
+    held: z.object({ credits: z.number(), people: z.number(), cost_usd: z.number(), owed_credits: z.number(), owing_people: z.number(), read_at: z.string() }).nullable(),
+    made_with: z.object({ plan_people: z.number(), plan_bots: z.number(), paid_bots: z.number() }),
+    funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number() }),
+    tests: z.number(),
+    processing: z.object({ events_waiting: z.number(), events_failing: z.number(), unconsumed: z.number(), skus_wrong_at: z.string().nullable() }),
+  }),
+});
+export type OpsMoney = z.infer<typeof opsMoneySchema>;
+/**
  * camel-builder's issue reports (`reports`), newest first: who sent it (null once they're gone), its kind, camel-builder's
  * one-line summary with emails and keys removed, whether it was emailed, and how many replies the team sent. Never the
  * report's details, its context or the conversation: the tool doesn't answer them.

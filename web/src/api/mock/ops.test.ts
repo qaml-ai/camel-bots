@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { opsActiveDaySchema, opsBlockersSchema, opsBotCohortSchema, opsBotInsightsSchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
+import { opsActiveDaySchema, opsBlockersSchema, opsBotCohortSchema, opsBotInsightsSchema, opsMoneySchema, opsReportSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema } from "../types";
 
 let ops: ReturnType<typeof import("./ops").mockOps>;
 beforeEach(async () => {
@@ -161,4 +161,20 @@ it.each([
     expect(row.active <= row.reached && row.reached <= row.size).toBe(true);
   }
   expect((await ops.actives(1))[0].day).toBe(at.slice(0, 10));
+});
+
+it("answers money as the tool does: its days, sales only since launch, the spend tool's bill, paid AI under it", async () => {
+  const money = opsMoneySchema.parse(await ops.money(90));
+  const spend = await ops.spend(90, false);
+  expect(money.rows.map((row) => row.day)).toEqual(spend.rows.map((row) => row.day));
+  // The AI bill is camelRun's meter, the same as Health's spend; credits pay for a part of it.
+  expect(money.rows.map((row) => row.ai_bill_usd)).toEqual(spend.rows.map((row) => row.camelrun_usd));
+  expect(money.rows.every((row) => (row.paid_cost_usd ?? 0) <= (row.ai_bill_usd ?? 0))).toBe(true);
+  // Before launch: nothing sold and nothing read; after it, sales every few days and balances read.
+  const launch = money.rows.findIndex((row) => row.paid_credits !== null);
+  expect(launch).toBeGreaterThan(0);
+  expect(money.rows.slice(0, launch).every((row) => row.gross_usd === 0 && row.held_credits === null)).toBe(true);
+  expect(money.summary.gross_usd).toBeCloseTo(money.rows.reduce((sum, row) => sum + row.gross_usd, 0), 2);
+  expect(money.summary.first_sale_at?.slice(0, 10)).toBe(money.rows[launch].day);
+  expect((await ops.money(7)).rows).toHaveLength(7);
 });

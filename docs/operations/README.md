@@ -264,6 +264,10 @@ charges credits, and camelRun's settings are sent as before.
   plans, events waiting or failing, packs not consumed. One person: `scripts/ops.ts budget <user>` shows their
   balance and ledger (each entry's key names its purchase). The records are `credit_purchases`,
   `credit_plan_months`, `credit_subscriptions`, `credit_events` and `credit_spends` (migrations/134_paid_credits.sql).
+  The /ops **Money** tab (the ops tool `money`, src/ops/money.ts) has the money side: sales by product and what we
+  keep after Discord's cut, buyers, camelBot Plus, refunds, paid AI against its cost, the AI bill, credits held and
+  bots without the line; balances and paid spend are copied from camelRun by the watcher
+  ([observability.md](observability.md#money-kept-by-day)).
 - **Logs**: `purchase_granted`, `plan_month_granted`, `plan_month_expired`, `plan_ended`, `purchase_refunded` (an
   error line when the balance had less than was granted: the rest is owed), `purchase_event_failed`,
   `purchase_event_abandoned` (an event that failed 30 times, given up; an ops event too: the reconciler still grants

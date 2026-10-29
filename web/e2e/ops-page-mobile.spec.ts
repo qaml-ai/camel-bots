@@ -16,7 +16,8 @@ const scrollsInside = (page: Page, name: string) =>
 test("phone: no sideways page scroll on any tab, charts fit, tables scroll in their own box", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=team");
   // The tabs share the width.
-  for (const name of ["Growth", "Usage", "Support", "Health", "Triage"]) await expect(page.getByRole("tab", { name })).toBeVisible();
+  for (const name of ["Growth", "Usage", "Money", "Support", "Health", "Triage"]) await expect(page.getByRole("tab", { name })).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
   await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   await expect(page.getByRole("img", { name: /in 90 days$/ })).toBeVisible();
   // The activity card's switch and four ranges wrap under its title.
@@ -63,6 +64,15 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   const box = (await bots.evaluate((table) => table.parentElement!.getBoundingClientRect().left));
   const first = (await bots.getByRole("columnheader", { name: "Bot", exact: true }).boundingBox())!;
   expect(Math.abs(first.x - box)).toBeLessThan(2);
+
+  // Money: the figures two by two, every chart within the screen.
+  await page.getByRole("tab", { name: "Money" }).click();
+  await expect(page.getByRole("region", { name: "Money figures" })).toBeVisible();
+  for (const name of [/^Sales per day/, /^Buyers per day/, /^camelBot Plus per day/, /^Paid AI per day/, /^AI bill per day/, /^Credits held, by day/]) {
+    const box = (await page.getByRole("img", { name }).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+  }
+  expect(await noSidewaysScroll(page)).toBe(true);
 
   // Support: the figures two by two, its tables in their own box, its chart within the screen.
   await page.getByRole("tab", { name: "Support" }).click();

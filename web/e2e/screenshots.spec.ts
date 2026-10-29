@@ -65,6 +65,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("table", { name: "Bots" }).getByRole("row").nth(1)).toBeVisible();
     await expect(page.getByRole("table", { name: "Largest servers" })).toBeVisible();
     await page.screenshot({ path: `${DIR}/11-ops-usage-${width}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("tab", { name: "Money" }).click();
+    await expect(page.getByRole("region", { name: "Sales per day" }).getByRole("img")).toBeVisible();
+    await page.screenshot({ path: `${DIR}/11a-ops-money-${width}.png`, fullPage: true, animations: "disabled" });
     await page.getByRole("tab", { name: "Support" }).click();
     await expect(page.getByRole("table", { name: "People who got stuck" }).getByRole("row").nth(1)).toBeVisible();
     await expect(page.getByRole("table", { name: "Needs a look" })).toBeVisible();
@@ -81,6 +84,10 @@ for (const width of [1440, 390]) {
     await page.goto("/ops?mock=seeded&fast&mockOps=fresh&tab=usage");
     await expect(page.getByRole("region", { name: "Largest servers" }).getByText(/^Shows after the next count/)).toBeVisible();
     await page.screenshot({ path: `${DIR}/13-ops-usage-fresh-${width}.png`, fullPage: true, animations: "disabled" });
+    // Before paid credits launch: nothing sold, nobody's balance read; the AI bill still shows.
+    await page.goto("/ops?mock=seeded&fast&mockOps=unsold&tab=money");
+    await expect(page.getByText("No sales yet. Everything here starts with the first purchase once paid credits launch.")).toBeVisible();
+    await page.screenshot({ path: `${DIR}/13a-ops-money-unsold-${width}.png`, fullPage: true, animations: "disabled" });
     // A week like production's: many bots flagged, many people stuck; the 10 most serious first.
     await page.goto("/ops?mock=seeded&fast&mockOps=busy&tab=support");
     await expect(page.getByRole("button", { name: /^Show all \d+$/ }).first()).toBeVisible();

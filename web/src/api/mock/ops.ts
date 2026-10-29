@@ -2,7 +2,7 @@ import type { Api } from "../contract";
 import {
   ApiError, type OpsActiveDay, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay,
   type OpsFailingBot, type OpsFinding,
-  type OpsHealth, type OpsHour, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
+  type OpsHealth, type OpsHour, type OpsMoney, type OpsMoneyDay, type OpsRange, type OpsReport, type OpsServer, type OpsSignup, type OpsSpend, type OpsSpendDay, type OpsUser,
 } from "../types";
 import { triageOf, triageProblemOf } from "./ops-triage";
 
@@ -13,14 +13,17 @@ import { triageOf, triageProblemOf } from "./ops-triage";
  * take a few seconds; `fresh`: just after a release, before the profiler's first rounds and the servers' first count
  * (no insights, no server sizes, languages or events of their own, no sign-up weeks yet; the triage agent in its dry
  * run); `busy`: a week like production's, with many bots flagged by the profiler and many more people stuck;
- * `triage-off`: the alert-triage agent off on this node.
+ * `triage-off`: the alert-triage agent off on this node; `unsold`: before paid credits launch (nothing sold, nothing of
+ * camelRun's balances read yet), as `fresh` is too.
  */
 export const opsMode = new URLSearchParams(window.location.search).get("mockOps");
 /** Whether the mock's person is on the team (OPS_MCP_USERS). */
-export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy" || opsMode === "triage-off";
+export const onTeam = opsMode === "team" || opsMode === "fail" || opsMode === "slow" || opsMode === "fresh" || opsMode === "old" || opsMode === "busy" || opsMode === "triage-off" || opsMode === "unsold";
 const fresh = opsMode === "fresh";
 const busy = opsMode === "busy";
-/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage, actives, bot_cohorts): they answer 404, as a half-done deploy's would. */
+/** Nothing sold yet: paid credits not launched. */
+const unsold = opsMode === "unsold" || opsMode === "fresh";
+/** `old`: a server from before the newest tools (cohorts, spend, reports, blockers, triage, actives, bot_cohorts, money): they answer 404, as a half-done deploy's would. */
 const old = opsMode === "old";
 
 const HOUR = 3_600_000;
@@ -786,6 +789,100 @@ function spendOf(from: OpsData, ledger: SpendLedger, count: number, team: boolea
   };
 }
 
+/** What we keep of a sale after Discord's cut (src/ops/money.ts KEEP_SHARE), and what a charged credit costs us (cost +75%). */
+const KEEP = 0.79;
+const COST_OF_CHARGED = 1 / 1.75;
+const PRICES = { pack500: 4.99, pack1000: 9.99, pack2500: 24.99, plan: 9.99 } as const;
+/** Paid credits went on sale this many days ago. */
+const LAUNCHED = 40;
+
+/**
+ * The `money` tool's answer for the last `count` days, as src/ops/money.ts works it out: paid credits on sale since 40
+ * days ago (3 test purchases that day), a few packs and plans a day, more as the weeks go, plans renewing from day 30,
+ * two refunds (one with credits already spent), and AI spent from balances. The AI bill is the spend tool's meter.
+ * `unsold`: none of it, and camelRun's balances not read yet.
+ */
+function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
+  const draw = seeded(47);
+  const start = SPEND_DAYS - count;
+  const launch = SPEND_DAYS - LAUNCHED;
+  const starts: number[] = [];
+  let held = 0;
+  const all: OpsMoneyDay[] = ledger.days.map((day, at) => {
+    const empty: OpsMoneyDay = {
+      day, pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0, gross_usd: 0, refunds: 0, refunds_usd: 0, kept_usd: 0, buyers: 0, first_buyers: 0,
+      plans_ended: 0, credits_clawed_back: 0, credits_unrecovered: 0, credits_expired: 0, made_with_credits: 0, paid_credits: null, builder_paid_credits: null,
+      paid_cost_usd: null, ai_bill_usd: fresh ? null : ledger.meter[at], held_credits: null, owed_credits: null, tests: 0,
+    };
+    if (unsold || at < launch) return empty;
+    const week = (at - launch) / 7;
+    const pick = (most: number) => Math.floor(draw() * (most + week * 0.3));
+    const row = { ...empty, pack500: pick(2.5), pack1000: pick(1.4), pack2500: draw() > 0.92 ? 1 : 0, plan_new: pick(1.6) };
+    row.plan_renewed = starts[at - 30] ?? 0;
+    starts[at] = row.plan_new;
+    if (at === launch) row.tests = 3;
+    if (at === launch + 9 || at === SPEND_DAYS - 3) {
+      row.refunds = 1;
+      row.refunds_usd = at === launch + 9 ? PRICES.pack1000 : PRICES.plan;
+      row.credits_clawed_back = at === launch + 9 ? 640 : 1250;
+      row.credits_unrecovered = at === launch + 9 ? 360 : 0;
+    }
+    row.plans_ended = at > launch + 30 && draw() > 0.7 ? 1 : 0;
+    row.credits_expired = row.plan_renewed * Math.round(draw() * 300);
+    row.gross_usd = cents(row.pack500 * PRICES.pack500 + row.pack1000 * PRICES.pack1000 + row.pack2500 * PRICES.pack2500 + (row.plan_new + row.plan_renewed) * PRICES.plan);
+    row.kept_usd = Math.round((row.gross_usd - row.refunds_usd) * KEEP * 100) / 100;
+    row.buyers = row.pack500 + row.pack1000 + row.pack2500 + row.plan_new - (draw() > 0.7 ? 1 : 0);
+    row.buyers = Math.max(row.buyers, 0);
+    row.first_buyers = Math.round(row.buyers * (0.8 - week * 0.08));
+    row.made_with_credits = draw() > 0.5 ? 100 * (1 + Math.floor(draw() * 2)) : 0;
+    const granted = row.pack500 * 500 + row.pack1000 * 1000 + row.pack2500 * 2500 + (row.plan_new + row.plan_renewed) * 1250;
+    // Credits pay for a part of the day's AI bill, growing as more people hold them (at cost +75%: 175 credits a dollar).
+    const spent = Math.min(held + granted, Math.round(ledger.meter[at] * (0.12 + Math.min(0.25, week * 0.04) + draw() * 0.08) * 17_500) / 100);
+    held = Math.max(0, held + granted - spent - row.credits_clawed_back - row.credits_expired - row.made_with_credits);
+    row.paid_credits = spent;
+    row.builder_paid_credits = Math.round(spent * 0.3 * 100) / 100;
+    row.paid_cost_usd = Math.round((spent / 100) * COST_OF_CHARGED * 100) / 100;
+    row.held_credits = Math.round(held);
+    row.owed_credits = at >= launch + 9 && at < launch + 15 ? 360 : 0;
+    return row;
+  });
+  const rows = all.slice(start);
+  const sum = (pick: (row: OpsMoneyDay) => number | null) => rows.reduce((total, row) => total + (pick(row) ?? 0), 0);
+  const sold = !unsold;
+  const sales = { pack500: sum((row) => row.pack500), pack1000: sum((row) => row.pack1000), pack2500: sum((row) => row.pack2500), plan_new: sum((row) => row.plan_new), plan_renewed: sum((row) => row.plan_renewed) };
+  const paidCredits = Math.round(sum((row) => row.paid_credits) * 100) / 100;
+  const paidCost = Math.round(sum((row) => row.paid_cost_usd) * 100) / 100;
+  const perCredit = sold ? 0.0072 : null;
+  const billed = rows.filter((row) => row.ai_bill_usd !== null);
+  const bill = cents(billed.reduce((total, row) => total + (row.ai_bill_usd ?? 0), 0));
+  const last = all.at(-1)!;
+  const buyers = Math.round(sum((row) => row.buyers) * 0.8);
+  const active = 412;
+  return {
+    rows,
+    summary: {
+      days: count, keep_share: KEEP, markup_bps: 7500, first_sale_at: sold ? `${ledger.days[launch]}T17:12:00.000Z` : null,
+      gross_usd: Math.round(sum((row) => row.gross_usd) * 100) / 100, kept_usd: Math.round(sum((row) => row.kept_usd) * 100) / 100, sales,
+      refunds: sum((row) => row.refunds), refunds_usd: Math.round(sum((row) => row.refunds_usd) * 100) / 100,
+      credits_clawed_back: sum((row) => row.credits_clawed_back), credits_unrecovered: sum((row) => row.credits_unrecovered),
+      buyers, first_buyers: Math.round(sum((row) => row.first_buyers) * 0.9), active_builders: active, active_buyers: Math.round(buyers * 0.6),
+      buyer_share: active ? Math.round(buyers * 0.6) / active : null,
+      plans: sold ? { active: 22, cancelling: 3, new: sales.plan_new, renewed: sales.plan_renewed, ended: sum((row) => row.plans_ended) } : { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 },
+      paid: {
+        read_from: sold ? ledger.days[launch] : null, credits: paidCredits, builder_credits: Math.round(sum((row) => row.builder_paid_credits) * 100) / 100, cost_usd: paidCost,
+        kept_per_credit_usd: perCredit, kept_usd: perCredit === null ? null : cents(paidCredits * perCredit), margin_usd: perCredit === null ? null : Math.round((paidCredits * perCredit - paidCost) * 100) / 100,
+        credits_expired: sum((row) => row.credits_expired), made_with_credits: sum((row) => row.made_with_credits),
+      },
+      ai_bill: { known_from: fresh ? null : ledger.days[0], days: billed.length, usd: Math.round(bill * 100) / 100, unpaid_usd: Math.round(Math.max(0, bill - paidCost) * 100) / 100 },
+      held: sold ? { credits: last.held_credits ?? 0, people: 61, cost_usd: Math.round(((last.held_credits ?? 0) / 100) * COST_OF_CHARGED * 100) / 100, owed_credits: 0, owing_people: 0, read_at: new Date(Date.now() - 3 * 60_000).toISOString() } : null,
+      made_with: sold ? { plan_people: 19, plan_bots: 41, paid_bots: 7 } : { plan_people: 0, plan_bots: 0, paid_bots: 0 },
+      funnel: sold ? { days: 14, within_days: 7, ran_out: 148, builder: 97, bots: 63, buttons: 51, bought: 17 } : { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0 },
+      tests: sum((row) => row.tests),
+      processing: { events_waiting: 0, events_failing: 0, unconsumed: 0, skus_wrong_at: null },
+    },
+  };
+}
+
 let data: OpsData | null = null;
 const rows = () => (data ??= build(Date.now()));
 let ledger: SpendLedger | null = null;
@@ -813,6 +910,10 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     spend: (days, team) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No spend");
       return spendOf(from, (ledger ??= spendLedger(from, Date.now())), Math.min(SPEND_DAYS, days), team, Date.now());
+    }),
+    money: (days) => answer((from) => {
+      if (old) throw new ApiError(404, "not_found", "No money");
+      return moneyOf((ledger ??= spendLedger(from, Date.now())), Math.min(SPEND_DAYS, days));
     }),
     cohorts: (weeks) => answer((from) => {
       if (old) throw new ApiError(404, "not_found", "No cohorts");

@@ -49,11 +49,11 @@ export class OpsReadTokens {
 
 /**
  * The tools a read token doesn't open (403 `not_for_read_token`): `spend`, what each named person and bot cost us,
- * `purchases`, what we sold and took in, and `blockers`, each named person's budget hits, refusals and reports, and `triage` and `triage_problem`, the triage
+ * `purchases` and `money`, what we sold and took in, and `blockers`, each named person's budget hits, refusals and reports, and `triage` and `triage_problem`, the triage
  * agent's issues with the text it wrote and who asked for each. The agent it is for files issues about production's
  * health and needs none of them (`errors` has camel-builder's failures); the team's session and /ops/mcp have them.
  */
-export const READ_TOKEN_EXCLUDED: readonly string[] = ["spend", "purchases", "blockers", "triage", "triage_problem"];
+export const READ_TOKEN_EXCLUDED: readonly string[] = ["spend", "purchases", "money", "blockers", "triage", "triage_problem"];
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 /** How a token is named in the logs: the first 6 hex of its sha256. */
