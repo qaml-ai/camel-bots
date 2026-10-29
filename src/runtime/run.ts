@@ -389,7 +389,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       return host.discord.react(channel(args.channel), id, string(args.emoji, "emoji"));
     },
     // The host checks these arguments itself (src/discord/manage.ts): a preview's host takes them as the live one does.
-    discord_create_thread: args => host.discord.createThread(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
+    discord_create_thread: args => {
+      const options = record(args.options ?? {}, "options");
+      // A forum post's first message, its files by handle as a message's.
+      return host.discord.createThread(string(args.channel, "channel"), (options.post !== undefined ? { ...options, post: message(options.post) } : options) as never);
+    },
     discord_create_channel: args => host.discord.createChannel(record(args.options ?? {}, "options") as never),
     discord_add_member: args => host.discord.addMember(string(args.channel, "channel"), string(args.user, "user")),
     discord_remove_member: args => host.discord.removeMember(string(args.channel, "channel"), string(args.user, "user")),

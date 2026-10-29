@@ -669,7 +669,8 @@ declare module "camel-bots" {
        * A thread in one of the bot's channels: private by default (only its members, and moderators, see it). Its
        * members get added (10 at most). The same create in a retried event returns the first one's thread. Given one of
        * the bot's threads (a button pressed in a ticket), it is made in that thread's channel, as Discord has no thread
-       * in a thread (and not from `message`, which is in the thread); a warning in the logs says so.
+       * in a thread (and not from `message`, which is in the thread); a warning in the logs says so. In a forum or
+       * media channel it is a post, with `post` its first message.
        */
       createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
       /**
@@ -976,6 +977,11 @@ declare module "camel-bots" {
     message?: Snowflake;
     /** Minutes idle before it archives itself: 60, 1440 (the default), 4320 or 10080. */
     autoArchive?: 60 | 1440 | 4320 | 10080;
+    /**
+     * In a forum or media channel, where a thread is a post (public, `name` its title): its first message, which
+     * Discord needs (content, embeds, rows, files or a layout). Left out, the post's text is its name.
+     */
+    post?: Message;
   }
 
   /** A channel as getChannel gives it. */

@@ -50,7 +50,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // A Date crosses as its ISO string.
       Same<Parameters<Host.BotHost["schedule"]["at"]>, [string, Exclude<Parameters<Sdk.Ctx["schedule"]["at"]>[1], Date>, Sdk.Json?]>,
       Same<Host.Json, Sdk.Json>,
-      Same<Host.ThreadOptions, Sdk.ThreadOptions>,
+      Same<Omit<Host.ThreadOptions, "post">, Omit<Sdk.ThreadOptions, "post">>,
+      Same<WithoutFiles<Exclude<NonNullable<Host.ThreadOptions["post"]>, string>>, WithoutFiles<Exclude<NonNullable<Sdk.ThreadOptions["post"]>, string>>>,
       Same<Host.ChannelOptions, Sdk.ChannelOptions>,
       Same<Host.FetchedMessage, Sdk.FetchedMessage>,
       Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
@@ -71,7 +72,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});

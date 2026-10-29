@@ -954,21 +954,33 @@ export class DiscordBotHost implements DiscordHost {
     const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${parent}`), place.kind === "made" ? parent : undefined);
     const guild = raw.guild_id;
     if (!isSnowflake(guild)) throw new HostError("threads are made in a server's channels");
-    if (opts.private && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
+    // A forum's (or media channel's) thread is a post: public, and started by its first message, which Discord needs.
+    const forum = raw.type === 15 || raw.type === 16;
+    if (forum && opts.message) throw new HostError("a forum post starts with its own first message (`post`), not from a message");
+    if (forum && (options as { private?: unknown }).private === true) throw new HostError("a forum post is public: leave private out");
+    if (!forum && opts.post !== undefined) throw new HostError("`post` is for a forum or media channel's post: in a text channel, send to the thread once it is made");
+    const post = forum ? this.#message(opts.post ?? opts.name, false) : null;
+    if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     this.#take();
     const reason = await this.#reason();
-    const needs = opts.private ? "Create Private Threads" : "Create Public Threads";
+    const needs = forum ? "Send Messages" : opts.private ? "Create Private Threads" : "Create Public Threads";
     const id = await this.#create(
       { guild, parent, kind: "thread", name: opts.name },
       async () => (await this.#rest.get<{ threads: RawChannel[] }>(`/guilds/${guild}/threads/active`)).threads.filter((t) => t.parent_id === parent && t.name === opts.name),
       async () => {
         await this.#roomToCreate();
         const archive = opts.autoArchive ?? 1440;
-        const made = await this.#call(needs, guild, () => opts.message
-          ? this.#rest.post<{ id: Snowflake }>(`/channels/${parent}/messages/${opts.message}/threads`, { body: { name: opts.name, auto_archive_duration: archive }, reason })
-          : this.#rest.post<{ id: Snowflake }>(`/channels/${parent}/threads`, {
-            body: { name: opts.name, type: opts.private ? 12 : 11, auto_archive_duration: archive, ...(opts.private ? { invitable: false } : {}) }, reason,
-          }));
+        const made = await this.#call(needs, guild, () => {
+          if (post) {
+            const { files, ...message } = post;
+            return this.#rest.post<{ id: Snowflake }>(`/channels/${parent}/threads`, { body: { name: opts.name, auto_archive_duration: archive, message }, reason, ...uploading(files) });
+          }
+          return opts.message
+            ? this.#rest.post<{ id: Snowflake }>(`/channels/${parent}/messages/${opts.message}/threads`, { body: { name: opts.name, auto_archive_duration: archive }, reason })
+            : this.#rest.post<{ id: Snowflake }>(`/channels/${parent}/threads`, {
+              body: { name: opts.name, type: opts.private ? 12 : 11, auto_archive_duration: archive, ...(opts.private ? { invitable: false } : {}) }, reason,
+            });
+        });
         if (!isSnowflake(made?.id)) throw new Error("Discord didn't return the thread");
         return made.id;
       },

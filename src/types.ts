@@ -595,6 +595,8 @@ export interface ThreadOptions {
   message?: Snowflake;
   /** Minutes without messages before it archives itself: 60, 1440 (the default), 4320 or 10080. */
   autoArchive?: 60 | 1440 | 4320 | 10080;
+  /** A forum's or media channel's post: its first message (its name when left out). */
+  post?: OutgoingMessage | string;
 }
 
 /** A channel in one of the bot's servers (text by default): private (the default) to the bot, `members` and `roles`. */

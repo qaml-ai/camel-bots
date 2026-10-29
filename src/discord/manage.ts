@@ -178,6 +178,8 @@ export function checkThreadOptions(value: unknown): ThreadOptions & { private: b
   return {
     name: text(given.name, "name", MANAGE_LIMITS.name), private: privately, members: ids(given.members, "members", MANAGE_LIMITS.threadMembers),
     ...(message ? { message } : {}), ...(autoArchive !== undefined ? { autoArchive: autoArchive as ThreadOptions["autoArchive"] } : {}),
+    // A forum post's first message: checked as a message where the thread is made.
+    ...(given.post !== undefined && given.post !== null ? { post: given.post as NonNullable<ThreadOptions["post"]> } : {}),
   };
 }
 

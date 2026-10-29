@@ -155,7 +155,14 @@
       deleteMessages: (messageIds, channel, options) => call("discord_delete_messages", { messageIds, channel, options }),
       dm: (user, message) => withMessage("discord_dm", { user }, message),
       react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
-      createThread: (channel, options) => call("discord_create_thread", { channel, options }),
+      // A forum post's first message may have files: uploaded first, as a message's.
+      createThread: (channel, options) => {
+        const post = options && typeof options === "object" ? options.post : undefined;
+        if (!post || typeof post !== "object" || post.files === undefined) return call("discord_create_thread", { channel, options });
+        const made = fileRefs(post.files).then(files => call("discord_create_thread", { channel, options: { ...options, post: { ...post, files } } }));
+        calls.push(made);
+        return made;
+      },
       createChannel: options => call("discord_create_channel", { options }),
       addMember: (channel, user) => call("discord_add_member", { channel, user }),
       removeMember: (channel, user) => call("discord_remove_member", { channel, user }),
