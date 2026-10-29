@@ -1,101 +1,124 @@
-// Joins and leaves (the `member` handler; it needs Discord's members intent: README.md): a new member's roles, their
-// welcome card in the welcome channel, a DM (with WELCOME_DM on: config.ts); a goodbye when someone leaves. Roles and DMs go through the
-// queue once others wait there (many joined at once) or Discord says slow down: 25 roles and 8 DMs a minute.
-import type { CommandEvent, Ctx, MemberEvent } from "camel-bots";
-import { channelMention, errorText, fillTemplate, joinList, privately, roleMention, type Job } from "../core/index.ts";
-import { WELCOME_DM } from "./config.ts";
-import type { WelcomeCore } from "./settings.ts";
-import { changeRole, roleRefusal } from "./roles.ts";
-import { placeholders, welcomeCard } from "./views.ts";
+// Joins and leaves (the `member` handler; Discord sends them only with its Server Members intent, README.md). A join:
+// roles (now, delayed, queued, or held in a raid), the welcome (batch.ts) when Welcome them says so, a DM (with
+// WELCOME_DM), a join log line. A leave: off their card if they stayed under QUICK_LEAVE_MS, else a goodbye (when on);
+// the steady count goes down by one. Also the role delay's timer, the end of a raid, and the DM job.
+import type { Ctx, MemberEvent } from "camel-bots";
+import { errorText, escapeMarkdown, fillTemplate, formatNumber, timestamp, userMention, type Job } from "../core/index.ts";
+import { QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
+import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
+import { getJoin, getState, markLeft, saveJoin, setRoles, setState, takeHeldRoles, type Person } from "./store.ts";
+import { takeOffCard, welcome, welcomeChannel } from "./batch.ts";
+import { BUSY, giveRoles } from "./roles.ts";
+import { howLong, joinedLine, logLine } from "./log.ts";
+import { shownName } from "./names.ts";
 
-/** Queued work, as a job's data: a role to give, or a DM to send. */
-type RoleJob = { user: string; role: string };
+/** A DM to send, as a queued job's data. */
 type DmJob = { user: string; text: string };
 
+/** When to welcome, as it works out here: with verification in the bot, it is what lets people in. */
+export function welcomeWhen(when: When, verifies: boolean): "join" | "rules" | "verified" {
+  if (verifies) return when === "join" ? "join" : "verified";
+  return when === "rules" ? "rules" : "join";
+}
+
 export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
-  // Apps joining get no welcome and no roles.
-  if (event.member.bot) return;
   const guild = event.guild;
   const settings = await core.settings(guild);
-  const server = await ctx.discord.getServer(guild);
-  const values = placeholders(event.user, server);
-  // Roles first: they may open the channels the card points to.
-  await giveRoles(ctx, core, guild, event.user.id, settings.autoRoles);
-  const channel = settings.channel ?? server.systemChannel;
-  if (channel) await core.post({ guild, channel, purpose: "welcome" }, welcomeCard(event.user, settings, values));
-  else await core.problem(guild, "welcome", "No welcome channel, and the server has no system channel: pick one in Welcome channel.");
-  if (WELCOME_DM && settings.dm) await sendDm(ctx, core, guild, { user: event.user.id, text: fillTemplate(settings.dmMessage, values) });
+  const person: Person = { id: event.user.id, name: event.user.name, avatar: event.user.avatar ?? null };
+  if (event.member.bot) return giveRoles(ctx, core, guild, settings, person.id, settings.botRoles, false);
+  const now = Date.now();
+  const before = await getJoin(ctx, guild, person.id);
+  const back = before?.welcomed_at != null && now - before.welcomed_at < REJOIN_MS;
+  const state = await getState(ctx, guild);
+  // A join proves joins arrive: setup needn't ask Discord.
+  if (state.joins !== "yes") await setState(ctx, guild, { joins: "yes" });
+  const when = welcomeWhen(settings.when, core.module("verification") !== null);
+  await saveJoin(ctx, guild, person, now, back || when !== "join" ? "quiet" : "new");
+  await joinRoles(ctx, core, guild, settings, person.id, state.batchDue !== null);
+  if (back) {
+    const left = before?.left_at ? ` They left ${timestamp(before.left_at)}.` : "";
+    await logLine(ctx, core, guild, settings, "back", person.id, `📥 ${userMention(person.id)} came back.${left} No second welcome.`);
+    return;
+  }
+  const number = when === "join" ? await welcome(ctx, core, guild, person, now) : null;
+  if (WELCOME_DM && settings.dm) await welcomeDm(ctx, core, guild, settings, person);
+  const { kind, line } = joinedLine(person.id, number);
+  await logLine(ctx, core, guild, settings, kind, person.id, line);
+}
+
+/** Join roles: held in a raid, after the delay, queued while a batch waits, or now. */
+async function joinRoles(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, user: string, busy: boolean): Promise<void> {
+  if (!settings.autoRoles.length) return;
+  if (RAID_HOLDS_ROLES && (await core.raid.get(guild))) return setRoles(ctx, guild, user, "raid");
+  if (!settings.roleDelay) return giveRoles(ctx, core, guild, settings, user, settings.autoRoles, busy);
+  await setRoles(ctx, guild, user, "later");
+  await core.timers.set({ guild, kind: "role", key: user, when: settings.roleDelay });
+}
+
+/** The delay's `role` timer: their join roles, if still owed (here, not given). Safe to run twice. */
+export async function delayedRoles(ctx: Ctx, core: WelcomeCore, guild: string, user: string): Promise<void> {
+  if ((await getJoin(ctx, guild, user))?.roles !== "later") return;
+  await setRoles(ctx, guild, user, "");
+  const settings = await core.settings(guild);
+  await giveRoles(ctx, core, guild, settings, user, settings.autoRoles, false);
+}
+
+/** A raid ended: the join roles it held, queued for everyone still here (a job for someone who left is done). */
+export async function raidEnded(ctx: Ctx, core: WelcomeCore, guild: string): Promise<void> {
+  const users = await takeHeldRoles(ctx, guild);
+  if (!users.length) return;
+  const settings = await core.settings(guild);
+  await core.queue.add(guild, "role", users.flatMap(user => settings.autoRoles.map(role => ({ user, role }))), "moderation");
+  const who = users.length === 1 ? "1 person" : `${formatNumber(users.length)} people`;
+  await logLine(ctx, core, guild, settings, "raid", "", `🌊 The raid is over. I'm giving join roles to the ${who} who waited.`);
 }
 
 export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
   if (event.member.bot) return;
-  const settings = await core.settings(event.guild);
-  if (!settings.goodbye) return;
-  const server = await ctx.discord.getServer(event.guild);
-  const channel = settings.channel ?? server.systemChannel;
-  if (channel) await core.post({ guild: event.guild, channel, purpose: "goodbye" }, fillTemplate(settings.goodbyeMessage, placeholders(event.user, server)));
-}
-
-/** `welcome test`: the card as a new member gets it, shown privately to whoever asked, with where it would go. */
-export async function testCommand(event: CommandEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
   const guild = event.guild;
-  if (!guild) {
-    await ctx.reply(privately("Welcomes are per server: use this in one."));
-    return;
-  }
+  const user = event.user.id;
+  const now = Date.now();
+  const join = await getJoin(ctx, guild, user);
+  const stayed = join && join.left_at === null ? now - join.joined_at : null;
+  const quick = stayed !== null && stayed < QUICK_LEAVE_MS;
+  await markLeft(ctx, guild, user, now);
+  if (quick && join?.card_id) await takeOffCard(ctx, core, guild, user, join.card_id);
   const settings = await core.settings(guild);
+  const state = await getState(ctx, guild);
+  const count = Math.max(0, state.count - 1);
+  if (state.count) await setState(ctx, guild, { count });
+  const name = shownName(event.user.name);
+  const quiet = state.waveUntil > now || (await core.raid.get(guild)) !== null;
+  if (settings.goodbye && !quick && !quiet && join?.state !== "hidden") {
+    const server = await ctx.discord.getServer(guild);
+    const words = fillTemplate(settings.goodbyeMessage, { name, count: formatNumber(count || server.members), server: escapeMarkdown(server.name) });
+    await core.post({ guild, channel: settings.goodbyeChannel ?? welcomeChannel(settings, server), purpose: "goodbye" }, words);
+  }
+  await logLine(ctx, core, guild, settings, "left", user, `📤 **${name}** left${stayed === null ? "" : ` after ${howLong(stayed)}`}.`);
+}
+
+/** The welcome DM (WELCOME_DM and the server's setting; never in a raid or wave): now, or the DM lane when it's busy. */
+async function welcomeDm(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, person: Person): Promise<void> {
+  const state = await getState(ctx, guild);
+  if (state.waveUntil > Date.now() || (await core.raid.get(guild))) return;
   const server = await ctx.discord.getServer(guild);
-  const channel = settings.channel ?? server.systemChannel;
-  const footer = [
-    channel ? `Preview: new members get this in ${channelMention(channel)}.` : "Preview: no welcome channel yet, so nobody gets it. Pick one in /settings.",
-    settings.autoRoles.length ? `They also get ${joinList(settings.autoRoles.map(roleMention))}.` : "",
-    WELCOME_DM && settings.dm ? "And a DM." : "",
-  ].filter(Boolean).join(" ");
-  await ctx.reply({ ...welcomeCard(event.user, settings, placeholders(event.user, server), footer), ephemeral: true });
+  const words = fillTemplate(settings.dmMessage, { name: shownName(person.name), server: escapeMarkdown(server.name), count: formatNumber(state.count || server.members) });
+  const job: DmJob = { user: person.id, text: words };
+  if ((await core.queue.pending(guild, "dm")) > 0 || (await sendDm(ctx, job)) === "busy") await core.queue.add(guild, "dm", [job], "dm");
 }
 
-/** Give a new member their roles: now, or in the queue when others wait there or Discord says slow down. */
-async function giveRoles(ctx: Ctx, core: WelcomeCore, guild: string, user: string, roles: readonly string[]): Promise<void> {
-  const jobs: RoleJob[] = roles.map(role => ({ user, role }));
-  if (!jobs.length) return;
-  if ((await core.queue.pending(guild, "role")) > 0) {
-    await core.queue.add(guild, "role", jobs, "moderation");
-    return;
-  }
-  for (const [index, job] of jobs.entries()) {
-    const result = await changeRole(ctx, guild, user, job.role, true, "Welcome: a role for joining");
-    if (result.outcome === "busy") {
-      await core.queue.add(guild, "role", jobs.slice(index), "moderation");
-      return;
-    }
-    if (result.outcome === "refused") await core.problem(guild, "auto-roles", roleRefusal(job.role, result.said));
-  }
-}
-
-async function sendDm(ctx: Ctx, core: WelcomeCore, guild: string, job: DmJob): Promise<void> {
-  if ((await core.queue.pending(guild, "dm")) > 0 || (await dm(ctx, core, job)) === "busy") await core.queue.add(guild, "dm", [job], "dm");
-}
-
-/** A DM: someone with DMs from servers off just doesn't get it (logged). */
-async function dm(ctx: Ctx, core: WelcomeCore, job: DmJob): Promise<"done" | "busy"> {
+/** A DM: closed DMs are only logged (nothing waits on it). */
+async function sendDm(ctx: Ctx, job: DmJob): Promise<"done" | "busy"> {
   try {
     await ctx.discord.dm(job.user, job.text);
   } catch (error) {
-    if (/slow down|rate.?limit|limiting how fast/i.test(errorText(error))) return "busy";
-    core.log(`welcome DM to ${job.user} not sent: ${errorText(error)}`);
+    if (BUSY.test(errorText(error))) return "busy";
+    console.log(`[welcome] the welcome DM to ${job.user} wasn't sent: ${errorText(error)}`);
   }
   return "done";
 }
 
-/** A queued role or DM. A cap reached throws, so the queue waits a minute and tries again. */
-export async function welcomeJob(job: Job, ctx: Ctx, core: WelcomeCore): Promise<void> {
-  if (job.kind === "dm") {
-    if ((await dm(ctx, core, job.data as DmJob)) === "busy") throw new Error("slow down: the DM cap");
-    return;
-  }
-  if (job.kind !== "role") return;
-  const { user, role } = job.data as RoleJob;
-  const result = await changeRole(ctx, job.guild, user, role, true, "Welcome: a role for joining");
-  if (result.outcome === "busy") throw new Error("slow down: the moderation cap");
-  if (result.outcome === "refused") await core.problem(job.guild, "auto-roles", roleRefusal(role, result.said));
+/** A queued DM. A cap reached throws, so the queue waits a minute and tries again. */
+export async function dmJob(job: Job, ctx: Ctx): Promise<void> {
+  if ((await sendDm(ctx, job.data as DmJob)) === "busy") throw new Error("slow down: the DM cap");
 }

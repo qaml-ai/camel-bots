@@ -1,0 +1,157 @@
+// What a newcomer sees: the welcome card for one person, the group card (2 to 9), the wave card (10 or more, or in a
+// raid), and the Start here card staff post; and the small layout helpers every panel here uses. The words are
+// config.ts's COPY.
+import type { Button, Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row, ServerInfo } from "camel-bots";
+import { channelMention, escapeMarkdown, fillTemplate, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
+import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
+import type { WelcomeSettings } from "./settings.ts";
+import { getState, listMenus } from "./store.ts";
+import { shownName } from "./names.ts";
+
+export type Part = Exclude<LayoutComponent, LayoutContainer>;
+
+// ---- Layout helpers ----
+
+export const text = (content: string): Part => ({ type: "text", content });
+export const button = (customId: string, label: string, more: Partial<Button> = {}): Button => ({ type: "button", customId, label, style: "secondary", ...more });
+export const row = (...buttons: Button[]): Row => ({ type: "row", components: buttons });
+
+/** One container (its parts, nulls left out); `ephemeral` for a private reply. */
+export function box(parts: ReadonlyArray<Part | null | false>, ephemeral = false): LayoutMessage {
+  const components = parts.filter((part): part is Part => !!part);
+  return { layout: [{ type: "container", accentColor: ACCENT, components }], ...(ephemeral ? { ephemeral: true } : {}) };
+}
+
+/** A short private answer, as a card. */
+export const say = (words: string, ...rows: Row[]) => box([text(words), ...rows], true);
+
+// ---- The cards ----
+
+/** What every card is drawn from: the server's settings and name, its channel notes, and whether it has rules and menus. */
+export interface CardBase {
+  settings: WelcomeSettings;
+  server: { name: string; icon: string | null };
+  notes: Record<string, { name: string; note: string }>;
+  rules: number;
+  menus: number;
+}
+/** Someone on a card. `hidden`: their name was left out. */
+export type Face = { id: string; name: string; avatar: string | null; hidden: boolean };
+/** A card, and its foot line without the greeters (Say hi adds them). */
+export type Drawn = { message: LayoutMessage; foot: string };
+
+export async function cardBase(ctx: Ctx, guild: string, settings: WelcomeSettings, server: ServerInfo): Promise<CardBase> {
+  const state = await getState(ctx, guild);
+  const menus = (await listMenus(ctx, guild)).filter(menu => menu.roles.length).length;
+  return { settings, server: { name: server.name, icon: server.icon }, notes: state.notes, rules: state.rules.length, menus };
+}
+
+/** "1,234th". */
+export function ordinal(n: number): string {
+  const tens = n % 100, ones = n % 10;
+  return formatNumber(n) + (tens >= 11 && tens <= 13 ? "th" : ones === 1 ? "st" : ones === 2 ? "nd" : ones === 3 ? "rd" : "th");
+}
+
+const isMilestone = (n: number) => MILESTONES.includes(n) || (n > MILESTONES[MILESTONES.length - 1]! && n % 1_000 === 0);
+
+export const isDiscordFile = (url: string) => /^https:\/\/(cdn|media)\.discordapp\.(com|net)\/(ephemeral-)?attachments\//i.test(url.trim());
+
+/** A picture link a card can show: https, an image, and not a Discord file link (those stop working after a day). */
+export function pictureUrl(link: string): string | null {
+  const url = link.trim();
+  return /^https:\/\/\S+\.(png|jpe?g|gif|webp)(\?\S*)?$/i.test(url) && !isDiscordFile(url) ? url : null;
+}
+
+/** The foot line with who said hi: "-# You're member #12. 👋 Ann, Bo and 3 others said hi." */
+export function footText(foot: string, greeters: readonly string[]): string {
+  if (!greeters.length) return `-# ${foot}`;
+  const names = greeters.map(shownName);
+  const list = names.length <= 3 ? names : [...names.slice(0, 2), fillTemplate(COPY.others, { n: formatNumber(names.length - 2) })];
+  return `-# ${foot} ${fillTemplate(COPY.saidHi, { names: joinList(list) })}`;
+}
+
+/** A card as posted, with a new foot: Say hi changes only that. */
+export function withFoot(layout: string, foot: string): LayoutMessage {
+  const message = JSON.parse(layout) as LayoutMessage;
+  const container = message.layout[0];
+  const last = container?.type === "container" ? container.components[container.components.length - 1] : undefined;
+  if (last?.type === "text") last.content = foot;
+  return message;
+}
+
+/** Each guide channel with its note, and Discord's own page when staff chose one. */
+export function guideLines(base: CardBase): string[] {
+  const lines = base.settings.guide.map(id => `${channelMention(id)} ${base.notes[id]?.note ?? ""}`.trimEnd());
+  const page = COPY.discordPages[base.settings.discordPage];
+  return page ? [...lines, page] : lines;
+}
+
+/** Say hi, Pick your roles and Rules, each when it applies (and other modules' buttons on the Start here card). */
+export function cardButtons(base: CardBase, options: { sayHi: boolean; disabled?: boolean; extra?: boolean }): Row | null {
+  const more = options.disabled ? { disabled: true } : {};
+  const buttons = [
+    options.sayHi && base.settings.sayHi ? button("welcome:hi", COPY.sayHi, { emoji: "👋", ...more }) : null,
+    base.menus ? button("welcome:tour:0", COPY.pickRoles, { emoji: "🎭", ...more }) : null,
+    base.rules ? button("welcome:rules", COPY.rules, { emoji: "📜", ...more }) : null,
+    ...(options.extra ? EXTRA_BUTTONS.slice(0, 2).map(extra => button(extra.customId, extra.label, extra.emoji ? { emoji: extra.emoji } : {})) : []),
+  ].filter((found): found is Button => found !== null);
+  return buttons.length ? row(...buttons) : null;
+}
+
+/** The parts every welcome card shares under its words: the guide, the picture, the buttons. */
+function lowerParts(base: CardBase, sayHi: boolean, disabled = false): Array<Part | null> {
+  const guide = guideLines(base);
+  const picture = pictureUrl(base.settings.picture);
+  return [guide.length ? text([COPY.guideTitle, ...guide].join("\n")) : null, picture ? { type: "gallery", items: [{ url: picture }] } : null, cardButtons(base, { sayHi, disabled })];
+}
+
+const pingLine = (base: CardBase): Part | null => (base.settings.pingRole ? text(fillTemplate(COPY.pingLine, { role: roleMention(base.settings.pingRole) })) : null);
+
+/** The server's message: its own, or (kept as the default) one of WELCOME_LINES when there are some. */
+function messageOf(settings: WelcomeSettings): string {
+  if (settings.message !== WELCOME_TEXT || !WELCOME_LINES.length) return settings.message;
+  return WELCOME_LINES[Math.floor(Math.random() * WELCOME_LINES.length)]!;
+}
+
+const values = (base: CardBase, count: number, user: string, name: string) =>
+  ({ user, name, server: escapeMarkdown(base.server.name), count: formatNumber(count), nth: ordinal(count) });
+
+/** One person's card. `test`: setup's Send a test (no ping, no Say hi); `disabled`: setup's preview. */
+export function singleCard(base: CardBase, face: Face, count: number, options: { test?: boolean; disabled?: boolean } = {}): Drawn {
+  const filled = values(base, count, userMention(face.id), shownName(face.name));
+  const title = `## ${face.hidden ? COPY.hiddenTitle : fillTemplate(COPY.welcomeTitle, filled)}`;
+  const words = fillTemplate(face.hidden ? COPY.hiddenText : messageOf(base.settings), filled);
+  const top: Part = !face.hidden && face.avatar ? { type: "section", text: [title, words], accessory: { type: "thumbnail", url: face.avatar } } : text(`${title}\n${words}`);
+  const foot = options.test ? COPY.testFooter : fillTemplate(isMilestone(count) ? COPY.milestone : COPY.footer, filled);
+  const quiet = options.test || options.disabled;
+  return { message: box([top, quiet ? null : pingLine(base), ...lowerParts(base, !options.test, options.disabled), text(footText(foot, []))]), foot };
+}
+
+/** A card for 2 to 9 people: each pinged once; people whose names were left out are counted ("and 1 more"), never shown. */
+export function groupCard(base: CardBase, faces: readonly Face[], count: number): Drawn {
+  const named = faces.filter(face => !face.hidden);
+  const more = faces.length - named.length;
+  const list = (items: string[]) => (items.length ? joinList(more ? [...items, fillTemplate(COPY.more, { n: formatNumber(more) })] : items) : fillTemplate(COPY.newMembers, { n: formatNumber(faces.length) }));
+  const filled = values(base, count, list(named.map(face => userMention(face.id))), list(named.map(face => shownName(face.name))));
+  const pictures = named.filter(face => face.avatar);
+  const gallery: Part | null = faces.length <= GALLERY_MAX && pictures.length >= 2 ? { type: "gallery", items: pictures.map(face => ({ url: face.avatar!, description: shownName(face.name) })) } : null;
+  const foot = fillTemplate(COPY.groupFooter, { n: formatNumber(faces.length) });
+  return { message: box([text(`## ${COPY.groupTitle}\n${fillTemplate(messageOf(base.settings), filled)}`), pingLine(base), gallery, ...lowerParts(base, true), text(footText(foot, []))]), foot };
+}
+
+/** A card for many (or anyone in a raid): no names, no pings, no pictures, no Say hi. */
+export function waveCard(base: CardBase, n: number, count: number): LayoutMessage {
+  const filled = { n: formatNumber(n), server: escapeMarkdown(base.server.name), count: formatNumber(count) };
+  return box([text(`## ${COPY.groupTitle}\n${fillTemplate(COPY.waveText, filled)}`), ...lowerParts(base, false), text(`-# ${fillTemplate(COPY.waveFooter, filled)}`)]);
+}
+
+/** The Start here card: the server's words and icon, the guide, Rules, Pick your roles and other modules' buttons. */
+export function startCard(base: CardBase): LayoutMessage {
+  const title = `## ${COPY.startTitle}`;
+  const words = fillTemplate(base.settings.startText, { server: escapeMarkdown(base.server.name) });
+  const guide = guideLines(base);
+  return box([
+    base.server.icon ? { type: "section", text: [title, words], accessory: { type: "thumbnail", url: base.server.icon } } : text(`${title}\n${words}`),
+    guide.length ? text(guide.join("\n")) : null, cardButtons(base, { sayHi: false, extra: true }), base.rules ? text(`-# ${COPY.startFooter}`) : null,
+  ]);
+}

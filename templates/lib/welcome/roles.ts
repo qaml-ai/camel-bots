@@ -1,137 +1,124 @@
-// Roles: role pickers (`welcome role-panel` posts one of config.ts's ROLE_PANELS; a click gives or takes a role, and
-// says so privately) and giving one role, where Discord's refusals are explained (the bot's role below the one it
-// gives, Manage Roles missing). Auto-roles on joining use the same changeRole (join.ts).
-import type { CommandEvent, Ctx, InteractionEvent } from "camel-bots";
-import { errorText, idParts, joinList, plural, privately, roleMention } from "../core/index.ts";
-import { ROLE_PANELS, type RolePanel } from "./config.ts";
-import type { WelcomeCore } from "./settings.ts";
-import { getPanel, savePanel, type Panel } from "./store.ts";
-import { rolePanelMessage, type PickerRole } from "./views.ts";
+// Giving and taking roles (join roles now or through the queue, under camel's 30 role changes a minute), what
+// Discord's refusals mean in plain words, and the checks on what staff may put in a menu or give on joining: never a
+// role above their own, a bot's, a staff role, a level reward, verification's role, the agreeing role, or one with
+// staff powers. Role menus (picker.ts) and I agree (rules.ts) use changeRole too.
+import type { Ctx, GuildRole } from "camel-bots";
+import { errorText, escapeMarkdown, roleMention, userMention, type Job } from "../core/index.ts";
+import { POWERS, STAFF_WORDS } from "./config.ts";
+import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
+import { setState } from "./store.ts";
+import { logLine } from "./log.ts";
 
-/** What giving or taking one role came to: done, `busy` (a rate cap: try later), or `refused` with Discord's reason. */
-export type RoleChange = { outcome: "done" } | { outcome: "busy" } | { outcome: "refused"; said: string };
+/** done (a member who left needs nothing), busy (a cap: try later), gone (the role was deleted), or refused. */
+export type Outcome = "done" | "busy" | "gone" | "refused";
+/** A role to give someone, as a queued job's data. */
+type RoleJob = { user: string; role: string };
+const HOUR = 3_600_000;
+/** Discord or camel saying wait: a cap, a rate limit, or a backlog. */
+export const BUSY = /slow down|rate.?limit|limiting how fast|try it again later/i;
 
-export async function changeRole(ctx: Ctx, guild: string, user: string, role: string, add: boolean, reason: string): Promise<RoleChange> {
+export async function changeRole(ctx: Ctx, guild: string, user: string, role: string, add: boolean, reason: string): Promise<Outcome> {
   try {
     if (add) await ctx.discord.addRole(guild, user, role, { reason });
     else await ctx.discord.removeRole(guild, user, role, { reason });
-    return { outcome: "done" };
+    return "done";
   } catch (error) {
     const said = errorText(error);
-    if (/slow down|rate.?limit/i.test(said)) return { outcome: "busy" };
-    // Someone who left needs nothing.
-    if (/isn't a member/i.test(said)) return { outcome: "done" };
-    return { outcome: "refused", said };
+    if (BUSY.test(said)) return "busy";
+    if (/isn't a member/i.test(said)) return "done";
+    if (/role isn't in this server/i.test(said)) return "gone";
+    console.warn(`[welcome] couldn't ${add ? "give" : "take"} role ${role}: ${said}`);
+    return "refused";
   }
 }
 
-/** A refusal, said for people: what is wrong and how staff fix it. */
-export function roleRefusal(role: string, said: string): string {
-  if (/role isn't in this server/i.test(said)) return `${roleMention(role)} was deleted: the staff can post the picker again.`;
-  if (/belongs to a bot|integration/i.test(said)) return `${roleMention(role)} belongs to a bot or an integration: nobody can give it.`;
-  return `The bot can't give or take ${roleMention(role)}: it needs the Manage Roles permission, and its own role must be above ${roleMention(role)} (Server Settings > Roles: drag the bot's role up).`;
-}
-
-/** `welcome role-panel [panel]`: post a picker in this channel, its roles found by name (made when missing). */
-export async function rolePanelCommand(event: CommandEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
-  const guild = event.guild;
-  const panel = ROLE_PANELS.find(found => found.id === (typeof event.options.panel === "string" ? event.options.panel : ROLE_PANELS[0]?.id));
-  if (!guild || !panel) {
-    await ctx.reply(privately(guild ? "There is no such role picker." : "Role pickers are per server: use this in one."));
+/** Join roles (or bots' roles): now, or into the queue when others wait there, a batch is waiting, or Discord says slow down. */
+export async function giveRoles(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, user: string, roles: readonly string[], queueFirst: boolean): Promise<void> {
+  if (!roles.length) return;
+  if (queueFirst || (await core.queue.pending(guild, "role")) > 0) {
+    await core.queue.add(guild, "role", roles.map(role => ({ user, role })), "moderation");
     return;
   }
-  const { roles, made, skipped } = await serverRoles(ctx, guild, panel);
-  if (!roles.length) {
-    await ctx.reply(privately(`No roles to offer${skipped.length ? `: ${skipped.join("; ")}` : ""}.`));
-    return;
-  }
-  const posted = await core.post({ guild, channel: event.channel, purpose: "role-picker" }, rolePanelMessage(panel, roles));
-  if (!posted.ok) {
-    await ctx.reply(privately(`I couldn't post it here: ${posted.text}`));
-    return;
-  }
-  await savePanel(ctx, guild, event.channel, { message_id: posted.id, panel: panel.id, choice: panel.choice, roles: roles.map(role => role.id) });
-  await ctx.reply(privately([
-    `Posted **${panel.title}** with ${plural(roles.length, "role")}.`,
-    made.length ? `I made ${joinList(made)}: rename or recolor them in Server Settings > Roles.` : "",
-    skipped.length ? `Left out: ${skipped.join("; ")}.` : "",
-  ].filter(Boolean).join(" ")));
-}
-
-/** A picker's roles in this server, by name (any case): found, made when missing, or skipped (a bot's, or not made). */
-async function serverRoles(ctx: Ctx, guild: string, panel: RolePanel): Promise<{ roles: PickerRole[]; made: string[]; skipped: string[] }> {
-  const existing = await ctx.discord.listRoles(guild);
-  const roles: PickerRole[] = [], made: string[] = [], skipped: string[] = [];
-  for (const want of panel.roles.slice(0, panel.style === "select" ? 25 : 20)) {
-    const found = existing.find(role => role.id !== guild && role.name.toLowerCase() === want.name.toLowerCase());
-    if (found?.managed) {
-      skipped.push(`${want.name} (a bot's role)`);
-      continue;
+  for (const [index, role] of roles.entries()) {
+    const outcome = await changeRole(ctx, guild, user, role, true, "Welcome: a role for joining");
+    if (outcome === "busy") {
+      await core.queue.add(guild, "role", roles.slice(index).map(left => ({ user, role: left })), "moderation");
+      return;
     }
-    let id = found?.id;
-    if (!id) {
-      try {
-        id = (await ctx.discord.createRole({ guild, name: want.name, ...(want.color !== undefined ? { color: want.color } : {}) })).id;
-        made.push(want.name);
-      } catch (error) {
-        skipped.push(`${want.name} (I couldn't make it: ${errorText(error)})`);
-        continue;
-      }
-    }
-    roles.push({ id, name: want.name, ...(want.emoji ? { emoji: want.emoji } : {}), ...(want.description ? { description: want.description } : {}) });
+    if (outcome !== "done") await joinRoleRefused(ctx, core, guild, settings, user, role, outcome);
   }
-  return { roles, made, skipped };
+}
+
+/** A queued join role. A cap reached throws, so the queue waits a minute and tries again. */
+export async function roleJob(job: Job, ctx: Ctx, core: WelcomeCore): Promise<void> {
+  const { user, role } = job.data as RoleJob;
+  const outcome = await changeRole(ctx, job.guild, user, role, true, "Welcome: a role for joining");
+  if (outcome === "busy") throw new Error("slow down: the moderation cap");
+  if (outcome !== "done") await joinRoleRefused(ctx, core, job.guild, await core.settings(job.guild), user, role, outcome);
+}
+
+/** Shown in /settings and the setup checklist; in the join log once an hour at most. */
+async function joinRoleRefused(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, user: string, role: string, outcome: Outcome): Promise<void> {
+  if (outcome === "gone") {
+    await core.problem(guild, "join-roles", `${roleMention(role)} was deleted, so new members don't get it. Pick the join roles again.`);
+    return;
+  }
+  await core.problem(guild, "join-roles", `I couldn't give ${roleMention(role)}. Make sure I have Manage Roles, and move my role above ${roleMention(role)} in Server Settings > Roles.`);
+  await setState(ctx, guild, { roleProblem: role });
+  if (!settings.logChannel || (await core.cooldown(guild, role, "log-role", HOUR)) > 0) return;
+  // A post's role mention could ping it: the log names the role instead.
+  const name = (await ctx.discord.listRoles(guild)).find(found => found.id === role)?.name ?? "a role";
+  await logLine(ctx, core, guild, settings, "role", user, `⚠️ I couldn't give @${escapeMarkdown(name)} to ${userMention(user)}. Move my role above it in Server Settings > Roles.`);
+}
+
+/** Who may get a role from a menu, on joining, or for agreeing. */
+export type Use = "menu" | "join" | "agree";
+
+/**
+ * What staff picked, checked: the roles kept, and a line for each left out. Roles the bot just made (a preset's) skip
+ * the order check, since they have no permissions. One listRoles and the registry's reads.
+ */
+export async function checkPicks(ctx: Ctx, core: WelcomeCore, guild: string, staff: string, picked: readonly string[], use: Use, made: ReadonlySet<string> = new Set<string>()): Promise<{ kept: string[]; said: string[]; roles: GuildRole[] }> {
+  const roles = await ctx.discord.listRoles(guild);
+  const owner = (await ctx.discord.getServer(guild)).owner === staff;
+  const held = owner ? [] : (await core.member(guild, staff))?.roles ?? [];
+  const top = Math.max(0, ...roles.filter(role => held.includes(role.id)).map(role => role.position));
+  const staffRoles = await core.staffRoles(guild);
+  const rewards = (await core.module("leveling")?.rewardRoles(guild)) ?? [];
+  const verification = core.module("verification");
+  const verified = verification ? await verification.verifiedRole(guild) : null;
+  const agreeRole = use !== "agree" && !verification ? (await core.settings(guild)).agreeRole : null;
+  const kept: string[] = [], said: string[] = [];
+  for (const id of picked) {
+    const role = roles.find(found => found.id === id);
+    if (!role || id === guild) continue;
+    const name = roleMention(id);
+    const why = role.managed ? `${name} belongs to Discord or a bot. Nobody can give it, so I left it out.`
+      : !owner && !made.has(id) && role.position >= top ? "You can only pick roles below your own highest role."
+      : staffRoles.includes(id) ? `${name} is one of this server's staff roles, so I left it out.`
+      : rewards.includes(id) ? `${name} is a level reward. Members earn it by chatting, so I left it out.`
+      : verified === id ? `${name} is the role verification gives. Giving it here would let people skip verifying, so I left it out.`
+      : agreeRole === id ? `${name} is the role for agreeing to the rules. Giving it here would let people skip them, so I left it out.`
+      : role.permissions.some(permission => POWERS.includes(permission)) ? `${name} can moderate or change the server, so I left it out.`
+      : null;
+    if (why === null) kept.push(id);
+    else if (!said.includes(why)) said.push(why);
+  }
+  return { kept, said, roles };
+}
+
+/** Roles whose names sound like staff (a warning only: the name may be a joke, or a game's "Mod Squad"). */
+export function staffSounding(roles: readonly GuildRole[], ids: readonly string[]): string[] {
+  return ids.filter(id => STAFF_WORDS.test(roles.find(role => role.id === id)?.name ?? ""));
 }
 
 /**
- * The roles a click gives and takes. A button toggles its role (single choice: picking one takes the others); a select
- * makes the picker's roles what was chosen. Only the picker's own roles are ever touched.
+ * A name shows the color of its highest colored role: a colored role (not in the menu) above all of a color menu's
+ * roles hides the pick of anyone who has it. That role, or null.
  */
-export function planRoles(panel: Panel, memberRoles: readonly string[], picked: readonly string[], fromSelect: boolean): { give: string[]; take: string[] } {
-  const has = memberRoles.filter(role => panel.roles.includes(role));
-  const chosen = picked.filter(role => panel.roles.includes(role));
-  if (fromSelect) {
-    const want = panel.choice === "single" ? chosen.slice(0, 1) : chosen;
-    return { give: want.filter(role => !has.includes(role)), take: has.filter(role => !want.includes(role)) };
-  }
-  const role = chosen[0];
-  if (!role) return { give: [], take: [] };
-  if (has.includes(role)) return { give: [], take: [role] };
-  return { give: [role], take: panel.choice === "single" ? has : [] };
-}
-
-/** A click on a picker (`welcome:role:<role>`, or its select `welcome:roles`): change their roles, and say what changed. */
-export async function pickRoles(event: InteractionEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {
-  const guild = event.guild;
-  const panel = guild && event.message ? await getPanel(ctx, guild, event.message.id) : null;
-  if (!guild || !panel) {
-    await ctx.reply(privately("This role picker isn't in use any more: ask the staff to post a new one."));
-    return;
-  }
-  const member = await ctx.discord.fetchMember(guild, event.user.id);
-  const { give, take } = planRoles(panel, member?.roles ?? [], event.values ?? [idParts(event.customId)[1] ?? ""], event.values !== undefined);
-  const gave: string[] = [], took: string[] = [], refused: string[] = [];
-  let busy = false;
-  for (const role of give) {
-    const result = await changeRole(ctx, guild, event.user.id, role, true, "Welcome: picked on a role picker");
-    if (result.outcome === "done") gave.push(role);
-    else if (result.outcome === "busy") busy = true;
-    else refused.push(roleRefusal(role, result.said));
-  }
-  // One at a time: the old one goes only once the new one is given.
-  const taking = panel.choice === "single" && gave.length < give.length ? [] : take;
-  for (const role of taking) {
-    const result = await changeRole(ctx, guild, event.user.id, role, false, "Welcome: unpicked on a role picker");
-    if (result.outcome === "done") took.push(role);
-    else if (result.outcome === "busy") busy = true;
-    else refused.push(roleRefusal(role, result.said));
-  }
-  if (refused.length) await core.problem(guild, "role-picker", refused[0]!);
-  await ctx.reply(privately([
-    gave.length ? `Gave you ${joinList(gave.map(roleMention))}.` : "",
-    took.length ? `Took away ${joinList(took.map(roleMention))}.` : "",
-    !give.length && !take.length ? "Nothing to change." : "",
-    busy ? "Discord is busy: try again in a minute." : "",
-    refused.length ? `${refused[0]} Tell the staff (it shows in /settings).` : "",
-  ].filter(Boolean).join(" ")));
+export function colorAbove(roles: readonly GuildRole[], menuRoles: readonly string[]): GuildRole | null {
+  const colored = roles.filter(role => menuRoles.includes(role.id) && role.color);
+  if (!colored.length) return null;
+  const top = Math.max(...colored.map(role => role.position));
+  return roles.find(role => !menuRoles.includes(role.id) && role.color && !role.managed && role.position > top) ?? null;
 }

@@ -1,0 +1,43 @@
+// The name check, before a name is broadcast on a card: a pattern first (links, invites, @everyone, "nitro"), free;
+// then one ctx.decide for all the names of a card (a group is one call; a wave names nobody, so it needs none). When
+// the AI budget is used up, ctx.decide throws and the pattern alone decides. Avatars aren't checked (ctx.decide reads
+// text): that is why group cards show at most GALLERY_MAX of them and wave cards none.
+import type { Ctx, Questions } from "camel-bots";
+import { escapeMarkdown, fitText } from "../core/index.ts";
+import { NAME_LINE } from "./config.ts";
+
+const NAME_CHECK = {
+  unfit: { type: "noul", instructions: "This is a Discord member's display name. It is a slur, hateful, sexual, a threat, or an advertisement (a link, a server invite, a shop, free Nitro). Ordinary names, nicknames, jokes, emoji and names in other languages are not." },
+} satisfies Questions;
+
+/** Hidden without asking: a link, an invite, a mass mention, free Nitro. */
+const AD = /(https?:|www\.|discord\.gg|discord(app)?\.com\/invite|\.gg\/|\b[a-z0-9-]+\.(com|net|org|gg|io|xyz|ru|shop|store|link)\b|@everyone|@here|\bn[i1]tro\b)/i;
+/** Nothing to read: spaces and invisible characters. */
+const BLANK = /^[\s\u200b-\u200f\u2028-\u202f\u205f-\u206f\u3164\uffa0\u115f\u1160\u2800\ufeff]*$/;
+
+/** A name as a card shows it: markdown escaped, cut at 80, and "new member" for a blank one. */
+export function shownName(name: string): string {
+  return BLANK.test(name) ? "new member" : escapeMarkdown(fitText(name.trim(), 80));
+}
+
+/** A name that is a link, an invite or a mass mention: never shown (Say hi's greeters are checked this way, for free). */
+export function looksLikeAd(name: string): boolean {
+  return AD.test(name);
+}
+
+/** Which of these names to leave out of a card (true: hidden). `named`: staff already said this one is fine. */
+export async function hiddenNames(ctx: Ctx, people: ReadonlyArray<{ name: string; named?: boolean }>): Promise<boolean[]> {
+  const hidden = people.map(person => !person.named && AD.test(person.name));
+  const ask = people.map((person, index) => ({ person, index })).filter(({ person, index }) => !person.named && !hidden[index] && !BLANK.test(person.name));
+  if (!ask.length) return hidden;
+  try {
+    const { results } = await ctx.decide({ items: ask.map(({ person }) => ({ state: fitText(person.name, 100), questions: NAME_CHECK })) });
+    results.forEach((result, at) => {
+      if (result.answers && result.answers.unfit.noul >= NAME_LINE) hidden[ask[at]!.index] = true;
+    });
+  } catch (error) {
+    // The AI budget used up, or no answer in time: the pattern alone decides.
+    console.warn(`[welcome] the name check had no answer, so names were checked by the pattern only: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return hidden;
+}
