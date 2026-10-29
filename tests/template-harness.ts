@@ -47,9 +47,11 @@ const TIERS: Record<string, keyof typeof TIER> = {
 };
 /** Data a module ships beside its code (trivia's question bank), allowed on top of its tier. */
 const DATA: Record<string, number> = { trivia: 90 * KB };
+/** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
+const FLAGSHIP: Record<string, number> = { moderation: 160 * KB };
 export const BUNDLE_BUDGET = {
   limit: BUNDLE_LIMITS.scriptBytes, core: 96 * KB, ownCode: 64 * KB,
-  module: (id: string) => TIER[TIERS[id] ?? 3] + (DATA[id] ?? 0),
+  module: (id: string) => (FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3]) + (DATA[id] ?? 0),
 } as const;
 /** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
 export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;

@@ -24,11 +24,12 @@ its size. `tests/templates.test.ts` prints each. A tier is how much of its kind 
 the kind, the more it does. The commonest all-in-one (`ALL_IN_ONE` in the harness: moderation, welcome, leveling,
 tickets, verification, economy, giveaways, character) must leave 64 KB of the bundle limit for the bot's own code; at
 these tiers it needs the platform's script limit raised from 512 KB to 1 MB (about 15 ms of CPU to parse a 1 MB
-bundle), which lands with the templates PR.
+bundle), which lands with the templates PR. Two exceptions: moderation, the flagship (a quarter of all published bots, the
+fullest spec), has 160 KB; trivia's question bank is data beside its code, 90 KB on top of its tier.
 
 | Order | Module id | Spec | Tier (budget) | Needs | Why here |
 |---|---|---|---|---|---|
-| 10 | `moderation` | moderation.md | 1 (90 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
+| 10 | `moderation` | moderation.md | flagship (160 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
 | 20 | `verification` | verification.md | 2 (60 KB) | | No message handler. Before welcome, which waits on it. |
 | 30 | `welcome` | welcome.md | 1 (90 KB) | | No message handler. |
 | 50 | `leveling` | (built: `templates/lib/leveling/`) | 1 (90 KB) | | XP for every message moderation let through. |
