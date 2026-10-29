@@ -1195,7 +1195,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const flushStats = () => {
     void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
     void oauthCounts.flush();
-    void fetchHosts.flush(db).catch(() => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed" })));
+    void fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
   };
   const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
@@ -1285,7 +1285,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
-      await fetchHosts.flush(db).catch(() => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed" })));
+      await fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();

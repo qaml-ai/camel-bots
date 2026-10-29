@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { FetchHosts, fetchDomain, fetchHosts, pruneFetchHosts } from "../src/ops/fetch-hosts.ts";
+import { FETCH_HOSTS_MAX_KEYS, FetchHosts, fetchDomain, fetchHosts, pruneFetchHosts } from "../src/ops/fetch-hosts.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -16,7 +16,7 @@ test("domains keep only eTLD+1, normalize IDNs, and handle blocked IPs and local
   ]) assert.equal(fetchDomain(url!), domain);
 });
 
-test("outbound counts completed responses, JSON HTML and blocked/DNS/network failures once", async () => {
+test("outbound counts answers, JSON HTML and DNS/blocked/network failures once, not the host's own refusals", async () => {
   const counts = new FetchHosts();
   const server = createServer((req, res) => {
     if (req.url === "/disconnect") return req.socket.destroy();
@@ -25,22 +25,33 @@ test("outbound counts completed responses, JSON HTML and blocked/DNS/network fai
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
-  const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], fetchHosts: counts,
-    resolve: async host => { if (host === "missing.example.com") throw new Error("DNS"); return [{ address: "127.0.0.1", family: 4 }]; } });
+  const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], fetchHosts: counts, perMinute: 11,
+    resolve: async host => {
+      if (host === "missing.example.com") throw new Error("DNS");
+      return [{ address: host === "private.example.com" ? "10.0.0.1" : "127.0.0.1", family: 4 }];
+    } });
   try {
     for (const status of [200, 302, 401, 403, 429, 500, 404]) await outbound.fetch("bot", `http://api.example.com:${port}/${status}`, { headers: { Accept: "application/json" } });
     await outbound.fetch("bot", `http://api.example.com:${port}/200`);
     await assert.rejects(outbound.fetch("bot", `http://missing.example.com:${port}/200`));
     await assert.rejects(outbound.fetch("bot", `http://api.example.com:${port}/disconnect`));
+    await assert.rejects(outbound.fetch("bot", `http://private.example.com:${port}/200`), /private|reserved|blocked|not/);
+    // The host's own: a bad scheme, a method it doesn't take, and the bot's rate limit (11 a minute).
     await assert.rejects(outbound.fetch("bot", "ftp://api.example.com/private"));
+    await assert.rejects(outbound.fetch("bot", `http://api.example.com:${port}/200`, { method: "TRACE" }));
+    await assert.rejects(outbound.fetch("bot", `http://api.example.com:${port}/200`), /requests a minute/);
     await outbound.fetchBytes("builder:owner", `http://api.example.com:${port}/200`);
+    // An answer cut short for size counts by its status.
+    const big = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], fetchHosts: counts, maxResponseBytes: 10, maxFileBytes: 10,
+      resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    await assert.rejects(big.fetch("bot", `http://api.example.com:${port}/500`), /over 10 bytes/);
     const [row] = counts.snapshot();
     assert.equal(row.domain, "example.com");
-    assert.equal(row.calls, 11);
+    assert.equal(row.calls, 12);
     assert.equal(row.ok, 3);
     assert.equal(row.auth, 2);
     assert.equal(row.rate_limited, 1);
-    assert.equal(row.server_error, 1);
+    assert.equal(row.server_error, 2);
     assert.equal(row.network_error, 3);
     assert.equal(row.html_for_json, 7);
     assert.equal(counts.snapshot().length, 1);
@@ -105,4 +116,66 @@ test("a flush in flight keeps new calls separate; a failed flush merges them bac
   assert.equal(counts.snapshot()[0].calls, 2);
   assert.equal(counts.snapshot()[0].ok, 1);
   assert.equal(counts.snapshot()[0].server_error, 1);
+});
+
+test("a node holds at most FETCH_HOSTS_MAX_KEYS rows between flushes; existing rows still count", async () => {
+  const counts = new FetchHosts();
+  for (let i = 0; i < FETCH_HOSTS_MAX_KEYS + 5; i++) counts.record("bot", `https://s${i}.example${i}.com/`, { status: 200 });
+  counts.record("bot", "https://example0.com/", { status: 200 });
+  const rows = counts.snapshot();
+  assert.equal(rows.length, FETCH_HOSTS_MAX_KEYS);
+  assert.equal(rows.find(row => row.domain === "example0.com")!.calls, 2);
+  const logged: string[] = [];
+  const error = console.error;
+  console.error = (line: string) => { logged.push(line); };
+  try { await counts.flush({ query: async () => ({ rows: [] }) } as any); } finally { console.error = error; }
+  assert.deepEqual(logged.map(line => JSON.parse(line)), [{ type: "fetch_hosts_dropped", calls: 5, keys: FETCH_HOSTS_MAX_KEYS }]);
+  assert.deepEqual(counts.snapshot(), []);
+});
+
+test("a flush waiting on one that fails still writes its own calls", async () => {
+  const counts = new FetchHosts();
+  let fail!: (error: Error) => void;
+  const writes: number[] = [];
+  const db = { query: async (_sql: string, values: string[]) => {
+    writes.push(JSON.parse(values[0])[0].calls);
+    if (writes.length === 1) await new Promise<void>((_, reject) => { fail = reject; });
+  } } as any;
+  counts.record("bot", "https://api.example.com", { status: 200 });
+  const first = counts.flush(db);
+  counts.record("bot", "https://api.example.com", { status: 200 });
+  const second = counts.flush(db);
+  fail(new Error("write failed"));
+  await assert.rejects(first, /write failed/);
+  await second;
+  // The failed batch merged back into the pending one, so the second flush wrote both calls.
+  assert.deepEqual(writes, [1, 2]);
+  assert.deepEqual(counts.snapshot(), []);
+});
+
+test("a body over the cap or trickling past the deadline rejects the fetch, never an uncaught exception", async () => {
+  const counts = new FetchHosts();
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    if (req.url === "/big") return res.end("x".repeat(100));
+    res.write("x");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const uncaught: Error[] = [];
+  const listener = (error: Error) => { uncaught.push(error); };
+  process.prependListener("uncaughtException", listener);
+  const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], fetchHosts: counts, maxResponseBytes: 10, timeoutMs: 200,
+    resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+  try {
+    await assert.rejects(outbound.fetch("bot", `http://api.example.com:${port}/big`), /over 10 bytes/);
+    await assert.rejects(outbound.fetch("bot", `http://api.example.com:${port}/slow`), /No complete response/);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(uncaught.map(error => error.message), []);
+    const [row] = counts.snapshot();
+    assert.equal(row.calls, 2); assert.equal(row.ok, 1); assert.equal(row.network_error, 1);
+  } finally {
+    process.removeListener("uncaughtException", listener);
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });

@@ -1,10 +1,10 @@
-import { fetchHosts } from "./fetch-hosts.ts";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { OAuth } from "../api/oauth.ts";
 import { recentReports } from "../api/team-messages.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import { redactSecrets, scrub } from "./events.ts";
+import { fetchHosts } from "./fetch-hosts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import * as Q from "./queries.ts";
 import { afterSignin } from "./after-signin.ts";
@@ -45,7 +45,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["fetch_hosts", "users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -134,13 +134,6 @@ export interface OpsToolsOptions {
 export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}): OpsTool<any>[] {
   const tools: OpsTool<any>[] = [];
   const define = <S extends z.ZodType>(tool: OpsTool<S>) => { tools.push(tool); };
-
-  define({
-    name: "fetch_hosts", title: "Outbound services",
-    description: "Bots' ctx.fetch calls by registrable domain (eTLD+1, including private suffixes), outside team and operator accounts. Today and the preceding UTC days, at most 30; flushed every minute. Rows: domain, bots and owners (distinct counts), calls, ok (2xx/3xx), auth (401/403), rate_limited (429), server_error (5xx), network_error (DNS/connect/timeout/blocked or other fetch rejection), html_for_json (text/html with an Accept containing json). Each count except calls has a _rate from 0 to 1; failure_rate is non-2xx/3xx calls divided by calls. HTML overlaps HTTP outcomes. first_seen is the earliest call in retained 30-day history, not all time. No payloads or full URLs. Builder downloads excluded.",
-    input: z.object({ days: z.coerce.number().int().min(1).max(30).default(7) }),
-    async run(args) { return { rows: await fetchHosts(db, team, args.days) }; },
-  });
 
   define({
     name: "users", title: "Accounts",
@@ -329,6 +322,13 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     description: "What failed over the last hours, as `scripts/ops.ts errors` shows it: one row per group, with source (handler: bots' failed events by bot, kind and reason; builder_tool: camel-builder's tool errors by tool; builder_turn: its failed turns; http_5xx: by route; gateway: the shared gateway's closes and stalls; app_gateway: own apps' gateways not connected; inbox_dropped: events given up on), subject (the bot, tool, user id, route, node or app), name, kind, reason, count, users (builder_tool: how many people hit it), last_at and error (the latest example, cut short, with tokens, emails and keys removed). Never a message's text.",
     input: z.object({ hours: z.number().int().min(1).max(720).default(24).describe("How many hours back (1 to 720; 24 by default)") }),
     async run(args) { return { rows: await errorRows(db, args.hours) }; },
+  });
+
+  define({
+    name: "fetch_hosts", title: "Outbound services",
+    description: "The outside services bots call with ctx.fetch, one row per registrable domain (eTLD+1, private suffixes such as github.io kept apart; an IP or local name as itself), most bots first, the team's and operator accounts' bots left out. Counts arrive once a minute. Rows: domain, bots and owners (distinct counts), calls, ok (2xx/3xx), auth (401/403), rate_limited (429), server_error (5xx), network_error (no answer: DNS, connect, timeout, or an address that is blocked; not the host's own rate and size limits, which are left out), html_for_json (text/html with an Accept containing json). Each count except calls has a _rate from 0 to 1; failure_rate is non-2xx/3xx calls divided by calls. HTML overlaps HTTP outcomes. first_seen is the earliest call in retained 30-day history, not all time. Never a path, query, header or body. camel-builder's downloads are left out.",
+    input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("How many UTC days back, today included (1 to 30; 7 by default)") }),
+    async run(args) { return { rows: await fetchHosts(db, team, args.days) }; },
   });
 
   define({
