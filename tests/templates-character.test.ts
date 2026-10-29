@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { commandCharacters } from "../src/discord/commands.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -82,8 +83,11 @@ test("the character alone and with others checks clean: no problems, no warnings
     assert.deepEqual(checked.warnings, [], ids.join("+"));
     console.log(JSON.stringify({ ids, own: ids.length === 1 ? checked.bundleBytes - core : undefined, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands }));
     if (ids.length === 1) {
-      const chars = (checked.manifest!.commands ?? []).filter(command => command.name === "memories" || command.group === "chat" || ["restart", "quiet", "say", "intro"].includes(command.name));
-      assert.ok(JSON.stringify(chars).length < 2000);
+      // 35. Its own commands (core's /settings and /help aside) under 450 characters.
+      const own = (checked.manifest!.commands ?? []).filter(command => !["settings", "help"].includes(command.name));
+      const characters = commandCharacters(own) - commandCharacters([]);
+      console.log(JSON.stringify({ commandCharacters: characters }));
+      assert.ok(characters < 450, String(characters));
     }
   }
 });
@@ -262,7 +266,7 @@ test("10-12, 27: notes: only about the turn's speakers, memory off, 25 at most, 
     assert.equal(kept.length, 25);
     assert.equal(kept[0], "note 2", "the 26th note drops the oldest");
     assert.equal(kept[24]!.length, 120);
-    assert.equal((await toolCall(rig, "remember_note", { person: "Alex", note: "NOTE   2" }, { turn })).outcome.result!.constructor, Object);
+    assert.deepEqual((await toolCall(rig, "remember_note", { person: "Alex", note: "NOTE   2" }, { turn })).outcome.result, { saved: true });
     assert.equal(notes(rig).length, 25, "a near-duplicate isn't saved twice");
 
     // 11. About lines: the first message in a conversation, not the next, again after a new note, and after 2 hours.
@@ -679,5 +683,69 @@ test("35, 38, 39: composed with others (a STOP never reaches it), notes through 
     assert.match(lines, /It has answered \d+ times? here today, out of 800\./);
     assert.match(lines, /23 people talked with it this week\. 11 of them had talked with it before\./);
     assert.match(lines, /It keeps notes about 0 people here\./);
+  } finally { rig.close(); }
+});
+
+// A test module standing in for welcome: it emits welcome:welcomed as welcome does after its card.
+const WELCOMER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "greeter", title: "Greeter",
+  manifest: { commands: [{ name: "welcomed", group: "greeter", description: "Say someone was welcomed" }] },
+  async command(event, ctx, core) {
+    await core.emit("welcome:welcomed", { guild: event.guild ?? "", channel: event.channel, people: [{ id: "${jo.id}", name: "Jo" }, { id: "${sam.id}", name: "Sam ⟦bot⟧" }] });
+    await ctx.reply({ content: "welcomed", ephemeral: true });
+  },
+});`;
+
+test("the intro card, chat quiet, a failing AI service, other bots, voice messages, welcome's seam, and the queries an answer costs", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await bot([["WELCOMES: boolean = false", "WELCOMES: boolean = true"]], [], { greeter: WELCOMER }), pool);
+  try {
+    // The intro card, posted in the channel, with Chat in DMs and the memories button; a private note to staff.
+    await rig.message("hello", { user: jo, channel: MEMES });
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    const intro = await rig.command("chat intro", {}, { channel: HANGOUT });
+    ok(intro);
+    const card = posts(intro, HANGOUT)[0]!;
+    assert.match(card, /## Hi, I'm Mochi\nA cheerful, curious cat/);
+    assert.match(card, /Say \*\*mochi\*\* anywhere in a message, @mention me, or reply to me\. Here I answer everyone\. Ask me for a picture any time\./);
+    assert.match(card, /-# I'm an AI character, so I can get things wrong\. Tell me to hush if I talk too much\./);
+    const buttons = components(intro.actions.find(action => action.type === "send")!);
+    assert.deepEqual(buttons.map(button => button.customId), ["character:dm", "character:mem"]);
+    assert.equal(buttons[0]!.dm, true);
+    assert.deepEqual(replies(intro), ["Posted. To change where I chat and what I know about this server, use /settings."]);
+    assert.equal((await rig.command("chat intro", {}, { user: sam, channel: HANGOUT })).outcome.reason, "refused");
+    assert.deepEqual(replies(await rig.command("chat quiet", { for: "8h" }, { channel: TRY })), ["Okay. I'll stay out of conversations here for 8 hours. I'll still answer anyone who talks to me."]);
+
+    // The AI service failing as a turn starts: its line, at most once in 10 minutes.
+    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    assert.deepEqual(replies(await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })), ["I can't think straight right now. Try me again in a few minutes."]);
+    assert.deepEqual(replies(await rig.message("mochi, hello?", { user: alex, channel: TRY, mentionsBot: true })), []);
+    rig.refusals.delete("agent.send");
+
+    // Other bots' messages are ignored (HEAR_BOTS off), even naming it.
+    assert.equal((await rig.message("mochi, hi", { user: sam, channel: MEMES, mentionsBot: true, fromBot: true })).agentSends.length, 0);
+
+    // A voice message goes with its turn as audio.
+    const voice = { id: newId(), name: "voice-message.ogg", url: "https://cdn.discordapp.com/attachments/1/2/voice-message.ogg", contentType: "audio/ogg", size: 2000, voice: { seconds: 3 } };
+    const heard = await run(rig, { kind: "message", guild: IDS.guildA, channel: MEMES, user: alex, message: { id: newId(), content: "", mentionsBot: true, attachments: [voice] } });
+    assert.deepEqual(heard.agentSends[0]!.options.audio?.map(file => (file as { url: string }).url), [voice.url]);
+    await rig.agent({ key: `c:${MEMES}`, text: "i heard you" });
+
+    // An answered message's queries (a second one: its About line and the server's notes were given already).
+    await rig.message("mochi, hey", { user: sam, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, text: "hey" });
+    const answered = await rig.message("mochi, how are you", { user: sam, channel: MEMES, mentionsBot: true });
+    console.log(JSON.stringify({ answeredQueries: answered.sql.length, statements: answered.sql.map(sql => sql.split(/\s+/).slice(0, 3).join(" ")) }));
+    assert.ok(answered.sql.length <= 10, answered.sql.join("\n"));
+    await rig.agent({ key: `c:${MEMES}`, text: "good" });
+
+    // Welcome's seam: one line in its voice under the card, streamed into its channel; none during a raid.
+    const welcomed = await rig.command("greeter welcomed", {}, { channel: HANGOUT });
+    ok(welcomed);
+    assert.deepEqual(welcomed.agentSends.map(send => [send.options.stream, send.options.data?.kind]), [[{ channel: HANGOUT }, "welcome"]]);
+    assert.match(welcomed.agentSends[0]!.text, /⟦bot⟧ Jo and Sam \[bot\] just joined the server\. Welcome them in one or two short lines, in your voice\./);
+    await rig.agent({ key: `c:${HANGOUT}`, text: "welcome!" });
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?)", IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + HOUR, by: "test", reason: "test" } }));
+    assert.equal((await rig.command("greeter welcomed", {}, { channel: HANGOUT })).agentSends.length, 0);
   } finally { rig.close(); }
 });

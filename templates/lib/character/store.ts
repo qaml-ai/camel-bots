@@ -55,6 +55,9 @@ export interface Convo {
   quiet_until: number | null; hush_until: number | null; limits_told: string; has_agent: number; used_at: number;
 }
 
+/** A conversation's key (its agent's too): a channel or thread everyone shares, or one person's DMs. */
+export const convoKey = (guild: string | null, channel: string, user: string) => (guild ? `c:${channel}` : `d:${user}`);
+
 /** One of a channel's last messages: [message id, name, text (200 characters), at]. */
 export type Line = [string, string, string, number];
 export const linesOf = (convo: Convo) => jsonOf<Line[]>(convo.lines, []);

@@ -21,7 +21,7 @@ export function notesOf(ctx: Ctx, guild: string | null, user: string): Promise<N
 }
 
 /** Why notes may not be kept about them here (the server's Memory, then their own choice), or null when they may. */
-export async function whyNoMemory(ctx: Ctx, core: CharacterCore, guild: string, user: string, name = "They"): Promise<string | null> {
+export async function whyNoMemory(ctx: Ctx, core: CharacterCore, guild: string, user: string, name = "This person"): Promise<string | null> {
   if (guild && !(await core.settings(guild)).memory) return "This server has memory turned off.";
   const [row] = await ctx.sql.query<{ memory_off: number }>("select memory_off from character_people where guild_id = ? and user_id = ?", guild, user);
   return row?.memory_off ? `${name} doesn't want notes kept.` : null;

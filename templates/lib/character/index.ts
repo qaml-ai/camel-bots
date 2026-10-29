@@ -9,7 +9,7 @@ import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS } from "./settings.ts";
 import { DAY, MIGRATIONS, sweepTables, utcDay } from "./store.ts";
-import { TOOLS, forgetNotes, memoryOn, notesAbout, saveNote } from "./memory.ts";
+import { TOOLS, forgetNotes, notesOf, saveNote, whyNoMemory } from "./memory.ts";
 import { AGENT, drain, turnEnded } from "./converse.ts";
 import { armStarter, listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
@@ -102,9 +102,9 @@ export default defineModule({
   // What other modules read (core.module("character")): voice-character's notes and server facts.
   api: (ctx, core) => ({
     persona: { name: CHARACTER.name, names: CHARACTER.names, oneLine: CHARACTER.oneLine, spoken: CHARACTER.spoken, language: CHARACTER.language },
-    notesAbout: (guild, user) => notesAbout(ctx, guild, user),
+    notesAbout: async (guild, user) => (await notesOf(ctx, guild, user)).map(note => note.text),
     serverNotes: async guild => (await core.settings(guild)).serverNotes,
-    memoryOn: (guild, user) => memoryOn(ctx, core, guild, user),
+    memoryOn: async (guild, user) => (await whyNoMemory(ctx, core, guild, user)) === null,
   }),
 
   on: {

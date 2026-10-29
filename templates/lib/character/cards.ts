@@ -6,7 +6,7 @@ import { DM_CHAT, FAN_MADE, NAME_ANYWHERE, PICTURES } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore } from "./settings.ts";
-import { forgetEverywhere, forgetNote, forgetNotes, notesEverywhere, notesIn, setMemoryOff, type Note } from "./memory.ts";
+import { forgetEverywhere, forgetNotes, notesOf, setMemoryOff, type Note } from "./memory.ts";
 import { DAY, loadConvo, saveConvo, type Person } from "./store.ts";
 import { AGENT } from "./converse.ts";
 
@@ -23,7 +23,7 @@ const chatInDms = () => ({ type: "button" as const, dm: true as const, customId:
 export async function memoriesCard(ctx: Ctx, core: CharacterCore, guild: string, user: string, notice?: string): Promise<LayoutMessage> {
   if (guild && !(await core.settings(guild)).memory) return card({ title: SAY.memTitle, text: SAY.memServerOff, ephemeral: true });
   // Oldest first, in the list and the select alike.
-  const notes = (guild ? await notesIn(ctx, guild, user) : await notesEverywhere(ctx, user, 25)).reverse();
+  const notes = (await notesOf(ctx, guild || null, user)).reverse();
   const [person] = await ctx.sql.query<Person>("select * from character_people where guild_id = ? and user_id = ?", guild, user);
   const body = notesList(notes, guild);
   // A long date in each reader's own language ("October 3, 2026").
@@ -82,7 +82,7 @@ export async function memoriesClick(event: InteractionEvent, ctx: Ctx, core: Cha
     const value = event.values?.[0] ?? "";
     const at = value.lastIndexOf(":");
     // In a server, only that server's notes; in DMs, any of theirs. Always the clicker's own.
-    await forgetNote(ctx, guild || value.slice(0, at), user, Number(value.slice(at + 1)));
+    await forgetNotes(ctx, guild || value.slice(0, at), user, "", Number(value.slice(at + 1)));
     notice = SAY.forgotten;
   } else if (id === ID.off || id === ID.on) {
     await setMemoryOff(ctx, guild, user, id === ID.off);
