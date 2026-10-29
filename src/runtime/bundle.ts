@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { modalProblems } from "../discord/modals.ts";
-import { MODAL_NAME } from "../discord/validate.ts";
+import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validate.ts";
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
 import { commandLayoutProblems, commandSizeProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
@@ -14,6 +14,8 @@ import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 export { BUNDLE_LIMITS, BundleError };
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
+/** A command's, group's or option's name, as Discord takes it (any script). */
+const commandName = z.string().refine(isCommandName, COMMAND_NAME_RULE);
 const description = z.string().min(1).max(100);
 const MODAL_LIMIT = Limits.modals;
 /** An attachment option's file type: one of Discord's groups, or a dot-prefixed extension. */
@@ -34,10 +36,10 @@ const form = z.custom<BotModal>().superRefine((value, ctx) => {
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
 export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   commands: z.array(z.strictObject({
-    name,
+    name: commandName,
     description,
     options: z.array(z.strictObject({
-      name,
+      name: commandName,
       description,
       type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]),
       required: z.boolean().optional(),
@@ -46,7 +48,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       channelTypes: z.array(z.enum(Object.keys(CHANNEL_KINDS) as [keyof typeof CHANNEL_KINDS, ...Array<keyof typeof CHANNEL_KINDS>])).min(1).max(Object.keys(CHANNEL_KINDS).length).optional(),
     }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")
       .refine(option => !option.channelTypes || option.type === "channel", "only channel options have channelTypes")).max(25).optional(),
-    group: name.optional(),
+    group: commandName.optional(),
     ephemeral: z.boolean().optional(),
     dms: z.boolean().optional(),
     userInstall: z.boolean().optional(),

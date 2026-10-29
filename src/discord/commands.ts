@@ -18,7 +18,7 @@ import {
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import { ROLE_PERMISSION_BITS } from "./manage.ts";
 import { modalProblems } from "./modals.ts";
-import { MODAL_NAME } from "./validate.ts";
+import { COMMAND_NAME_CHARS, COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "./validate.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 import { discordFailure } from "./apps.ts";
 
@@ -34,8 +34,6 @@ export class ManifestError extends Error {
 type ManifestCommand = NonNullable<BotManifest["commands"]>[number];
 type ManifestOption = NonNullable<ManifestCommand["options"]>[number];
 
-/** Discord's rule for chat-input names, as the runtime's manifest schema has it: lowercase letters (any script), digits, - and _. */
-const COMMAND_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
 const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   string: OptionType.STRING,
   integer: OptionType.INTEGER,
@@ -167,13 +165,13 @@ export function manifestProblems(manifest: BotManifest): string[] {
   const names = new Set<string>();
   for (const [i, command] of commands.entries()) {
     const at = `commands[${i}]${typeof command?.name === "string" ? ` (${command.name})` : ""}`;
-    if (typeof command?.name !== "string" || !COMMAND_NAME.test(command.name)) problems.push(`${at}: the name must be 1-32 lowercase letters, digits, - or _`);
+    if (!isCommandName(command?.name)) problems.push(`${at}: the name must be ${COMMAND_NAME_RULE}`);
     else if (names.has(command.name)) problems.push(`${at}: the name is used twice`);
     else names.add(command.name);
     if (typeof command?.description !== "string" || command.description.length < 1 || command.description.length > Limits.commandDescription) {
       problems.push(`${at}: the description must be 1-${Limits.commandDescription} characters`);
     }
-    if (command?.group !== undefined && (typeof command.group !== "string" || !COMMAND_NAME.test(command.group))) problems.push(`${at}: the group must be 1-32 lowercase letters, digits, - or _`);
+    if (command?.group !== undefined && !isCommandName(command.group)) problems.push(`${at}: the group must be ${COMMAND_NAME_RULE}`);
     const options = command?.options ?? [];
     if (!Array.isArray(options)) {
       problems.push(`${at}: options must be an array`);
@@ -183,7 +181,7 @@ export function manifestProblems(manifest: BotManifest): string[] {
     const optionNames = new Set<string>();
     for (const [j, option] of options.entries()) {
       const oat = `${at}.options[${j}]`;
-      if (typeof option?.name !== "string" || !COMMAND_NAME.test(option.name)) problems.push(`${oat}: the name must be 1-32 lowercase letters, digits, - or _`);
+      if (!isCommandName(option?.name)) problems.push(`${oat}: the name must be ${COMMAND_NAME_RULE}`);
       else if (optionNames.has(option.name)) problems.push(`${oat}: the name ${option.name} is used twice`);
       else optionNames.add(option.name);
       if (typeof option?.description !== "string" || option.description.length < 1 || option.description.length > Limits.commandDescription) {
@@ -261,8 +259,10 @@ export function modalCustomId(bot: string, command: string): string {
   return `m:${bot}:${command}`;
 }
 
+const MODAL_CUSTOM_ID = new RegExp(`^m:([A-Za-z0-9_-]{1,64}):([${COMMAND_NAME_CHARS}]{1,32})$`, "u");
+
 export function parseModalCustomId(customId: string): { bot: string; command: string } | null {
-  const m = /^m:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32})$/u.exec(customId);
+  const m = MODAL_CUSTOM_ID.exec(customId);
   return m ? { bot: m[1]!, command: m[2]! } : null;
 }
 

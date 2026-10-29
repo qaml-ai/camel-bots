@@ -2,7 +2,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_PERMISSIONS, type BotManifest } from "../src/types.ts";
 import {
-  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, readResolved, readSubcommand, readTopLevel,
+  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel,
 } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
@@ -214,6 +214,21 @@ test("manifest modals and ephemeral flags are checked against Discord's limits",
   assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A" }] }, { options: [{ name: "o", description: "d", type: "string" }] }), /a command with a modal has no options/);
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", ephemeral: "yes" as never }] }).join(), /ephemeral must be a boolean/);
   assert.deepEqual(manifestProblems({ commands: [{ name: "würfeln", description: "d" }] }), [], "lowercase letters of any script, as Discord and the runtime allow");
+});
+
+test("command, group and option names take letters of any script, as Discord does (#507), and lowercase where a script has case", () => {
+  // Arabic, Japanese, Hindi (with its vowel signs) and Thai have no case; Discord takes them, and an apostrophe.
+  for (const name of ["مرحبا", "ترحيب", "こんにちは", "नमस्ते", "สวัสดี", "don't"]) {
+    const manifest: BotManifest = { commands: [{ name, description: "d", group: "إدارة", options: [{ name, description: "d", type: "string" }] }] };
+    assert.deepEqual(manifestProblems(manifest), [], name);
+    assert.equal(BotManifestSchema.safeParse(manifest).success, true, name);
+  }
+  for (const name of ["Привет", "Roll", "a b", "a:b", "x".repeat(33)]) {
+    assert.match(manifestProblems({ commands: [{ name, description: "d" }] }).join(), /lowercase/, name);
+    assert.equal(BotManifestSchema.safeParse({ commands: [{ name, description: "d" }] }).success, false, name);
+  }
+  // A modal command's submit reads its name back from the custom id.
+  assert.deepEqual(parseModalCustomId(modalCustomId("b0123456789abcdef", "ترحيب")), { bot: "b0123456789abcdef", command: "ترحيب" });
 });
 
 test("an attachment option registers as Discord's type 11, without choices, in the manifest schema and the check alike", () => {

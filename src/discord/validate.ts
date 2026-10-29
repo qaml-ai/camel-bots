@@ -52,8 +52,19 @@ export function formChoices(id: string): { id: string; values?: string[] } {
   const [own, ...values] = id.split(FORM_VALUE);
   return values.length ? { id: own!, values } : { id: own! };
 }
-/** A manifest modal's name, as a command's: lowercase letters, digits, - and _. */
+/** A manifest modal's name: lowercase letters, digits, - and _. */
 export const MODAL_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
+
+/**
+ * Discord's rule for a chat-input command's, group's and option's name: 1-32 of letters in any script (Arabic, CJK,
+ * Cyrillic...), digits, -, _ and ', and Devanagari and Thai with their vowel signs; lowercase wherever the letter has a
+ * lowercase form (Discord's own regex, and its "must be lowercase" check).
+ */
+export const COMMAND_NAME_CHARS = "-_'\\p{L}\\p{N}\\p{sc=Deva}\\p{sc=Thai}";
+const COMMAND_NAME = new RegExp(`^[${COMMAND_NAME_CHARS}]{1,32}$`, "u");
+export const isCommandName = (name: unknown): name is string => typeof name === "string" && COMMAND_NAME.test(name) && name === name.toLowerCase();
+/** What `isCommandName` takes, in a problem's words. */
+export const COMMAND_NAME_RULE = "1-32 letters (lowercase; any script), digits, -, _ or '";
 
 export function formCustomId(bot: string, modal: string, id: string): string {
   if (!BOT_ID.test(bot)) throw new ValidationError(`invalid bot id`);

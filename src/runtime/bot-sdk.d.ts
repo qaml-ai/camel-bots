@@ -1145,7 +1145,7 @@ declare module "camel-bots" {
     /** Text shown in the form (markdown), not asked. */
     | { type: "text"; content: string };
   export interface Command {
-    /** 1-32 lowercase letters, digits, - or _. */
+    /** 1-32 letters (lowercase; any script, such as Arabic or Japanese), digits, -, _ or '. */
     name: string;
     /** 1-100 characters. */
     description: string;
