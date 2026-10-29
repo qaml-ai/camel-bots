@@ -1363,6 +1363,11 @@ export class Bots {
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
         if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
+        // #513: Discord sends a command only with its required options, so its handler never gets one undefined.
+        const missing = (spec?.options ?? []).filter(option => option.required && (option.type === "attachment" ? pickers.indexOf(option) >= files.length : values[option.name] === undefined || values[option.name] === ""));
+        if (missing.length) {
+          throw badRequest(`/${command} needs ${missing.map(option => option.type === "attachment" ? `${option.name} (a file: attachments, in the order of its attachment options)` : `${option.name} (options.${option.name})`).join(", ")}: Discord doesn't send it without them`);
+        }
         // Discord's picker offers only the files an option's fileTypes allow.
         const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
         if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);

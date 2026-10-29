@@ -334,6 +334,8 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal(uploaded.request.attachments[0].name, "cat.png");
   assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", options: { file: "cat.png" } }), /file is a file: attach one/);
+  // #513: a required file left out is refused, as Discord never sends the command without it (the handler never gets it undefined).
+  assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload" }), /\/upload needs file \(a file: attachments, in the order of its attachment options\): Discord doesn't send it without them/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", attachments: [{ path: "/bot/cat.png" }, { path: "/bot/cat.png" }] }), /takes 1 file \(its attachment options\), not 2/);
   // An option's fileTypes: only those files, as Discord's picker offers them.
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "/bot/cat.png" }] }), /file takes \.PDF, \.txt, audio files, not cat\.png/);
