@@ -25,6 +25,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
+import { raisedText, safetyLimitsFrom, safetyLimitsProblem, safetyLimitsRaised, type SafetyLimits } from "../shared/safety-limits.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
@@ -619,8 +620,9 @@ export class Bots {
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
-        v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms
-      from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
+        v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
+        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
+      from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
@@ -666,6 +668,7 @@ export class Bots {
       // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
+      ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -795,6 +798,29 @@ export class Bots {
         await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
       });
     }
+    return this.get(user, bot);
+  }
+
+  /**
+   * Its safety limits (src/shared/safety-limits.ts), for this bot alone: only its owner, signed in, sets them (camel-builder
+   * has no tool for it). Kept with who set them and when, and every change in bot_safety_limit_changes; all at their
+   * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
+   */
+  async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
+    await this.owned(user, bot);
+    const problem = safetyLimitsProblem(input);
+    if (problem) throw badRequest(problem);
+    const limits = safetyLimitsRaised(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
+    await transaction(this.deps.db, async sql => {
+      if (limits) {
+        await sql.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, $2, $3)
+          on conflict (bot) do update set limits = excluded.limits, set_by = excluded.set_by, set_at = now()`, [bot, JSON.stringify(limits), user]);
+      } else {
+        await sql.query("delete from bot_safety_limits where bot = $1", [bot]);
+      }
+      await sql.query("insert into bot_safety_limit_changes (bot, limits, set_by) values ($1, $2, $3)", [bot, limits && JSON.stringify(limits), user]);
+    });
+    console.log(JSON.stringify({ type: "bot_safety_limits", bot, user, raised: limits ? raisedText(limits) : null }));
     return this.get(user, bot);
   }
 

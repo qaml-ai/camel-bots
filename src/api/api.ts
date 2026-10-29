@@ -886,6 +886,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
+  route("PUT", "/api/bots/:id/safety-limits", async (request, params, context) =>
+    ok(S.Bot, await bots.setSafetyLimits(signedIn(context).user.id, params.id, await body(request, S.SafetyLimitsInput))));
   route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
@@ -1251,6 +1253,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },

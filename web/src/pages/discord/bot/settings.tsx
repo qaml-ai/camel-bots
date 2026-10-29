@@ -32,6 +32,7 @@ import { RemoveApp, small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
+import { SafetyRow } from "./safety";
 import { InviteLink } from "./invite-link";
 
 const PORTAL = "https://discord.com/developers/applications";
@@ -81,6 +82,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
       {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
       <VoiceRow bot={bot} />
+      <SafetyRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
   );

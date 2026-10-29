@@ -87,6 +87,7 @@ export const realApi: Api = {
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
   createBot: (input) => json(botSchema, "POST", "/api/bots", input),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
+  setSafetyLimits: (id, limits) => json(botSchema, "PUT", `/api/bots/${enc(id)}/safety-limits`, limits),
   async deleteBot(id) {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },

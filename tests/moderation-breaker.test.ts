@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, breakerLimits, breakerMessage, stoppedActions, type BreakerLimits } from "../src/discord/breaker.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { DiscordBotHost, HostError, SendLimiter, moderationLimiter } from "../src/discord/host.ts";
+import { SAFETY_DEFAULTS, type SafetyLimits } from "../src/shared/safety-limits.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 
@@ -133,8 +134,66 @@ test("the limits: 20 members, 5 channels, 5 roles, 500 messages, 50 people added
   assert.match(stoppedActions(), /^bans and kicks/);
   const until = new Date(Date.now() + 90_000);
   assert.equal(breakerMessage({ kind: "members", count: 21, max: 20, guild: GUILD, until }, BREAKER_DEFAULTS),
-    `camel bots stopped this bot's ${stoppedActions()} for 2 more min (until ${until.toISOString()}): more than 20 members banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts, roles)`);
+    `camel bots stopped this bot's ${stoppedActions()} for 2 more min (until ${until.toISOString()}): more than 20 members banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)`);
   // With the defaults, a bot's twentieth ban passes and its twenty-first doesn't.
   for (let n = 1; n <= 20; n++) await host(event(), [], BREAKER_DEFAULTS).ban(GUILD, user(n), {});
   await assert.rejects(host(event(), [], BREAKER_DEFAULTS).ban(GUILD, user(21), {}), /more than 20 members banned or kicked in 10 minutes/);
+});
+
+// Its owner's safety limits (src/shared/safety-limits.ts; Settings → Safety limits): this bot's alone.
+const own = (limits: Partial<Omit<SafetyLimits, "breaker">> & { breaker?: Partial<SafetyLimits["breaker"]> }): SafetyLimits =>
+  ({ ...SAFETY_DEFAULTS, ...limits, breaker: { ...SAFETY_DEFAULTS.breaker, ...limits.breaker } });
+
+test("a bot whose owner raised its breaker limit goes on to that limit; another bot keeps the node's", async () => {
+  // Raised past the default (20) is what counts: the test node's limit is 3.
+  directory.safety.set("mod1", own({ breaker: { members: 21 } }));
+  for (let n = 1; n <= 21; n++) await host().ban(GUILD, user(n), {});
+  await assert.rejects(host().ban(GUILD, user(22), {}), (e: unknown) => e instanceof HostError && /more than 21 members banned or kicked in 10 minutes.*Its owner can raise the limit for this bot in its settings \(Safety limits\)$/.test(e.message));
+  assert.deepEqual([(await directory.breaker("mod1"))?.max, (await directory.breaker("mod1"))?.count], [21, 22]);
+  // rex has no limits of its own: the node's 3.
+  for (let n = 1; n <= 3; n++) await host(event("rex1")).ban(GUILD, user(n), {});
+  await assert.rejects(host(event("rex1")).ban(GUILD, user(4), {}), stopped);
+  // A kind its owner didn't raise stays the node's, even below the default (an env override lowered it for everyone).
+  directory.breakers.get("rex1")!.until = new Date();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  directory.safety.set("rex1", own({ breaker: { channels: 25 } }));
+  for (let n = 1; n <= 3; n++) await host(event("rex1")).ban(GUILD, user(n + 10), {});
+  await assert.rejects(host(event("rex1")).ban(GUILD, user(14), {}), stopped);
+});
+
+const rated = (limiter: SendLimiter, e: MessageEvent = event(), deadline?: number) => new DiscordBotHost({
+  rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: e, maxActionsPerEvent: 400, breaker: LIMITS,
+  capabilities: { moderation: true, roles: true }, moderationLimiter: limiter, ...(deadline ? { deadline } : {}),
+});
+
+test("a bot whose owner raised its moderation rate goes on past 30 a minute, to its own; the refusal says where to raise it", async () => {
+  const limiter = moderationLimiter();
+  const role = "400000000000000001";
+  for (let i = 0; i < 30; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
+  await assert.rejects(rated(limiter).addRole(GUILD, user(1), role, {}),
+    (e: unknown) => e instanceof HostError && /^slow down: a bot can make 30 moderation and role actions per 60 s \(its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits\)$/.test(e.message));
+  directory.safety.set("mod1", own({ moderationPerMinute: 60 }));
+  for (let i = 30; i < 60; i++) await rated(limiter).addRole(GUILD, user(i % 50), role, {});
+  await assert.rejects(rated(limiter).setNickname(GUILD, user(1), "x", {}), /slow down: a bot can make 60 moderation and role actions per 60 s/);
+  // rex: 30, as everyone.
+  for (let i = 0; i < 30; i++) await rated(limiter, event("rex1")).addRole(GUILD, user(i % 50), role, {});
+  await assert.rejects(rated(limiter, event("rex1")).addRole(GUILD, user(1), role, {}), /a bot can make 30 moderation/);
+});
+
+test("with queue on, a moderation action past the rate waits for room while the event has time, instead of failing", async () => {
+  const limiter = new SendLimiter({ limit: 2, windowMs: 400, what: "moderation and role actions" });
+  const role = "400000000000000001";
+  directory.safety.set("mod1", own({ moderationPerMinute: 2 }));
+  const h = rated(limiter, event(), Date.now() + 60_000);
+  await h.addRole(GUILD, user(1), role, {});
+  await h.addRole(GUILD, user(2), role, {});
+  await assert.rejects(h.addRole(GUILD, user(3), role, {}), /slow down: a bot can make 2 moderation and role actions per 0.4 s/);
+  directory.safety.set("mod1", own({ moderationPerMinute: 2, queue: true }));
+  const queued = rated(limiter, event(), Date.now() + 60_000);
+  const started = Date.now();
+  await queued.addRole(GUILD, user(3), role, {});
+  await queued.setNickname(GUILD, user(4), "a", {});
+  assert.ok(Date.now() - started >= 250, `waited ${Date.now() - started} ms`);
+  // Without time left in the event (no deadline), it can't wait: refused as before.
+  await assert.rejects(rated(limiter).addRole(GUILD, user(5), role, {}), /slow down/);
 });

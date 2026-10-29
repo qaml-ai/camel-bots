@@ -24,7 +24,7 @@ refuses them for a cool-off.
   - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
     kicks, deletes of channels, deletes of roles, deletes of other people's messages, adding people to servers and moving and disconnecting members in voice for 30 more min (until …): more than 20 members
     banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts,
-    roles)" (the kinds listed are those the ledger counts, `breakerMessage` in src/discord/breaker.ts; the reason is
+    roles). Its owner can raise the limit for this bot in its settings (Safety limits)" (the kinds listed are those the ledger counts, `breakerMessage` in src/discord/breaker.ts; the reason is
     the one that tripped);
   - the bot can catch it and tell its users; uncaught, it is the event's error in the owner's logs. The trip is in the
     logs either way;
@@ -49,6 +49,26 @@ is taken back.
 | members moved or disconnected in voice | 60 | 300 (moderation's 30 a minute) | An AFK mover or a "move everyone to the stage" moves tens; disconnecting a server's calls over and over is the abuse. |
 
 A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
+
+## Owners' raised limits
+
+A bot's owner can raise its limits for that bot alone on its page (Settings → Safety limits; `PUT /api/bots/{id}/safety-limits`;
+src/shared/safety-limits.ts): each breaker kind's limit, and its moderation and role actions a minute (30), each up to 5
+times its default (100 members, 25 channels, 25 roles, 2,500 messages, 250 people added, 300 moved in voice; 150 a minute), and "wait
+instead of failing": an action past the rate waits for room while its event has time, instead of throwing. Saving a
+raise first shows a warning (what a nuke or raid could do, and that Discord's own rate limits still apply). They are
+kept with who set them and when (`bot_safety_limits`), and every change in `bot_safety_limit_changes`. The host reads
+them at an event's first moderation action; a kind the owner raised takes the higher of theirs and the node's, the
+others stay the node's. camel-builder can explain and link the setting but has no tool to change it. The watcher's
+`raised_safety_limits` finding (quiet) and the digest's safety section list bots with raised limits.
+
+```sql
+-- Bots with raised limits, and their history.
+select bot, limits, set_by, set_at from bot_safety_limits order by set_at desc;
+select * from bot_safety_limit_changes where bot = '<bot>' order by at desc;
+-- Set a bot back to the defaults (for one built to wreck servers; pause it too).
+delete from bot_safety_limits where bot = '<bot>';
+```
 
 Environment overrides (whole numbers above 0): `MODERATION_BREAKER_MEMBERS`, `MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_ROLES`,
 `MODERATION_BREAKER_MESSAGES`, `MODERATION_BREAKER_JOINS`, `MODERATION_BREAKER_VOICE` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to every bot. To set one in production,

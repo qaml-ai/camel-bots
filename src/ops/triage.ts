@@ -11,6 +11,7 @@ import { CHECK_CLASS, fixFor } from "./watcher.ts";
 import type { Alarm, AlarmChange, AlarmHistory, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue, type GitHubPull } from "./triage-github.ts";
 import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_LIMITS, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
+import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 
 /**
  * The alert-triage agent's tool server, at /ops/triage/mcp (docs/operations/triage-agent.md). The agent runs on
@@ -137,10 +138,11 @@ const OWNER_TOLD = ["app_status", "app_gateway", "moderation_breaker", "missing_
 const ownerTold = (problem: { class: string; check: string }) => problem.class === "user_fault" && OWNER_TOLD.includes(problem.check);
 /**
  * Abuse and safety signals: a bot stopped by its moderation breaker (a user's app or the shared one), the model
- * provider blocking a person's requests to camel-builder. Ops only, never an issue: the digest's safety section and
- * `scripts/ops.ts triage` list them (safety), with the bots the profiler flagged for a look (bot_insights).
+ * provider blocking a person's requests to camel-builder, a bot whose owner raised its safety limits. Ops only, never
+ * an issue: the digest's safety section and `scripts/ops.ts triage` list them (safety), with the bots the profiler
+ * flagged for a look (bot_insights).
  */
-const SAFETY = ["moderation_breaker", "builder_refusals"];
+const SAFETY = ["moderation_breaker", "builder_refusals", "raised_safety_limits"];
 /**
  * Why a problem is never filed on GitHub, or null. Kept in our record and on the dashboard only: owner notices tell
  * each owner (OWNER_TOLD), or it is an abuse and safety signal (SAFETY). An issue filed before is closed with this note.
@@ -1370,8 +1372,9 @@ export class Triage {
 
   /**
    * Abuse and safety, ops only (never an issue: SAFETY): moderation breakers tripped in the last 24 hours, people whose
-   * requests the model provider blocked, and published bots the profiler flagged for a look (bot_insights risk
-   * review: its reasons, from a fixed list; never its AI-written summary). The team's own bots and people left out.
+   * requests the model provider blocked, published bots the profiler flagged for a look (bot_insights risk review: its
+   * reasons, from a fixed list; never its AI-written summary), and bots whose owners raised their safety limits
+   * (bot_safety_limits). The team's own bots and people left out.
    */
   private async safety(sql: Sql | Db) {
     const { rows: breakers } = await sql.query(`
@@ -1386,17 +1389,23 @@ export class Triage {
       select i.bot, d.name as bot_name, b.owner, i.risk_reasons as reasons, i.status, i.profiled_at, count(*) over ()::int as total
       from bot_insights i join app_bots b using (bot) left join discord_bots d using (bot)
       where i.risk = 'review' and not (b.owner = any($1)) order by i.profiled_at desc nulls last limit 20`, [this.config.team]);
-    return { breakers, refusals, flagged, flaggedTotal: (flagged[0]?.total as number | undefined) ?? 0 };
+    const { rows: raisedRows } = await sql.query(`
+      select s.bot, d.name as bot_name, b.owner, s.limits, s.set_by, s.set_at
+      from bot_safety_limits s join app_bots b using (bot) left join discord_bots d using (bot)
+      where not (b.owner = any($1)) order by s.set_at desc limit 20`, [this.config.team]);
+    const raised = raisedRows.map(row => ({ bot: row.bot as string, bot_name: row.bot_name as string | null, owner: row.owner as string, set_by: row.set_by as string, set_at: row.set_at as Date, raised: raisedText(safetyLimitsFrom(row.limits)) }));
+    return { breakers, refusals, flagged, flaggedTotal: (flagged[0]?.total as number | undefined) ?? 0, raised };
   }
 
   /** The digest's safety section, or nothing when there is none: never on GitHub. */
   private async safetyText(sql: Sql): Promise<string | null> {
-    const { breakers, refusals, flagged, flaggedTotal } = await this.safety(sql);
-    if (!breakers.length && !refusals.length && !flaggedTotal) return null;
+    const { breakers, refusals, flagged, flaggedTotal, raised } = await this.safety(sql);
+    if (!breakers.length && !refusals.length && !flaggedTotal && !raised.length) return null;
     const name = (row: { bot: string | null; bot_name: string | null; finding: string }) => row.bot ? `${oneLine(row.bot_name ?? "a bot", 40)} (${row.bot})` : row.finding;
     const lines = ["Abuse and safety (ops only, never on GitHub; scripts/ops.ts triage):"];
     for (const row of breakers) lines.push(`- moderation breaker: ${name(row)}, ${row.problem.split(":")[1] ?? "?"}${row.problem.endsWith(":platform") ? " on the shared camel app" : ""}, ${row.resolved_at ? "lifted" : "tripped"} (${row.count} ${row.count === 1 ? "time" : "times"})`);
     for (const row of refusals) lines.push(`- provider refusal: ${oneLine(row.summary, 160)}`);
+    for (const row of raised) lines.push(`- raised safety limits: ${oneLine(row.bot_name ?? "a bot", 40)} (${row.bot}), by its owner ${row.set_at.toISOString().slice(0, 10)}: ${row.raised}`);
     if (flaggedTotal) lines.push(`- ${flaggedTotal} published ${flaggedTotal === 1 ? "bot" : "bots"} flagged for a look by the profiler: ${flagged.slice(0, 5).map(row => `${oneLine(row.bot_name ?? row.bot, 40)} (${(row.reasons as string[]).join(", ") || row.status})`).join("; ")}${flaggedTotal > 5 ? "; the rest on /ops (What bots do)" : ""}`);
     return lines.join("\n");
   }

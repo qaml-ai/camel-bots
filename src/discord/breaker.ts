@@ -1,4 +1,5 @@
 import type { Snowflake } from "../types.ts";
+import { SAFETY_DEFAULTS, type SafetyLimits } from "../shared/safety-limits.ts";
 
 /**
  * The moderation breaker: a hard stop on a bot's destructive actions, in the host at call time (host.ts `#act`). A bot
@@ -19,7 +20,8 @@ import type { Snowflake } from "../types.ts";
  * An action counts once its name is in DESTRUCTIVE.
  *
  * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
- * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE and _COOLOFF_MIN.
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE and _COOLOFF_MIN. A bot's
+ * owner can raise a kind's limit for that bot (src/shared/safety-limits.ts; `withOwnerLimits`).
  */
 export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins" | "voice";
 
@@ -48,7 +50,7 @@ export interface BreakerLimits {
 export const BREAKER_DEFAULTS: BreakerLimits = Object.freeze({
   windowMin: 10,
   cooloffMin: 30,
-  max: Object.freeze({ members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60 }),
+  max: SAFETY_DEFAULTS.breaker,
 });
 
 /** The limits, with the environment's overrides (positive whole numbers; anything else keeps the default). */
@@ -70,6 +72,20 @@ export function breakerLimits(env: Record<string, string | undefined> = {}): Bre
       voice: over("MODERATION_BREAKER_VOICE", max.voice),
     },
   };
+}
+
+/**
+ * The node's limits with a bot's own (its owner's, src/shared/safety-limits.ts): for each kind its owner raised above
+ * the default, the higher of the two; the others stay the node's (an env override lowering one holds for every bot).
+ */
+export function withOwnerLimits(limits: BreakerLimits, own: SafetyLimits | null): BreakerLimits {
+  if (!own) return limits;
+  const max = { ...limits.max };
+  for (const kind of Object.keys(max) as DestructiveKind[]) {
+    const raised = own.breaker[kind] ?? 0;
+    if (raised > SAFETY_DEFAULTS.breaker[kind]) max[kind] = Math.max(max[kind], raised);
+  }
+  return { ...limits, max };
 }
 
 /** A tripped breaker: what tripped it, and until when the bot's destructive actions are refused. */
@@ -101,5 +117,5 @@ export const tripReason = (trip: Pick<BreakerTrip, "kind" | "max">, windowMin: n
 export function breakerMessage(trip: BreakerTrip, limits: BreakerLimits, now = Date.now()): string {
   const minutes = Math.max(1, Math.ceil((trip.until.getTime() - now) / 60_000));
   return `camel bots stopped this bot's ${stoppedActions()} for ${minutes} more min (until ${trip.until.toISOString()}): ${tripReason(trip, limits.windowMin)}, ` +
-    "its limit against runaway bots. Everything else still works (messages, timeouts, roles)";
+    "its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)";
 }

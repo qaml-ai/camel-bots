@@ -12,6 +12,7 @@ import type {
 import { Permissions, avatarUrl, displayName, isSnowflake, serverTag, snowflakeTime, type RawMessage, type RawUser } from "./api.ts";
 import { attachmentsOf, embedsOf } from "./messages.ts";
 import { channelPermissions, type RawOverwrite } from "./reach.ts";
+import { SAFETY_DEFAULTS } from "../shared/safety-limits.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
@@ -55,7 +56,7 @@ export const MANAGE_LIMITS = Object.freeze({
   createsWindowMs: 20_000,
   fetch: { default: 50, max: 100 },
   /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
-  moderationPerMinute: 30,
+  moderationPerMinute: SAFETY_DEFAULTS.moderationPerMinute,
   /** People a bot adds to servers per minute (addToServer), besides the moderation breaker's count of them. */
   joinsPerMinute: 10,
   /**

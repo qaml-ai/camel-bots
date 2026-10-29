@@ -13,6 +13,7 @@ import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import type { EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 
 /**
@@ -75,6 +76,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   mass_moderation: "user_fault",
   /** On the shared camel app, a platform_fault: what it did was done as camel, which Discord holds the app to. */
   moderation_breaker: "user_fault",
+  /** A bot whose owner raised its safety limits (src/shared/safety-limits.ts): listed for the team, never emailed or filed. */
+  raised_safety_limits: "quiet",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
   /** Bots' spoken answers slow across bots (speech end to first audio): the pipeline's, not one bot's. */
@@ -349,7 +352,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db)]);
   return results.flat();
 }
 
@@ -635,12 +638,28 @@ async function massModeration(db: Db): Promise<Finding[]> {
  */
 async function moderationBreakers(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips
-    from moderation_breakers m left join discord_bots d using (bot) where m.until > now()`);
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, s.limits is not null as raised
+    from moderation_breakers m left join discord_bots d using (bot) left join bot_safety_limits s using (bot) where m.until > now()`);
   return rows.map(row => ({
     key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
-    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.app ? "" : "; on the camel app"})`,
-    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips },
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips, raised: row.raised },
+  }));
+}
+
+/**
+ * Bots whose owners raised their safety limits (src/shared/safety-limits.ts; bot_safety_limits): open while raised, so
+ * the team sees which bots may moderate and delete faster than everyone's defaults, by whom and since when. Quiet:
+ * never emailed, and triage keeps it to the safety section (never an issue).
+ */
+async function raisedSafetyLimits(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select s.bot, d.name, d.app, s.limits, s.set_by, s.set_at, b.owner
+    from bot_safety_limits s left join discord_bots d using (bot) left join app_bots b using (bot)`);
+  return rows.map(row => ({
+    key: `raised_safety_limits:${row.bot}`, check: "raised_safety_limits", severity: "warn",
+    summary: `@${row.name ?? row.bot}: its owner raised its safety limits ${(row.set_at as Date).toISOString().slice(0, 10)} (${raisedText(safetyLimitsFrom(row.limits))}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, owner: row.owner, limits: safetyLimitsFrom(row.limits), set_by: row.set_by, set_at: (row.set_at as Date).toISOString() },
   }));
 }
 
@@ -1357,7 +1376,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "raised_safety_limits": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;

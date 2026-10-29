@@ -1387,6 +1387,54 @@
         }
       }
     },
+    "/api/bots/{id}/safety-limits": {
+      "put": {
+        "summary": "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't",
+        "operationId": "putApiBotsBy_idSafetylimits",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyLimitsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/profile": {
       "get": {
         "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)",
@@ -4189,6 +4237,155 @@
           "messages"
         ]
       },
+      "SafetyLimitsInput": {
+        "type": "object",
+        "properties": {
+          "moderationPerMinute": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 150,
+            "description": "moderation and role actions a minute: 30 (the default) to 150"
+          },
+          "queue": {
+            "type": "boolean",
+            "description": "Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"
+          },
+          "breaker": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 100,
+                "description": "The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100"
+              },
+              "channels": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25"
+              },
+              "roles": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25"
+              },
+              "messages": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 2500,
+                "description": "The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500"
+              },
+              "joins": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 250,
+                "description": "The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250"
+              },
+              "voice": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 300,
+                "description": "The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300"
+              }
+            },
+            "required": [
+              "members",
+              "channels",
+              "roles",
+              "messages",
+              "joins",
+              "voice"
+            ]
+          }
+        },
+        "required": [
+          "moderationPerMinute",
+          "queue",
+          "breaker"
+        ],
+        "description": "Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults"
+      },
+      "BotSafetyLimits": {
+        "type": "object",
+        "properties": {
+          "moderationPerMinute": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 150,
+            "description": "moderation and role actions a minute: 30 (the default) to 150"
+          },
+          "queue": {
+            "type": "boolean",
+            "description": "Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"
+          },
+          "breaker": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 100,
+                "description": "The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100"
+              },
+              "channels": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25"
+              },
+              "roles": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 25,
+                "description": "The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25"
+              },
+              "messages": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 2500,
+                "description": "The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500"
+              },
+              "joins": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 250,
+                "description": "The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250"
+              },
+              "voice": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 300,
+                "description": "The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300"
+              }
+            },
+            "required": [
+              "members",
+              "channels",
+              "roles",
+              "messages",
+              "joins",
+              "voice"
+            ]
+          },
+          "setBy": {
+            "type": "string",
+            "description": "The user who set them (the bot's owner)"
+          },
+          "setAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "moderationPerMinute",
+          "queue",
+          "breaker",
+          "setBy",
+          "setAt"
+        ]
+      },
       "Bot": {
         "type": "object",
         "properties": {
@@ -4367,6 +4564,14 @@
               "id"
             ],
             "additionalProperties": false
+          },
+          "safetyLimits": {
+            "description": "The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BotSafetyLimits"
+              }
+            ]
           },
           "updatedAt": {
             "type": "string",

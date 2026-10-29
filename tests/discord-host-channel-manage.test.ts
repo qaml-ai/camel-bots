@@ -6,6 +6,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { DESTRUCTIVE } from "../src/discord/breaker.ts";
+import { SAFETY_DEFAULTS } from "../src/shared/safety-limits.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, createLimiter } from "../src/discord/host.ts";
 import { BOT_PERMISSIONS, MANAGE_CHANNEL_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
@@ -258,6 +259,23 @@ test("the moderation breaker: more than 5 channels the bot didn't make, deleted 
   await h().deleteChannel(copy.id);
   assert.equal(channels.has(copy.id), false);
   assert.deepEqual(["deleteChannel", "cloneChannel", "lockChannel", "hideChannel", "editChannel", "setPermissions"].map((action) => DESTRUCTIVE[action]), ["channels", undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("an anti-raid bot whose owner raised its channels limit (Settings → Safety limits) deletes a raid's channels past 5, to its own limit", async () => {
+  await directory.upsertBot({ id: "guard1", name: "guard" });
+  await directory.bind("guard1", GUILD, [BOUND]);
+  directory.safety.set("guard1", { ...SAFETY_DEFAULTS, breaker: { ...SAFETY_DEFAULTS.breaker, channels: 10 } });
+  const h = () => host(messageEvent({ bot: "guard1" }), { capabilities: { manageChannels: true, channels: true } });
+  const raid = Array.from({ length: 11 }, (_, n) => {
+    const id = snowflake();
+    channels.set(id, { id, guild_id: GUILD, type: 0, name: `raid-${n}`, permission_overwrites: [] });
+    return id;
+  });
+  for (const id of raid.slice(0, 10)) await h().deleteChannel(id, { reason: "raid cleanup" });
+  assert.equal(await directory.breaker("guard1"), null);
+  // Its own limit still stops it.
+  await assert.rejects(h().deleteChannel(raid[10]!), refused(/more than 10 channels deleted in 10 minutes/));
+  assert.ok(channels.has(raid[10]!));
 });
 
 test("rates: channel changes count with moderation's 30 a minute", async () => {

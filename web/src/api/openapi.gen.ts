@@ -472,6 +472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/safety-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
+        put: operations["putApiBotsBy_idSafetylimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/profile": {
         parameters: {
             query?: never;
@@ -1453,6 +1470,51 @@ export interface components {
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
         };
+        /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults */
+        SafetyLimitsInput: {
+            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            moderationPerMinute: number;
+            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            queue: boolean;
+            breaker: {
+                /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */
+                members: number;
+                /** @description The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25 */
+                channels: number;
+                /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
+                roles: number;
+                /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
+                messages: number;
+                /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
+                joins: number;
+                /** @description The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300 */
+                voice: number;
+            };
+        };
+        BotSafetyLimits: {
+            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            moderationPerMinute: number;
+            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            queue: boolean;
+            breaker: {
+                /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */
+                members: number;
+                /** @description The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25 */
+                channels: number;
+                /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
+                roles: number;
+                /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
+                messages: number;
+                /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
+                joins: number;
+                /** @description The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300 */
+                voice: number;
+            };
+            /** @description The user who set them (the bot's owner) */
+            setBy: string;
+            /** @description ISO 8601 */
+            setAt: string;
+        };
         Bot: {
             id: string;
             /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
@@ -1508,6 +1570,8 @@ export interface components {
                 /** Format: uri */
                 previewUrl?: string;
             };
+            /** @description The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults */
+            safetyLimits?: components["schemas"]["BotSafetyLimits"];
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -3482,6 +3546,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelloResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idSafetylimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SafetyLimitsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
                 };
             };
             /** @description An error */

@@ -22,7 +22,8 @@ import {
   notAddedMessage, requireCapability, snowflake, type Capability, channelListing, memberPermissions,
 } from "./manage.ts";
 import { sendDepth } from "./hear-bots.ts";
-import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
+import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
+import type { SafetyLimits } from "../shared/safety-limits.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -55,27 +56,28 @@ export class SendLimiter {
    * As `take`, but waiting for room when it comes within `maxWaitMs` (the oldest in the window ageing out): a batch of
    * creates in one handler goes on at the limit's pace instead of failing. Past that, `take`'s refusal.
    */
-  async wait(bot: string, maxWaitMs: number): Promise<void> {
+  async wait(bot: string, maxWaitMs: number, limit = this.#limit): Promise<void> {
     for (;;) {
       const now = Date.now();
       const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < this.#limit) return this.take(bot);
-      const ready = recent[recent.length - this.#limit]! + this.#windowMs + 1;
-      if (ready - now > maxWaitMs) return this.take(bot);
+      if (recent.length < limit) return this.take(bot, limit);
+      const ready = recent[recent.length - limit]! + this.#windowMs + 1;
+      if (ready - now > maxWaitMs) return this.take(bot, limit);
       maxWaitMs -= ready - now;
       await sleep(ready - now);
     }
   }
 
-  take(bot: string): void {
-    if (!this.tryTake(bot)) throw new HostError(`slow down: a bot can make ${this.#limit} ${this.#what} per ${this.#windowMs / 1000} s${this.#more}`);
+  /** `limit`: this bot's own (its owner raised it: src/shared/safety-limits.ts), else the limiter's. */
+  take(bot: string, limit = this.#limit): void {
+    if (!this.tryTake(bot, limit)) throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${this.#more}`);
   }
 
   /** As `take`, but false (and nothing taken) past the limit. */
-  tryTake(bot: string): boolean {
+  tryTake(bot: string, limit = this.#limit): boolean {
     const now = Date.now();
     const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-    if (recent.length >= this.#limit) {
+    if (recent.length >= limit) {
       this.#recent.set(bot, recent);
       return false;
     }
@@ -180,7 +182,10 @@ export const createLimiter = () => new SendLimiter({
   more: " (a create waits for room while the event has time; to make more, go on from an alarm: ctx.schedule.at with what is left in its data)",
 });
 /** A new SendLimiter for moderation and role actions, at MANAGE_LIMITS' rate. */
-export const moderationLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.moderationPerMinute, windowMs: 60_000, what: "moderation and role actions" });
+export const moderationLimiter = () => new SendLimiter({
+  limit: MANAGE_LIMITS.moderationPerMinute, windowMs: 60_000, what: "moderation and role actions",
+  more: " (its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits)",
+});
 /** New SendLimiters for deletes of anyone's messages and for DMs, at MANAGE_LIMITS' rates. */
 export const deleteLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.deletesPerMinute, windowMs: 60_000, what: "message deletes" });
 export const dmLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.dmsPerMinute, windowMs: 60_000, what: "DMs" });
@@ -293,6 +298,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #sharedPresence: boolean;
   /** Whether the bot chats in DMs (dm-chat.ts), read once, when its first DM message needs it. */
   #chats: Promise<boolean> | null = null;
+  /** Its owner's raised safety limits (src/shared/safety-limits.ts), read once, at its first moderation action. */
+  #own: Promise<SafetyLimits | null> | null = null;
   #actions = 0;
   /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
   #moderations = 0;
@@ -1394,7 +1401,7 @@ export class DiscordBotHost implements DiscordHost {
     let trip = await this.#directory.breaker(this.#bot);
     if (!trip) {
       if (!fresh) return;
-      const max = this.#breaker.max[kind];
+      const max = withOwnerLimits(this.#breaker, await this.#ownLimits()).max[kind];
       const count = await this.#directory.destroyed(this.#bot, actionsOf(kind), this.#breaker.windowMin * 60_000);
       if (count <= max) return;
       trip = await this.#directory.tripBreaker(this.#bot, { kind, count, max, guild: entry.guild }, this.#breaker.cooloffMin * 60_000);
@@ -1403,6 +1410,23 @@ export class DiscordBotHost implements DiscordHost {
     }
     if (fresh) await this.#directory.abortAction(this.#bot, key).catch(() => {});
     throw new HostError(breakerMessage(trip, this.#breaker));
+  }
+
+  /** Its owner's raised safety limits, or null (the defaults): a failed read is the defaults too. */
+  #ownLimits(): Promise<SafetyLimits | null> {
+    return this.#own ??= this.#directory.safetyLimits(this.#bot).catch(() => null);
+  }
+
+  /**
+   * Room for one more moderation or role action, at the bot's rate (its owner's, when raised): at once, or with the
+   * owner's "queue" on, once the minute lets it while the handler has time (5 s kept for the rest) and `rateWaitMs`
+   * lets it wait. Past that, the limiter's refusal.
+   */
+  async #moderationRoom(): Promise<void> {
+    const own = await this.#ownLimits();
+    if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
+    const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
+    await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute);
   }
 
   /**
@@ -1414,8 +1438,10 @@ export class DiscordBotHost implements DiscordHost {
    */
   async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp, options: { limiter?: SendLimiter; again?: boolean } = {}): Promise<void> {
     this.#take();
-    (options.limiter ?? this.#moderationLimiter).take(this.#bot);
+    // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
+    if (options.limiter) options.limiter.take(this.#bot);
+    else await this.#moderationRoom();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
     if (prior?.done && !options.again) {
       this.#acted = true;
@@ -1551,7 +1577,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!guild) throw new HostError("pass options.guild: this event has no server, and the bot is in several");
     if (!guilds.includes(guild)) throw new HostError("a bot makes roles only in servers it is added to");
     this.#take();
-    this.#moderationLimiter.take(this.#bot);
+    await this.#moderationRoom();
     const reason = await this.#reason();
     let made = false;
     const id = await this.#create(

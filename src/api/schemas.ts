@@ -6,6 +6,7 @@ import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice as isBotVoice } from "../shared/voices.ts";
+import { SAFETY_CEILING, SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, type SafetyKind } from "../shared/safety-limits.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
@@ -160,6 +161,19 @@ export const BotApp = z.object({
   entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
+/** A limit an owner can set: a whole number from its default to SAFETY_CEILING times it. */
+const safetyLimit = (defaultValue: number, what: string) =>
+  z.number().int().min(defaultValue).max(defaultValue * SAFETY_CEILING).describe(`${what}: ${defaultValue} (the default) to ${defaultValue * SAFETY_CEILING}`);
+export const SafetyLimitsInput = z.object({
+  moderationPerMinute: safetyLimit(SAFETY_DEFAULTS.moderationPerMinute, SAFETY_LABELS.moderationPerMinute),
+  queue: z.boolean().describe("Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"),
+  breaker: z.object(Object.fromEntries(SAFETY_KINDS.map(kind => [kind, safetyLimit(SAFETY_DEFAULTS.breaker[kind], `The moderation breaker's limit: ${SAFETY_LABELS[kind]}`)])) as Record<SafetyKind, z.ZodNumber>),
+}).meta({ id: "SafetyLimitsInput", description: "Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults" });
+export const BotSafetyLimits = SafetyLimitsInput.extend({
+  setBy: z.string().describe("The user who set them (the bot's owner)"),
+  setAt: z.string().describe("ISO 8601"),
+}).meta({ id: "BotSafetyLimits" });
+
 export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
@@ -180,6 +194,7 @@ export const Bot = z.object({
   chatsInDms: z.boolean().describe("People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
+  safetyLimits: BotSafetyLimits.optional().describe("The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 

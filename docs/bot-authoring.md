@@ -34,8 +34,8 @@ text. Await each call before the next: they run one at a time.
 
 One statement per call. Refused, saying why: a table without a `PRIMARY KEY` (`id INTEGER PRIMARY KEY`, or a key
 declared `NOT NULL`); `CREATE TABLE ... AS SELECT`; `BEGIN`/`COMMIT` (use `ctx.sql.transaction`); `ATTACH`, `VACUUM`
-and the like; `TEMP` objects; virtual tables (`fts5`); setting `PRAGMA`s. Everything else in SQLite works. Create
-tables on first use (`create table if not exists`).
+and the like; `TEMP` objects; virtual tables (`fts5`); setting `PRAGMA`s. Create tables on first
+use (`create table if not exists`).
 
 ## Limits
 
@@ -50,12 +50,12 @@ own fail only that statement: catch them to carry on.
 `channels: true` (Manage Channels, Manage Threads) and `history: true` (reading messages) in the manifest. The bot's
 channels: those it is in or made, and their threads. A ticket is a private thread in the bot's channel (`createThread`;
 one asked for in a thread is made in its channel) or a private channel (`createChannel` with `members`, `roles`,
-`permissions`); `editThread(id, { archived, locked })` closes a thread. `fetchMessages` reads only the bot's channels.
+`permissions`); `editThread(id, { archived, locked })` closes a thread.
 
 - With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
 - 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
-  further cap of 100 per 20 s per bot. Creates wait only while the event has time left. For larger setups, continue
-  from `ctx.schedule.at`. A retried create returns the same: store its id.
+  further cap of 100 per 20 s per bot. Creates wait while the event has time; for more, go on from
+  `ctx.schedule.at`. A retried create returns the same: store its id.
 - 200 live channels the bot made per server (50 per category). Role creates count toward the moderation rate.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
 
@@ -67,8 +67,8 @@ roles it gives or takes and members it acts on; a channel's permissions need no 
 roles it made, or any under its own with `manageRoles: true`. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
-- 30 actions a minute, each in the audit log with its reason. Discord's refusals (a missing permission, a role above
-  the bot's) throw: catch them, tell the user.
+- 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
+  Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.

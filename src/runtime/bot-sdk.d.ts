@@ -799,6 +799,9 @@ declare module "camel-bots" {
       // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
       // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
       // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
+      // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
+      // limits likewise), or have actions past the rate wait for room while the event has time instead of throwing:
+      // the bot's page, Settings → Safety limits (https://bots.camelai.com/bots/<id>?tab=settings).
       /** Remove a member (they can join again with an invite). */
       kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
       /** Ban a user (a member or not), deleting their recent messages when asked. */

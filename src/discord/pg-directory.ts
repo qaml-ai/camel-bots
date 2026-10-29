@@ -12,6 +12,7 @@ import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type DmTalk, type GuildBot, type ModerationAction } from "./directory.ts";
 import type { BreakerTrip } from "./breaker.ts";
+import { safetyLimitsFrom, type SafetyLimits } from "../shared/safety-limits.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 import { retryRefusedWebhooks } from "./personas.ts";
 import { forgetApplied, queueBotGuilds, queueGuilds, retryRefusedName } from "./server-profiles.ts";
@@ -505,6 +506,11 @@ export class PgBotDirectory implements BotDirectory {
         where moderation_breakers.until <= now()
       returning kind, count, max, guild, until`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs]);
     return rows[0] ?? (await this.breaker(bot)) ?? { ...trip, until: new Date() };
+  }
+
+  async safetyLimits(bot: string): Promise<SafetyLimits | null> {
+    const { rows } = await this.#db.query("select limits from bot_safety_limits where bot = $1", [bot]);
+    return rows[0] ? safetyLimitsFrom(rows[0].limits) : null;
   }
 
   /** Whether the app is in a guild, as the gateway last said. */
