@@ -11,7 +11,7 @@ import { postMissingCards } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getState, listPositions, savePosition, setPing, setState } from "./store.ts";
 import { tell } from "./thread.ts";
-import { box, button, roleList, row, small, text } from "./views.ts";
+import { box, button, inPlace, roleList, row, small, text } from "./views.ts";
 
 /** What only the first setup card says: the channel was made just now (or couldn't be), and threads are closed here. */
 type Notes = { made?: boolean; failed?: string; noThreads?: boolean };
@@ -104,6 +104,6 @@ export async function setupPick(event: InteractionEvent, ctx: Ctx, core: AppsCor
     await postMissingCards(ctx, core, guild);
   }
   const card = await setupCard(ctx, core, guild, event.user.id, positionId);
-  if (event.message) await ctx.discord.edit(event.message.id, card);
+  if (event.message) await ctx.discord.edit(event.message.id, inPlace(card));
   else await ctx.reply(card);
 }

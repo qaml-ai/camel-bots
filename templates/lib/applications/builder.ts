@@ -11,7 +11,7 @@ import { KIND_NAMES, PRESETS, PRESET_NAMES, contentHash, type Kind, type Questio
 import type { AppsCore } from "./settings.ts";
 import { changedSince, codePosition, listPositions, savePosition, type Position, waitingApps } from "./store.ts";
 import { tell } from "./thread.ts";
-import { box, button, roleList, row, small, text, titleOf, type Part } from "./views.ts";
+import { box, button, inPlace, roleList, row, small, text, titleOf } from "./views.ts";
 
 type RobloxReads = { boundRoles(guild: string): Promise<string[]>; ranksFromDiscord(guild: string): Promise<boolean> };
 /** roblox's reads (roblox.md 8.5) when it is in the bot. Typed here until core's events.ts has roblox's lines. */
@@ -36,7 +36,7 @@ export async function roleRefusal(ctx: Ctx, core: AppsCore, guild: string, roles
 
 /** Show a page: the command's reply, or the builder message edited in place. */
 async function show(event: CommandEvent | InteractionEvent, ctx: Ctx, page: LayoutMessage): Promise<void> {
-  if (event.kind === "interaction" && event.message) await ctx.discord.edit(event.message.id, page);
+  if (event.kind === "interaction" && event.message) await ctx.discord.edit(event.message.id, inPlace(page));
   else await ctx.reply(page);
 }
 

@@ -21,6 +21,12 @@ export const box = (color: number, parts: ReadonlyArray<Part | null | false | ""
   layout: [{ type: "container", accentColor: color, components: parts.filter((part): part is Part => !!part) }], ...(ephemeral ? { ephemeral: true } : {}),
 });
 
+/** A private page shown again in place: an edit can't say "ephemeral" (the message is private already). */
+export function inPlace(message: LayoutMessage): LayoutMessage {
+  const { ephemeral: _, ...shown } = message;
+  return shown;
+}
+
 /** What someone wrote, shown as written: markdown escaped and mentions broken. */
 export const safe = (value: string) => escapeMarkdown(value).replace(/@/g, "@​");
 export const quote = (value: string) => value.split("\n").map(line => `> ${line}`).join("\n");

@@ -16,7 +16,7 @@ import { quote, roleList, safe } from "./views.ts";
 const OPEN = ["waiting", "interview"] as const;
 
 /** The result in the thread, pinging the applicant (added back first, in case they left it). Whether it was told. */
-async function tellApplicant(ctx: Ctx, core: AppsCore, app: App, lines: string[], details: string[], thread: { archived: boolean; locked: boolean }): Promise<boolean> {
+async function tellApplicant(ctx: Ctx, core: AppsCore, app: App, lines: string[], details: string[], thread: { archived: boolean; locked?: boolean }): Promise<boolean> {
   if (!app.thread_id) return false;
   await ctx.discord.addMember(app.thread_id, app.user_id).catch(() => undefined);
   // The Sent message's Withdraw button goes first: a locked thread's buttons are best gone.
@@ -80,8 +80,8 @@ export async function decide(event: InteractionEvent, ctx: Ctx, core: AppsCore, 
   const roles = outcome === "accepted" ? await changeRoles(ctx, core, app, position, `Accepted as ${app.position_name} by ${event.user.name}`) : null;
   const words = reason ? [quote(safe(reason))] : [];
   const told = outcome === "accepted"
-    ? await tellApplicant(ctx, core, app, [COPY.accepted(user, app.position_name)], [...(roles?.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], { archived: true, locked: LOCK_ACCEPTED })
-    : await tellApplicant(ctx, core, app, [COPY.denied(user, app.position_name)], [...words, againLine(app, settings)], { archived: true, locked: LOCK_DENIED });
+    ? await tellApplicant(ctx, core, app, [COPY.accepted(user, app.position_name)], [...(roles?.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], { archived: true, ...(LOCK_ACCEPTED ? { locked: true } : {}) })
+    : await tellApplicant(ctx, core, app, [COPY.denied(user, app.position_name)], [...words, againLine(app, settings)], { archived: true, ...(LOCK_DENIED ? { locked: true } : {}) });
   await saveApp(ctx, app, {
     given_roles: roles?.given ?? [], taken_roles: roles?.taken ?? [], failed_roles: roles?.failed ?? [],
     outcome: { ...roles?.outcome, ...(told ? {} : { threadGone: true }) },

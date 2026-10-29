@@ -63,7 +63,8 @@ export async function readNotes(ctx: Ctx, core: AppsCore, app: App, answers: Map
       results.forEach((result, k) => {
         const id = written[k]!.id;
         if (!result.answers) return;
-        notes.fit[id] = Math.round(result.answers.fit.score);
+        const fit = result.answers.fit?.score;
+        if (typeof fit === "number") notes.fit[id] = Math.round(fit);
         for (const flag of Object.keys(FLAG_AT) as Array<keyof typeof FLAG_AT>) {
           if (result.answers[flag].noul > FLAG_AT[flag]) (notes.flags[id] ??= []).push(COPY.flagNames[flag]!);
         }
@@ -73,7 +74,7 @@ export async function readNotes(ctx: Ctx, core: AppsCore, app: App, answers: Map
     const room = Math.floor(48_000 / Math.max(1, app.questions.length));
     const all = app.questions.map(question => ({ question: question.text, answer: fitText(answers.get(question.id)?.text ?? COPY.skipped, room) }));
     const { answers: overall } = await ctx.decide({ state: { position, what_staff_look_for: criteria, answers: all }, questions: OVERALL });
-    notes.overall = Math.round(overall.overall.score);
+    if (typeof overall.overall?.score === "number") notes.overall = Math.round(overall.overall.score);
     if (AI_SUMMARY) {
       try {
         notes.summary = fitText((await ctx.ai({ system: SUMMARY, prompt: JSON.stringify({ position, answers: all }) })).text.trim(), 300);

@@ -9,7 +9,7 @@ import { postMissingCards } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { appsOf, forgetMember, getApp, listAnswers, listNotes, listPanels, listPings, listPositions, listVotes, sentSince, waitingApps, type App } from "./store.ts";
 import { tell } from "./thread.ts";
-import { answerPages, box, button, fullAnswers, messageLink, quote, row, safe, small, text, titleOf } from "./views.ts";
+import { answerPages, box, button, fullAnswers, inPlace, messageLink, quote, row, safe, small, text, titleOf } from "./views.ts";
 
 const PAGE = 10;
 const titleOfApp = (app: App) => titleOf({ emoji: app.emoji, name: app.position_name });
@@ -79,7 +79,7 @@ export async function recordsClick(event: InteractionEvent, ctx: Ctx, core: Apps
   const guild = event.guild!;
   if (!(await canReviewAny(ctx, core, guild, event.user.id))) return tell(ctx, COPY.onlyReviewers);
   const edit = async (page: LayoutMessage): Promise<void> => {
-    if (event.message) await ctx.discord.edit(event.message.id, page);
+    if (event.message) await ctx.discord.edit(event.message.id, inPlace(page));
     else await ctx.reply(page);
   };
   const user = args[0] ?? "";

@@ -8,7 +8,7 @@ import { refreshCard } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { addNote, listAnswers, listVotes, setVote } from "./store.ts";
 import { tell } from "./thread.ts";
-import { answerPages, fullAnswers } from "./views.ts";
+import { answerPages, fullAnswers, inPlace } from "./views.ts";
 
 /** 👍 For / 👎 Against (`applications:vote:{n}:up|down`): the same vote again takes it back, the other replaces it. */
 export async function voteClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number, way: string): Promise<void> {
@@ -39,7 +39,7 @@ export async function fullClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   if (app.answers_deleted_at) return tell(ctx, COPY.answersGone(app.answers_deleted_at, inWords(settings.keepAnswers)));
   const message = fullAnswers(app, answerPages(app, await listAnswers(ctx, app.guild_id, number)), page);
   // Its own page buttons turn the page in place; the card's button opens a new private reply.
-  if (event.message && event.message.id !== app.review_message_id) await ctx.discord.edit(event.message.id, message);
+  if (event.message && event.message.id !== app.review_message_id) await ctx.discord.edit(event.message.id, inPlace(message));
   else await ctx.reply(message);
 }
 
