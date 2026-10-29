@@ -660,7 +660,8 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
  * live and unpaused, with its own app (if any) connected, silent for `activeGapFactor` times its usual daily lull while
  * other bots had events from people in its servers (messages, commands, buttons, reactions, members, by bot_channels;
  * schedules say nothing of a server), or else for `gapFactor` times it, and `quietHours` at least. A quiet server makes
- * no finding: its other bots are quiet too, and its nights are in the lull.
+ * no finding: its other bots are quiet too, and its nights are in the lull. Nor does an own app that has left every
+ * server its bot is added to (app_guilds): nothing reaches it there, and that is its owner's doing.
  */
 async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
@@ -674,6 +675,11 @@ async function silentBots(db: Db): Promise<Finding[]> {
       select r.bot, d.name, max(e.at) as last_at from counted e join bot_releases r using (bot) join discord_bots d using (bot)
         left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
       where e.at > now() - interval '9 days' and not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+        -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
+        -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
+        and (d.app is null or exists (
+          select 1 from discord_bindings g where g.bot = d.bot
+            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))
       group by 1, 2 having max(e.at) < now() - make_interval(hours => $2)),
     week as (
       select e.bot, floor(extract(epoch from c.last_at - e.at) / 86400)::int as day,

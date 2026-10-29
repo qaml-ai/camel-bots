@@ -694,6 +694,19 @@ test("a busy bot gone quiet is found; the messages a bot without a message handl
   // Its commands count.
   await ran("command");
   assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
+  // Under its own app, connected, which its owner then removed from its only server (#306): their doing, no finding.
+  const APP = "1562551716451319879";
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, gateway_state)
+    values ($1, $2, '1562551716451319880', 'Easy Systems', 'ab', 'sealed', 'ready', 'connected')`, [APP, ANA.id]);
+  await db.query("update discord_bots set app = $2 where bot = $1", [BOT, APP]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, '1562414488215486464', '{}')", [BOT]);
+  await db.query("insert into app_guilds (app, guild, name, installed) values ($1, '1562414488215486464', 'Easy', true)", [APP]);
+  assert.equal((await silent()).length, 1, "in its server: found");
+  await db.query("update app_guilds set installed = false where app = $1", [APP]);
+  assert.deepEqual(await silent(), []);
+  await db.query("delete from discord_bindings where bot = $1", [BOT]);
+  await db.query("update discord_bots set app = null where bot = $1", [BOT]);
+  await db.query("delete from discord_apps where application_id = $1", [APP]);
   await db.query("delete from bot_events where bot = $1", [BOT]);
   await db.query("delete from bot_releases where bot = $1", [BOT]);
   await db.query("delete from bot_versions where bot = $1", [BOT]);
