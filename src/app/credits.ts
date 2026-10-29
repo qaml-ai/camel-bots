@@ -7,8 +7,9 @@
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
  * from `builder`. The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
- * `bot:*` AI_DAILY_USD (1 in code; production's app_env sets 5 until paid credits launch), the triage agent's its own
- * cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather than free.
+ * `bot:*` AI_DAILY_USD (1 in code), both 1 in production's app_env since paid credits launched (50 and 5 before); the
+ * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
+ * than free.
  *
  * Paid credits (docs/paid-credits.md), with CREDIT_SKUS set (`paid`): a person's balance is credits they bought in
  * Discord (src/app/purchases.ts grants them), spent once a free amount is used up, charged at cost +75%
@@ -175,11 +176,18 @@ export class EndUserCredits {
   }
 }
 
-/** What a bucket spent today, in USD: its allowance's and the balance's (raw cost; there is no markup). */
+/**
+ * What a bucket spent today, in USD at cost: its allowance's spend, and the balance's taken back to cost. camelRun
+ * keeps `allowanceSpent` raw but `paidSpent` charged, at cost plus the paid credits' markup (CREDIT_MARKUP_BPS, which
+ * paidSettings sends): added as it comes, a day with paid spend would read 75% too high on what it cost us.
+ */
 export function bucketSpent(user: EndUser, bucket: string): number {
   const day = user.today.buckets.find(entry => entry.bucket === bucket);
-  return day ? usdOf(day.allowanceSpent + day.paidSpent) : 0;
+  return day ? usdOf(day.allowanceSpent + rawOfCharged(day.paidSpent)) : 0;
 }
+
+/** Charged micro-USD (paid spend, at cost plus CREDIT_MARKUP_BPS) as what it cost. */
+const rawOfCharged = (charged: number) => charged * 10_000 / (10_000 + CREDIT_MARKUP_BPS);
 
 /** A bucket's allowance today, in USD. */
 export function bucketAllowance(user: EndUser, bucket: string): number | null {

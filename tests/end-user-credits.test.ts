@@ -4,10 +4,11 @@
 // and on a node, camel-builder's agent, its messages refused once the day is used, its budget, and the operator's
 // budget view.
 import { test, after } from "node:test";
+import type { EndUser } from "@camelai/run";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
-import { EndUserCredits, bucketOfAgent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
+import { EndUserCredits, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -177,6 +178,14 @@ test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch
   assert.equal(camelRun.decisions.length, asked);
   // The watcher counts the service's failures, not the bot's (a budget used, a request refused).
   assert.deepEqual(stats.take(), { ok: 5, failed: 2, bots: ["other-mod"], kinds: { decide_502: 1, service: 1 } });
+});
+
+test("a bucket's spend is what it cost: paid spend, which camelRun keeps at the marked-up price, taken back to cost", () => {
+  const user = (allowanceSpent: number, paidSpent: number) => ({ today: { buckets: [{ bucket: "builder", allowanceSpent, paidSpent }] } }) as unknown as EndUser;
+  // $1 of free AI, then $0.50 of AI paid with credits: charged $0.875 at cost +75%.
+  assert.equal(bucketSpent(user(1_000_000, 875_000), "builder"), 1.5);
+  assert.equal(bucketSpent(user(400_000, 0), "builder"), 0.4);
+  assert.equal(bucketSpent(user(1_000_000, 875_000), "bot:x"), 0);
 });
 
 test("the dashboard's camel-builder spend: camelRun's builder bucket less previews' own row; a day over closes on its last reading", async () => {
