@@ -33,11 +33,23 @@ const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.c
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 512 KB, unminified), and the share core and each module
- * may take of it: core 80 KB, a module 40 KB of its own (its bot's bundle less core alone's). Seven modules and core
- * then fit in 360 KB, leaving room for the bot's own code. Parsing is cheap (about 1.5 ms of CPU per 100 KB): size is
- * the limit, not time.
+ * may take of it (its bot's bundle less core alone's): core 80 KB; a module by its tier in docs/templates/seams.md,
+ * which follows how common its kind is (tier 1 60 KB, tier 2 45 KB, tier 3 35 KB). A module not listed is tier 3. An
+ * all-in-one of the commonest eight (ALL_IN_ONE) must leave room for the bot's own code (`OWN_CODE`). Parsing is cheap
+ * (about 1.5 ms of CPU per 100 KB): size is the limit, not time.
  */
-export const BUNDLE_BUDGET = { limit: BUNDLE_LIMITS.scriptBytes, core: 80 * 1024, module: 40 * 1024 } as const;
+const KB = 1024;
+const TIER = { 1: 60 * KB, 2: 45 * KB, 3: 35 * KB } as const;
+const TIERS: Record<string, keyof typeof TIER> = {
+  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1,
+  verification: 2, economy: 2, trivia: 2, voice: 2, helpdesk: 2,
+};
+export const BUNDLE_BUDGET = {
+  limit: BUNDLE_LIMITS.scriptBytes, core: 80 * KB, ownCode: 32 * KB,
+  module: (id: string) => TIER[TIERS[id] ?? 3],
+} as const;
+/** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
+export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;
 
 /** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
 export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
