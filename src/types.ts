@@ -525,6 +525,17 @@ export interface BotHost {
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+    /**
+     * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
+     * them for its owner or an Administrator, none in a channel they can't view. null when they aren't in the server.
+     * With `moderation` or `roles`.
+     */
+    memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
+    /**
+     * Any of the bot's servers' channels and categories its app can view (null: the event's server, or the bot's only
+     * one), as getChannel gives one, in Discord's order: needs nothing in the manifest. Changing them keeps its rules.
+     */
+    listChannels(guild: Snowflake | null): Promise<ChannelInfo[]>;
     /** Any of the bot's servers (null: the event's, or the bot's only one): its name, icon, owner, member and boost counts. */
     getServer(guild: Snowflake | null): Promise<ServerInfo>;
     /** Its members (the manifest's `members`: Discord's Server Members intent), by id, a page at a time. */
@@ -709,6 +720,8 @@ export interface GuildRole {
   mentionable: boolean;
   /** A bot's or an integration's: nobody assigns it. */
   managed: boolean;
+  /** What it allows, by name (any other bit left out): `administrator` is every permission. */
+  permissions: CommandPermission[];
 }
 
 /** A server tag someone shows on their profile (Discord's "primary guild"): its text, its server, and its badge's URL. */

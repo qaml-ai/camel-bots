@@ -1,0 +1,51 @@
+// A preview's reads of the test server's channels and permissions (src/app/preview.ts listChannels, memberPermissions,
+// listRoles' permissions): the test server's own, and what the bot made in it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { MessageEvent } from "../src/types.ts";
+import { COMMAND_PERMISSIONS } from "../src/types.ts";
+import { HostError } from "../src/discord/manage.ts";
+import { PREVIEW_EVERYONE, PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
+
+const GUILD = "100000000000000000";
+const TRY = "100000000000000001";
+const GENERAL = "100000000000000002";
+const LOUNGE = "100000000000000003";
+const ANA = "300000000000000001";
+const ALEX = "200000000000000101";
+const MODERATOR = PREVIEW_ROLES[0]!.id;
+const event: MessageEvent = {
+  kind: "message", bot: "b1", guild: GUILD, channel: TRY, user: { id: ANA, name: "Ana" }, at: 0,
+  message: { id: "900000000000000001", content: "check", mentionsBot: true },
+};
+const labels = { [TRY]: "#try", [GENERAL]: "#general", [LOUNGE]: "voice channel Lounge", [ALEX]: "Alex" };
+const people = [{ id: ALEX, name: "Alex" }];
+const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+
+test("a preview lists the test server's channels and those the bot made, as live: needs nothing", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, people });
+  await host.createChannel({ name: "Tickets", type: "category" });
+  await host.createThread(TRY, { name: "help" });
+  const listed = await host.listChannels(null);
+  // Its threads aren't channels; text before voice, as Discord lists them.
+  assert.deepEqual(listed.map(c => [c.name, c.type]), [["try", "text"], ["general", "text"], ["Lounge", "voice"], ["Tickets", "category"]]);
+  assert.equal(listed[0]!.guild, GUILD);
+  assert.deepEqual((await new RecordingDiscordHost(event, { labels }).listChannels(GUILD)).map(c => c.name), ["try", "general", "Lounge"]);
+});
+
+test("a preview's roles say their permissions; memberPermissions: all for the person (the owner), @everyone's and their roles' for the others", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { roles: true }, labels, people });
+  const made = await host.createRole({ name: "Helper", permissions: ["manageMessages"] });
+  await host.addRole(GUILD, ALEX, made.id, {});
+  const roles = await host.listRoles(GUILD);
+  assert.deepEqual(roles.map(r => [r.name, r.permissions]), [
+    ["Helper", ["manageMessages"]], ["Moderator", ["manageMessages", "manageNicknames", "kick", "ban", "timeout"]], ["Member", []], ["@everyone", [...PREVIEW_EVERYONE]],
+  ]);
+  assert.deepEqual(await host.memberPermissions(GUILD, ANA, null), [...COMMAND_PERMISSIONS]);
+  assert.deepEqual(await host.memberPermissions(GUILD, ALEX, GENERAL), [...PREVIEW_EVERYONE.slice(0, -1), "manageMessages", "changeNickname"]);
+  await host.addRole(GUILD, ALEX, MODERATOR, {});
+  assert.ok((await host.memberPermissions(GUILD, ALEX, null)).includes("ban"));
+  assert.ok(!(await host.memberPermissions(GUILD, ALEX, null)).includes("administrator"));
+  await assert.rejects(host.memberPermissions(GUILD, ALEX, "100000000000000099"), refused(/isn't a channel of the test server/));
+  await assert.rejects(new RecordingDiscordHost(event, { labels }).memberPermissions(GUILD, ALEX, null), refused(/memberPermissions needs `roles: true` or `moderation: true`/));
+});

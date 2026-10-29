@@ -88,8 +88,10 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       createRole: async options => (record("createRole", options), { id: "r9" }),
       editRole: async (role, edit) => record("editRole", role, edit),
       deleteRole: async role => record("deleteRole", role),
-      listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false }]),
+      listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
+      memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
+      listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
       getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
       listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
       listInvites: async guild => (record("listInvites", guild), [{ code: "abc", inviter: "u1", channel: "c1", uses: 4, maxUses: 0, expiresAt: null, createdAt: 1 }]),
@@ -1406,4 +1408,26 @@ test("bundling checks the tools export and the manifest's agents", { skip, timeo
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
+});
+
+test("server reads and acts through the host: listChannels, memberPermissions", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { moderation: true };
+    export default {
+      async message(event, ctx) {
+        const channels = await ctx.discord.listChannels();
+        const perms = await ctx.discord.memberPermissions(event.guild, event.user.id, channels[0].id);
+        const gone = await ctx.discord.memberPermissions(event.guild, "u404");
+        await ctx.reply(channels.map(c => c.name).join(",") + " " + perms.join(",") + " " + gone);
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  assert.equal((await run(bot, events.message, host)).ok, true);
+  assert.deepEqual(calls, [
+    ["listChannels", null],
+    ["memberPermissions", "g1", "u1", "c1"],
+    ["memberPermissions", "g1", "u404", null],
+    ["reply", "message", "general view,kick null"],
+  ]);
 });

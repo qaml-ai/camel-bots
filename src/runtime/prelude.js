@@ -189,6 +189,8 @@
       deleteRole: role => call("discord_delete_role", { role }),
       listRoles: guild => call("discord_list_roles", { guild }),
       fetchMember: (guild, user) => call("discord_fetch_member", { guild, user }),
+      memberPermissions: (guild, user, channel) => call("discord_member_permissions", { guild, user, channel }),
+      listChannels: guild => call("discord_list_channels", { guild }),
       getServer: guild => call("discord_get_server", { guild }),
       listMembers: (guild, options) => call("discord_list_members", { guild, options }),
       listInvites: guild => call("discord_list_invites", { guild }),

@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type {
-  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
@@ -10,10 +10,11 @@ import {
 } from "../discord/index.ts";
 import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
-  checkThreadOptions, checkTimeout, MANAGE_LIMITS, requireCapability, snowflake,
+  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake,
 } from "../discord/manage.ts";
 import { AUTHORIZE_DATA_MAX } from "../discord/authorizations.ts";
 import type { PreviewServerState, PreviewServerWrites } from "./preview-server.ts";
+import { COMMAND_PERMISSIONS } from "../types.ts";
 
 /**
  * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
@@ -48,16 +49,21 @@ export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limi
 
 /** The test server's roles, besides @everyone and the ones a preview's handler makes: what listRoles gives. */
 export const PREVIEW_ROLES: readonly GuildRole[] = Object.freeze([
-  { id: "100000000000000011", name: "Moderator", color: 0x3498db, position: 2, hoist: true, mentionable: true, managed: false },
-  { id: "100000000000000012", name: "Member", color: 0, position: 1, hoist: false, mentionable: false, managed: false },
+  { id: "100000000000000011", name: "Moderator", color: 0x3498db, position: 2, hoist: true, mentionable: true, managed: false, permissions: ["manageMessages", "manageNicknames", "kick", "ban", "timeout"] },
+  { id: "100000000000000012", name: "Member", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] },
   // PREVIEW_EVAL_ROLES=1, for scripts/builder-eval.ts only (its greeter task): the colour roles its person says their
   // server has. Read once, at load; production never sets it.
   ...(process.env.PREVIEW_EVAL_ROLES === "1" ? [
-    { id: "100000000000000013", name: "red", color: 0xe74c3c, position: 3, hoist: false, mentionable: false, managed: false },
-    { id: "100000000000000014", name: "blue", color: 0x3498db, position: 4, hoist: false, mentionable: false, managed: false },
-    { id: "100000000000000015", name: "green", color: 0x2ecc71, position: 5, hoist: false, mentionable: false, managed: false },
+    { id: "100000000000000013", name: "red", color: 0xe74c3c, position: 3, hoist: false, mentionable: false, managed: false, permissions: [] },
+    { id: "100000000000000014", name: "blue", color: 0x3498db, position: 4, hoist: false, mentionable: false, managed: false, permissions: [] },
+    { id: "100000000000000015", name: "green", color: 0x2ecc71, position: 5, hoist: false, mentionable: false, managed: false, permissions: [] },
   ] : []),
 ]);
+
+/** What everyone in the test server may do (@everyone's permissions): a new server's defaults. */
+export const PREVIEW_EVERYONE: readonly CommandPermission[] = Object.freeze([
+  "view", "send", "history", "react", "attach", "embed", "threads", "createThreads", "externalEmojis", "useCommands", "connect", "speak", "changeNickname",
+] as const);
 
 /** A message id for a message that was never sent: a snowflake for now, so it reads like one. */
 /** An overwrite's permissions, said: "allowed view, send, denied attach". */
@@ -140,7 +146,8 @@ export class RecordingDiscordHost implements DiscordHost {
     for (const role of state?.roles ?? []) {
       this.labels.set(role.id, `role ${role.name}`);
       this.made.add(role.id);
-      this.roles.push(role);
+      // Kept before roles said their permissions: none.
+      this.roles.push({ ...role, permissions: role.permissions ?? [] });
     }
     for (const [user, roles] of Object.entries(state?.members ?? {})) this.memberRoles.set(user, new Set(roles));
     const people = options.people ?? [];
@@ -461,7 +468,6 @@ export class RecordingDiscordHost implements DiscordHost {
   async getChannel(channel: Snowflake): Promise<ChannelInfo> {
     requireCapability(this.manifest, ["channels", "manageChannels"], "getChannel");
     const id = snowflake(channel, "channel");
-    const label = this.labels.get(id) ?? "";
     let type = this.channelType(id);
     if (!type) {
       if (!this.live || !(await this.live(id).catch(() => false))) {
@@ -470,12 +476,29 @@ export class RecordingDiscordHost implements DiscordHost {
       this.warn(`getChannel(${id}): a real channel the live bot is added to; a preview can't read it, so this is a stand-in text channel`);
       type = "text";
     }
+    return this.channelInfo(id, type);
+  }
+
+  /** A test server's channel with nothing set, as getChannel and listChannels give it. */
+  private channelInfo(id: Snowflake, type: ChannelInfo["type"], position = 0): ChannelInfo {
+    const label = this.labels.get(id) ?? "";
     const name = label.startsWith("#") ? label.slice(1) : label.startsWith("voice channel ") ? label.slice("voice channel ".length)
       : label.startsWith("thread “") ? label.slice("thread “".length, -1) : label || "channel";
     return {
       id, guild: this.event.guild ?? "100000000000000000", name, type, topic: null, category: null,
-      slowmode: 0, nsfw: false, position: 0, overwrites: [],
+      slowmode: 0, nsfw: false, position, overwrites: [],
     };
+  }
+
+  /** The test server's channels (#try, #general, voice channels Lounge and Games) and those the bot made, as live lists them. */
+  async listChannels(guild: Snowflake | null): Promise<ChannelInfo[]> {
+    if (guild !== undefined && guild !== null) snowflake(guild, "guild");
+    const ids = [...new Set([...this.labels.keys(), ...this.types.keys()])];
+    const listed = ids.flatMap(id => {
+      const type = this.channelType(id);
+      return type && type !== "thread" ? [{ id, type }] : [];
+    });
+    return channelListing(listed.map(({ id, type }, position) => this.channelInfo(id, type, position)));
   }
 
   async editChannel(channel: Snowflake, edit: ChannelEdit, options: ModerationOptions = {}) {
@@ -607,7 +630,8 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = fakeId();
     this.labels.set(id, `role ${name}`);
     this.made.add(id);
-    const made: GuildRole = { id, name, color: body.color ?? 0, position: PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false };
+    const made: GuildRole = { id, name, color: body.color ?? 0, position: PREVIEW_ROLES.length + this.roles.length + 1, hoist: body.hoist === true, mentionable: body.mentionable === true, managed: false,
+      permissions: namedPermissions(BigInt(body.permissions ?? "0")) };
     this.roles.push(made);
     this.note(`Made role ${name}${options.permissions?.length ? ` (${options.permissions.join(", ")})` : ""}`, { id, name: `@${name}` });
     await this.remember(writes => writes.role(made));
@@ -624,6 +648,7 @@ export class RecordingDiscordHost implements DiscordHost {
       if (typeof body.color === "number") made.color = body.color;
       if (typeof body.hoist === "boolean") made.hoist = body.hoist;
       if (typeof body.mentionable === "boolean") made.mentionable = body.mentionable;
+      if (typeof body.permissions === "string") made.permissions = namedPermissions(BigInt(body.permissions));
       if (position !== undefined) this.moveRole(made, position);
       // A move shifts the roles it made between, so each is kept.
       for (const role of position !== undefined ? this.roles : [made]) await this.remember(writes => writes.role(role));
@@ -657,7 +682,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async listRoles(guild: Snowflake) {
     requireCapability(this.manifest, ["roles", "moderation"], "listRoles");
     const id = snowflake(guild, "guild");
-    const everyone: GuildRole = { id, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false };
+    const everyone: GuildRole = { id, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [...PREVIEW_EVERYONE] };
     return [...this.roles, ...PREVIEW_ROLES, everyone].sort((a, b) => b.position - a.position);
   }
 
@@ -667,6 +692,24 @@ export class RecordingDiscordHost implements DiscordHost {
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
     return { id, name: this.person(id), avatar: avatarUrl({ id }), bot: false, roles: this.rolesOf(id), joinedAt: Date.now() - 30 * 86_400_000 };
+  }
+
+  /**
+   * A test person's permissions: the server's owner (the person) has all of them; Alex and Sam @everyone's
+   * (PREVIEW_EVERYONE) and their roles' (those the bot gave them). The test server's channels set nothing of their own.
+   */
+  async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[]> {
+    requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");
+    snowflake(guild, "guild");
+    const id = snowflake(user, "user");
+    if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {
+      throw new HostError(`that channel doesn't exist: ${channel} isn't a channel of the test server (#try, #general, voice channels Lounge and Games, or one the bot made)`);
+    }
+    const owner = this.people[0]?.id;
+    const roles = [...PREVIEW_ROLES, ...this.roles].filter(role => this.rolesOf(id).includes(role.id));
+    const has = new Set<CommandPermission>([...PREVIEW_EVERYONE, ...roles.flatMap(role => role.permissions)]);
+    if (id === owner || has.has("administrator")) return [...COMMAND_PERMISSIONS];
+    return COMMAND_PERMISSIONS.filter(name => has.has(name));
   }
 
   private rolesOf(user: Snowflake): Snowflake[] {

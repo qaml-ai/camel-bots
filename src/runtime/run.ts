@@ -138,7 +138,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -430,6 +430,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     discord_delete_role: args => host.discord.deleteRole(string(args.role, "role")),
     discord_list_roles: args => host.discord.listRoles(string(args.guild, "guild")),
     discord_fetch_member: args => host.discord.fetchMember(string(args.guild, "guild"), string(args.user, "user")),
+    discord_member_permissions: args => host.discord.memberPermissions(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null),
+    discord_list_channels: args => host.discord.listChannels(optional(args.guild, "guild", string) ?? null),
     // Without a server, the host takes the event's (or the bot's only one).
     discord_get_server: args => host.discord.getServer(optional(args.guild, "guild", string) ?? null),
     discord_list_members: args => host.discord.listMembers(optional(args.guild, "guild", string) ?? null, record(args.options ?? {}, "options")),

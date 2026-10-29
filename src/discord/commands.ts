@@ -16,7 +16,7 @@ import {
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
-import { ROLE_PERMISSION_BITS } from "./manage.ts";
+import { COMMAND_PERMISSION_BITS } from "./manage.ts";
 import { modalProblems } from "./modals.ts";
 import { COMMAND_NAME_CHARS, COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "./validate.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
@@ -46,12 +46,7 @@ const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   attachment: OptionType.ATTACHMENT,
 };
 
-/** What a command's `requires` names, in Discord's bits: a role's permissions, Manage Server and Administrator. */
-export const COMMAND_PERMISSION_BITS: Readonly<Record<CommandPermission, bigint>> = Object.freeze({
-  ...ROLE_PERMISSION_BITS,
-  manageServer: Permissions.MANAGE_GUILD,
-  administrator: Permissions.ADMINISTRATOR,
-});
+export { COMMAND_PERMISSION_BITS };
 
 /** Each as Discord's apps say it, for "You need … to use it". */
 const PERMISSION_LABELS: Readonly<Record<CommandPermission, string>> = Object.freeze({

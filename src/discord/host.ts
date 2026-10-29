@@ -8,17 +8,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
+  AddToServerOptions, AuditEntry, AuditLogOptions, AuthorizeLinkOptions, BanOptions, Invite, MemberListOptions, ServerInfo, BotEvent, BotHost, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, CommandPermission, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
   PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
-import { MessageFlags, Permissions, THREAD_TYPES, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
+import { MessageFlags, Permissions, THREAD_TYPES, isObfuscated, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
+import { channelPermissions } from "./reach.ts";
 import type { BotDirectory, CreatedChannel, ModerationAction } from "./directory.ts";
 import { botPermissions, grantUrl } from "./install.ts";
 import {
   HIDE_BITS, HostError, LOCK_BITS, MANAGE_LIMITS, MEMBER_ALLOW, NEW_CHANNEL_TYPES, SELF_ALLOW, VOICE_TYPES, auditEntry, channelInfo, channelName, checkAuditLog, checkBan, checkMemberList, invite, keptName, serverInfo,
   type RawAuditEntry, type RawGuild, type RawInvite, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration,
   checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
-  notAddedMessage, requireCapability, snowflake, type Capability,
+  notAddedMessage, requireCapability, snowflake, type Capability, channelListing, memberPermissions,
 } from "./manage.ts";
 import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
@@ -179,7 +180,7 @@ export const pingLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.everyone
 const EVERYONE = /@(everyone|here)\b/;
 
 /** A role in Discord's REST API, as far as this reads it. */
-interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }
+interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
 
 /** What a moderation call does, said for the audit log's refusals and the bot's logs. */
 const DOES = {
@@ -1591,6 +1592,72 @@ export class DiscordBotHost implements DiscordHost {
       if (error instanceof HostError && /isn't a member/.test(error.message)) return null;
       throw error;
     }
+  }
+
+  async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null> {
+    requireCapability(this.#capabilities, ["roles", "moderation"], "memberPermissions");
+    const where = await this.#guild(guild);
+    const member = snowflake(user, "user");
+    const target = channel === null || channel === undefined ? null : snowflake(channel, "channel");
+    this.#take();
+    let roles: Snowflake[];
+    try {
+      roles = (await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${where}/members/${member}`))).roles ?? [];
+    } catch (error) {
+      if (error instanceof HostError && /isn't a member/.test(error.message)) return null;
+      throw error;
+    }
+    const [server, all] = await Promise.all([
+      this.#call("View Channel", where, () => this.#rest.get<RawGuild>(`/guilds/${where}`)),
+      this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`)),
+    ]);
+    let overwrites: RawChannel["permission_overwrites"] | null = null;
+    if (target) {
+      let found = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${target}`));
+      if (found.guild_id !== where) throw new HostError("ctx.discord.memberPermissions takes a channel of that server");
+      // A thread's permissions are its channel's.
+      if (THREAD_TYPES.has(found.type) && found.parent_id) {
+        const parent = found.parent_id;
+        found = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${parent}`));
+      }
+      overwrites = found.permission_overwrites ?? [];
+    }
+    return memberPermissions({ id: where, owner: server.owner_id }, all, { id: member, roles },
+      overwrites && overwrites.map((o) => ({ id: o.id, type: Number(o.type), allow: o.allow, deny: o.deny })));
+  }
+
+  async listChannels(guild: Snowflake | null): Promise<ChannelInfo[]> {
+    const where = await this.#readable(guild, "listChannels");
+    this.#take();
+    const raw = await this.#call("View Channel", where, () => this.#rest.get<RawChannel[]>(`/guilds/${where}/channels`));
+    const hidden = await this.#unviewable(where, raw);
+    return channelListing(raw.filter((c) => !hidden.has(c.id)).map((c) => channelInfo({ ...c, guild_id: where })));
+  }
+
+  /**
+   * The channels of a server's listing its app can't view, which a bot doesn't see either: those Discord sent obfuscated,
+   * and those whose overwrites deny it View Channel (its roles' and its own). Should the app's roles not be readable,
+   * every channel that denies anyone View Channel counts as hidden.
+   */
+  async #unviewable(guild: Snowflake, channels: RawChannel[]): Promise<Set<Snowflake>> {
+    const hidden = new Set(channels.filter((c) => isObfuscated(c)).map((c) => c.id));
+    const closed = channels.filter((c) => !hidden.has(c.id) && (c.permission_overwrites ?? []).some((o) => BigInt(o.deny) & Permissions.VIEW_CHANNEL));
+    if (!closed.length) return hidden;
+    try {
+      const me = await this.#me();
+      const [roles, member] = await Promise.all([
+        this.#rest.get<RawRole[]>(`/guilds/${guild}/roles`),
+        this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${guild}/members/${me}`),
+      ]);
+      const all = roles.map((r) => ({ id: r.id, permissions: r.permissions ?? "0" }));
+      for (const c of closed) {
+        const overwrites = (c.permission_overwrites ?? []).map((o) => ({ id: o.id, type: Number(o.type), allow: o.allow, deny: o.deny }));
+        if (!(channelPermissions(guild, all, { id: me, roles: member.roles ?? [] }, overwrites) & Permissions.VIEW_CHANNEL)) hidden.add(c.id);
+      }
+    } catch {
+      for (const c of closed) hidden.add(c.id);
+    }
+    return hidden;
   }
 
   /** One of the bot's servers, for a read: the event's when none is given (or the bot's only one). */

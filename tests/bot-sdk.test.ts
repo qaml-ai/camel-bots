@@ -64,6 +64,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.RoleEdit, Parameters<Sdk.Ctx["discord"]["editRole"]>[1]>,
       Same<Host.GuildRole, Sdk.GuildRole>,
       Same<Host.GuildMember | null, Awaited<ReturnType<Sdk.Ctx["discord"]["fetchMember"]>>>,
+      Same<Awaited<ReturnType<Host.BotHost["discord"]["memberPermissions"]>>, Awaited<ReturnType<Sdk.Ctx["discord"]["memberPermissions"]>>>,
+      Same<Host.ChannelInfo[], Awaited<ReturnType<Sdk.Ctx["discord"]["listChannels"]>>>,
       Same<Host.ModerationOptions, Sdk.ModerationOptions>,
       Same<Host.BanOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["ban"]>[2]>>,
       // A Date crosses as its ISO string.
@@ -73,7 +75,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);

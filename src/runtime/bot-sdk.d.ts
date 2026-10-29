@@ -784,9 +784,22 @@ declare module "camel-bots" {
       listRoles(guild: Snowflake): Promise<GuildRole[]>;
       /** A member's roles and when they joined; null when they aren't in the server. */
       fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+      /**
+       * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's
+       * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
+       * before acting on someone), none in a channel they can't view. null when they aren't in the server.
+       */
+      memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
       // Reads of the bot's servers (`guild`: the event's by default, or the bot's only one).
       /** Its name, icon, owner, member and online counts, and boosts: needs nothing in the manifest. */
       getServer(guild?: Snowflake): Promise<ServerInfo>;
+      /**
+       * Its channels and categories (not threads) that the bot's app can view, as getChannel gives one, in Discord's
+       * order (those in no category first, then each category and its channels): needs nothing in the manifest. Changing
+       * one keeps its rules: a channel the bot made (`channels`), or any (`manageChannels`). A role's overwrite
+       * everywhere: `for (const c of await ctx.discord.listChannels()) await ctx.discord.setPermissions(c.id, { role }, …)`.
+       */
+      listChannels(guild?: Snowflake): Promise<ChannelInfo[]>;
       /**
        * Its members, by id, `limit` (100; 1000 at most) after `after` (the last id of the page before), to page through
        * all: needs `members: true`, Discord's Server Members intent (the shared camel app has it only while Discord
@@ -970,6 +983,8 @@ declare module "camel-bots" {
     mentionable: boolean;
     /** A bot's or an integration's: nobody gives or takes it. */
     managed: boolean;
+    /** What it allows, by name: `administrator` is every permission. */
+    permissions: CommandPermission[];
   }
 
   export interface GuildMember {
