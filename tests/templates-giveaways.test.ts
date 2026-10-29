@@ -749,3 +749,92 @@ test("the builder-eval path: the only alarm is core's timer, 3 days out; alex jo
     assert.ok(!rig.version.manifest.roles && !rig.version.manifest.messages);
   } finally { rig.close(); }
 });
+
+/** A pure draw over a list (as the SQL pool does it): who won, in order, and who was skipped. */
+async function drawList(seed: string, round: number, entries: Array<{ user: string; tickets: number }>, need: number, skip: (user: string) => boolean, stopAfter = Infinity, saved: Array<{ user: string; won: boolean }> = []) {
+  const drawn = [...saved];
+  let checks = 0;
+  const pool = {
+    tickets: async () => entries.filter(e => !drawn.some(d => d.user === e.user)).reduce((sum, e) => sum + e.tickets, 0),
+    pick: async (x: number) => pickFrom(entries.filter(e => !drawn.some(d => d.user === e.user)), x),
+  };
+  const done = await drawPeople(generator(seed, round), saved.length, saved.filter(d => d.won).length, need, pool,
+    async e => { const won = !skip(e.user); drawn.push({ user: e.user, won }); return won; }, () => ++checks > stopAfter);
+  return { done, drawn };
+}
+
+test("the draw (draw.ts): the same key, round and entries give the same winners; a resumed draw picks the same; weighted by entries; nobody twice", async () => {
+  // 31.
+  const seed = "fedcba9876543210fedcba9876543210";
+  const entries = Array.from({ length: 30 }, (_, i) => ({ user: `u${String(i).padStart(2, "0")}`, tickets: 1 + (i % 3) }));
+  const skipSome = (user: string) => user.endsWith("7");
+  const once = await drawList(seed, 1, entries, 5, skipSome);
+  assert.equal(once.done, true);
+  assert.deepEqual((await drawList(seed, 1, entries, 5, skipSome)).drawn, once.drawn);
+  assert.equal(once.drawn.filter(d => d.won).length, 5);
+  assert.equal(new Set(once.drawn.map(d => d.user)).size, once.drawn.length, "nobody twice");
+  assert.notDeepEqual((await drawList(seed, 2, entries, 5, skipSome)).drawn, once.drawn, "another round, other picks");
+  // Cut after k people, then resumed from the k saved: the same people, in the same order.
+  for (const k of [1, 2, 3]) {
+    const cut = await drawList(seed, 1, entries, 5, skipSome, k);
+    assert.equal(cut.done, false);
+    assert.equal(cut.drawn.length, k);
+    const resumed = await drawList(seed, 1, entries, 5, skipSome, Infinity, cut.drawn);
+    assert.deepEqual(resumed.drawn, once.drawn);
+  }
+  // Weighted by entries: tickets 1, 1 and 2 are picked first about 25%, 25% and 50% of the time.
+  const firsts = new Map<string, number>();
+  const three = [{ user: "a", tickets: 1 }, { user: "b", tickets: 1 }, { user: "c", tickets: 2 }];
+  const rounds = 100_000;
+  for (let round = 0; round < rounds; round++) {
+    const random = generator(seed, round);
+    const first = pickFrom(three, Math.floor(random() * 4))!;
+    firsts.set(first.user, (firsts.get(first.user) ?? 0) + 1);
+  }
+  for (const [user, share] of [["a", 0.25], ["b", 0.25], ["c", 0.5]] as const) {
+    assert.ok(Math.abs(firsts.get(user)! / rounds - share) < 0.01, `${user}: ${firsts.get(user)! / rounds}`);
+  }
+  // Nobody left: done, with whoever there was.
+  const short = await drawList(seed, 1, entries.slice(0, 2), 5, () => false);
+  assert.deepEqual([short.done, short.drawn.length], [true, 2]);
+});
+
+test("composition and limits: giveaways alone and with other modules check clean; no roles or messages; GIVEAWAYS_DM", { skip, timeout: 300_000 }, async () => {
+  // 33. Alone and with moderation, tickets, welcome and leveling (economy isn't built yet): bundle, typecheck, lint.
+  for (const ids of [["giveaways"], ["giveaways", "moderation", "tickets", "welcome", "leveling"]]) {
+    const { files: made, problems } = await assembleTemplate(ids);
+    assert.deepEqual(problems, []);
+    const checked = await checkBot(made, { pool });
+    assert.deepEqual(checked.problems, [], ids.join(" "));
+    assert.deepEqual(checked.warnings, [], ids.join(" "));
+    assert.ok(!checked.handlers!.includes("message") || ids.length > 1, "no message handler of its own");
+    console.log(JSON.stringify({ ids, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands?.characters }));
+  }
+  const alone = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const manifest = alone.version.manifest;
+    assert.equal(manifest.roles, undefined);
+    assert.equal(manifest.messages, undefined);
+    assert.equal(manifest.mentionRoles, true);
+    const own = manifest.commands!.filter(command => ["start", "end", "reroll", "cancel", "list"].includes(command.name));
+    const characters = own.reduce((sum, command) => sum + command.name.length + command.description.length
+      + (command.options ?? []).reduce((all, option) => all + option.name.length + option.description.length, 0), 0);
+    assert.ok(characters <= 500, String(characters));
+  } finally { alone.close(); }
+
+  // GIVEAWAYS_DM: `messages: true`, and a win queues one DM job per winner, sent with the claim button carrying the server.
+  const dm = await TemplateRig.start(await files([], [["config.ts", "export const GIVEAWAYS_DM: boolean = false;", "export const GIVEAWAYS_DM: boolean = true;"]]), pool);
+  try {
+    assert.equal(dm.version.manifest.messages, true);
+    setSettings(dm, "giveaways", { claimTime: 3_600_000 });
+    const { post } = await start(dm, { winners: 2 });
+    for (const user of [bo, cy]) ok(await dm.click("giveaways:join:1", { messageId: post, user }));
+    await dm.command("giveaway end");
+    assert.equal(dm.query<{ n: number }>("select count(*) as n from core_queue where module = 'giveaways' and kind = 'dm' and lane = 'dm'")[0]!.n, 2);
+    const runs = await fireUntil(dm, () => dm.query<{ n: number }>("select count(*) as n from core_queue where module = 'giveaways'")[0]!.n === 0);
+    const dms = runs.flatMap(run => run.calls.filter(call => call.method === "dm"));
+    assert.equal(dms.length, 2);
+    assert.match(textOf(dms[0]!.args[1]), /🎉 You won \*\*Nitro\*\* in \*\*Test server\*\*!/);
+    assert.ok(components(dms[0]!.args[1]).some(button => button.customId === `giveaways:claim:1:${IDS.guildA}`));
+  } finally { dm.close(); }
+});
