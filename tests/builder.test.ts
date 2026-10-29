@@ -46,7 +46,7 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean } = {}) => new Builder({
+const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; twitch?: boolean } = {}) => new Builder({
   db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
@@ -55,6 +55,7 @@ const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publ
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
   ...(options.thinking ? { thinking: options.thinking } : {}),
   ...(options.web !== undefined ? { web: options.web } : {}),
+  ...(options.twitch !== undefined ? { twitch: options.twitch } : {}),
 });
 
 test("the definition applies each new revision to live agents itself, and names its tools by this environment's audience", async () => {
@@ -152,6 +153,12 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
   assert.equal(sizeText(1536 * 1024), "1536 KB");
 });
 
+test("a worker that ended aborted was stopped, which camel-builder doesn't report as a fault (#518)", () => {
+  // The person's Stop on a worker's line (Stop on camel-builder's reply leaves its workers running) ends it "Request was
+  // aborted" with no reason: camel-builder took that for a platform failure and filed it.
+  assert.match(BUILDER_INSTRUCTIONS, /`aborted`: stopped,\s+no fault to report/);
+});
+
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
@@ -173,14 +180,25 @@ test("BUILDER_WEB: web_search and web_fetch, and the prompt's line on them, unle
   assert.equal(builderInstructions(false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 1);
 });
 
+test("the prompt's Twitch line is there only where Twitch is set up", async () => {
+  assert.match(BUILDER_INSTRUCTIONS, /^- Twitch: manifest `twitch` and `ctx.twitch` \(`read_guide` twitch\)\.$/m);
+  assert.equal(builderInstructions(true, true), BUILDER_INSTRUCTIONS);
+  assert.doesNotMatch(builderInstructions(true, false), /Twitch|twitch/);
+  assert.equal(builderInstructions(false, false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 2);
+  camelRun.bodies.length = 0;
+  await builder().definitionId();
+  await builder({ twitch: true }).definitionId();
+  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false), BUILDER_INSTRUCTIONS]);
+});
+
 test("the definition has web_search and web_fetch by default; BUILDER_WEB=off leaves them and their line out", async () => {
   camelRun.bodies.length = 0;
   await builder().definitionId();
   await builder({ web: false }).definitionId();
   const [on, off] = camelRun.bodies;
   assert.deepEqual([on.builtins, off.builtins], [["ask_user", "web_search", "web_fetch"], ["ask_user"]]);
-  assert.equal(on.systemPrompt, BUILDER_INSTRUCTIONS);
-  assert.equal(off.systemPrompt, builderInstructions(false));
+  assert.equal(on.systemPrompt, builderInstructions(true, false));
+  assert.equal(off.systemPrompt, builderInstructions(false, false));
 });
 
 test("the builder and its workers are told a bot gets every message in its channels, and to take only those addressed to it", () => {

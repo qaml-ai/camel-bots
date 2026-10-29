@@ -2,42 +2,66 @@ import { ApiError, type MadeWith } from "../types";
 
 /**
  * Paid credits in the mock (docs/paid-credits.md): `?mockCredits=<n>` (this page load) turns them on with n credits,
- * `plan` with camelBot Plus. A bot's Settings then have the "Show “Made with camelAI”" switch, working as the server's
- * (src/app/made-with-off.ts): off costs 100 credits for 30 days (402 credits_short with too few), free with the plan; on
- * keeps what was paid. Unset: off, as a server without CREDIT_SKUS (no switch, 503 credits_unavailable).
+ * `plan` with camelBot Plus and none. A bot's Settings then have the "Show “Made with camelAI”" switch, working as the
+ * server's (src/app/made-with-off.ts): off costs 100 credits for 30 days (402 credits_short with too few), free on up
+ * to 3 bots with the plan; on keeps what was paid and frees its place in the plan. (The server also fills the plan's
+ * places when it starts; here they fill as bots are switched off.) Unset: off, as a server without CREDIT_SKUS (no
+ * switch, 503 credits_unavailable).
  */
 const mode = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mockCredits");
 const STORE = "https://discord.com/application-directory/1000000000000000001/store";
 const COST = 100;
 const DAYS = 30;
+const PLAN_BOTS = 3;
 let credits = mode && mode !== "plan" ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
-const bots = new Map<string, { off: boolean; until: number }>();
+const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
+const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
 
 /** A bot's line as the server says it, or undefined while paid credits are off here. */
 export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefined {
   if (!mode) return undefined;
-  if (mode === "plan") return { shown: false, why: "plan", until: null, storeUrl: STORE };
+  const plan = mode === "plan" ? { used: planned(), of: PLAN_BOTS } : null;
   const entry = bots.get(bot);
+  if (plan && entry?.off && entry.plan) return { shown: false, why: "plan", until: null, plan, price: 0, storeUrl: STORE };
   const until = entry && entry.until > now ? new Date(entry.until).toISOString() : null;
-  if (entry?.off && until) return { shown: false, why: "paid", until, storeUrl: STORE };
-  return { shown: true, why: "shown", until, storeUrl: STORE };
+  if (entry?.off && until) return { shown: false, why: "paid", until, plan, price: 0, storeUrl: STORE };
+  // What off costs now, as the server works it out (no payment is ever under way here).
+  const price = (plan && plan.used < plan.of) || until ? 0 : COST;
+  return { shown: true, why: "shown", until, plan, price, storeUrl: STORE };
 }
 
-/** Its switch: off pays the first 30 days (unless some are left, or with the plan); on stops renewing. */
-export function mockSetMadeWith(bot: string, shown: boolean, now = Date.now()): void {
+/** The server's words when off costs another price than the page showed (409 price_changed): nothing is charged. */
+const priceChanged = (why: "plan" | "paid" | null) => new ApiError(409, "price_changed", why === "plan" ? "This changed since the page loaded. It's free now with camelBot Plus."
+  : why === "paid" ? "This changed since the page loaded. It's free now, for the days already paid."
+  : `This changed since the page loaded. It now costs ${COST} credits every ${DAYS} days. Turn it off again to pay.`);
+
+/**
+ * Its switch: off takes a place in the plan while there's one, else pays the first 30 days (unless some are left); on
+ * stops renewing. `expect`: the price the page showed for off; another price now is 409 price_changed.
+ */
+export function mockSetMadeWith(bot: string, shown: boolean, expect?: 0 | 100, now = Date.now()): void {
   if (!mode) throw new ApiError(503, "credits_unavailable", "Taking off “Made with camelAI” isn't offered on this server yet.");
   const entry = bots.get(bot);
   if (shown) {
-    if (entry) entry.off = false;
+    if (entry) Object.assign(entry, { off: false, plan: false });
     return;
   }
-  if (mode === "plan") return;
+  if (entry?.off && (entry.plan || entry.until > now)) return;
+  if (mode === "plan" && planned() < PLAN_BOTS) {
+    if (expect === COST) throw priceChanged("plan");
+    bots.set(bot, { until: entry?.until ?? 0, off: true, plan: true });
+    return;
+  }
   if (entry && entry.until > now) {
+    if (expect === COST) throw priceChanged("paid");
     entry.off = true;
     return;
   }
+  if (expect === 0) throw priceChanged(null);
   if (credits < COST) {
-    throw new ApiError(402, "credits_short", `Turning off “Made with camelAI” costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits, or camelBot Plus, in our store: ${STORE}`);
+    throw new ApiError(402, "credits_short", mode === "plan"
+      ? `camelBot Plus covers ${PLAN_BOTS} bots, and all ${PLAN_BOTS} are in use. Turning off “Made with camelAI” on this one costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits in our store: ${STORE}`
+      : `Turning off “Made with camelAI” costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits, or camelBot Plus, in our store: ${STORE}`);
   }
   credits -= COST;
   bots.set(bot, { off: true, until: now + DAYS * 86_400_000 });

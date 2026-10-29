@@ -6,10 +6,14 @@
 --     period being paid for now, its start, kept until the spend's answer is recorded, so a retry or a second click
 --     spends with the same key; `short_at`: when a renewal found too few credits and the line came back (shown until
 --     it's switched off again); `app_due`: its own app's About me still has to be sent with or without the line (its
---     token didn't work, or Discord didn't answer), tried again each round. Goes with the bot.
---   made_with_owners: what a person's wallet last said about camelBot Plus (`plan`: all their bots go without the
---     line), when the plan renews or ends (`plan_through`, looked at again then), and when it was read. Goes with the
---     person.
+--     token didn't work, or Discord didn't answer), tried again each round; `off_at`: when it was last switched off
+--     (the oldest take camelBot Plus's bots first when a plan starts); `plan_at`: since when it is one of the bots
+--     camelBot Plus covers (MADE_WITH_PLAN_BOTS of them per person, at no charge while it's off and the plan lasts;
+--     cleared when it's switched on or the plan ends). Goes with the bot.
+--   made_with_owners: what a person's wallet last said about camelBot Plus (`plan`: up to MADE_WITH_PLAN_BOTS of their
+--     bots go without the line at no charge), when the plan renews or ends (`plan_through`, looked at again then), and
+--     when the read kept started (`checked_at`: an answer from a read that started earlier counts for nothing). Goes
+--     with the person.
 
 -- The foreign keys take a share row exclusive lock on app_bots and users for a moment: waiting 5 s at most, a deploy
 -- behind a long transaction fails fast instead (072_get_help.sql says how).
@@ -22,6 +26,8 @@ create table made_with_off (
   renewing_from timestamptz,
   short_at timestamptz,
   app_due boolean not null default false,
+  off_at timestamptz,
+  plan_at timestamptz,
   updated_at timestamptz not null default now()
 );
 create index made_with_off_renewals on made_with_off (paid_through) where off;

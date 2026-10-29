@@ -533,7 +533,7 @@ test("a bot whose moderation breaker is tripped is a finding while it is stopped
   assert.equal(own?.severity, "warn");
   assert.equal(classOf(own!), "user_fault");
   assert.match(own!.summary, /^@mochi: stopped from destructive actions until \d\d:\d\d UTC \(21 members against a limit of 20\)$/);
-  assert.deepEqual({ ...own!.detail, until: null }, { bot: BOT, kind: "members", count: 21, max: 20, guild: GUILD, until: null, trips: 1 });
+  assert.deepEqual({ ...own!.detail, until: null }, { bot: BOT, kind: "members", count: 21, max: 20, guild: GUILD, until: null, trips: 1, raised: false });
   assert.equal(fixFor("moderation_breaker", own!.detail!), `scripts/ops.ts bot ${BOT}`);
   // On the shared camel app: emailed as it opens.
   const { rows: [{ app }] } = await db.query("update discord_bots d set app = null from discord_bots old where d.bot = $1 and old.bot = d.bot returning old.app", [BOT]);
@@ -541,10 +541,30 @@ test("a bot whose moderation breaker is tripped is a finding while it is stopped
   assert.equal(classOf(shared!), "platform_fault");
   assert.match(shared!.summary, /against a limit of 20; on the camel app\)$/);
   await db.query("update discord_bots set app = $2 where bot = $1", [BOT, app]);
+  // Past a limit its owner raised: said, so the team knows the owner chose it.
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, '{"moderationPerMinute": 30, "queue": false, "breaker": {"members": 100}}', 'u1')`, [BOT]);
+  assert.match((await found())!.summary, /\(21 members against a limit of 20, its owner's raised limit\)$/);
+  assert.equal((await found())!.detail!.raised, true);
+  await db.query("delete from bot_safety_limits");
   // Lifted, or over: no longer found.
   await db.query("update moderation_breakers set until = now() where bot = $1", [BOT]);
   assert.equal(await found(), undefined);
   await db.query("delete from moderation_breakers");
+});
+
+test("a bot whose owner raised its safety limits is a quiet finding while they are raised: what, by whom, since when", async () => {
+  const BOT = "b0123456789abcdef";
+  const found = async () => (await detect(db)).find(finding => finding.key === `raised_safety_limits:${BOT}`);
+  assert.equal(await found(), undefined);
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by, set_at) values ($1, '{"moderationPerMinute": 90, "queue": true, "breaker": {"members": 20, "channels": 25, "roles": 5, "messages": 500, "joins": 50}}', 'u1', '2026-10-29T12:00:00Z')`, [BOT]);
+  const raised = await found();
+  assert.equal(classOf(raised!), "quiet");
+  assert.equal(raised!.summary, "@mochi: its owner raised its safety limits 2026-10-29 (90 moderation and role actions a minute (queued past it), 25 channels deleted in 10 minutes)");
+  assert.deepEqual([raised!.detail!.set_by, raised!.detail!.set_at, (raised!.detail!.limits as { breaker: { channels: number } }).breaker.channels], ["u1", "2026-10-29T12:00:00.000Z", 25]);
+  assert.equal(fixFor("raised_safety_limits", raised!.detail!), `scripts/ops.ts bot ${BOT}`);
+  // Back to the defaults (the row goes): resolved.
+  await db.query("delete from bot_safety_limits");
+  assert.equal(await found(), undefined);
 });
 
 test("a bot's sends refused for Missing Permissions are found: its role can't post, or see, a channel", async () => {
@@ -694,6 +714,19 @@ test("a busy bot gone quiet is found; the messages a bot without a message handl
   // Its commands count.
   await ran("command");
   assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
+  // Under its own app, connected, which its owner then removed from its only server (#306): their doing, no finding.
+  const APP = "1562551716451319879";
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, gateway_state)
+    values ($1, $2, '1562551716451319880', 'Easy Systems', 'ab', 'sealed', 'ready', 'connected')`, [APP, ANA.id]);
+  await db.query("update discord_bots set app = $2 where bot = $1", [BOT, APP]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, '1562414488215486464', '{}')", [BOT]);
+  await db.query("insert into app_guilds (app, guild, name, installed) values ($1, '1562414488215486464', 'Easy', true)", [APP]);
+  assert.equal((await silent()).length, 1, "in its server: found");
+  await db.query("update app_guilds set installed = false where app = $1", [APP]);
+  assert.deepEqual(await silent(), []);
+  await db.query("delete from discord_bindings where bot = $1", [BOT]);
+  await db.query("update discord_bots set app = null where bot = $1", [BOT]);
+  await db.query("delete from discord_apps where application_id = $1", [APP]);
   await db.query("delete from bot_events where bot = $1", [BOT]);
   await db.query("delete from bot_releases where bot = $1", [BOT]);
   await db.query("delete from bot_versions where bot = $1", [BOT]);

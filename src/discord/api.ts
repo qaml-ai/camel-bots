@@ -3,7 +3,7 @@
  * we touch are typed; everything else Discord sends is ignored.
  */
 
-import type { Snowflake } from "../types.ts";
+import type { ServerTag, Snowflake } from "../types.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_API_BASE = `https://discord.com/api/v${API_VERSION}`;
@@ -18,6 +18,11 @@ export const Intents = {
   GUILD_MODERATION: 1 << 2,
   /** Members joining, leaving and moving between voice channels, for bots with `voice`. */
   GUILD_VOICE_STATES: 1 << 7,
+  /**
+   * Privileged: members' statuses and activities (PRESENCE_UPDATE, GUILD_CREATE's presences), for bots with `presence`.
+   * The busiest intent by far: an own app asks for it only while its bot's manifest does (appIntents).
+   */
+  GUILD_PRESENCES: 1 << 8,
   /** Reactions added and removed on guild messages, for bots with `reactions`. */
   GUILD_MESSAGE_REACTIONS: 1 << 10,
   DIRECT_MESSAGES: 1 << 12,
@@ -53,16 +58,22 @@ export const Permissions = {
   USE_EXTERNAL_EMOJIS: 1n << 18n,
   CONNECT: 1n << 20n,
   SPEAK: 1n << 21n,
+  MOVE_MEMBERS: 1n << 24n,
   CHANGE_NICKNAME: 1n << 26n,
   MANAGE_NICKNAMES: 1n << 27n,
   MANAGE_ROLES: 1n << 28n,
   MANAGE_WEBHOOKS: 1n << 29n,
+  MANAGE_GUILD_EXPRESSIONS: 1n << 30n,
   USE_APPLICATION_COMMANDS: 1n << 31n,
+  MANAGE_EVENTS: 1n << 33n,
   MANAGE_THREADS: 1n << 34n,
   CREATE_PUBLIC_THREADS: 1n << 35n,
   CREATE_PRIVATE_THREADS: 1n << 36n,
   SEND_MESSAGES_IN_THREADS: 1n << 38n,
   MODERATE_MEMBERS: 1n << 40n,
+  CREATE_GUILD_EXPRESSIONS: 1n << 43n,
+  CREATE_EVENTS: 1n << 44n,
+  PIN_MESSAGES: 1n << 51n,
 } as const;
 
 export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2, MESSAGE_COMPONENT: 3, AUTOCOMPLETE: 4, MODAL_SUBMIT: 5 } as const;
@@ -196,6 +207,8 @@ export interface RawUser {
   global_name?: string | null;
   avatar?: string | null;
   bot?: boolean;
+  /** Their server tag, as their profile shows it: shown only while `identity_enabled`. */
+  primary_guild?: { identity_guild_id?: Snowflake | null; identity_enabled?: boolean | null; tag?: string | null; badge?: string | null } | null;
 }
 
 export interface RawMember {
@@ -219,11 +232,28 @@ export interface RawMessage {
   /** IS_VOICE_MESSAGE (8192) among them: its one attachment is the recording. */
   flags?: number;
   attachments?: RawAttachment[];
+  embeds?: RawEmbed[];
+  /** Its stickers: `format_type` 1 PNG, 2 APNG, 3 Lottie, 4 GIF. */
+  sticker_items?: Array<{ id: Snowflake; name: string; format_type: number }>;
   webhook_id?: Snowflake;
   mentions?: RawUser[];
   /** What it replies to (type 0, or none), or what it forwards (type 1). */
   message_reference?: { type?: number; message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;
+}
+
+export interface RawEmbed {
+  type?: string;
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: number;
+  timestamp?: string;
+  fields?: Array<{ name?: string; value?: string; inline?: boolean }>;
+  footer?: { text?: string };
+  image?: { url?: string };
+  thumbnail?: { url?: string };
+  author?: { name?: string; url?: string };
 }
 
 export interface RawAttachment {
@@ -281,6 +311,8 @@ export interface RawInteraction {
     id?: Snowflake;
     name?: string;
     type?: number;
+    /** A command's: the server it is registered in (a guild command), absent for a global command. */
+    guild_id?: Snowflake;
     options?: RawCommandOption[];
     custom_id?: string;
     component_type?: number;
@@ -354,7 +386,18 @@ export function avatarUrl(user: Pick<RawUser, "id" | "avatar">, member?: Pick<Ra
   return `${CDN}/embed/avatars/${index}.png`;
 }
 
-/** Who did something, as events carry them: their id, name in the server, and avatar. */
-export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string } {
-  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild) };
+/**
+ * Someone's server tag (Discord's "primary guild"), as their profile shows it: its text, the server it stands for and
+ * its badge (a PNG on Discord's CDN), or undefined when they show none.
+ */
+export function serverTag(user: Pick<RawUser, "primary_guild">): ServerTag | undefined {
+  const tag = user.primary_guild;
+  if (!tag?.identity_enabled || !tag.tag || !tag.identity_guild_id) return undefined;
+  return { text: tag.tag, guild: tag.identity_guild_id, ...(tag.badge ? { badge: `${CDN}/guild-tag-badges/${tag.identity_guild_id}/${tag.badge}.png?size=64` } : {}) };
+}
+
+/** Who did something, as events carry them: their id, name in the server, avatar, and server tag when they show one. */
+export function person(user: RawUser, member: RawMember | undefined | null, guild: Snowflake | null | undefined): { id: Snowflake; name: string; avatar: string; serverTag?: ServerTag } {
+  const tag = serverTag(user);
+  return { id: user.id, name: displayName(user, member ?? undefined), avatar: avatarUrl(user, member, guild), ...(tag ? { serverTag: tag } : {}) };
 }

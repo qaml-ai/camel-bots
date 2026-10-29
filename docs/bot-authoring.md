@@ -2,10 +2,8 @@
 
 ## The API
 
-Every bot has its own SQLite database: `ctx.sql.exec(sql, ...params)` (→ `{ changes, lastInsertRowid }`),
-`ctx.sql.query(sql, ...params)` (→ rows), `ctx.sql.transaction(async sql => ...)` (a throw rolls it back), and
-`ctx.kv.get/set/delete/list(prefix)` (JSON values; `list` 1000 at most). Values go in `?` parameters, never in the
-text. Await each call before the next: they run one at a time.
+Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
+Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
 
 ## How events and your writes fit together
 
@@ -13,7 +11,7 @@ text. Await each call before the next: they run one at a time.
   Transactions don't nest.
 - Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
   addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
-  to it, a DM). A server's staff can add it to all channels there: every channel and thread its app can view.
+  to it, a DM). A server's staff can add it to every channel and thread there its app can view.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or
@@ -24,9 +22,11 @@ text. Await each call before the next: they run one at a time.
   throws. Write first, then reply when the reply announces a write. A failed event isn't run again.
 
 ## Schedules and alarms
+<!-- index: schedules: later, repeating: schedules, alarms -->
 
-- Schedules (the manifest's, `ctx.schedule.every`) and alarms (`ctx.schedule.at`) run the `schedule` handler; their
-  names share one namespace per bot. An alarm fires once, not once cancelled or replaced.
+- Schedules (the manifest's or `ctx.schedule.every`: cron in UTC, or ms, 60000 at least) and alarms
+  (`ctx.schedule.at`) run the `schedule` handler; their names share one namespace per bot. An alarm fires once, not once
+  cancelled or replaced.
 - A failed run isn't retried (write what it must not lose before it acts); none run while the bot is paused. One
   missed while the service was down fires once, late (`scheduledAt`, `firedAt`).
 
@@ -34,8 +34,8 @@ text. Await each call before the next: they run one at a time.
 
 One statement per call. Refused, saying why: a table without a `PRIMARY KEY` (`id INTEGER PRIMARY KEY`, or a key
 declared `NOT NULL`); `CREATE TABLE ... AS SELECT`; `BEGIN`/`COMMIT` (use `ctx.sql.transaction`); `ATTACH`, `VACUUM`
-and the like; `TEMP` objects; virtual tables (`fts5`); setting `PRAGMA`s. Everything else in SQLite works. Create
-tables on first use (`create table if not exists`).
+and the like; `TEMP` objects; virtual tables (`fts5`); setting `PRAGMA`s. Create tables on first
+use (`create table if not exists`).
 
 ## Limits
 
@@ -48,39 +48,34 @@ own fail only that statement: catch them to carry on.
 ## Threads, channels and history
 
 `channels: true` (Manage Channels, Manage Threads) and `history: true` (reading messages) in the manifest. The bot's
-channels: those it is in or made, and their threads. A ticket is a private thread in the bot's channel (`createThread`;
-one asked for in a thread is made in its channel) or a private channel (`createChannel` with `members`, `roles`,
-`permissions`); `editThread(id, { archived, locked })` closes a thread. `fetchMessages` reads only the bot's channels.
-
-- With `roles: true` too, `addMember`, `removeMember` and `setPermissions` change a made channel's people later.
-- 200 Discord actions per event and 200 per 10 s per bot. Creates (threads, channels and roles together) have a
-  further cap of 100 per 20 s per bot. Discord's own rate limits still apply; creates wait only while the event has
-  time left. For larger setups, continue from `ctx.schedule.at`. A retried create returns the same: store its id.
-- 200 live channels the bot made per server (50 per category), a cap apart from the action rates.
-  Role creates also count toward the moderation rate below.
+channels: those it is in or made, and their threads. For tickets and membership changes, `read_guide` channels.
+- 200 Discord actions per event and per 10 s per bot; creates (threads, channels, roles) 100 per 20 s, waiting
+  while the event has time; for more, use `ctx.schedule.at`. A retried create gives the same.
+- 200 live channels the bot made per server (50 per category). Role creates count toward the moderation rate.
 - `manageChannels: true`: any channel in its servers (@everyone is `{ role: event.guild }`). /nuke: clone, then delete.
+- `pins`; `manageExpressions` (emojis, stickers; copy); `scheduledEvents`.
 
 ## Moderation, roles, reactions and members
 
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout,
 nicknames) and `roles: true` (Manage Roles): what servers must grant is `save`'s `servers`. The bot's role must be above
-roles it gives or takes and members it acts on; a channel's permissions need no role order. `editRole`'s `position`
-orders roles it made (under its own). What acts on members checks
+roles it gives or takes and members it acts on; a channel's permissions need no role order. `editRole`/`deleteRole`:
+roles it made, or any under its own with `manageRoles: true`. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
-- 30 actions a minute, each in the audit log with its reason. Discord's refusals (a missing permission, a role above
-  the bot's) throw: catch them, tell the user.
+- 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
+  Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
+- Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.
-- `members: true` with a `member` handler (join, leave; no channel). An own app needs `enable_server_members` (they
-  approve it); the camel app has it while Discord allows.
+- `members: true`: `member` handler; own apps: `enable_server_members`. `presence: true`
+  (statuses, vanity roles): `getPresence`, `presence` handler. Own apps only.
 - `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
-  `moderation` has `setNickname`.
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
 - Voice: `listen: true` joins calls muted (`speech` handler: transcripts); `speak: true` talks through a realtime model
-  as its persona (its first agent's instructions); code never writes what it says (no `ctx.voice.say`). Give talking
-  bots `autoJoin: true`. Never recall voice IDs: use `search_voices` IDs; save name, previewUrl, publicOwnerId.
+  as its persona (its first agent's instructions); code may `ctx.voice.say/prompt/play` (`playAudio`). Give
+  talking bots `autoJoin: true`. Never recall voice IDs: use `search_voices` IDs; save name, previewUrl, publicOwnerId.
   Before building or changing a voice bot, `read_guide` voice (`voiceCharacter`: `read_guide` voice-character).

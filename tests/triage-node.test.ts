@@ -135,7 +135,7 @@ test("the script: one definition, one agent, three schedules, however often it r
   assert.doesNotMatch(JSON.stringify({ ...definition, systemPrompt: "" }), /token|bearer|secret|headers/i, "camelRun is given no credential");
   const agent = camelRun.agents.get(key)!;
   assert.deepEqual({ definition: agent.body.definition, subject: agent.body.subject, context: agent.body.context, spendLimit: agent.body.spendLimit, runLimits: agent.body.runLimits },
-    { definition: first.definition.id, subject: "camel-triage", context: { triage: "agent" }, spendLimit: { usd: 10 }, runLimits: { maxResponses: 40, maxSeconds: 600 } });
+    { definition: first.definition.id, subject: "camel-triage", context: { triage: "agent" }, spendLimit: { usd: 100 }, runLimits: { maxResponses: 40, maxSeconds: 600 } });
   const schedules = () => agent.schedules!.map(entry => ({ text: entry.text, code: entry.code, everySeconds: entry.everySeconds, history: entry.history }));
   assert.deepEqual(schedules(), [
     { text: undefined, code: TICK_CODE, everySeconds: 900, history: undefined },
@@ -146,7 +146,7 @@ test("the script: one definition, one agent, three schedules, however often it r
   assert.equal(new Date(agent.schedules![2]!.dueAt).toISOString(), "2026-10-14T13:00:00.000Z", "the digest's first run is the next 13:00 UTC");
 
   // Again, and again a day later: nothing changes, and the spend limit is not set afresh (it would count from zero).
-  agent.spendLimit = { usd: 10, spent: 4.2 };
+  agent.spendLimit = { usd: 100, spent: 4.2 };
   const writes = () => camelRun.calls.filter(entry => entry.method !== "GET" && (entry.path.includes(agent.id) || entry.path === "/v1/definitions" || entry.path === "/v1/agents")).length;
   const ids = agent.schedules!.map(entry => entry.id);
   for (const now of [new Date("2026-10-13T14:31:00Z"), new Date("2026-10-14T20:00:00Z")]) {
@@ -155,7 +155,7 @@ test("the script: one definition, one agent, three schedules, however often it r
     assert.deepEqual({ id: again.agent.id, created: again.agent.created, spend: again.agent.spendLimit, revision: again.definition.revision }, { id: first.agent.id, created: false, spend: "kept", revision: 1 });
     assert.deepEqual(again.schedules.map(entry => [entry.name, entry.did, entry.id]), [["tick", "kept", ids[0]], ["reconcile", "kept", ids[1]], ["digest", "kept", ids[2]]]);
     assert.equal(writes() - before, 2, "the two upserts, which change nothing: no schedule made or removed, no limit set");
-    assert.deepEqual(agent.spendLimit, { usd: 10, spent: 4.2 });
+    assert.deepEqual(agent.spendLimit, { usd: 100, spent: 4.2 });
   }
   assert.equal(camelRun.agents.get(key)!.id, first.agent.id);
 
@@ -168,7 +168,7 @@ test("the script: one definition, one agent, three schedules, however often it r
   agent.schedules!.splice(1, 1);
   const repaired = await setupTriage({ camelRun: runtime, publicUrl });
   assert.equal(repaired.agent.spendLimit, "set");
-  assert.deepEqual(agent.spendLimit, { usd: 10, spent: 0 });
+  assert.deepEqual(agent.spendLimit, { usd: 100, spent: 0 });
   assert.deepEqual(repaired.schedules.map(entry => [entry.name, entry.did]), [["tick", "kept"], ["reconcile", "created"], ["digest", "created"], ["DIGEST", "removed"], ["TRIAGE every minute", "removed"]]);
   assert.ok(agent.schedules!.every(entry => entry.history === undefined));
   assert.deepEqual(agent.schedules!.map(entry => entry.text?.split("\n")[0] ?? "code").sort(), ["DIGEST", "RECONCILE", "TRIAGE once", "code"]);
@@ -205,13 +205,13 @@ test("the script as an update: the agent production has (revision 1, the first s
   const made = camelRun.agents.get(key)!;
   made.schedules = olds.map((schedule, index) => ({ id: `sch_old${index}`, agent: agent.id, text: schedule.text, code: schedule.code, everySeconds: schedule.everySeconds,
     ...(schedule.history ? { history: "none" as const } : {}), dueAt: schedule.at ? new Date(schedule.at).getTime() : Date.now(), createdAt: Date.now() }));
-  made.spendLimit = { usd: 10, spent: 3.1 };
+  made.spendLimit = { usd: 100, spent: 3.1 };
   const tick = made.schedules![0]!.id;
 
   const updated = await setupTriage({ camelRun: runtime, publicUrl });
   assert.deepEqual({ id: updated.definition.id, revision: updated.definition.revision }, { id: old.id, revision: 2 }, "the same definition, a new revision");
   assert.deepEqual({ id: updated.agent.id, created: updated.agent.created, spend: updated.agent.spendLimit }, { id: agent.id, created: false, spend: "kept" });
-  assert.deepEqual(made.spendLimit, { usd: 10, spent: 3.1 }, "today's spend is not forgotten");
+  assert.deepEqual(made.spendLimit, { usd: 100, spent: 3.1 }, "today's spend is not forgotten");
   assert.equal(camelRun.definitions.get(key)!.fields.systemPrompt, TRIAGE_INSTRUCTIONS);
   assert.equal(camelRun.definitions.get(key)!.fields.applyOnUpdate, true, "camelRun applies the new revision to the live agent");
   // The tick is the same code and is kept; the two prompts name tools that changed, so they are made anew.
@@ -251,7 +251,7 @@ test("the script's command line: prints its plan and calls nothing unless told t
 
   const applied = await node(["--apply", "--public-url", "https://cli.triage.example"], { CAMELRUN_API_KEY: camelRun.apiKey });
   assert.equal(applied.code, 0, applied.stderr);
-  assert.match(applied.stdout, /agent {7}client_\w+ {2}created; spend limit set to \$10/);
+  assert.match(applied.stdout, /agent {7}client_\w+ {2}created; spend limit set to \$100/);
   assert.equal((applied.stdout.match(/^schedule {4}created/gm) ?? []).length, 3);
   assert.ok(!applied.stdout.includes(camelRun.apiKey));
   const again = await node(["--apply", "--public-url", "https://cli.triage.example"], { CAMELRUN_API_KEY: camelRun.apiKey });

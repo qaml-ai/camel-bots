@@ -8,9 +8,15 @@ import { readFileSync } from "node:fs";
  * (draft-lint.ts), which carry their own guide text.
  */
 
-const doc = (name: string) => readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8");
-const DOCS = { builder: doc("builder.md"), authoring: doc("bot-authoring.md"), guides: doc("guides.md"), lean: doc("builder-lean.md"), worker: doc("bot-worker.md") };
-type Doc = keyof typeof DOCS;
+/** A guide's index line, `<!-- index: topic: when to read it -->`: in its source section, out of every prompt and guide. */
+const INDEX_LINE = /^<!-- index: ([a-z][a-z0-9-]*): (.+) -->\n?/gm;
+const rawDoc = (name: string) => readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8");
+/** A doc as prompts and guides use it: without its index lines. */
+export const guideDoc = (name: string): string => rawDoc(name).replace(INDEX_LINE, "");
+const NAMES = { builder: "builder.md", authoring: "bot-authoring.md", guides: "guides.md", lean: "builder-lean.md", worker: "bot-worker.md" } as const;
+type Doc = keyof typeof NAMES;
+const RAW = Object.fromEntries(Object.entries(NAMES).map(([key, name]) => [key, rawDoc(name)])) as Record<Doc, string>;
+const DOCS = Object.fromEntries(Object.entries(RAW).map(([key, text]) => [key, text.replace(INDEX_LINE, "")])) as Record<Doc, string>;
 
 /** The prompt modes BUILDER_PROMPT takes: `full` (the default, docs/builder.md and docs/bot-authoring.md whole) and `lean`. */
 export const PROMPT_MODES = ["full", "lean"] as const;
@@ -59,38 +65,47 @@ export function bulletsOf(section: string): { intro: string; bullets: string[] }
  */
 interface Part { doc: Doc; section: string; intro?: boolean; bullets?: readonly string[] }
 
-/** A topic: when to read it (its index line), who reads it (`code`: workers too), and its parts, in order. */
-interface Topic { when: string; code: boolean; parts: readonly Part[] }
+/** A topic: who reads it (`code`: workers too), and its parts, in order. Index lines live in those sections. */
+interface Topic { code: boolean; parts: readonly Part[] }
 
 const B = (section: string, more: Omit<Part, "doc" | "section"> = {}): Part => ({ doc: "builder", section, ...more });
 const A = (section: string): Part => ({ doc: "authoring", section });
 /** bot-authoring.md's section on events, split: its bullet on several camel bots in one server is `messages`'. */
 const EVENTS = "How events and your writes fit together";
 
-/** Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts). */
+/**
+ * Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts).
+ * A new guide: its text in a section (docs/guides.md's, for text no prompt has), its entry here, and its index line
+ * (INDEX_LINE) under one of its sections' headings. Index lines change no prompt but the index.
+ */
 export const TOPICS = {
-  drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options, preview_data, logs, versions", code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
-  conversation: { when: "which bot a message means, ask_user and unanswered cards, DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
-  module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
-  messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
-  replies: { when: "before replying with more than text: sends, edits, embeds, buttons, selects, forms (modals), layouts (panels), files", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }, { doc: "guides", section: "Chat in DMs" }] },
-  ai: { when: "before using ctx.ai, .decide, .transcribe, .images or .fetch", code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.ai`, `ctx.transcribe`"] }), { doc: "guides", section: "Deciding with ctx.decide: moderation, classifying, routing" }] },
-  agents: { when: "before building a conversation (support, a channel helper) or giving a bot tools: agents", code: true, parts: [B("Agents: conversations with tools")] },
-  storage: { when: "before using ctx.sql or ctx.kv: the API, events as units, SQL rules, limits, errors", code: true, parts: [A("The API"), { doc: "authoring", section: EVENTS, bullets: ["Each handler run", "Messages reach a bot", "**Discord actions are not transactional**"] }, A("Rules for your SQL"), A("Limits")] },
-  schedules: { when: "before acting later or repeating: schedules, alarms, reminders", code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
-  channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
-  moderation: { when: "before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites or the audit log", code: true, parts: [A("Moderation, roles, reactions and members"), { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
-  "join-servers": { when: "before a bot adds people to its servers when they allow it (an authorize link, a join button, a verification gate): own apps only", code: true, parts: [{ doc: "guides", section: "Adding people to servers" }] },
-  "voice-character": { when: "before choosing a realtime provider or a character voice: native voice IDs, display previews, library search ownership", code: true, parts: [{ doc: "guides", section: "Voice characters" }] },
-  voice: { when: "before a bot joins voice channels to talk with people: listen, ctx.voice, its realtime voice model and persona, speech transcripts", code: true, parts: [{ doc: "guides", section: "Talking in voice" }] },
-  "voice-bots": { when: "before building any voice bot (a character, companion, note taker, game host): what to ask, /join and /leave, testing", code: true, parts: [{ doc: "guides", section: "Voice bots: characters, hosts, companions" }] },
-  settings: { when: "before create_bot, update_bot or set_bot_profile: names, descriptions, looks, the made-with line", code: false, parts: [B("Settings", { intro: true, bullets: ["A name with spaces", "A name refused", "`set_bot_profile`", "Camel ends"] })] },
-  installs: { when: "where a bot is: adding it to servers and channels, \"it doesn't get my messages\", who can add it", code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },
-  "own-apps": { when: "the person's own Discord apps: switching, tokens and secrets, Message Content, presence, a broken connection", code: false, parts: [B("Settings", { bullets: ["`switch_app`", "An own-app bot's", "Offer their own Discord app"] }), B("Tokens and other people's text")] },
-  pictures: { when: "before drawing a bot's picture or banner", code: false, parts: [B("Settings", { bullets: ["`draw_picture`", "`set_bot_profile`"] })] },
-  releases: { when: "before publish_bot, rollback_bot, delete_bot, uninstall or remove_app", code: false, parts: [B("Releases wait for the person's click")] },
-  limits: { when: "before saying something can't be done: camel-bots' limits, Discord's, and what bots can do", code: true, parts: [{ doc: "guides", section: "Limits" }] },
-  problems: { when: "when camel-bots itself (not the bot's code) misbehaves, or the person reports a bug: report_issue", code: false, parts: [B("Problems with camel-bots itself")] },
+  drafts: { code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
+  conversation: { code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
+  module: { code: true, parts: [B("The bot module"), { doc: "guides", section: "Module example" }, { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
+  messages: { code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
+  replies: { code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }, { doc: "guides", section: "Chat in DMs" }] },
+  ai: { code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.ai`, `ctx.transcribe`"] }), { doc: "guides", section: "Deciding with ctx.decide: moderation, classifying, routing" }] },
+  games: { code: true, parts: [{ doc: "guides", section: "Game servers" }] },
+  agents: { code: true, parts: [B("Agents: conversations with tools"), { doc: "guides", section: "Agent example" }] },
+  storage: { code: true, parts: [A("The API"), { doc: "guides", section: "Storage calls" }, { doc: "authoring", section: EVENTS, bullets: ["Each handler run", "Messages reach a bot", "**Discord actions are not transactional**"] }, A("Rules for your SQL"), A("Limits")] },
+  webhooks: { code: true, parts: [{ doc: "guides", section: "Inbound webhooks" }] },
+  feeds: { code: true, parts: [{ doc: "guides", section: "Feeds" }] },
+  schedules: { code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
+  channels: { code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
+  moderation: { code: true, parts: [A("Moderation, roles, reactions and members"), { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
+  twitch: { code: true, parts: [B("ctx", { bullets: ["Twitch:"] }), { doc: "guides", section: "Twitch alerts" }] },
+  roblox: { code: true, parts: [B("ctx", { bullets: ["Roblox"] }), { doc: "guides", section: "Roblox" }] },
+  "join-servers": { code: true, parts: [{ doc: "guides", section: "Adding people to servers" }] },
+  "voice-character": { code: true, parts: [{ doc: "guides", section: "Voice characters" }] },
+  voice: { code: true, parts: [{ doc: "guides", section: "Talking in voice" }] },
+  "voice-bots": { code: true, parts: [{ doc: "guides", section: "Voice bots: characters, hosts, companions" }] },
+  settings: { code: false, parts: [B("Settings", { intro: true, bullets: ["A name with spaces", "A name refused", "`set_bot_profile`", "Camel ends"] })] },
+  installs: { code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },
+  "own-apps": { code: false, parts: [B("Settings", { bullets: ["`switch_app`", "An own-app bot's", "Offer their own Discord app"] }), B("Tokens and other people's text")] },
+  pictures: { code: false, parts: [B("Settings", { bullets: ["`draw_picture`", "`set_bot_profile`"] })] },
+  releases: { code: false, parts: [B("Releases wait for the person's click")] },
+  limits: { code: true, parts: [{ doc: "guides", section: "Limits" }, { doc: "guides", section: "Outside APIs and their keys" }] },
+  problems: { code: false, parts: [B("Problems with camel-bots itself")] },
 } as const satisfies Record<string, Topic>;
 export type GuideTopic = keyof typeof TOPICS;
 
@@ -113,10 +128,33 @@ export const GUIDES: Readonly<Record<GuideTopic, string>> = Object.freeze(Object
   Object.entries(TOPICS).map(([name, topic]) => [name, `# ${name}\n\n${(topic.parts as readonly Part[]).map(partText).join("\n\n")}\n`]),
 ) as Record<GuideTopic, string>);
 
-/** The index of topics, one line each: all of them for camel-builder, the ones about code for a worker. */
-export function guideIndex(who: "builder" | "worker"): string {
-  return Object.entries(TOPICS).filter(([, topic]) => who === "builder" || topic.code).map(([name, topic]) => `- \`${name}\`: ${topic.when}`).join("\n");
+/** Index budgets (October 2026: longest line 127, all 2,196 for 27 guides). */
+export const INDEX_LINE_MAX = 130, INDEX_MAX = 2_500;
+
+/**
+ * The index from the docs' index lines: each topic's, in one of its parts' sections, at most INDEX_LINE_MAX characters
+ * as listed and INDEX_MAX in all. A missing, doubled, stray or long line is an error, at load.
+ */
+export function buildGuideIndex(topics: Readonly<Record<string, Topic>>, docs: Readonly<Record<Doc, string>>): Record<"builder" | "worker", string> {
+  const sections = Object.fromEntries(Object.entries(docs).map(([name, text]) => [name, sectionsOf(text)])) as Record<Doc, Map<string, string>>;
+  const lines = Object.entries(topics).map(([name, topic]) => {
+    const texts = new Set(topic.parts.map(part => sections[part.doc].get(part.section) ?? ""));
+    const found = [...texts].flatMap(text => [...text.matchAll(INDEX_LINE)]).filter(match => match[1] === name);
+    if (found.length !== 1) throw new Error(`docs: guide "${name}" has ${found.length} index lines in its sections; it needs one: <!-- index: ${name}: when to read it -->`);
+    const line = `- \`${name}\`: ${found[0][2].trim()}`;
+    if (line.length > INDEX_LINE_MAX) throw new Error(`docs: guide "${name}"'s index line is ${line.length} characters; at most ${INDEX_LINE_MAX}`);
+    return { line, code: topic.code };
+  });
+  const all = Object.values(docs).flatMap(text => [...text.matchAll(INDEX_LINE)].map(match => match[1]));
+  if (all.length !== lines.length) throw new Error(`docs: index lines outside their guide's sections: ${all.filter((name, i) => !Object.hasOwn(topics, name) || all.indexOf(name) !== i).join(", ")}`);
+  const builder = lines.map(({ line }) => line).join("\n");
+  if (builder.length > INDEX_MAX) throw new Error(`docs: the guide index is ${builder.length} characters; at most ${INDEX_MAX}`);
+  return { builder, worker: lines.filter(({ code }) => code).map(({ line }) => line).join("\n") };
 }
+
+const INDEX = buildGuideIndex(TOPICS, RAW);
+/** The index of topics, one line each: all of them for camel-builder, the ones about code for a worker. */
+export const guideIndex = (who: "builder" | "worker"): string => INDEX[who];
 
 /** read_guide's answer: the topic's text; for an unknown one, the index. */
 export function readGuide(topic: string, who: "builder" | "worker" = "builder"): string {

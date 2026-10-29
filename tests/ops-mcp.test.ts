@@ -9,6 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
+import { FetchHosts } from "../src/ops/fetch-hosts.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
 import { DM_KINDS } from "../src/discord/dm-counts.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -351,9 +352,13 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
     runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, people_reached_others_7d: 2,
-    last_event: true, paused: false,
+    last_event: true, paused: false, raised_safety_limits: null,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
+  // A bot whose owner raised its safety limits says which.
+  await db.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, '{"moderationPerMinute": 60, "queue": false, "breaker": {"members": 40}}', $2)`, [mochi.id, EVE.id]);
+  assert.equal(row((await call(access_token, "bots")).structuredContent.rows, "name", "mochi").raised_safety_limits, "60 moderation and role actions a minute, 40 members banned or kicked in 10 minutes");
+  await db.query("delete from bot_safety_limits");
 
   const today = new Date().toISOString().slice(0, 10);
   // Outside the team only: Eve (from reddit), not Miguel nor the reviewer. She managed a server when she signed up.
@@ -889,7 +894,7 @@ test("triage: the agent's status, every problem with its issue and what it will 
   assert.ok(!result.isError, JSON.stringify(result));
   const answer = result.structuredContent;
   assert.deepEqual({ ...answer.summary, ticked_at: null }, {
-    mode: "on", repo: "qaml-ai/camel-bots", digest: "recorded only", ticked_at: null, spend_day: null, breaker: "closed", open_issues: 2, issues: 3,
+    mode: "on", repo: "qaml-ai/camel-bots", digest: "recorded only", ticked_at: null, tick_failure: null, tick_failed_at: null, spend_day: null, breaker: "closed", open_issues: 2, issues: 3,
     pending: 1, dry_run_open: 0, labels_missing: [], thresholds: answer.summary.thresholds,
   });
   assert.equal(typeof answer.summary.thresholds.user_fault_bots, "number");
@@ -1058,4 +1063,28 @@ test("front_door_daily: the front door's views and sign-ins by UTC day and sourc
   assert.ok(Number(limited.headers.get("retry-after")) > 0);
   assert.equal((await count({ event: "view", source: "direct" }, from("203.0.113.78"))).status, 204);
   assert.equal(await directViews(), 22);
+});
+
+
+test("fetch_hosts MCP and ops API show only outside accounts, counts and domains", async () => {
+  const login = await connect(miguel, "/ops/mcp");
+  const counts = new FetchHosts();
+  counts.record("b00000000000000e1", "https://api.example.co.uk/private?key=hidden", { status: 403 });
+  counts.record("b00000000000000e1", "https://www.example.co.uk/other", { status: 200, contentType: "text/html", accept: "application/json" });
+  counts.record("b00000000000000a1", "https://team.example.com/", { status: 500 });
+  await counts.flush(db);
+  const result = await call(login.tokens.access_token, "fetch_hosts", { days: 7 });
+  assert.equal(result.structuredContent.rows.length, 1);
+  const [row] = result.structuredContent.rows;
+  assert.equal(row.domain, "example.co.uk");
+  assert.equal(row.bots, 1); assert.equal(row.owners, 1); assert.equal(row.calls, 2);
+  assert.equal(row.auth, 1); assert.equal(row.auth_rate, 0.5);
+  assert.equal(row.html_for_json, 1); assert.equal(row.html_for_json_rate, 0.5);
+  assert.equal(row.failure_rate, 0.5);
+  assert.doesNotMatch(JSON.stringify(result), /private|hidden|team.example|other/);
+  const api = await page("/api/ops/fetch_hosts?days=7", miguel);
+  assert.equal(api.status, 200);
+  assert.deepEqual(await api.json(), result.structuredContent);
+  const invalid = await call(login.tokens.access_token, "fetch_hosts", { days: 31 });
+  assert.equal(invalid.isError, true);
 });

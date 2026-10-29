@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, findBot, helloParts } from "@/lib/cards";
-import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
+import { type CardKind, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
 import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
@@ -43,6 +43,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   token: TokenCard,
   install: InstallRequestCard,
   secret: SecretRequestCard,
+  botSecret: BotSecretCard,
   hello: HelloCard,
 };
 
@@ -555,6 +556,63 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
         {opened ? (
           <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
             <Dots /> Waiting for Discord…
+          </span>
+        ) : null}
+      </div>
+    </Embed>
+  );
+}
+
+/**
+ * request_bot_secret: an API key or token for a bot's code (ctx.secrets.NAME). The card opens the bot's page (Settings →
+ * Secrets, its form open on the name), where the value is pasted: never here, so it never sits in the chat. The server
+ * answers the call once it's saved there.
+ */
+function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
+  const input = part.state === "input_required" ? part.input : undefined;
+  const url = input?.detail.url;
+  const asked = botSecretRequest(url);
+  const bot = botById(bots, asked?.bot ?? null) ?? findBot(bots, part.args?.bot);
+  const name = asked?.name ?? (typeof part.args?.name === "string" ? part.args.name : "the secret");
+  const { problem, answer } = useAnswer(chat);
+  const [opened, setOpened] = useState(false);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean } | undefined;
+  if (!input) {
+    if (outcome === "done" && data?.done) return <Resolved>{name} is saved{bot ? ` for @${bot.name}` : ""}</Resolved>;
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">{name} not added for now</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || `${name} wasn't added`}</Resolved>;
+    return null;
+  }
+  return (
+    <Embed accent={BLURPLE}>
+      <p className="text-sm font-semibold text-dc-strong">
+        Add <code className="font-mono">{name}</code> for {bot ? <Mention bot={bot} onMention={onMention} /> : "your bot"}
+      </p>
+      <p className="text-[13px] text-muted-foreground">Paste it on its page, in a new tab: it's kept encrypted there and never goes into this chat. This updates once it's saved.</p>
+      <AnswerError input={input} local={problem} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <Button
+          variant="blurple"
+          size="sm"
+          className="px-3.5"
+          disabled={input.answering}
+          onClick={() => {
+            if (url) window.open(url, "_blank", "noopener");
+            setOpened(true);
+          }}
+        >
+          <Lock aria-hidden />
+          Add it on its page
+        </Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
+          Not now
+        </Button>
+        {opened ? (
+          <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+            <Dots /> Waiting for it…
           </span>
         ) : null}
       </div>

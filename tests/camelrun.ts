@@ -73,6 +73,8 @@ export interface FakeAgent {
   connected?: boolean;
   /** How many times POST /v1/agents/:id/abort stopped it. */
   aborts?: number;
+  /** What its last abort did with its background sub-agents: "abort" (camelRun's default) or "keep". */
+  abortedChildren?: "abort" | "keep";
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
   /** Its OpenRouter data policy, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
@@ -274,7 +276,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const generations = new Map<string, number>();
   const volumes = new Map<string, FakeVolume>();
   /** Requests to refuse instead of answering (tests of failures): each refuses the first request it matches. */
-  const faults: Array<{ method: string; path: RegExp; status: number }> = [];
+  const faults: Array<{ method: string; path: RegExp; status: number; code?: string }> = [];
   /**
    * The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made): read by id like any
    * volume, and their files (an attachment, an image it drew) set by tests (`workspace`).
@@ -389,7 +391,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // Every call camel-bots makes is an operator's, with the API key.
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
-    if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
+    if (fault >= 0) { const { status, code } = faults.splice(fault, 1)[0]!; refuse(status, code ?? "injected", `fake camelRun refuses ${method} ${path}`); }
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
     if (path === "/v1/end-user-settings" && method === "PUT") {
@@ -625,6 +627,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {
         agent.aborts = (agent.aborts ?? 0) + 1;
+        agent.abortedChildren = body?.children === "keep" ? "keep" : "abort";
         agent.running = false;
         return [200, { aborted: true }];
       }
@@ -899,7 +902,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     /** Charge `micro` (raw cost) to a person's bucket, as a model call would (on the day of `at`, now by default): its allowance first, then their balance at the markup. */
     charge: (subject: string, bucket: string, micro: number, at?: number) => charge(subject, bucket, micro, "test", at),
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
-    fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
+    fail: (method: string, path: RegExp, status = 500, code?: string) => { faults.push({ method, path, status, ...(code ? { code } : {}) }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */
     down: (method: string, path: RegExp, status = 503) => { for (let attempt = 0; attempt < 100; attempt++) faults.push({ method, path, status }); },
     /** Refuse nothing any more. */

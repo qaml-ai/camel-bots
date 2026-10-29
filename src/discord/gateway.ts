@@ -280,7 +280,9 @@ export class Shard extends EventEmitter {
         if (payload.t === "READY" || payload.t === "RESUMED") {
           this.#clearHandshake();
           this.#live = true;
-          if (this.#presenceUnsent && this.#presence) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
+          // A RESUME carries no presence: the session shows what was last sent on it, by this process or by the one
+          // that handed it over (which may not have sent a change made meanwhile), so a resumed one is sent it again.
+          if (this.#presence && (this.#presenceUnsent || payload.t === "RESUMED")) this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(this.#presence) });
           this.#presenceUnsent = false;
         }
         if (payload.t === "READY") {
@@ -564,6 +566,9 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * changed (`rolesChanged`: a name or a persona's webhook Discord refused is tried again). Purchases (ENTITLEMENT_* and
  * SUBSCRIPTION_*) go to `purchases`.
  */
+/** How recent a GUILD_CREATE's `joined_at` is when the app has just joined the server (`gatewayHandler`'s `joined`). */
+export const JOINED_MS = 10 * 60_000;
+
 export function gatewayHandler(options: {
   directory: BotDirectory;
   dispatch(event: BotEvent): void | Promise<void>;
@@ -609,6 +614,12 @@ export function gatewayHandler(options: {
    * lease). Without it (CREDIT_SKUS unset) they are dropped.
    */
   purchases?: (type: string, data: unknown) => Promise<unknown>;
+  /**
+   * The app just joined a server (a GUILD_CREATE whose `joined_at` is under `JOINED_MS` old, not a new session's):
+   * its bots bound there before it was in get their commands now. Each one's release or binding tried, and Discord
+   * refused them (Missing Access) while the app wasn't there, and nothing else would try again.
+   */
+  joined?: (guild: Snowflake) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -711,8 +722,11 @@ export function gatewayHandler(options: {
       }
       if (!guild) return Promise.resolve();
       const { id, name, details, visibility } = guild;
+      const fresh = type === "GUILD_CREATE" && details.joinedAt !== undefined && Date.now() - details.joinedAt.getTime() < JOINED_MS;
       // A new session's GUILD_CREATE: role changes made while it was away may never come.
-      return installed(id, name, details).then(() => seen(visibility)).catch(onError).then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined));
+      return installed(id, name, details).then(() => seen(visibility)).catch(onError)
+        .then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined))
+        .then(() => (fresh && options.joined ? Promise.resolve(options.joined(id)).catch(onError) : undefined));
     }
     const run = async () => {
       switch (type) {

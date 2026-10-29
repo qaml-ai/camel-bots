@@ -27,6 +27,7 @@ export * from "./made-with-off.ts";
 export * from "./messages.ts";
 export * from "./modals.ts";
 export * from "./personas.ts";
+export * from "./presences.ts";
 export * from "./pg-directory.ts";
 export * from "./rest.ts";
 export * from "./server-events.ts";

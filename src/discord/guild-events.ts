@@ -16,7 +16,7 @@
 import type { BotManifest, MemberEvent, MessageDeletedEvent, MessageEditedEvent, ReactionEvent, Snowflake } from "../types.ts";
 import { person, type RawMember, type RawMessage, type RawUser } from "./api.ts";
 import { hears, type BotDirectory, type BotProfile } from "./directory.ts";
-import { attachmentsOf } from "./messages.ts";
+import { attachmentsOf, embedsOf } from "./messages.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -86,9 +86,10 @@ function changeEvent(bot: string, type: keyof typeof MESSAGE_CHANGE_TYPES, raw: 
     const edited = message.edited_timestamp ? Date.parse(message.edited_timestamp) : NaN;
     if (!message.author || message.author.bot || message.webhook_id || message.author.id === appUserId || !(Math.abs(now - edited) <= EDIT_FRESH_MS)) return null;
     const attachments = attachmentsOf(message);
+    const embeds = embedsOf(message);
     return {
       kind: "messageEdited", bot, guild: raw.guild_id, channel: raw.channel_id, user: person(message.author, message.member, raw.guild_id), at: now,
-      message: { id: message.id, content: message.content ?? "", editedAt: edited, ...(attachments.length ? { attachments } : {}) },
+      message: { id: message.id, content: message.content ?? "", editedAt: edited, ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}) },
     };
   }
   const deleted = raw as RawMessageDelete;

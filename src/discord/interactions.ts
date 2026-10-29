@@ -16,7 +16,7 @@
 import type { KeyObject } from "node:crypto";
 import type { BotModal, CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
-import { deniedCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
+import { deniedCommand, findCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -255,11 +255,13 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
 
 /**
  * Whether an interaction ran through the user's own install of the app, not one where it ran (Discord names only the
- * user's install, "1", among the installs that let it run): a server the app isn't in, another DM or a group DM.
+ * user's install, "1", among the installs that let it run): a server the app isn't in, another DM or a group DM. Never
+ * the DM with the app's own bot (context 1): the app is there whichever installs Discord names (a tap on a button the
+ * bot sent there can name only the user's), and its handler may do all it can elsewhere.
  */
 export const byUserInstall = (interaction: RawInteraction) => {
   const owners = interaction.authorizing_integration_owners;
-  return !!owners && owners["1"] !== undefined && owners["0"] === undefined;
+  return !!owners && owners["1"] !== undefined && owners["0"] === undefined && interaction.context !== 1;
 };
 
 /**
@@ -292,21 +294,35 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const manifest = read && (await directory.manifest(bot.id));
     const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
-    if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
+    if (!read || !manifest || !command) {
+      // A command Discord still shows that the release doesn't have: a guild command is never camel's (an own app's are
+      // global), so one there was registered by other code with the app's token, and stays beside camel's.
+      console.log(JSON.stringify({
+        type: "app_command_unknown", bot: bot.id, command: interaction.data?.name ?? null, group: read?.group ?? null, released: !!manifest,
+        registered: interaction.data?.guild_id ? "guild" : "global",
+      }));
+      return { ok: false, message: NOT_AVAILABLE };
+    }
     // Through someone's own install only a command that says so (`userInstall`), and in a DM only one that says so
     // (`dms`, or `userInstall`, which is in DMs too), whatever Discord still has registered.
     if (base.context === "user" && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };
     if (!interaction.guild_id && command.dms !== true && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };
     const denied = deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
-    if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
+    if (command.modal) return opened(modalCustomId(bot.id, command.name, command.group), commandModal(manifest, command.modal));
     const resolved = readResolved(interaction.data?.resolved, interaction.guild_id);
-    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options, ...(resolved ? { resolved } : {}) } };
+    return {
+      ok: true,
+      event: {
+        kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, ...(read.group ? { group: read.group } : {}),
+        options: read.options, ...(resolved ? { resolved } : {}),
+      },
+    };
   }
   const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
   if (modal) {
     if (modal.bot !== bot.id) return { ok: false, message: NOT_OURS };
-    return commandSubmit(directory, bot.id, base, interaction, modal.command);
+    return commandSubmit(directory, bot.id, base, interaction, modal.command, modal.group);
   }
   const customId = interaction.data?.custom_id ?? "";
   const owner = parseFormCustomId(customId)?.bot ?? parseCustomId(customId)?.bot;
@@ -338,11 +354,11 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
     const denied = command && deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
-    if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
+    if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name, command.group), commandModal(manifest, command.modal));
     const resolved = readResolved(interaction.data.resolved, interaction.guild_id);
     const event: CommandEvent = {
-      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options,
-      ...(resolved ? { resolved } : {}),
+      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, ...(sub.group ? { group: sub.group } : {}),
+      options: sub.options, ...(resolved ? { resolved } : {}),
     };
     return { ok: true, event };
   }
@@ -351,7 +367,7 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
   if (modal) {
     const bot = await directory.bot(modal.bot);
     if (!bot || (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id))) return { ok: false, message: NOT_AVAILABLE };
-    return commandSubmit(directory, bot.id, base, interaction, modal.command);
+    return commandSubmit(directory, bot.id, base, interaction, modal.command, modal.group);
   }
 
   const customId = interaction.data?.custom_id ?? "";
@@ -392,13 +408,17 @@ function opened(customId: string, modal: BotModal | undefined): Routed {
   }
 }
 
-/** A command's form, submitted: private when the command is; refused to whoever may no longer use it. */
-async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string): Promise<Routed> {
-  const command = (await directory.manifest(bot))?.commands?.find((c) => c.name === name);
+/**
+ * A command's form, submitted: private when the command is; refused to whoever may no longer use it. Its event's
+ * customId is the command's name, and `group` its group's.
+ */
+async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string): Promise<Routed> {
+  // A form opened before its id had the group names the command by name alone.
+  const command = findCommand((await directory.manifest(bot))?.commands, name, group, true);
   const denied = command && deniedCommand(command, interaction.member);
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
-  return { ok: true, event: { kind: "interaction", bot, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...values } };
+  return { ok: true, event: { kind: "interaction", bot, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
 }
 
 /**

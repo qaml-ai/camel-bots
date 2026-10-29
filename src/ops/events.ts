@@ -226,6 +226,7 @@ export async function forgetEventMembers(db: Db, options: { batch?: number; maxB
 
 /** A request path as a route: ids and numbers become `:id`, so 5xx group by route. */
 export function routeOf(path: string): string {
+  if (path.startsWith("/hooks/")) return "/hooks/:bot/:name/:token";
   return path.split("?")[0].split("/").map(part =>
     /^\d+$/.test(part) || /^[A-Za-z0-9_-]{16,}$/.test(part) || /^b[0-9a-f]{8,}$/.test(part) ? ":id" : part).join("/").slice(0, 120);
 }

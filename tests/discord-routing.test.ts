@@ -6,6 +6,7 @@ import type { RawMessage } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
+import { fetchedMessage } from "../src/discord/manage.ts";
 
 const APP_USER = "999000000000000001";
 const GUILD = "100000000000000001";
@@ -337,6 +338,33 @@ test("attachments: a message's files reach its bots, a voice message's recording
   assert.deepEqual(plain.message.attachments!.map(a => [a.name, a.contentType, a.voice]), [["song.mp3", "audio/mpeg", undefined], ["notes", null, undefined]]);
   const [none] = await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL, attachments: [] }));
   assert.equal("attachments" in none.message, false);
+});
+
+test("embeds: a message's embeds reach its bots in a sent embed's shape, with author and time; empty parts left out", async () => {
+  const d = await directory();
+  const embeds = [
+    {
+      type: "rich", title: "Giveaway", description: "Win a prize", url: "https://example.com/g", color: 0x5865f2, timestamp: "2026-10-25T10:00:00.000Z",
+      fields: [{ name: "Prize", value: "Nitro", inline: true }, { name: "Ends", value: "Friday", inline: false }], footer: { text: "Good luck", icon_url: "https://x/i.png" },
+      image: { url: "https://cdn.example.com/a.png", proxy_url: "https://media/a.png", width: 10, height: 10 }, thumbnail: { url: "https://cdn.example.com/t.png" },
+      author: { name: "Host", url: "https://example.com/host", icon_url: "https://x/a.png" },
+    },
+    { type: "link", url: "https://example.com/page", title: "A page", provider: { name: "Example" } },
+    { type: "rich", footer: { text: "" }, fields: [] },
+  ];
+  const [event] = await routeMessage(d, APP_USER, message("look", { channel_id: GENERAL, embeds }));
+  assert.deepEqual(event.message.embeds, [
+    {
+      title: "Giveaway", description: "Win a prize", url: "https://example.com/g", color: 0x5865f2, fields: [{ name: "Prize", value: "Nitro", inline: true }, { name: "Ends", value: "Friday" }],
+      footer: { text: "Good luck" }, image: { url: "https://cdn.example.com/a.png" }, thumbnail: { url: "https://cdn.example.com/t.png" },
+      author: { name: "Host", url: "https://example.com/host" }, timestamp: "2026-10-25T10:00:00.000Z",
+    },
+    { url: "https://example.com/page", title: "A page" },
+  ]);
+  const [none] = await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL }));
+  assert.equal("embeds" in none.message, false);
+  // Read back, the same (fetchMessages).
+  assert.deepEqual(fetchedMessage({ ...message("look", { channel_id: GENERAL, embeds: embeds.slice(1) }), timestamp: "2026-10-25T10:00:00.000Z" }).embeds, [{ url: "https://example.com/page", title: "A page" }]);
 });
 
 test("a channel a bot made is its own: every message there (and in its threads) reaches it, and only it; addressing another bot still works", async () => {

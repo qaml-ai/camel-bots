@@ -186,7 +186,7 @@ function Page({ bot }: { bot: Bot }) {
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
           <TabsContent value="settings">
-            <SettingsPanel bot={bot} onSwitchApp={() => setSwitching(true)} />
+            <SettingsPanel bot={bot} onSwitchApp={() => setSwitching(true)} secret={search.secret} />
           </TabsContent>
         </Tabs>
       </main>

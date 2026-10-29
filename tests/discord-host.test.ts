@@ -429,3 +429,20 @@ test("finalize reports an interaction's webhook Discord never knew", async () =>
   assert.equal(reported[0]!.call, "finalize");
 });
 
+
+test("a Discord call that would wait on a rate limit into the event's last 5 s fails at once, so the handler can still answer", async () => {
+  fake.handler = () => ({ headers: { "x-ratelimit-bucket": "send", "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "3" }, body: { id: snowflake() } });
+  const own = new DiscordRest({ token: "t", baseUrl: fake.url });
+  const event = messageEvent();
+  // 6 s left: waits may end 1 s from now.
+  const h = new DiscordBotHost({ rest: own, applicationId: APP, directory, limiter: new SendLimiter(), event, deadline: Date.now() + 6_000 });
+  await h.send(BOUND, "first");
+  const t0 = Date.now();
+  await assert.rejects(h.send(BOUND, "second"), (e: unknown) => /rate limited for \d+ ms: not waited for, as the event would end first/.test((e as Error).message));
+  assert.ok(Date.now() - t0 < 500, "failed at once");
+  assert.equal(fake.requests.filter(r => r.method === "POST").length, 1);
+  // Time enough: it waits for the reset, as before.
+  const roomy = new DiscordBotHost({ rest: own, applicationId: APP, directory, limiter: new SendLimiter(), event, deadline: Date.now() + 30_000 });
+  await roomy.send(BOUND, "third");
+  assert.equal(fake.requests.filter(r => r.method === "POST").length, 2);
+});

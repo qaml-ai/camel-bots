@@ -7,7 +7,7 @@ import type {
   AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -88,6 +88,10 @@ export interface Api {
   bot(id: string): Promise<Bot>;
   createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
+  webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
+  rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
+  /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */
+  setSafetyLimits(id: string, limits: SafetyLimits): Promise<Bot>;
   deleteBot(id: string): Promise<void>;
   /** A new bot's idea, from a link (`/new?idea=<id>`). */
   idea(id: string): Promise<Idea>;
@@ -127,8 +131,10 @@ export interface Api {
   versionFile(id: string, version: number, path: string): Promise<string>;
   /** A zip of the version's files. */
   versionDownloadUrl(id: string, version: number): string;
-  /** Releases a version, or bundles the draft into a new one when none is given. */
-  release(id: string, version?: number): Promise<Version>;
+  /** Releases a version, or bundles the draft into a new one when none is given; `label` names it ("1.1"). */
+  release(id: string, version?: number, label?: string): Promise<Version>;
+  /** Gives a version a label ("1.1"), or takes it off (null): 409 label_taken when another version has it. */
+  labelVersion(id: string, version: number, label: string | null): Promise<Version>;
   /** Releases a new version made from `version`'s code, which becomes the builder's code too. */
   rollback(id: string, version: number): Promise<Version>;
 
@@ -149,10 +155,17 @@ export interface Api {
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
   /**
-   * Show its "Made with camelAI" line, or take it off (paid credits): off costs 100 credits every 30 days without
-   * camelBot Plus, the first now (402 credits_short when there aren't enough); 503 credits_unavailable while they're off.
+   * Show its "Made with camelAI" line, or take it off (paid credits): off is free on up to 3 bots with camelBot Plus,
+   * else 100 credits every 30 days, the first now (402 credits_short when there aren't enough); 503
+   * credits_unavailable while they're off. `expect`: the price the page showed for off (the bot's `madeWith.price`); another price
+   * now is 409 price_changed, with nothing charged.
    */
-  setMadeWith(id: string, shown: boolean): Promise<Bot>;
+  setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
+  /** Its secrets (ctx.secrets): names only. */
+  botSecrets(id: string): Promise<BotSecrets>;
+  /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
+  setBotSecret(id: string, name: string, value: string): Promise<BotSecret>;
+  removeBotSecret(id: string, name: string): Promise<void>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   /** Out of a channel, or (`channelId` "all") out of the server where it hears every channel. */

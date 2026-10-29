@@ -6,6 +6,7 @@ import { FRONT_DOOR_EVENTS, FRONT_DOOR_SOURCES } from "../shared/front-door.ts";
 import { COMMUNITY_CARD_ACTIONS, COMMUNITY_CARD_DAYS } from "./community-card.ts";
 import { ANNOUNCEMENT_ACTIONS, ANNOUNCEMENTS } from "../shared/announcements.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice as isBotVoice } from "../shared/voices.ts";
+import { SAFETY_CEILING, SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, type SafetyKind } from "../shared/safety-limits.ts";
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { HANDLERS } from "../types.ts";
 
@@ -172,13 +173,35 @@ export const BotApp = z.object({
 /** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */
 export const MadeWith = z.object({
   shown: z.boolean().describe(`Its About me ends with "${MADE_WITH_LINE}" in Discord`),
-  why: z.enum(["plan", "paid", "shown", "short"]).describe("plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"),
+  why: z.enum(["plan", "paid", "shown", "short", "paying"]).describe("plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"),
   until: z.string().nullable().describe("ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null"),
+  plan: z.object({
+    used: z.number().int().describe("How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"),
+    of: z.number().int().describe("How many it covers at most"),
+  }).nullable().describe("With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan"),
+  price: z.union([z.literal(0), z.literal(100)]).describe("What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"),
   storeUrl: z.string().describe("Where credits and camelBot Plus are sold (Discord's store page)"),
 }).meta({ id: "MadeWith" });
 export const SetMadeWith = z.object({
-  shown: z.boolean().describe("false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund)"),
+  shown: z.boolean().describe("false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
+  expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
 }).meta({ id: "SetMadeWith" });
+
+/** A limit an owner can set: a whole number from its default to SAFETY_CEILING times it. */
+const safetyLimit = (defaultValue: number, what: string) =>
+  z.number().int().min(defaultValue).max(defaultValue * SAFETY_CEILING).describe(`${what}: ${defaultValue} (the default) to ${defaultValue * SAFETY_CEILING}`);
+export const SafetyLimitsInput = z.object({
+  moderationPerMinute: safetyLimit(SAFETY_DEFAULTS.moderationPerMinute, SAFETY_LABELS.moderationPerMinute),
+  queue: z.boolean().describe("Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once"),
+  breaker: z.object(Object.fromEntries(SAFETY_KINDS.map(kind => [kind, safetyLimit(SAFETY_DEFAULTS.breaker[kind], `The moderation breaker's limit: ${SAFETY_LABELS[kind]}`)])) as Record<SafetyKind, z.ZodNumber>),
+}).meta({ id: "SafetyLimitsInput", description: "Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults" });
+export const BotSafetyLimits = SafetyLimitsInput.extend({
+  setBy: z.string().describe("The user who set them (the bot's owner)"),
+  setAt: z.string().describe("ISO 8601"),
+}).meta({ id: "BotSafetyLimits" });
+
+export const Webhook = z.object({ name: z.string(), url: z.string() }).meta({ id: "Webhook" });
+export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) }).meta({ id: "NewWebhook" });
 
 export const Bot = z.object({
   id: z.string(),
@@ -201,6 +224,7 @@ export const Bot = z.object({
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
   madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
+  safetyLimits: BotSafetyLimits.optional().describe("The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
@@ -258,6 +282,8 @@ export const FileContent = z.object({ path: z.string(), content: z.string() }).m
 
 export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
+  webhooks: z.array(z.object({ name: z.string() })).optional(),
+  feeds: z.array(z.object({ url: z.string(), name: z.string().optional() })).optional(),
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
 }).loose().meta({ id: "Manifest" });
 export const CheckResult = z.object({
@@ -265,17 +291,20 @@ export const CheckResult = z.object({
   handlers: z.array(z.enum(HANDLERS)).optional()
     .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
-  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it"),
+  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it"),
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"]),
+  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]),
   emoji: z.string().max(100).optional().describe("reaction: the emoji (\"✅\", or <:name:id>)"),
-  action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move"),
+  action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline"),
   auditAction: z.string().max(32).optional().describe("audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)"),
+  webhook: z.string().max(64).optional().describe("webhook: the hook's name"),
+  headers: z.record(z.string(), z.string()).optional().describe("webhook: the test POST's headers (a signature to check)"),
+  feed: z.string().max(2048).optional().describe("feed: public HTTPS URL; fires its latest item as a fake event"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
-  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data"),
-  command: z.string().max(32).optional().describe("command: the subcommand's name"),
+  content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default); erlc: a command run in the ER:LC server (\":h hi\"; else action join or leave)"),
+  command: z.string().max(65).optional().describe("command: the command's name, or its group and name (\"giveaway create\"); a command's form: customId so"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
   values: z.array(z.string()).optional().describe("interaction: a select's values; a form a select opened (modal): what was chosen"),
@@ -290,6 +319,7 @@ export const PreviewRequest = z.object({
   as: z.enum(["alex", "sam", "pip"]).optional().describe("Say it as someone else in the server, not the bot's owner; pip: another camel bot (a message only), which reaches only a bot with hearBots"),
   depth: z.number().int().min(1).max(10).optional().describe("A message as pip: how far down a chain of bots answering bots it is (1 by default); camel delivers none of depth 3 or more"),
   channel: z.enum(["try", "general"]).optional().describe("In the test channel's other channel (#general), not its own"),
+  userInstall: z.boolean().optional().describe("command, interaction: as from someone's own install of the bot's app (\"Add to my apps\") where the app isn't: event.context \"user\" (an own-app bot's userInstall commands)"),
 }).meta({ id: "PreviewRequest" });
 
 export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
@@ -312,9 +342,9 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     emoji: z.string().optional().describe("reaction: its emoji"),
-    action: z.enum(["add", "remove", "join", "leave", "move"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move"),
+    action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline"),
     auditAction: z.string().optional().describe("audit: what the entry did"),
     content: z.string().optional(), command: z.string().optional(),
     options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
@@ -328,11 +358,14 @@ export const PreviewRun = z.object({
     })).optional().describe("A message's files, or a command's attachment options', as the bot got them"),
     replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
     depth: z.number().optional().describe("A message as Pip (another camel bot): its chain depth"),
+    userInstall: z.boolean().optional().describe("command, interaction: as from someone's own install of its app (\"Add to my apps\")"),
     fields: z.record(z.string(), z.string()).optional().describe("interaction: a form, submitted"),
     selected: z.record(z.string(), z.array(z.string())).optional().describe("interaction: a form's selects and checkbox groups"),
     checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes"),
     modal: z.string().optional().describe("interaction: the manifest modal a button opened"),
     as: z.string().optional().describe("Who said it, when not the owner"), channel: z.string().optional().describe("Where, when not the test channel's own"),
+    webhook: z.string().optional(),
+    feed: z.string().optional().describe("feed: the feed whose latest item ran"),
     schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
     auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
     agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),
@@ -378,14 +411,20 @@ export const VoiceTestHeard = z.object({
 }).meta({ id: "VoiceTestHeard" });
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
-  version: z.number().int(), createdAt: z.string().describe("ISO 8601"),
+  version: z.number().int(), label: z.string().nullable().describe("Its label (\"1.1\", \"2.0-beta\"), shown beside its number; null without one"),
+  createdAt: z.string().describe("ISO 8601"),
   released: z.boolean().describe("Whether it is the version the bot runs now"), manifest: ManifestSummary,
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
   warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),
 }).meta({ id: "Version" });
-export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
+const versionLabel = z.string().describe("Letters, digits, \".\", \"-\", \"_\" or \"+\", 1 to 20, starting with a letter or digit, not only digits (src/shared/version-label.ts); unique per bot, ignoring case");
+export const Release = z.object({
+  version: z.number().int().positive().optional(),
+  label: versionLabel.optional().describe("A label for the version released (400 when it isn't one, 409 label_taken when another version has it)"),
+}).meta({ id: "Release" });
+export const VersionLabel = z.object({ label: versionLabel.nullable().describe("The label, or null to take it off") }).meta({ id: "VersionLabel" });
 
 export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
 export const NextSteps = z.object({
@@ -471,6 +510,7 @@ export const DiscordApp = z.object({
   serverMembers: z.boolean().describe("Whether the Server Members intent is on (members joining and leaving, for bots with `members`)"),
   interactionsUrl: z.string().describe("Its Interactions Endpoint URL, which camel set"),
   installUrl: z.string().describe("Adds its bot to a server"),
+  userInstallUrl: z.string().optional().describe("\"Add to my apps\": adds the app to someone's own account, when its bot's live release has a userInstall command"),
   portalUrl: z.string().describe("Its Bot page in Discord's developer portal"),
   clientSecret: z.boolean().describe("Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot"),
   oauthPortalUrl: z.string().describe("Its OAuth2 page in Discord's developer portal (the client secret, and Redirects)"),
@@ -489,10 +529,11 @@ const botToken = z.string().trim().min(1).max(200);
 export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
 export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
+  liveLabel: z.string().nullable().describe("The live version's label, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
-  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite)"),
+  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"]), added: z.boolean().describe("Not in the live version") }))
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets), manageExpressions (makes and deletes its servers' emojis and stickers; Create Expressions and Manage Expressions), pins (pins and unpins messages in its channels; Pin Messages), scheduledEvents (makes scheduled events in its servers, and changes and deletes its own; Create Events), manageEvents (changes and deletes anyone's scheduled events in its servers; Manage Events)"),
   commands: z.object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .describe("Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"),
 }).meta({ id: "BotChanges" });
@@ -510,6 +551,16 @@ export const BotReach = z.object({
     grantUrl: z.string().describe("Discord's screen that grants them, for someone who manages the server"),
   })).describe("For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels"),
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
+export const BotSecret = z.object({
+  name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
+  updatedAt: z.string().describe("When its value was last set"),
+}).meta({ id: "BotSecret" });
+export const BotSecrets = z.object({
+  secrets: z.array(BotSecret).describe("Names only: a value is never sent back"),
+  max: z.number().int().describe("The most a bot may have"),
+  available: z.boolean().describe("false: this server has no vault to keep secrets in"),
+}).meta({ id: "BotSecrets" });
+export const SetBotSecret = z.object({ value: z.string().min(1).max(2_000).describe("The API key or token; one line, kept encrypted") }).meta({ id: "SetBotSecret" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({

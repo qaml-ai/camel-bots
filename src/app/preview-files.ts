@@ -24,7 +24,7 @@ export interface PreviewFile {
 }
 
 /** What a browser may show on our origin; anything else is served as a download, as bytes. */
-const SHOWN = /^(image\/(png|jpeg|gif|webp)|audio\/[\w.+-]+|video\/(mp4|webm)|text\/plain)$/;
+const SHOWN = /^(image\/(png|jpeg|gif|webp)|audio\/[\w.+-]+|video\/(mp4|webm|quicktime)|text\/plain)$/;
 const ID = /^pf_[0-9a-f]{32}$/;
 
 export class PreviewFiles {

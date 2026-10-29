@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { Agents, InputRequired, endUserCredit, publishTool, schema, tool, type AgentInput, type CreditReason, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
@@ -21,12 +20,12 @@ import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
-import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
+import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, guideDoc, readGuide, type PromptMode } from "./guides.ts";
 import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { crowdWarnings, type Bots, type DeletedBot } from "./bots.ts";
+import { type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
@@ -35,7 +34,7 @@ import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { CREDIT_DAILY_LIMIT, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
-import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS } from "../app/credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
 import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
@@ -43,6 +42,7 @@ import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
+import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secrets.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 
@@ -53,26 +53,32 @@ import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
  * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
 export const BUILDER_INSTRUCTIONS = [
-  readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
-  readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  guideDoc("builder.md"),
+  guideDoc("bot-authoring.md"),
   // The SDK's version (src/api/sdk-version.ts): a new one is a new revision, applied to live builders.
   `${SDK_LINE}\n`,
 ].join("\n");
 /** The prompt's line on web_search and web_fetch: left out with them (BUILDER_WEB=off). */
 const WEB_LINE = /^- Unsure of an outside API or fact: `web_search`.*\n/m;
 if (!WEB_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no web_search line");
-/** The full prompt, with or without its web line. */
-export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+/** The prompt's line on Twitch: left out where Twitch isn't set up (src/app/twitch.ts). */
+const TWITCH_LINE = /^- Twitch: .*\n/m;
+if (!TWITCH_LINE.test(BUILDER_INSTRUCTIONS)) throw new Error("docs/builder.md has no Twitch line");
+/** The full prompt, with or without its web line and its Twitch line. */
+export const builderInstructions = (web: boolean, twitch = true) => {
+  const prompt = web ? BUILDER_INSTRUCTIONS : BUILDER_INSTRUCTIONS.replace(WEB_LINE, "");
+  return twitch ? prompt : prompt.replace(TWITCH_LINE, "");
+};
 /**
- * docs/builder.md's words that the made-with line can't be turned off ("Settings", in the full prompt and the
- * `settings` guide): true while paid credits are off. While they're on (BuilderConfig.madeWithOff), MADE_WITH_SWITCH
- * says how it can be instead (src/app/made-with-off.ts).
+ * docs/builder.md's words that the made-with line is always there ("Settings", in the full prompt and the `settings`
+ * guide): true while paid credits are off. While they're on (BuilderConfig.madeWithOff), MADE_WITH_SWITCH says how it
+ * can come off instead (src/app/made-with-off.ts). The line itself is part of the match, so no other "(always)" changes.
  */
-const MADE_WITH_FIXED = "(it can't be turned off)";
-if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line can't be turned off");
-export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and it's free on all their bots with camelBot Plus)`;
+export const MADE_WITH_FIXED = `"${MADE_WITH_LINE}" (always)`;
+if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line is always there");
+export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
 /** A prompt's or guide's text, saying how the made-with line comes off while paid credits are on. */
-export const withMadeWithSwitch = (text: string, on: boolean) => on ? text.replaceAll(MADE_WITH_FIXED, MADE_WITH_SWITCH) : text;
+export const withMadeWithSwitch = (text: string, on: boolean) => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${MADE_WITH_SWITCH}`) : text;
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
@@ -151,6 +157,8 @@ export interface BuilderConfig {
    * and facts. On unless false.
    */
   web?: boolean;
+  /** Twitch for bots is set up here (src/app/twitch.ts): the prompt keeps its line on it, else leaves it out. */
+  twitch?: boolean;
   /** A bot's hello at its go-live (src/api/first-users.ts): post_hello, and request_install's offer of it. */
   firstUsers?: FirstUsers;
 }
@@ -209,6 +217,17 @@ export const creditsNote = (applicationId: string, free: { builderUsd: number; b
 
 /** Why a message isn't taken now (Builder.admit): the words for the person, and why camelRun's credit stops it (null: the rate). */
 export interface Refusal { text: string; credit: CreditReason | null }
+
+/**
+ * The chat handler's fetch: its stop (POST /v1/agents/:id/abort, which the handler sends with no options) ends
+ * camel-builder's reply only, with `children: "keep"`. Its workers (work_on_bot's sub-agents) go on, each with its own
+ * Stop (/api/builder/workers/:agent/stop), and their notifications reach camel-builder as they would have.
+ */
+export const keepWorkers = (doFetch: typeof globalThis.fetch): typeof globalThis.fetch => (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (init?.method !== "POST" || !/\/v1\/agents\/[^/]+\/abort$/.test(new URL(url).pathname)) return doFetch(input, init);
+  return doFetch(input, { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body ?? "{}")), children: "keep" }) });
+};
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";
@@ -495,7 +514,7 @@ export class Builder {
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
-      ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
+      fetch: keepWorkers(config.camelRun.fetch ?? globalThis.fetch.bind(globalThis)),
       authorize: async request => {
         const session = await this.config.auth.session(request);
         if (!session) return null;
@@ -738,7 +757,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts())}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web, this.config.twitch === true), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts())}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -1723,6 +1742,43 @@ export class Builder {
     throw new Error("No client secret was added: the person closed the card first");
   }
 
+  /**
+   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it (a url input at that bot's page
+   * for that name) is answered as the owner, so it goes on. Whether one was.
+   */
+  async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
+    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
+    if (!row) return false;
+    const page = secretPageUrl(this.config.publicUrl, bot, name);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    if (!input) return false;
+    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    return true;
+  }
+
+  /**
+   * request_bot_secret: a card (a link in a DM) to the bot's page, where the owner adds the secret: its value goes to
+   * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
+   * call made again says so. One set already is done at once, unless `replace` asks for a new value.
+   */
+  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; replace?: boolean | undefined }, context: ToolContext) {
+    const { bots } = this.config;
+    const problem = secretNameProblem(args.name);
+    if (problem) throw new Error(problem);
+    const found = await this.botFor(caller.owner, args.bot);
+    const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
+    if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
+    const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
+    if (!args.replace && secrets.some(secret => secret.name === args.name)) return { done: true, name: args.name };
+    if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
+      throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
+    }
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name), `Add ${args.name} for @${found.name}`);
+    if (await set()) return { done: true, name: args.name };
+    if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    throw new Error(`${args.name} wasn't added: the person closed the card first`);
+  }
+
   /** An install request's link: Discord's one screen for its bot, which answers the request once the bot is in. */
   private installPage(bot: string, id: string) {
     return new URL(`/bots/${encodeURIComponent(bot)}/add?request=${encodeURIComponent(id)}`, this.config.publicUrl).toString();
@@ -1916,8 +1972,8 @@ export class Builder {
       await mountDraft(this.lockedMounts, agent, volume);
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
-    const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
-    return { bot, ...glance, status: listed.status, ...notAddedOf(listed), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+    const [glance, [listed], secrets, webhooks] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), this.config.bots.secretNames([bot.id]), this.config.bots.webhooks.list(bot.id)]);
+    return { bot, ...glance, ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
   }
 
   /**
@@ -2097,6 +2153,16 @@ export class Builder {
     if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
     const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
+  }
+
+  /** For publish_bot's result: a bot on its own app released with a `userInstall` command, its "Add to my apps" link. */
+  private async addToMyApps(bot: string): Promise<{ userInstallUrl?: string; userInstall?: string }> {
+    const link = await Promise.resolve().then(() => this.config.bots.userInstallLink(bot)).catch(() => null);
+    return link ? {
+      userInstallUrl: link,
+      userInstall: "Its userInstall commands are in its app's \"Add to my apps\" now: give the person userInstallUrl, which adds the app to " +
+        "anyone's own account; they then use those commands in any server or DM (Discord can take a minute to show them)",
+    } : {};
   }
 
   /**
@@ -2383,17 +2449,19 @@ export class Builder {
         },
       }),
       list_bots: tool({
-        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
+          const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).map(entry => entry.id));
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               ...notAddedOf(entry),
+              ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
               open: typeof open === "object" && entry.id === open.id,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
@@ -2402,7 +2470,7 @@ export class Builder {
         },
       }),
       open_bot: tool({
-        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status and its own Discord app. check, save and preview work on the open bot only.`,
+        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app and its secrets' names. check, save and preview work on the open bot only.`,
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
@@ -2412,13 +2480,13 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after).`,
+        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after). A notification with status aborted is a stop (the person's Stop, or yours), not a failure: don't report it.`,
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
-        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx and ctx.voice), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
+        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
         input: schema.Object({ part: schema.Optional(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
@@ -2466,7 +2534,7 @@ export class Builder {
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
           const { draft, handlers, manifest } = checked!;
-          const warnings = [...(checked!.warnings ?? []), ...crowdWarnings(handlers, draft.files, await bots.channelCompany(found.id))];
+          const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
           const saved = await bots.saveDraft(found.id, draft.files, version);
           return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
@@ -2476,14 +2544,17 @@ export class Builder {
         description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
           bot,
-          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
+          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
+            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch"), schema.Literal("erlc"), schema.Literal("feed")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." }),
           emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
-          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who)" })),
+          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move"), schema.Literal("online"), schema.Literal("offline")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline); twitch: online (default: went live) or offline; erlc: join (default) or leave the ER:LC server" })),
           auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
+          webhook: schema.Optional(schema.String({ description: "webhook: the hook name for a fake inbound POST; content is its raw text" })),
+          headers: schema.Optional(schema.Record(schema.String(), schema.String())),
+          feed: schema.Optional(schema.String({ description: "feed: public HTTPS feed URL; fires its latest item as a fake event" })),
           schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
-          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it)" })),
-          command: schema.Optional(schema.String({ description: "command: the command's name" })),
+          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none); twitch: the channel's login (default: the manifest's first); erlc: a command they ran in the ER:LC server (\":h hi\")" })),
+          command: schema.Optional(schema.String({ description: "command: the command's name; a grouped one's group and name (\"giveaway create\")" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles: Moderator, Member or a role the bot made; channels: try, general (names or Discord ids)" })),
           customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id); a form a select opened (modal): what was chosen" })),
@@ -2495,6 +2566,7 @@ export class Builder {
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
           as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip: another camel bot (kind message only), to try a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
           depth: schema.Optional(schema.Number({ description: "A message as pip: how far down a chain of bots answering bots it is (1 by default; 3 or more is never delivered)" })),
+          userInstall: schema.Optional(schema.Boolean({ description: "command, interaction: as from someone's own install (\"Add to my apps\") where the app isn't: event.context \"user\", only answering works (an own-app bot's userInstall commands)" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
@@ -2601,6 +2673,18 @@ export class Builder {
           };
         },
       }),
+      label_version: tool({
+        description: "Give one of a bot's versions a label shown beside its number (\"1.1\", \"2.0\"; versions shows them), or take it off (null). Only when the person asks: the number stays what the version is. Letters, digits, . - _ +, not only digits, 20 at most; unique per bot.",
+        input: schema.Object({
+          bot,
+          version: schema.Integer({ description: "The version's number (versions)", minimum: 1 }),
+          label: schema.Union([schema.String({ maxLength: 20 }), schema.Null()], { description: "The label, or null to take it off" }),
+        }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          return { bot: found, version: await bots.labelVersion(found.id, args.version, args.label) };
+        },
+      }),
       read_version_file: tool({
         description: "One file of a bot's released version, as it was released (read only). To bring old code back, open the bot, write it into /bot and save.",
         input: schema.Object({
@@ -2649,6 +2733,12 @@ export class Builder {
           // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
           // owner's lock (its Discord calls take a while); only opening it takes the lock.
           return this.once(context, caller, "create_bot", async () => {
+            // An app that runs a bot already: "move that one back first" was resent to create_bot (24 times by 2 people in a
+            // week to 10-28), so the answer names that bot and what to do instead.
+            if (app !== undefined) {
+              const { rows: [running] } = await db.query("select d.bot, d.name, a.name as app_name from discord_apps a join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [app, caller.owner]);
+              if (running) throw new Error(`${running.app_name} runs @${running.name} (${running.bot}) already, and an app runs one bot. To change @${running.name}, open_bot it. For a new bot, leave app out (camel's app), or use another of their apps (list_apps); switch_app moves @${running.name} off this one, if the person wants that. Don't call create_bot with this app again.`);
+            }
             const created = await bots.create(caller.owner, input);
             return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
           }, async kept => {
@@ -2770,7 +2860,7 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, and the bot it runs. `counted` of `max` (5): apps deleted on Discord don't count.",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max` (5): apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2781,6 +2871,7 @@ export class Builder {
             apps: await Promise.all(apps.map(async app => ({
               ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null,
               ...(app.status === "ready" ? { installUrl: appInstallUrl(app.applicationId, undefined, app.bot ? await bots.permissions(app.bot, "own") : undefined) } : {}),
+              ...(app.status === "ready" && app.bot ? await bots.userInstallLink(app.bot).then(link => link ? { userInstallUrl: link } : {}) : {}),
             }))),
             counted: apps.filter(app => app.status !== "deleted").length, max: MAX_APPS_PER_OWNER,
           };
@@ -2904,6 +2995,16 @@ export class Builder {
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestSecret(await this.caller(context.identity), args, context),
+      }),
+      request_bot_secret: tool({
+        description: `Ask the person to add a secret to a bot (an API key or token for an outside service: STRIPE_KEY, TWITCH_CLIENT_SECRET), in a card in the chat (a link in a DM) that opens the bot's page, where they paste it: the value never reaches the chat, you or the bot's code. The code reads it as ctx.secrets.NAME (undefined until it's added: check and say so), and only ctx.fetch sends it (bot-sdk.d.ts). \`name\`: upper case, digits and _ (${SECRET_LIMITS.count} a bot at most). One already set is done at once; \`replace\` asks for a new value. Never ask for a key in the chat. Returns once they added it: done, or done false.`,
+        input: schema.Object({
+          bot,
+          name: schema.String({ description: "As the code reads it: ctx.secrets.NAME" }),
+          replace: schema.Optional(schema.Boolean({ description: "Ask for a new value of one already set (it was wrong, or reset)" })),
+        }),
+        timeoutMs: 60_000,
+        execute: async (args, context) => this.requestBotSecret(await this.caller(context.identity), args, context),
       }),
       switch_app: tool({
         description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
@@ -3057,6 +3158,7 @@ export class Builder {
           bot: botId,
           version: schema.Optional(schema.Integer({ description: "An earlier version to release again; by default a new one from the saved code", minimum: 1 })),
           summary: schema.Optional(schema.String({ description: "What changed, for the person's card: a sentence", maxLength: 200 })),
+          label: schema.Optional(schema.String({ description: "A label for it beside its number, only when the person names one (\"1.1\", \"2.0\"): letters, digits, . - _ +, not only digits; unique per bot", maxLength: 20 })),
         }),
         needsApproval: true,
         // A release bundles and typechecks the bot: as long as a preview may take.
@@ -3070,7 +3172,7 @@ export class Builder {
               let released;
               try {
                 if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-                released = await bots.release(found.id, args.version, caller.owner, heal?.version);
+                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label);
               } catch (error) {
                 if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
                 throw error;
@@ -3081,9 +3183,11 @@ export class Builder {
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
             async kept => {
               await recordHealPublish(this.config.db, caller.agent, context.identity?.requestId, kept.bot.id, kept.version);
+              const webhooks = await bots.webhooks.list(kept.bot.id);
               return {
-                bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
+                bot: kept.bot, ...(webhooks.length ? { webhooks } : {}), version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
                 ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
+                ...(await this.addToMyApps(kept.bot.id)),
               };
             });
         },

@@ -174,10 +174,16 @@ Every run sees the agent's history (earlier runs), which camelRun's compaction k
 runs can be stale and `list_problems` is the state. Until 2026-10-27 the runs were sent with `history: "none"`, which
 camelRun dropped; schedules made with it are replaced by the script's next `--apply`.
 
-**Spend.** $10 a UTC day. camelRun's spend limit counts from when it is set, not by the day, so the nodes set the
+**Spend.** $100 a UTC day ($10 until 2026-10-29: with the agent's history in every run, about $0.35 a run, it ran out by mid-morning UTC and the ticks stopped). camelRun's spend limit counts from when it is set, not by the day, so the nodes set the
 agent's limit afresh once each UTC day (`triage_spend_reset` in the log; `triage_state.spend_day`). Each run is also
 held to 40 model responses and 10 minutes. The script sets the limit when it makes the agent and leaves an unchanged
-one alone (setting it again would start it from zero).
+one alone (setting it again would start it from zero). The same amount is the triage bucket's daily allowance in
+camelRun's end-user credits (src/app/credits.ts), which the nodes set as they start.
+
+When the day's credit or the agent's limit is used up, camelRun refuses the tick's run (402 `END_USER_CREDIT`, or
+`SPEND_LIMIT`). The tick records why (`triage_state.tick_failure`, as it does any other failure, and a run it would not
+start), and `scripts/ops.ts triage` shows it beside "last tick" (`tick_failure` in the ops MCP's triage summary) until
+a tick goes through.
 
 ## When a person acts on an issue
 
@@ -519,8 +525,10 @@ The dry run's would-be issues (`dry` rows of `triage_issues`; `scripts/ops.ts tr
 
 ### Labels
 
-The fixed list (`TRIAGE_LABELS`: triage, platform-fault, user-code, funnel, quiet, feature-request, severity-critical,
-needs-reply, flapping). Before its first write that sets labels, the app reads the repository's labels and makes each
+The fixed list (`TRIAGE_LABELS`: triage, platform-fault, user-code, funnel, quiet, feature-request, integration,
+severity-critical, needs-reply, flapping). `integration` marks a feature theme asking to connect an outside service
+(`feature:integration-<service>`, one per service): the open ones, by requesters, are the demand list for native
+integrations. Before its first write that sets labels, the app reads the repository's labels and makes each
 one missing (GitHub's "create a label" takes Issues: write, which the App has; as `ededed`, "Set by camel-triage"). If
 GitHub refuses (a 403 or 404: the installation may not), the issue is filed with the labels the repository has, never
 not at all. The rest are kept in `triage_state.labels_missing`, logged (`triage_labels_missing`), named in the digest

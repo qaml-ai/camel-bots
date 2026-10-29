@@ -208,6 +208,32 @@ test("one connection per ready app serving a bot, following its token, intents, 
   assert.deepEqual(gateways.connected, []);
 });
 
+test("Server Members switched on in the portal after the app connected: the next check reads it and the app reconnects with it (#515)", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA, flags: 1 << 19 });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "greeter", name: "greeter" });
+  await directory.setApp("greeter", app.id);
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  after(() => gateways.stop());
+  const identified = () => gateway.connections.flatMap(c => c.received.filter(p => p.op === 2 && p.d.token === app.token).map(p => p.d));
+  await gateways.reconcile();
+  await gateway.until(() => identified().length === 1);
+  assert.equal(identified()[0].intents & Intents.GUILD_MEMBERS, 0);
+
+  // Its owner switches Server Members on in the Developer Portal (Discord sets the limited flag); nobody re-checks the app.
+  app.flags |= 1 << 15;
+  for (let i = 0; i < 100 && (await apps.find(app.id))!.flags !== app.flags; i++) {
+    await gateways.reconcile();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await apps.find(app.id))!.flags, app.flags);
+  await gateways.reconcile();
+  await gateway.until(() => identified().length === 2);
+  assert.equal(identified()[1].intents & Intents.GUILD_MEMBERS, Intents.GUILD_MEMBERS);
+});
+
 test("its owner's messages where its bot isn't added are recorded as unheard: ids and a time, never the message", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });

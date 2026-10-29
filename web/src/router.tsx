@@ -139,6 +139,8 @@ const botSearch = z.object({
   pick: z.string().optional(),
   /** `token`: its app's token card open, ready for a new token (the offline notices' link, src/ops/owner-notices.ts). */
   fix: z.string().optional(),
+  /** A secret camel-builder asked for (request_bot_secret's card: `tab=settings&secret=NAME`): Secrets opens on it. */
+  secret: z.string().max(40).optional().catch(undefined),
   /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
   tab: z.enum(["activity", "versions", "channels", "settings"]).optional().catch(undefined),
   /**

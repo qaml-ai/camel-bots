@@ -32,7 +32,7 @@ CREATE INDEX CONCURRENTLY bot_events_ops_at
 ON bot_events (at) INCLUDE (bot, kind, ok, acted, worked, user_id);
 ```
 
-Verify `pg_index.indisvalid` and `indisready` and the index definition before deploying. An interrupted concurrent build may leave an invalid index, which must be repaired rather than skipped. The narrower existing indexes remain for other queries. Migration number 129 was free on `origin/main` when checked before committing; check again before merging.
+Verify `pg_index.indisvalid` and `indisready` and the index definition before deploying. An interrupted concurrent build may leave an invalid index, which must be repaired rather than skipped. The narrower existing indexes remain for other queries.
 
 ## Validation
 

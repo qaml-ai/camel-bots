@@ -16,6 +16,7 @@ import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
+import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
 
 const env = process.env;
@@ -113,6 +114,14 @@ const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.tr
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
 const voice = env.VOICE === "on" ? { webhookSecret: required("CAMELRUN_WEBHOOK_SECRET") } : undefined;
+// SHARED_PRESENCE: `on` once Discord granted the camel app its Presence intent (docs/operations/data-handling.md):
+// shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
+// hasn't granted closes the gateway (4014), so it stays off until then.
+if (env.SHARED_PRESENCE && env.SHARED_PRESENCE !== "on" && env.SHARED_PRESENCE !== "off") throw new Error(`SHARED_PRESENCE is "on", "off" or unset, not ${JSON.stringify(env.SHARED_PRESENCE)}`);
+// Twitch for bots (src/app/twitch.ts): on with TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET and TWITCH_EVENTSUB_SECRET (and
+// PUBLIC_URL, where Twitch posts); off, and said why, while any is missing.
+const twitch = twitchFromEnv(env);
+if ("off" in twitch) console.log(JSON.stringify({ type: "twitch_off", reason: twitch.off }));
 // BIO_TEST: the About me line test (src/discord/bio-test.ts), on unless `off` (or false, 0; any case, spaces trimmed;
 // another value stops the node). Off, each node's start sends the test's servers the usual line back, for good
 // (docs/operations/README.md, "The About me line test").
@@ -182,12 +191,19 @@ const node = await createNode({
   ownerNotices: ownerNoticesFromEnv(env),
   bioTest,
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
-  // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
-  // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
+  // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES,
+  // _MESSAGES, _JOINS, _VOICE (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),
+  // camel's Roblox OAuth app for the link page (src/api/roblox-link.ts): both or neither. Without it the page links by
+  // a code in the person's Roblox profile only (docs/operations/roblox.md).
+  // camel's PRC application key (ER:LC): ctx.roblox.erlc sends it, and the ER:LC log feed runs only with it.
+  ...(env.ERLC_API_KEY ? { erlc: { apiKey: env.ERLC_API_KEY } } : {}),
+  ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET ? { roblox: { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } } } : {}),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
+  ...("off" in twitch ? {} : { twitch }),
   heal,
   ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
 });

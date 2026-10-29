@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewAsked, previewComponents, previewDefaults, previewMentions, type PreviewInput } from "../src/api/bots.ts";
+import { previewAsked, previewCommand, previewComponents, previewDefaults, previewMentions, type PreviewInput } from "../src/api/bots.ts";
 import type { PreviewAction } from "../src/app/preview.ts";
 
 test("preview kinds follow an unambiguous command, component or message, without inventing input", () => {
@@ -82,3 +82,19 @@ test("the latest message with buttons or selects in a preview's actions gives it
   assert.deepEqual(previewComponents([...actions, { type: "edit", channel: "9", messageId: "1", message: message(["a", "b", "a"]) }] as unknown as PreviewAction[]), [{ customId: "a", messageId: "1" }, { customId: "b", messageId: "1" }]);
   assert.deepEqual(previewComponents([]), []);
 });
+
+test("a preview names a command by its group and name (/giveaway create, /ember create), or by its name when that names one", () => {
+  const manifest = { commands: [
+    { name: "create", description: "Start a giveaway", group: "giveaway" },
+    { name: "create", description: "Light an ember", group: "ember" },
+    { name: "end", description: "End it", group: "giveaway" },
+    { name: "roll", description: "Roll" },
+  ] };
+  assert.equal(previewCommand(manifest, "giveaway create")?.description, "Start a giveaway");
+  assert.equal(previewCommand(manifest, "ember  create")?.description, "Light an ember");
+  assert.equal(previewCommand(manifest, "end")?.group, "giveaway", "a name only one command has");
+  assert.equal(previewCommand(manifest, "roll")?.group, undefined);
+  assert.equal(previewCommand(manifest, "ember end"), undefined);
+  assert.throws(() => previewCommand(manifest, "create"), /\/create is in more than one group \(\/giveaway create, \/ember create\): name it with its group, as "giveaway create"/);
+});
+

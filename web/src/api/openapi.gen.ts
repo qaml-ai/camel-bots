@@ -435,6 +435,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner's webhook URLs */
+        get: operations["getApiBotsBy_idWebhooks"];
+        put?: never;
+        /** Create a webhook */
+        post: operations["postApiBotsBy_idWebhooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/webhooks/{name}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate a webhook URL */
+        post: operations["postApiBotsBy_idWebhooksBy_nameRotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/webhooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a dynamic webhook */
+        delete: operations["deleteApiBotsBy_idWebhooksBy_name"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}": {
         parameters: {
             query?: never;
@@ -480,8 +532,25 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus (every bot of theirs is without it already); without the plan it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off */
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
         put: operations["putApiBotsBy_idMadewith"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/safety-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
+        put: operations["putApiBotsBy_idSafetylimits"];
         post?: never;
         delete?: never;
         options?: never;
@@ -537,6 +606,41 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bot's secrets (ctx.secrets): their names and when each was set, never a value */
+        get: operations["getApiBotsBy_idSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault */
+        put: operations["putApiBotsBy_idSecretsBy_name"];
+        post?: never;
+        /** Remove a secret */
+        delete: operations["deleteApiBotsBy_idSecretsBy_name"];
         options?: never;
         head?: never;
         patch?: never;
@@ -747,6 +851,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Label a version ("1.1"), or take its label off (null): 400 for a label that isn't one, 409 label_taken when another of the bot's versions has it */
+        patch: operations["patchApiBotsBy_idVersionsBy_version"];
         trace?: never;
     };
     "/api/bots/{id}/versions/{version}/files": {
@@ -1473,18 +1594,97 @@ export interface components {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
             shown: boolean;
             /**
-             * @description plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on
+             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
              * @enum {string}
              */
-            why: "plan" | "paid" | "shown" | "short";
+            why: "plan" | "paid" | "shown" | "short" | "paying";
             /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
             until: string | null;
+            /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
+            plan: {
+                /** @description How many of the owner's bots their camelBot Plus covers now (this one too, when it's one) */
+                used: number;
+                /** @description How many it covers at most */
+                of: number;
+            } | null;
+            /** @description What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect` */
+            price: 0 | 100;
             /** @description Where credits and camelBot Plus are sold (Discord's store page) */
             storeUrl: string;
         };
         SetMadeWith: {
-            /** @description false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund) */
+            /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
             shown: boolean;
+            /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
+            expect?: 0 | 100;
+        };
+        /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults */
+        SafetyLimitsInput: {
+            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            moderationPerMinute: number;
+            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            queue: boolean;
+            breaker: {
+                /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */
+                members: number;
+                /** @description The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25 */
+                channels: number;
+                /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
+                roles: number;
+                /** @description The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50 */
+                expressions: number;
+                /** @description The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25 */
+                events: number;
+                /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
+                messages: number;
+                /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
+                joins: number;
+                /** @description The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300 */
+                voice: number;
+                /** @description The moderation breaker's limit: Roblox group ranks changed in 10 minutes: 60 (the default) to 300 */
+                ranks: number;
+                /** @description The moderation breaker's limit: ER:LC bans, kicks and unbans in 10 minutes: 20 (the default) to 100 */
+                erlc: number;
+            };
+        };
+        BotSafetyLimits: {
+            /** @description moderation and role actions a minute: 30 (the default) to 150 */
+            moderationPerMinute: number;
+            /** @description Past that rate, a moderation or role action waits for room while its event has time, instead of failing at once */
+            queue: boolean;
+            breaker: {
+                /** @description The moderation breaker's limit: members banned or kicked in 10 minutes: 20 (the default) to 100 */
+                members: number;
+                /** @description The moderation breaker's limit: channels deleted in 10 minutes: 5 (the default) to 25 */
+                channels: number;
+                /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
+                roles: number;
+                /** @description The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50 */
+                expressions: number;
+                /** @description The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25 */
+                events: number;
+                /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
+                messages: number;
+                /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
+                joins: number;
+                /** @description The moderation breaker's limit: members moved or disconnected in voice in 10 minutes: 60 (the default) to 300 */
+                voice: number;
+                /** @description The moderation breaker's limit: Roblox group ranks changed in 10 minutes: 60 (the default) to 300 */
+                ranks: number;
+                /** @description The moderation breaker's limit: ER:LC bans, kicks and unbans in 10 minutes: 20 (the default) to 100 */
+                erlc: number;
+            };
+            /** @description The user who set them (the bot's owner) */
+            setBy: string;
+            /** @description ISO 8601 */
+            setAt: string;
+        };
+        Webhook: {
+            name: string;
+            url: string;
+        };
+        NewWebhook: {
+            name: string;
         };
         Bot: {
             id: string;
@@ -1543,6 +1743,8 @@ export interface components {
             };
             /** @description Its "Made with camelAI" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list */
             madeWith?: components["schemas"]["MadeWith"];
+            /** @description The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults */
+            safetyLimits?: components["schemas"]["BotSafetyLimits"];
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -1610,6 +1812,13 @@ export interface components {
             commands?: {
                 [key: string]: unknown;
             }[];
+            webhooks?: {
+                name: string;
+            }[];
+            feeds?: {
+                url: string;
+                name?: string;
+            }[];
             schedules?: {
                 name: string;
                 every: string | number;
@@ -1621,28 +1830,36 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
             problems: components["schemas"]["Problem"][];
-            /** @description What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it */
+            /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
-             * @description reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move
+             * @description reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline
              * @enum {string}
              */
-            action?: "add" | "remove" | "join" | "leave" | "move";
+            action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
             /** @description audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…) */
             auditAction?: string;
+            /** @description webhook: the hook's name */
+            webhook?: string;
+            /** @description webhook: the test POST's headers (a signature to check) */
+            headers?: {
+                [key: string]: string;
+            };
+            /** @description feed: public HTTPS URL; fires its latest item as a fake event */
+            feed?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data */
+            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default); erlc: a command run in the ER:LC server (":h hi"; else action join or leave) */
             content?: string;
-            /** @description command: the subcommand's name */
+            /** @description command: the command's name, or its group and name ("giveaway create"); a command's form: customId so */
             command?: string;
             /** @description command: its options */
             options?: {
@@ -1686,6 +1903,8 @@ export interface components {
              * @enum {string}
              */
             channel?: "try" | "general";
+            /** @description command, interaction: as from someone's own install of the bot's app ("Add to my apps") where the app isn't: event.context "user" (an own-app bot's userInstall commands) */
+            userInstall?: boolean;
         };
         Outcome: {
             ok: boolean;
@@ -1749,14 +1968,14 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
-                 * @description reaction: add or remove; member: join or leave; voice: join, leave or move
+                 * @description reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline
                  * @enum {string}
                  */
-                action?: "add" | "remove" | "join" | "leave" | "move";
+                action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
                 /** @description audit: what the entry did */
                 auditAction?: string;
                 content?: string;
@@ -1790,6 +2009,8 @@ export interface components {
                 blank?: boolean;
                 /** @description A message as Pip (another camel bot): its chain depth */
                 depth?: number;
+                /** @description command, interaction: as from someone's own install of its app ("Add to my apps") */
+                userInstall?: boolean;
                 /** @description interaction: a form, submitted */
                 fields?: {
                     [key: string]: string;
@@ -1808,6 +2029,9 @@ export interface components {
                 as?: string;
                 /** @description Where, when not the test channel's own */
                 channel?: string;
+                webhook?: string;
+                /** @description feed: the feed whose latest item ran */
+                feed?: string;
                 /** @description schedule: which fired */
                 schedule?: string;
                 /** @description schedule: an alarm */
@@ -1920,6 +2144,8 @@ export interface components {
         };
         Version: {
             version: number;
+            /** @description Its label ("1.1", "2.0-beta"), shown beside its number; null without one */
+            label: string | null;
             /** @description ISO 8601 */
             createdAt: string;
             /** @description Whether it is the version the bot runs now */
@@ -1942,6 +2168,12 @@ export interface components {
         };
         Release: {
             version?: number;
+            /** @description A label for the version released (400 when it isn't one, 409 label_taken when another version has it) */
+            label?: string;
+        };
+        VersionLabel: {
+            /** @description The label, or null to take it off */
+            label: string | null;
         };
         InstallLink: {
             url: string;
@@ -2106,6 +2338,8 @@ export interface components {
             interactionsUrl: string;
             /** @description Adds its bot to a server */
             installUrl: string;
+            /** @description "Add to my apps": adds the app to someone's own account, when its bot's live release has a userInstall command */
+            userInstallUrl?: string;
             /** @description Its Bot page in Discord's developer portal */
             portalUrl: string;
             /** @description Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot */
@@ -2139,6 +2373,8 @@ export interface components {
         BotChanges: {
             /** @description The live version, or null */
             live: number | null;
+            /** @description The live version's label, or null */
+            liveLabel: string | null;
             /** @description The number publishing now would give */
             nextVersion: number;
             /** @description Code files changed since the live version (notes left out) */
@@ -2147,10 +2383,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets), manageExpressions (makes and deletes its servers' emojis and stickers; Create Expressions and Manage Expressions), pins (pins and unpins messages in its channels; Pin Messages), scheduledEvents (makes scheduled events in its servers, and changes and deletes its own; Create Events), manageEvents (changes and deletes anyone's scheduled events in its servers; Manage Events) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "reactions" | "members" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak" | "joinServers";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "reactions" | "members" | "presence" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak" | "playAudio" | "recordVoice" | "joinServers" | "mentionEveryone" | "mentionRoles" | "moveMembers" | "robloxRanks" | "erlcCommands" | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents";
                 /** @description Not in the live version */
                 added: boolean;
             }[];
@@ -2188,6 +2424,24 @@ export interface components {
                 /** @description Discord's screen that grants them, for someone who manages the server */
                 grantUrl: string;
             }[];
+        };
+        BotSecret: {
+            /** @description As the bot's code reads it: ctx.secrets.NAME */
+            name: string;
+            /** @description When its value was last set */
+            updatedAt: string;
+        };
+        BotSecrets: {
+            /** @description Names only: a value is never sent back */
+            secrets: components["schemas"]["BotSecret"][];
+            /** @description The most a bot may have */
+            max: number;
+            /** @description false: this server has no vault to keep secrets in */
+            available: boolean;
+        };
+        SetBotSecret: {
+            /** @description The API key or token; one line, kept encrypted */
+            value: string;
         };
         AppClientSecret: {
             /** @description From the app's OAuth2 page */
@@ -3353,6 +3607,134 @@ export interface operations {
             };
         };
     };
+    getApiBotsBy_idWebhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idWebhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWebhook"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idWebhooksBy_nameRotate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idWebhooksBy_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiBotsBy_id: {
         parameters: {
             query?: never;
@@ -3549,6 +3931,41 @@ export interface operations {
             };
         };
     };
+    putApiBotsBy_idSafetylimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SafetyLimitsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiBotsBy_idProfile: {
         parameters: {
             query?: never;
@@ -3700,6 +4117,103 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FileEntry"][];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSecrets"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idSecretsBy_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotSecret"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSecret"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idSecretsBy_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {
@@ -4184,6 +4698,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Release"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Version"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiBotsBy_idVersionsBy_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionLabel"];
             };
         };
         responses: {

@@ -10,7 +10,7 @@
  *
  * Message content is kept no longer than delivery needs (docs/operations/data-handling.md): once its events ran, a row
  * keeps only each event's bot and kind (`events` then names who it went to, nothing it said), its key for de-duplication
- * for a day. A row given up on keeps its events for that day, to be looked into, and no longer.
+ * for a day. A row given up on keeps its events for that day, except webhook payloads, which are also stripped.
  */
 import type pg from "pg";
 import type { BotEvent } from "../types.ts";
@@ -77,6 +77,14 @@ export class Inbox {
     if (!(await this.#write(key, events, places))) return false;
     void this.#track(this.#run(key, events, 1, places));
     return true;
+  }
+
+  /** Insert inside an admission transaction; call the returned function only after commit. */
+  async prepare(key: string, events: BotEvent[], client: pg.PoolClient): Promise<() => void> {
+    const { node, session } = this.#options;
+    await client.query("insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4)",
+      [key, JSON.stringify(events), node, session()]);
+    return () => { void this.#track(this.#run(key, events, 1)); };
   }
 
   /** Each event's place in its bot's line, taken as it arrives (`order`). */
@@ -209,7 +217,7 @@ export class Inbox {
   }
 
   async #giveUp(row: Row, reason: string): Promise<void> {
-    await this.#options.db.query("update event_inbox set done_at = now(), node = null, session = null, dropped = $2 where key = $1", [row.key, reason]);
+    await this.#options.db.query(`update event_inbox set done_at = now(), node = null, session = null, dropped = $2, events = case when key like 'webhook:%' then ${STRIPPED_EVENTS} else events end where key = $1`, [row.key, reason]);
     console.error(JSON.stringify({ type: "event_given_up", key: row.key, attempts: row.attempts - 1, reason }));
     for (const event of row.events) await this.#options.onGiveUp?.(event).catch(() => {});
   }

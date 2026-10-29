@@ -9,7 +9,7 @@
  */
 
 import { HostError, isSnowflake } from "../discord/index.ts";
-import type { Snowflake } from "../types.ts";
+import type { BotEvent, Snowflake } from "../types.ts";
 
 import { VoiceCharacterSchema } from "../runtime/voice-character.ts";
 import { isVoiceName, VOICE_LIST, type VoiceCharacter } from "../shared/voices.ts";
@@ -112,4 +112,39 @@ export function namedBy(text: string, name: string, wakeWords: string[] = []): s
 /** The transcription's hint for a call: the bot's names and the words it expects (camelRun's `prompt`, 1,000 characters at most). */
 export function transcriptionPrompt(name: string, wakeWords: string[] = [], vocabulary: string[] = []): string {
   return [...new Set([name, ...wakeWords, ...vocabulary].map(word => word.trim()).filter(Boolean))].join(", ").slice(0, 1_000);
+}
+
+/**
+ * Whether a person brought `event` about (a command, a button, a message, a reaction, their move in voice, their
+ * speech): their bot's join isn't held by a call nobody used (`voice_idle_holds`; src/app/voice.ts). A schedule, an
+ * alarm or an agent's turn isn't.
+ */
+export function personAsked(event: BotEvent): boolean {
+  switch (event.kind) {
+    case "command": case "interaction": case "reaction": case "speech": return true;
+    case "message": return !event.message.fromBot;
+    case "voice": return !event.member.bot;
+    default: return false;
+  }
+}
+
+/**
+ * Recordings: how long one runs by default and at most (minutes), the audio it may hold (under the event's 48 MiB of
+ * files, and transcription's 25 MB), how long camelRun keeps its files, and how often people coming into a recorded
+ * channel are told.
+ */
+export const RECORDING = Object.freeze({ maxMinutes: { default: 60, max: 240 }, maxBytes: 24 * 1024 * 1024, retentionDays: 30, reminderMs: 60_000 });
+
+/** ctx.voice.record.start's options: `tracks` (mixed, or a file each) and `maxMinutes`; `guild` is the host's. */
+export function recordOptions(given: unknown): { tracks: "mixed" | "speakers"; maxMinutes: number } {
+  if (given === undefined || given === null) return { tracks: "mixed", maxMinutes: RECORDING.maxMinutes.default };
+  if (typeof given !== "object" || Array.isArray(given)) throw new HostError("ctx.voice.record.start takes { guild?, tracks?, maxMinutes? }");
+  const { guild: _guild, tracks = "mixed", maxMinutes = RECORDING.maxMinutes.default, ...rest } = given as Record<string, unknown>;
+  const extra = Object.keys(rest)[0];
+  if (extra) throw new HostError(`ctx.voice.record.start has no option ${extra}: guild, tracks or maxMinutes`);
+  if (tracks !== "mixed" && tracks !== "speakers") throw new HostError("tracks must be \"mixed\" (one file) or \"speakers\" (a file each)");
+  if (typeof maxMinutes !== "number" || !Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > RECORDING.maxMinutes.max) {
+    throw new HostError(`maxMinutes must be a whole number of minutes from 1 to ${RECORDING.maxMinutes.max}`);
+  }
+  return { tracks, maxMinutes };
 }

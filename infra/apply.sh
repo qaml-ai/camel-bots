@@ -5,10 +5,12 @@
 #   2. plans against them and lists every resource change;
 #   3. refuses a plan that deletes or replaces anything, unless ALLOW_DESTROY names every such address (space
 #      separated), refuses to start tasks (node_count or gateway_count above 0) while a secret has no value, and
-#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app) before it has one,
+#      refuses to wire an optional secret into the tasks (inject_ops_read_token, inject_github_app, inject_roblox_oauth, inject_twitch) before it has one,
 #      and refuses mail_feedback_enabled before mail_feedback_email has confirmed its SNS subscription;
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
-#      uploads the changed prod.tfvars.
+#      uploads the changed prod.tfvars;
+#   5. when the plan replaces the task definition of a service with tasks, rolls both services out with ecs-deploy.sh
+#      and the image they run (read before applying; NO_ROLL=1: no roll), and fails if that roll does.
 # Usage: infra/apply.sh                                 plan and apply main's configuration as it is
 #        infra/apply.sh node_count=2 gateway_count=2    change settings (README.md, "Scaling up")
 # Needs AWS credentials for 904534089871 and CLOUDFLARE_API_TOKEN (DNS edit on camelai.com).
@@ -33,7 +35,7 @@ for setting in "$@"; do
   [[ $setting =~ ^([a-z_]+)=(.*)$ ]] || { echo "Arguments are <variable>=<value>, not '$setting'." >&2; exit 2; }
   key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
   [[ $value =~ ^[0-9]+$|^true$|^false$|^\".*\"$ ]] || value="\"$value\""
-  grep -Ev "^[[:space:]]*$key[[:space:]]*=" "$tfvars" > "$tfvars.new" || true
+  grep -Ev "^[[:space:]]*${key}[[:space:]]*=" "$tfvars" > "$tfvars.new" || true
   mv "$tfvars.new" "$tfvars"
   echo "$key = $value" >> "$tfvars"
 done
@@ -68,9 +70,22 @@ fi
 if [[ "$(jq -r '.variables.inject_camelrun_webhook_secret.value' "$plan.json")" == true ]]; then
   "$here/secrets.sh" status CAMELRUN_WEBHOOK_SECRET >/dev/null || { echo "!! inject_camelrun_webhook_secret=true while CAMELRUN_WEBHOOK_SECRET has no value (infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET first). Not applying." >&2; exit 1; }
 fi
+if [[ "$(jq -r '.variables.inject_erlc_api_key.value' "$plan.json")" == true ]]; then
+  "$here/secrets.sh" status ERLC_API_KEY >/dev/null || { echo "!! inject_erlc_api_key=true while ERLC_API_KEY has no value (infra/secrets.sh set ERLC_API_KEY first). Not applying." >&2; exit 1; }
+fi
+if [[ "$(jq -r '.variables.inject_roblox_oauth.value' "$plan.json")" == true ]]; then
+  for name in ROBLOX_CLIENT_ID ROBLOX_CLIENT_SECRET; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_roblox_oauth=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
 if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; then
   for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY; do
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
+if [[ "$(jq -r '.variables.inject_twitch.value' "$plan.json")" == true ]]; then
+  for name in TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET TWITCH_EVENTSUB_SECRET; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_twitch=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
   done
 fi
 if [[ "$(jq -r '.variables.triage.value' "$plan.json")" == true && "$(jq -r '.variables.inject_github_app.value' "$plan.json")" != true ]]; then
@@ -106,9 +121,63 @@ if [[ "$(jq -r '.variables.mail_feedback_enabled.value' "$plan.json")" == true ]
 fi
 
 if [[ ! -s "$plan.changes" ]] && diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "Nothing to do."; exit 0; fi
+
+# The services ignore task_definition (terraform/ecs.tf), so a definition this plan creates or replaces reaches the
+# running tasks only through a deploy: after applying, ecs-deploy.sh rolls both services with the image they run now,
+# read here, before applying. It deploys one tag to both, so the services that run tasks must agree on it. A service
+# this plan creates starts on Terraform's definition, and one planned at 0 tasks has nothing to roll.
+roll_tag=
+roll_services=() roll_definitions=()
+read -r -a active <<<"$(jq -r '. as $plan | {nodes: "node_count", gateway: "gateway_count"} | to_entries[]
+  | select($plan.variables[.value].value > 0) | .key
+  | select(. as $key | all($plan.resource_changes[]; .address != "aws_ecs_service.app[\"\($key)\"]" or (.change.actions | index("create") | not)))' "$plan.json" | tr '\n' ' ')"
+changed=$(jq -r --arg active "${active[*]}" '. as $plan | [$active | splits(" ") | select(. as $key | any($plan.resource_changes[];
+  .address == "aws_ecs_task_definition.app[\"\($key)\"]" and (.change.actions | index("create"))))] | join(" ")' "$plan.json")
+if [[ -n $changed && ${NO_ROLL:-0} == 1 ]]; then
+  echo "==> Not rolling the new task definitions (NO_ROLL=1)"
+elif [[ -n $changed ]]; then
+  prefix="$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$ECR_REPOSITORY:"
+  for key in "${active[@]}"; do
+    service=${SERVICES[0]}; [[ $key == nodes ]] || service=${SERVICES[1]}
+    definition=$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" --query 'services[0].taskDefinition' --output text) \
+      || { echo "!! Cannot read $service's task definition. Not applying (NO_ROLL=1 applies without rolling)." >&2; exit 1; }
+    [[ $definition =~ ^arn:aws:ecs:.*:[0-9]+$ ]] \
+      || { echo "!! $service has no task definition ('$definition'). Not applying (NO_ROLL=1 applies without rolling)." >&2; exit 1; }
+    image=$(aws ecs describe-task-definition --task-definition "$definition" \
+      --query "taskDefinition.containerDefinitions[?name=='$CONTAINER'].image | [0]" --output text) \
+      || { echo "!! Cannot read $service's image. Not applying (NO_ROLL=1 applies without rolling)." >&2; exit 1; }
+    tag=${image#"$prefix"}
+    [[ $image == "$prefix"* && $tag =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
+      || { echo "!! $service runs '$image', not a tag in $ECR_REPOSITORY. Not applying (NO_ROLL=1 applies without rolling)." >&2; exit 1; }
+    [[ -z $roll_tag || $roll_tag == "$tag" ]] \
+      || { echo "!! The services run different images ($roll_tag, $tag): a deploy may be under way. Not applying; try again once it has finished, or NO_ROLL=1." >&2; exit 1; }
+    roll_tag=$tag roll_services+=("$service") roll_definitions+=("$definition")
+  done
+  aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$roll_tag" >/dev/null \
+    || { echo "!! The running image $roll_tag is not in ECR. Not applying (NO_ROLL=1 applies without rolling)." >&2; exit 1; }
+  echo "==> After applying, rolls both services with their running image, $roll_tag (infra/ecs-deploy.sh $roll_tag)"
+fi
+
 if [[ -t 0 ]]; then read -r -p "Type apply to apply this plan and save prod.tfvars: " answer; else answer=${CONFIRM:-}; fi
 [[ $answer == apply ]] || { echo "Not applied; prod.tfvars unchanged."; exit 0; }
 tofu apply -input=false "$plan"
 if ! diff -q "$tfvars.orig" "$tfvars" >/dev/null; then
   aws s3 cp --only-show-errors "$tfvars" "$TFVARS_S3"; echo "    prod.tfvars saved"
 fi
+[[ -n $roll_tag ]] || exit 0
+roll_failed="!! Applied, but the new task definitions are not rolled out"
+# A deploy while applying moved a service: rolling the image read before would undo it.
+for index in "${!roll_services[@]}"; do
+  now=$(aws ecs describe-services --cluster "$CLUSTER" --services "${roll_services[$index]}" --query 'services[0].taskDefinition' --output text || echo unreadable)
+  [[ $now == "${roll_definitions[$index]}" ]] || {
+    echo "$roll_failed by this script: ${roll_services[$index]} moved from ${roll_definitions[$index]##*/} to ${now##*/} while applying" >&2
+    echo "   (a deploy?). If its running definition lacks this apply's change, once no deploy is running: infra/ecs-deploy.sh <its tag>" >&2
+    exit 1
+  }
+done
+echo "==> Rolling both services with $roll_tag (infra/ecs-deploy.sh $roll_tag)"
+"$here/ecs-deploy.sh" "$roll_tag" || {
+  echo "$roll_failed, or not healthy: see ecs-deploy.sh's output above. After fixing, roll again (only):" >&2
+  echo "   infra/ecs-deploy.sh $roll_tag" >&2
+  exit 1
+}

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AI_TOO_SLOW, CamelRunAi, jsonInText, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
+import { AI_TOO_SLOW, CamelRunAi, IMAGE_TOO_SLOW, jsonInText, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
 import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
@@ -107,6 +107,32 @@ test("outbound: a body that isn't text comes as bytes, untouched; text by its ty
   for (const type of ["application/json", "application/ld+json", "application/xml", "application/atom+xml", "text/csv", "image/svg+xml", "application/javascript"]) assert.equal(textBody(type, Buffer.from("x")), "x", type);
   for (const type of ["image/jpeg", "application/pdf", "application/octet-stream", "audio/mpeg", "application/zip"]) assert.equal(textBody(type, Buffer.from("x")), null, type);
   assert.equal(textBody(undefined, Buffer.from([]))!, "");
+});
+
+test("outbound: a file is up to 20 MiB (or the room asked for), text 1 MiB; a stated length over fails early; 200 MiB a minute per bot (#516)", async () => {
+  const video = Buffer.alloc(5 * 1024 * 1024, 7);
+  let sent = 0;
+  const server = await serve((req, res) => {
+    if (req.url === "/clip.mp4") { sent += video.byteLength; return res.writeHead(200, { "content-type": "video/mp4" }).end(video); }
+    if (req.url === "/stated") return res.writeHead(200, { "content-type": "video/mp4", "content-length": String(30 * 1024 * 1024) }).end();
+    if (req.url === "/text") return res.writeHead(200, { "content-type": "text/plain" }).end("x".repeat(2 * 1024 * 1024));
+    res.end("x".repeat(2 * 1024 * 1024));
+  });
+  try {
+    const outbound = new Outbound({ allowHttp: true, allow: ["127.0.0.1/32"], perMinuteBytes: 12 * 1024 * 1024 });
+    const base = `http://127.0.0.1:${server.port}`;
+    const clip = await outbound.fetch("bot", `${base}/clip.mp4`);
+    assert.equal(clip.bytes!.byteLength, video.byteLength);
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`, { maxBytes: 1024 * 1024 }), /over 1048576 bytes/);
+    await assert.rejects(outbound.fetch("bot", `${base}/stated`), /over 20971520 bytes \(it is 31457280\)/);
+    await assert.rejects(outbound.fetch("bot", `${base}/text`), /over 1048576 bytes/);
+    await assert.rejects(outbound.fetch("bot", `${base}/untyped`), /over 1048576 bytes of text/);
+    // 5 MiB, 1 MiB cut short, and 2 MiB of untyped text: past 12 MiB the next file stops where the minute's bytes end.
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`), /12 MiB a minute per bot/);
+    await assert.rejects(outbound.fetch("bot", `${base}/clip.mp4`), /12 MiB a minute per bot/);
+    assert.equal((await outbound.fetch("other", `${base}/clip.mp4`)).bytes!.byteLength, video.byteLength);
+    assert.ok(sent >= 3 * video.byteLength);
+  } finally { server.close(); }
 });
 
 test("schedules: manifest ones sync on release, bots set their own, and due ones are claimed once", async () => {
@@ -728,6 +754,42 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /used today's AI budget \(\$1\)/);
+  } finally { console.error = errors; server.close(); }
+});
+
+test("ai: an image not made by the call's deadline fails the call, in time for the handler to answer; its cost is still recorded", async () => {
+  let answer: (() => void) | null = null;
+  const server = await serve(async (req, res) => {
+    for await (const _ of req);
+    // Answers only when told: an image provider taking longer than the event has.
+    answer = () => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ images: [{ contentType: "image/png", width: 1024, height: 1024, data: "iVBORw==" }], costUsd: 0.02 }));
+    };
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const started = Date.now();
+    await assert.rejects(ai.image("b", { prompt: "a camel" }, { deadline: started + 3_500 }), (e: Error) => e.message === IMAGE_TOO_SLOW);
+    const took = Date.now() - started;
+    assert.ok(took >= 3_300 && took < 4_500, `${took} ms`);
+    // The request goes on: when it ends, its cost is the bot's.
+    assert.ok(answer, "the request reached camelRun");
+    (answer as () => void)();
+    for (let i = 0; i < 50 && (await spent("b")) !== 0.02; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(await spent("b"), 0.02);
+    // Too little time left: refused before any request.
+    answer = null;
+    await assert.rejects(ai.image("b", { prompt: "a camel" }, { deadline: Date.now() + 1_000 }), (e: Error) => e.message === IMAGE_TOO_SLOW);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(answer, null);
+    assert.match(IMAGE_TOO_SLOW, /stops 5 s before the event's time limit/);
   } finally { console.error = errors; server.close(); }
 });
 

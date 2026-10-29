@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
-import { MIGRATIONS, migrate } from "../src/db.ts";
+import { MIGRATIONS, compareMigrations, migrate } from "../src/db.ts";
 import { BotStore, MemoryObjectStore, Ownership, SqliteWorkers, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
@@ -48,7 +48,7 @@ export async function testDatabase(options: { upTo?: string } = {}) {
     if (options.upTo) {
       // Only the migrations up to `upTo` (a file name), so a test can lay out the rows a later one changes.
       const dir = tempDir();
-      for (const name of readdirSync(MIGRATIONS).filter(name => name <= options.upTo!)) copyFileSync(join(MIGRATIONS, name), join(dir, name));
+      for (const name of readdirSync(MIGRATIONS).filter(name => compareMigrations(name, options.upTo!) <= 0)) copyFileSync(join(MIGRATIONS, name), join(dir, name));
       await migrate(migration, dir);
     } else {
       await migrate(migration);

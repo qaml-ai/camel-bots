@@ -9,8 +9,11 @@ const bannerUrl = (user: string, hash: string | null) => hash ? `${cdn}/banners/
 const hasContent = (flags: number) => (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
 const hasMembers = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0;
 
-/** `permissions`: what its bot asks a server for (Bots.permissions), the basic ones by default. */
-export function appView(app: AppRecord, interactionsUrl: string, permissions?: bigint) {
+/**
+ * `permissions`: what its bot asks a server for (Bots.permissions), the basic ones by default. `userInstallUrl`: its
+ * "Add to my apps" link, when its bot's release has a `userInstall` command (Bots.userInstallLink).
+ */
+export function appView(app: AppRecord, interactionsUrl: string, permissions?: bigint, userInstallUrl?: string | null) {
   return {
     id: app.applicationId, botUserId: app.botUserId, name: app.name,
     avatarUrl: avatarUrl(app.botUserId, app.avatar), bannerUrl: bannerUrl(app.botUserId, app.banner),
@@ -18,6 +21,7 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
     status: app.status, statusDetail: app.statusDetail,
     botId: app.bot, messageContent: hasContent(app.flags), serverMembers: hasMembers(app.flags), interactionsUrl,
     installUrl: appInstallUrl(app.applicationId, undefined, permissions),
+    ...(userInstallUrl ? { userInstallUrl } : {}),
     portalUrl: `https://discord.com/developers/applications/${app.applicationId}/bot`,
     clientSecret: app.hasClientSecret,
     oauthPortalUrl: `https://discord.com/developers/applications/${app.applicationId}/oauth2`,

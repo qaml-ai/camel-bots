@@ -130,6 +130,34 @@ test("a private thread in a bound channel: invitable false, the bot in the audit
   assert.deepEqual(fake.find("POST", `/channels/${BOUND}/messages/900000000000000010/threads`)[0]!.body, { name: "from-msg", auto_archive_duration: 60 });
 });
 
+test("in a forum or media channel a thread is a post: started by its first message (its name when left out), public", async () => {
+  const FORUM = "200000000000000070", MEDIA = "200000000000000071";
+  channels.set(FORUM, { id: FORUM, type: 15, guild_id: GUILD, name: "ideas" });
+  channels.set(MEDIA, { id: MEDIA, type: 16, guild_id: GUILD, name: "art" });
+  await directory.bind("ticket1", GUILD, [BOUND, FORUM, MEDIA]);
+  try {
+    const h = host();
+    const { id } = await h.createThread(FORUM, { name: "Dark mode", post: { content: "Who wants it?", embeds: [{ title: "Vote", color: 0x5865f2 }] }, members: [ANA] });
+    const [created] = fake.find("POST", `/channels/${FORUM}/threads`);
+    assert.deepEqual(created!.body, {
+      name: "Dark mode", auto_archive_duration: 1440,
+      message: { allowed_mentions: { parse: ["users"], replied_user: true }, content: "Who wants it?", embeds: [{ title: "Vote", color: 0x5865f2 }] },
+    });
+    assert.deepEqual(fake.find("PUT", /thread-members/).map((r) => r.path), [`/channels/${id}/thread-members/${ANA}`]);
+    // Without one, its name is its text; a media channel's the same.
+    await h.createThread(MEDIA, { name: "Sunset" });
+    assert.deepEqual(fake.find("POST", `/channels/${MEDIA}/threads`)[0]!.body.message.content, "Sunset");
+    // What a post can't be, and a post outside a forum.
+    await assert.rejects(h.createThread(FORUM, { name: "x", private: true }), refused(/a forum post is public/));
+    await assert.rejects(h.createThread(FORUM, { name: "x", private: false, message: "900000000000000010" }), refused(/not from a message/));
+    await assert.rejects(h.createThread(FORUM, { name: "x", post: { content: "" } }), refused(/^invalid message/));
+    await assert.rejects(h.createThread(BOUND, { name: "x", post: "hi" }), refused(/`post` is for a forum or media channel's post/));
+    assert.equal(fake.find("POST", /\/threads$/).length, 2);
+  } finally {
+    await directory.bind("ticket1", GUILD, [BOUND]);
+  }
+});
+
 test("a thread asked for in a thread of the bot's is made beside it, in its channel, with a warning; in another bot's thread, refused", async () => {
   const logs: string[] = [];
   // A button in a ticket thread under the bound channel (someone else's, or one the bot made) asks for another.

@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { CUT_SHORT, DAILY_LIMIT_MESSAGE, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { CUT_SHORT, DAILY_LIMIT_MESSAGE, botSecretRequest, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 import { NO_ANSWER_MESSAGE } from "./refusal";
 
 const bots = [
@@ -42,6 +42,15 @@ describe("cards in the chat", () => {
     expect(secretRequestId("https://camel.example/client-secret/xyz/more")).toBeNull();
     expect(cardKind(tool("3", "bot__uninstall", { bot: "b1", guild: "g", channel: "c" }))).toBe("approval");
     expect(cardKind(tool("4", "bot__enable_server_members", { bot: "b1" }))).toBe("approval");
+  });
+
+  it("show request_bot_secret as a card to the bot's page, by its path with a secret's name", () => {
+    expect(cardKind(tool("1", "bot__request_bot_secret", { bot: "b1", name: "STRIPE_KEY" }))).toBe("botSecret");
+    expect(cardKind(tool("2", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1?tab=settings&secret=STRIPE_KEY" }) }))).toBe("botSecret");
+    expect(botSecretRequest("http://localhost:5178/bots/b1?tab=settings&secret=STRIPE_KEY")).toEqual({ bot: "b1", name: "STRIPE_KEY" });
+    // The bot's page without a secret is any other page.
+    expect(botSecretRequest("https://camel.example/bots/b1?tab=settings")).toBeNull();
+    expect(cardKind(tool("3", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1" }) }))).toBeNull();
   });
 
   it("show request_install's Discord screen as its own card, by its path with a request", () => {

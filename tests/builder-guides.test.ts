@@ -7,10 +7,43 @@ import { readFileSync } from "node:fs";
 import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, guideSections } from "../src/api/bot-workers.ts";
 import { lintDraft } from "../src/api/draft-lint.ts";
-import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, TOPICS, bulletsOf, guideIndex, promptMode, readGuide, sectionsOf } from "../src/api/guides.ts";
+import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, promptMode, readGuide, sectionsOf } from "../src/api/guides.ts";
 import { SDK_LINE } from "../src/api/sdk-version.ts";
 
-const doc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
+const rawDoc = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
+const doc = guideDoc;
+
+test("the guide index is the fixture's (update it along with an index line)", () => {
+  const before = JSON.parse(readFileSync(new URL("fixtures/guide-index.json", import.meta.url), "utf8"));
+  for (const who of ["builder", "worker"] as const) assert.equal(guideIndex(who), before[who]);
+});
+
+test("every guide has one index line beside its content, and none reaches a prompt or guide", () => {
+  const docs = { builder: rawDoc("builder.md"), authoring: rawDoc("bot-authoring.md"), guides: rawDoc("guides.md"), lean: rawDoc("builder-lean.md"), worker: rawDoc("bot-worker.md") };
+  const index = buildGuideIndex(TOPICS, docs);
+  assert.deepEqual(index, { builder: guideIndex("builder"), worker: guideIndex("worker") });
+  assert.equal(index.builder.split("\n").length, Object.keys(TOPICS).length);
+  const added = { ...TOPICS, newguide: { code: true, parts: [{ doc: "guides" as const, section: "New guide" }] } };
+  assert.throws(() => buildGuideIndex(added, { ...docs, guides: docs.guides + "\n## New guide\n\nNew content.\n" }), /guide "newguide" has 0 index lines/);
+  const withIndex = { ...docs, guides: docs.guides + "\n## New guide\n<!-- index: newguide: a new feature -->\n\nNew content.\n" };
+  assert.equal(buildGuideIndex(added, withIndex).builder, index.builder + "\n- `newguide`: a new feature");
+  for (const text of [...Object.values(GUIDES), BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS]) {
+    assert.doesNotMatch(text, /<!-- index:/);
+  }
+});
+
+test("guide index rejects doubled, stray and over-budget index lines", () => {
+  const topics = { example: { code: true, parts: [{ doc: "guides" as const, section: "Example" }] } };
+  const docs = (metadata: string, builder = "") => ({ builder, authoring: "", guides: `## Example\n${metadata}\nContent.`, lean: "", worker: "" });
+  assert.throws(() => buildGuideIndex(topics, docs("<!-- index: example: one -->\n<!-- index: example: two -->")), /guide "example" has 2 index lines/);
+  // Outside its guide's sections (a renamed or removed guide's), it would be silently dropped: an error instead.
+  assert.throws(() => buildGuideIndex(topics, docs("<!-- index: example: one -->", "## Other\n<!-- index: gone: old -->\n")), /outside their guide's sections: gone/);
+  assert.throws(() => buildGuideIndex(topics, docs("<!-- index: example: one -->", "## Other\n<!-- index: example: two -->\n")), /outside their guide's sections: example/);
+  assert.throws(() => buildGuideIndex(topics, docs(`<!-- index: example: ${"x".repeat(INDEX_LINE_MAX)} -->`)), /index line is \d+ characters; at most 130/);
+  const many = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`example${n}`, topics.example]));
+  const metadata = Object.keys(many).map(name => `<!-- index: ${name}: ${"x".repeat(90)} -->`).join("\n");
+  assert.throws(() => buildGuideIndex(many, docs(metadata)), new RegExp(`the guide index is \\d+ characters; at most ${INDEX_MAX}`));
+});
 
 test("full: camel-builder's and its workers' prompts are what they were before BUILDER_PROMPT", () => {
   // Then the SDK's version line (src/api/sdk-version.ts).
@@ -243,6 +276,13 @@ test("check warns of a token or key in the code, or people's secrets in the bot'
 test("check warns of a post to a fixed channel id", () => {
   assert.match(one(bot('    await ctx.discord.send("123456789012345678", "hi");'), /fixed channel/), /list_installs/);
   assert.deepEqual(warned(bot("    await ctx.discord.send(event.channel, \"hi\");"), ["command"]), []);
+});
+
+test("check warns of Roblox's API called by hand (or through roproxy), not of a profile link", () => {
+  assert.match(one(bot("    const res = await ctx.fetch(`https://users.roblox.com/v1/users/${id}`);"), /Roblox's API by hand/), /ctx\.roblox/);
+  assert.match(one(bot('    await ctx.fetch("https://groups.roproxy.com/v2/users/1/groups/roles");'), /Roblox's API by hand/), /roproxy\.com/);
+  assert.deepEqual(warned(bot('    await ctx.reply("https://www.roblox.com/users/1/profile");'), ["command"]), []);
+  assert.match(one(bot('    await ctx.fetch("https://api.policeroleplay.community/v1/server/players", { headers: { "server-key": k } });'), /ER:LC's API by hand/), /`erlc` handler/);
 });
 
 test("check warns of moderation nothing checks the user of, and is quiet once a command requires a permission or the code reads roles", () => {

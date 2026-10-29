@@ -17,8 +17,11 @@ export const SANDBOX_LIMITS = Object.freeze({
   concurrentTools: 32,
   argumentBytes: 128 * 1024,
   resultBytes: 1024 * 1024,
-  /** camel-bots: 40 MiB (camelRun's is 8): a message's files (24 MiB) cross as base64, in chunks (run.ts's file_put). */
-  totalToolBytes: 40 * 1024 * 1024,
+  /**
+   * camel-bots: 56 MiB (camelRun's is 8): a message's files (24 MiB) cross as base64, in chunks (run.ts's file_put), and
+   * a file read into code (8 MiB, ctx.files.read) comes back the same way.
+   */
+  totalToolBytes: 56 * 1024 * 1024,
   outputEvents: 1024,
 });
 

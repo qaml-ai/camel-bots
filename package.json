@@ -11,6 +11,7 @@
     "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/app/main.ts",
     "release": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/release.ts",
     "openapi": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/openapi.ts",
+    "migration:new": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/migration-new.ts",
     "build:v8-exec": "cd sandbox/v8-exec && cargo build --release",
     "build:native": "sh native/sqlite-guard/build.sh",
     "pretest": "npm run build:native",
@@ -25,7 +26,9 @@
     "@aws-sdk/client-sesv2": "^3.1148.0",
     "@camelai/run": "^0.22.1",
     "esbuild": "^0.28.2",
+    "fast-xml-parser": "^5.11.2",
     "pg": "^8.23.1",
+    "tldts": "^7.4.19",
     "typescript": "^5.8.0",
     "zod": "^4.6.5"
   },

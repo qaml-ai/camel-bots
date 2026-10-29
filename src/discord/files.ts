@@ -25,7 +25,8 @@ export const FILE_TYPES: Readonly<Record<string, string>> = Object.freeze({
   txt: "text/plain", log: "text/plain", md: "text/markdown", csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json",
   xml: "application/xml", yaml: "application/yaml", yml: "application/yaml", toml: "application/toml", pdf: "application/pdf",
   lua: "text/x-lua", luau: "text/x-luau", rbxmx: "application/x-roblox-rbxmx", rbxlx: "application/x-roblox-rbxlx",
-  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", mp4: "video/mp4", webm: "video/webm",
+  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac",
+  mp4: "video/mp4", mov: "video/quicktime", mkv: "video/x-matroska", webm: "video/webm",
 });
 const ALLOWED = new Set(Object.values(FILE_TYPES));
 

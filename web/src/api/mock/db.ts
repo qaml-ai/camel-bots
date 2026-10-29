@@ -9,7 +9,7 @@ import { VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
-export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
+export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number; label?: string }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
 export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels" | "pausedSchedules" | "avatarColor" | "picture" | "voice" | "chatsInDms"> & {
   bindings: Array<Omit<Binding, "camelInstalled">>;
@@ -41,6 +41,8 @@ export interface MockBot {
   hello?: HelloDraft | null;
   /** What the success screen told the server about it (POST /api/bots/{id}/hello), in order. */
   helloTold?: HelloAction[];
+  /** Its secrets: name → when set (the mock keeps no value). */
+  secrets?: Record<string, string>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */

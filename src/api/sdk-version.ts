@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import { guideDoc } from "./guides.ts";
 
 /**
  * The bot SDK's version for camel-builder: a stamp of what read_sdk_reference and read_guide answer (the .d.ts and
@@ -13,9 +13,9 @@ import { BOT_SDK } from "../runtime/typecheck.ts";
  * to use it, and it trusted the types it remembered over that.
  */
 
-/** The stamp: the .d.ts's text and docs/guides.md's, hashed. Changes with either. */
+/** The stamp: the .d.ts's text and docs/guides.md's guide text, excluding index metadata, hashed. */
 export const SDK_STAMP = createHash("sha256")
-  .update(BOT_SDK).update("\0").update(readFileSync(new URL("../../docs/guides.md", import.meta.url), "utf8"))
+  .update(BOT_SDK).update("\0").update(guideDoc("guides.md"))
   .digest("hex").slice(0, 10);
 
 export interface SdkChange {
@@ -31,6 +31,12 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-10-29", what: "`ctx.games.status`: native Minecraft, Bedrock, Source/CS2 and FiveM status; public servers, cached reads, real previews (`read_guide` games)" },
+  { date: "2026-10-29", what: "Twitch: the manifest's `twitch`, the `twitch` event (go-live alerts), `ctx.twitch` (follow, stream, clips, videos; `read_guide` twitch)" },
+  { date: "2026-10-29", what: "voice from code: `ctx.voice.say`, `prompt`; `playAudio` with `ctx.voice.play` and `audio` (MP3, Ogg Opus, WAV) (`read_guide` voice)" },
+  { date: "2026-10-29", what: "ctx.discord: `pin`, emojis and stickers (`manageExpressions`), scheduled events (`read_sdk_reference`)" },
+  { date: "2026-10-29", what: "RSS/Atom/YouTube: manifest.feeds, ctx.feeds watch/unwatch/list/read and feed events (`read_guide` feeds)" },
+  { date: "2026-10-29", what: "`ctx.files.read`/`info`: a file's bytes (8 MiB) and a picture's size; ctx.fetch files to 20 MiB; mov and mkv attach (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
   { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },
   { date: "2026-10-21", what: "own apps: `ctx.discord.authorizeLink`, `addToServer`, the `authorized` event (`read_guide` join-servers)" },

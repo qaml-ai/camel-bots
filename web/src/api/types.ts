@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
+import { SAFETY_DEFAULTS } from "@shared/safety-limits";
 import type { APP_ERROR_REASONS, APP_ERROR_STAGES, AppPage } from "@shared/app-start";
 
 /** The API's shapes. The real client parses every response with these; the mock produces them. */
@@ -519,11 +520,16 @@ export type BotApp = z.infer<typeof botAppSchema>;
 /**
  * A bot's "Made with camelAI" line (docs/paid-credits.md), while paid credits are on: whether it shows, and why. `until`:
  * when paid, the paid 30 days' end; when shown, a paid period still running (switching off again is free until then).
+ * `plan`: with camelBot Plus, how many of the person's bots it covers now, of how many (switching off is free while
+ * there's room); absent or null without it. `price`: what switching it off costs now, by the server's own checks (a
+ * payment still going through, `paying`, keeps a bot from a free place): shown, and sent back as `expect`.
  */
 export const madeWithSchema = z.object({
   shown: z.boolean(),
-  why: z.enum(["plan", "paid", "shown", "short"]),
+  why: z.enum(["plan", "paid", "shown", "short", "paying"]),
   until: z.string().nullable(),
+  plan: z.object({ used: z.number(), of: z.number() }).nullable().optional(),
+  price: z.union([z.literal(0), z.literal(100)]),
   storeUrl: z.string(),
 });
 export type MadeWith = z.output<typeof madeWithSchema>;
@@ -557,6 +563,14 @@ export const botSchema = z.object({
     provider: z.enum(["openai", "gemini", "grok", "elevenlabs"]).optional(), id: z.string(),
     name: z.string().optional(), previewUrl: z.url().refine(value => new URL(value).protocol === "https:").optional(),
   }).optional(),
+  /** The safety limits its owner raised for it (@shared/safety-limits; Settings → Safety limits); absent: the defaults. */
+  safetyLimits: z
+    .object({
+      moderationPerMinute: z.number(), queue: z.boolean(),
+      breaker: z.object({ members: z.number(), channels: z.number(), roles: z.number(), expressions: z.number().default(SAFETY_DEFAULTS.breaker.expressions), events: z.number().default(SAFETY_DEFAULTS.breaker.events), messages: z.number(), joins: z.number(), voice: z.number(), ranks: z.number(), erlc: z.number() }),
+      setBy: z.string(), setAt: z.string(),
+    })
+    .optional(),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
   pausedSchedules: z.array(z.object({ name: z.string(), reason: z.string(), failures: z.number().int(), pausedAt: z.string() })).optional().transform((pauses) => pauses ?? []),
   notAddedChannels: z
@@ -596,6 +610,8 @@ export const discordAppSchema = z.object({
   serverMembers: z.boolean().optional(),
   interactionsUrl: z.string(),
   installUrl: z.string(),
+  /** "Add to my apps" (its commands in someone's own account), when its bot's live release has a userInstall command. */
+  userInstallUrl: z.string().optional(),
   portalUrl: z.string(),
   /** Whether its client secret is set (Add to Discord is then one Discord screen for its bot). */
   clientSecret: z.boolean(),
@@ -672,6 +688,11 @@ export const serverIdentitySchema = z.object({
   grantUrl: z.string().nullable().optional(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+/** A bot's secret (ctx.secrets): its name and when it was set; its value never comes back. */
+export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
+export type BotSecret = z.infer<typeof botSecretSchema>;
+export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
+export type BotSecrets = z.infer<typeof botSecretsSchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
 export type ServerProfile = z.infer<typeof serverProfileSchema>;
 /** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */
@@ -704,6 +725,8 @@ const modalFieldSchema = z.object({
 const modalSchema = z.object({ title: z.string(), fields: z.array(modalFieldSchema) });
 const commandSchema = z.object({
   name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
+  /** Its subcommand group: typed `/<group> <name>` (`/mochi mod ban` on Camel's app). */
+  group: z.string().optional().catch(undefined),
   modal: z.union([z.string(), modalSchema]).optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
   /** The permissions a member needs to use it (Alex and Sam have none). */
   requires: z.array(z.string()).optional().catch(undefined),
@@ -716,6 +739,8 @@ export const manifestSchema = z.object({
     const parsed = commandSchema.safeParse(command);
     return parsed.success ? [parsed.data] : [];
   })),
+  /** Its feeds (RSS/Atom URLs), each optionally named. */
+  feeds: z.array(z.object({ url: z.string(), name: z.string().optional() })).optional(),
   /** Its schedules: a cron string or an interval in ms each. */
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
   /** Its forms by name, which its buttons (and commands) open. */
@@ -737,7 +762,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -856,10 +881,10 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook", "erlc", "feed"]),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
-      action: z.enum(["add", "remove", "join", "leave", "move"]).optional(),
+      action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional(),
       auditAction: z.string().optional(),
       content: z.string().optional(),
       command: z.string().optional(),
@@ -884,7 +909,10 @@ export const previewRunSchema = z.object({
       attachments: z
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
         .optional(),
+      /** feed: the feed whose latest item ran. */
+      feed: z.string().optional(),
       /** schedule: which fired; `once`, an alarm; `auto`, one that went off by itself. */
+      webhook: z.string().optional(),
       schedule: z.string().optional(),
       once: z.boolean().optional(),
       auto: z.boolean().optional(),
@@ -919,6 +947,8 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
     /** A form, submitted: a command's (customId its name), or `modal` a button opened (customId the button's). */
     fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
   }
+  | { kind: "webhook"; webhook: string; content?: string; headers?: Record<string, string> }
+  | { kind: "feed"; feed: string }
   | { kind: "schedule"; schedule: string }
   /** Someone joining or leaving the server, reacting to a message, or editing or deleting theirs. */
   | { kind: "member"; action: "join" | "leave" }
@@ -962,6 +992,8 @@ export type PreviewSchedule = z.infer<typeof previewScheduleSchema>;
 
 export const versionSchema = z.object({
   version: z.number(),
+  /** Its label ("1.1"), shown beside its number; null without one (or from an older server). */
+  label: z.string().nullable().optional().transform((label) => label ?? null),
   createdAt: time,
   /** The version the bot runs now. */
   released: z.boolean(),
@@ -978,11 +1010,13 @@ export type Version = z.output<typeof versionSchema>;
 /** What publishing now would release: the next version, and the code files and commands changed since the live one. */
 export const botChangesSchema = z.object({
   live: z.number().nullable(),
+  /** The live version's label; null without one (or from an older server). */
+  liveLabel: z.string().nullable().optional().transform((label) => label ?? null),
   nextVersion: z.number(),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
   /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */
@@ -1156,6 +1190,7 @@ export type IdeaStarted = z.output<typeof ideaStartedSchema>;
 export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
 /** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */
+export type { SafetyLimits } from "@shared/safety-limits";
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji" | "avatarColor" | "voice">> & { paused?: boolean; resumeSchedule?: string; picture?: string | null };
 /**
  * A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). Its

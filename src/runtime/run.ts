@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
+import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
+import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
+import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
+import { EventSecrets, usesSecrets } from "./secrets.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -26,6 +30,8 @@ const RESULT_CHARACTERS = 16_000;
 const MAX_OUTPUT_CHARACTERS = 128_000;
 /** A tool's result, as JSON: the most a tool event may return to its agent's model. */
 export const TOOL_RESULT_CHARACTERS = 64_000;
+/** A webhook body's text per webhook_body call: prelude.js reads parts of this size until a shorter one. */
+const WEBHOOK_BODY_PART = 16_384;
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -60,9 +66,11 @@ type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unk
 export async function execute(options: {
   script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
+  /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
+  secrets?: Record<string, string>;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -100,13 +108,19 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const started = performance.now();
   const logs: Log[] = [];
   const transaction = { open: false };
+  // Only a bot whose code names `secrets` has its secrets' names looked up.
+  const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
   // ctx.ai's deadline, from when the event started: a model that hasn't answered by then fails the call, not the event.
-  const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs);
+  const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs, secrets);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
+    const standIns = secrets ? await secrets.load() : undefined;
+    let shown = visible(event);
+    // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
+    if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
     const { result, cpuMs } = await execute({
-      script: options.version.script, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: tools,
-      ...(options.pool ? { pool: options.pool } : {}),
+      script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, bridge: tools,
+      ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log => {
         logs.push(log);
         try { host.log(log.level, log.message); } catch {}
@@ -138,7 +152,13 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_get_server", "discord_list_members", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", 
+  "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
+  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
+  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
+  "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
+  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command",
+  "feeds_watch", "feeds_unwatch", "feeds_list", "feeds_read"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -164,6 +184,13 @@ const sqlParams = (value: unknown) => {
 };
 /** ctx.voice where this camel-bots server runs without voice (VOICE isn't on: self-hosted, or a test node). */
 const VOICE_OFF = "Voice calls are turned off on this camel-bots server (VOICE isn't on), so ctx.voice can't join, listen or talk here";
+/** ctx.twitch where this camel-bots server has no Twitch app (TWITCH_CLIENT_ID and the rest unset). */
+const TWITCH_OFF = "Twitch isn't set up on this camel-bots server, so ctx.twitch can't reach Twitch here";
+/** ctx.twitch's host, or why there is none. */
+const twitchOf = (host: BotHost) => {
+  if (!host.twitch) throw new Error(TWITCH_OFF);
+  return host.twitch;
+};
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
 const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
@@ -175,6 +202,26 @@ const attachmentUrl = (given: Record<string, unknown>, name: string, own: Readon
   try { const parsed = new URL(url); host = parsed.protocol === "https:" ? parsed.hostname : null; } catch { host = null; }
   if (!host || !DISCORD_CDN.includes(host)) throw new TypeError(`${name} must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)`);
   return url;
+};
+/** What ctx.voice.say and prompt take at most (camelRun's limits). */
+export const VOICE_OUTPUT = Object.freeze({ sayChars: 4_000, promptChars: 2_000, uploadBytes: 10 * 1024 * 1024 });
+/**
+ * What ctx.voice.play plays: an https URL (a string, or an attachment's `url`), which camelRun reads as it plays, or a
+ * file of this event (`handle`: fetched, made, or bytes the bot gave), sent as its bytes.
+ */
+const audioSource = (value: unknown, files: { get(handle: unknown, name: string): { data: Uint8Array } }): { url: string } | { bytes: Uint8Array } => {
+  const https = (url: string, at: string) => {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new TypeError(`${at} must be an https URL of an audio file or stream`); }
+    if (parsed.protocol !== "https:") throw new TypeError(`${at} must be an https URL (not ${parsed.protocol}//) of an audio file or stream`);
+    return { url };
+  };
+  if (typeof value === "string") return https(value, "source");
+  const given = record(value, "source");
+  if (given.handle === undefined) return https(string(given.url, "source.url"), "source.url");
+  const { data } = files.get(given.handle, "source");
+  if (data.byteLength > VOICE_OUTPUT.uploadBytes) throw new TypeError(`source is over ${VOICE_OUTPUT.uploadBytes / 1024 / 1024} MB, the most a file to play may be: give an https URL for a bigger one`);
+  return { bytes: data };
 };
 /** An attachment, as audio to transcribe: its URL (on Discord's CDN, or the event's own), and what it says of itself. */
 const audioInput = (value: unknown, name: string, own: ReadonlySet<string>): AudioInput => {
@@ -188,11 +235,6 @@ const audioInput = (value: unknown, name: string, own: ReadonlySet<string>): Aud
   if (seconds !== undefined && seconds > AUDIO_LIMITS.seconds) throw new TypeError(`${name} is over 30 minutes, the most transcription takes`);
   const file = optional(given.name, `${name}.name`, string);
   return { url, ...(file ? { name: file } : {}), ...(contentType ? { contentType } : {}), ...(seconds !== undefined && seconds >= 0 ? { seconds } : {}) };
-};
-const audioList = (value: unknown, own: ReadonlySet<string>) => {
-  if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments");
-  if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
-  return value.map((entry, index) => audioInput(entry, `audio[${index}]`, own));
 };
 /** camelRun's most states in one decisions request (the prelude splits a larger batch's calls under the bridge's 128 KB). */
 export const DECISION_ITEMS = 100;
@@ -230,8 +272,11 @@ const ownAttachments = (event: BotEvent): Set<string> => new Set(
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
 
-/** One event's files, held here while it runs and gone with it: at most this many, and bytes in all. */
-export const EVENT_FILES = Object.freeze({ files: 32, bytes: 48 * 1024 * 1024 });
+/**
+ * One event's files, held here while it runs and gone with it: at most this many, and bytes in all. `readBytes`: the
+ * most of one ctx.files.read gives the bot's code, crossing as base64 in `readChunk`s under the bridge's 1 MiB result.
+ */
+export const EVENT_FILES = Object.freeze({ files: 32, bytes: 48 * 1024 * 1024, readBytes: 8 * 1024 * 1024, readChunk: 512 * 1024 });
 /** camelRun's limits on images to edit: 4, PNG, JPEG or WebP, 25 MB each. */
 export const IMAGE_INPUT = Object.freeze({ images: 4, bytes: 25_000_000, types: ["image/png", "image/jpeg", "image/webp"] });
 const IMAGE_OPTIONS = { size: ["1024x1024", "1536x1024", "1024x1536"], quality: ["low", "medium", "high"] } as const;
@@ -261,6 +306,9 @@ export function fetchedName(url: string, contentType: string): string {
 class EventFiles {
   readonly #files = new Map<string, { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }>();
   #bytes = 0;
+
+  /** What one more file may be: what a message may attach, or less when the event's files are nearly full. */
+  get room() { return Math.min(FILE_LIMITS.bytes, EVENT_FILES.bytes - this.#bytes); }
 
   #room(bytes: number) {
     if (this.#bytes + bytes > EVENT_FILES.bytes) throw new RangeError(`an event's files are ${EVENT_FILES.bytes / 1024 / 1024} MiB at most`);
@@ -299,14 +347,37 @@ class EventFiles {
     const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     return { data, ...(entry.name ? { name: entry.name } : {}), ...(entry.contentType ? { contentType: entry.contentType } : {}) };
   }
+
+  /** ctx.files.read: `readChunk` bytes of a file from `at`, as base64, and its size; files over `readBytes` refused. */
+  read(handle: unknown, at: unknown): { data: string; size: number } {
+    const { data } = this.get(handle, "the file");
+    if (data.byteLength > EVENT_FILES.readBytes) throw new RangeError(`the file is ${(data.byteLength / 1024 / 1024).toFixed(1)} MiB; ctx.files.read takes ${EVENT_FILES.readBytes / 1024 / 1024} MiB at most (attach it, or give it to ctx.ai, by itself)`);
+    if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || at > data.byteLength) throw new RangeError("at must be an offset within the file");
+    return { data: Buffer.from(data.buffer, data.byteOffset + at, Math.min(EVENT_FILES.readChunk, data.byteLength - at)).toString("base64"), size: data.byteLength };
+  }
+
+  /** ctx.files.info: a file's name, type and size, and a picture's format and pixels from its header. */
+  info(handle: unknown) {
+    const { data, name, contentType } = this.get(handle, "the file");
+    const image = imageInfo(data);
+    return { name: name ?? null, contentType: contentType ?? null, size: data.byteLength, ...(image ? { image } : {}) };
+  }
 }
 
 /**
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
+  const roblox = () => {
+    if (!host.roblox) throw new Error("ctx.roblox isn't set up on this server");
+    return host.roblox;
+  };
+  // A secret's stand-in as an HMAC key is its value, here and only here: the bot gets the digest.
+  const hmacCalls = new HmacCalls(secrets ? text => secrets.key(text) : undefined);
+  let body: string | undefined;
+  const webhooks = () => { if (!host.webhooks) throw new Error("Webhooks are not available in preview; publish and manage them on the bot page"); return host.webhooks; };
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
   const message = (value: unknown): OutgoingMessage | string => {
@@ -354,6 +425,65 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     const file = name ?? stored.name, type = contentType ?? stored.contentType;
     return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
   };
+  /** Audio to transcribe: an attachment (camelRun fetches its URL), or an event's file (a recording's) as its bytes. */
+  const toAudio = (value: unknown, at: string): AudioInput => {
+    const given = record(value, at);
+    // A recording's file that wasn't fetched into the event (too large, or recording off) says why.
+    if (given.handle === undefined && typeof given.error === "string") throw new TypeError(`${at} is a recording's file that ${given.error}`);
+    if (given.handle === undefined) return audioInput(given, at, own);
+    const stored = files.get(given.handle, at);
+    if (stored.data.byteLength > AUDIO_LIMITS.bytes) throw new TypeError(`${at} is over 25 MB, the most transcription takes`);
+    const seconds = typeof given.seconds === "number" ? given.seconds : undefined;
+    if (seconds !== undefined && seconds > AUDIO_LIMITS.seconds) throw new TypeError(`${at} is over 30 minutes, the most transcription takes`);
+    const name = optional(given.name, `${at}.name`, string) ?? stored.name;
+    return { data: stored.data, ...(name ? { name } : {}), ...(stored.contentType ? { contentType: stored.contentType } : {}), ...(seconds !== undefined ? { seconds } : {}) };
+  };
+  const toAudioList = (value: unknown) => {
+    if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments or files");
+    if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
+    return value.map((entry, index) => toAudio(entry, `audio[${index}]`));
+  };
+  const recorder = () => {
+    if (!host.voice) throw new Error(VOICE_OFF);
+    if (!host.voice.record) throw new Error("Recording voice calls isn't available here");
+    return host.voice.record;
+  };
+  /** A recording's files as the event's (by handle); one that doesn't fit in the event's files says so instead. */
+  const withFiles = async (given: VoiceRecording): Promise<VoiceRecording> => ({
+    ...given,
+    files: await Promise.all(given.files.map(async file => {
+      try {
+        const data = await recorder().file(given.id, file.name);
+        return { ...file, handle: files.add(data, file.name, file.contentType) };
+      } catch (error) {
+        return { ...file, error: `wasn't fetched: ${error instanceof RangeError ? error.message : errorText(error).slice(0, 200)}` };
+      }
+    })),
+  });
+  /**
+   * An emoji's or sticker's image, as bytes: an event's file (by handle), or an image on Discord's CDN (an attachment,
+   * a server emoji's or a message's sticker's `url`, or a custom emoji as messages write it, `<:name:id>`), fetched as
+   * the bot's own ctx.fetch is. The host reads its type from the bytes.
+   */
+  const expressionImage = async (value: unknown): Promise<ExpressionImage> => {
+    let url: string;
+    if (typeof value === "string") {
+      const custom = CUSTOM_EMOJI.exec(value.trim());
+      if (!custom) throw new TypeError("image as text is a custom emoji as messages write it (<:name:id>); a Unicode emoji has no image to copy");
+      url = emojiUrl(custom[3]!, custom[1] === "a");
+    } else {
+      const given = record(value, "image");
+      if (given.handle !== undefined) {
+        const stored = files.get(given.handle, "image");
+        return { data: stored.data, ...(stored.contentType ? { contentType: stored.contentType } : {}) };
+      }
+      if (given.format === "lottie") throw new TypeError("a Lottie sticker can't be copied: only Discord's own servers have them");
+      url = attachmentUrl(given, "image", own);
+    }
+    const response = await host.fetch(url, {});
+    if (response.status !== 200 || !response.bytes) throw new TypeError(`image: Discord's CDN answered ${response.status} for ${url}`);
+    return { data: response.bytes, ...(response.headers["content-type"] ? { contentType: response.headers["content-type"] } : {}) };
+  };
   const aiImages = (value: unknown) => {
     if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
     return value.map((entry, index) => aiImage(entry, `images[${index}]`));
@@ -389,7 +519,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       return host.discord.react(channel(args.channel), id, string(args.emoji, "emoji"));
     },
     // The host checks these arguments itself (src/discord/manage.ts): a preview's host takes them as the live one does.
-    discord_create_thread: args => host.discord.createThread(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
+    discord_create_thread: args => {
+      const options = record(args.options ?? {}, "options");
+      // A forum post's first message, its files by handle as a message's.
+      return host.discord.createThread(string(args.channel, "channel"), (options.post !== undefined ? { ...options, post: message(options.post) } : options) as never);
+    },
     discord_create_channel: args => host.discord.createChannel(record(args.options ?? {}, "options") as never),
     discord_add_member: args => host.discord.addMember(string(args.channel, "channel"), string(args.user, "user")),
     discord_remove_member: args => host.discord.removeMember(string(args.channel, "channel"), string(args.user, "user")),
@@ -426,14 +560,44 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     discord_delete_role: args => host.discord.deleteRole(string(args.role, "role")),
     discord_list_roles: args => host.discord.listRoles(string(args.guild, "guild")),
     discord_fetch_member: args => host.discord.fetchMember(string(args.guild, "guild"), string(args.user, "user")),
+    discord_member_permissions: args => host.discord.memberPermissions(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null),
+    discord_list_channels: args => host.discord.listChannels(optional(args.guild, "guild", string) ?? null),
     // Without a server, the host takes the event's (or the bot's only one).
     discord_get_server: args => host.discord.getServer(optional(args.guild, "guild", string) ?? null),
     discord_list_members: args => host.discord.listMembers(optional(args.guild, "guild", string) ?? null, record(args.options ?? {}, "options")),
+    discord_get_presence: args => host.discord.getPresence(string(args.user, "user"), optional(args.guild, "guild", string) ?? null),
     discord_list_invites: args => host.discord.listInvites(optional(args.guild, "guild", string) ?? null),
     discord_fetch_audit_log: args => host.discord.fetchAuditLog(optional(args.guild, "guild", string) ?? null, record(args.options ?? {}, "options")),
     // The host checks these itself (src/discord/host.ts): a token never crosses to the bot.
     discord_authorize_link: args => host.discord.authorizeLink(record(args.options ?? {}, "options")),
+    discord_move_member: args => host.discord.moveMember(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null, record(args.options ?? {}, "options")),
+    discord_leave_server: args => host.discord.leaveServer(string(args.guild, "guild")),
     discord_add_to_server: args => host.discord.addToServer(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
+    discord_pin: args => host.discord.pin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
+    discord_unpin: args => host.discord.unpin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
+    discord_list_pins: async args => {
+      const page = await host.discord.listPins(channel(args.channel), record(args.options ?? {}, "options"));
+      // Their attachments are the event's own from here on, as fetchMessages' are.
+      for (const message of page) for (const file of message.attachments ?? []) if (typeof file.url === "string") own.add(file.url);
+      return page;
+    },
+    // An emoji's or sticker's image crosses as bytes (expressionImage); the host checks the rest.
+    discord_list_emojis: args => host.discord.listEmojis(optional(args.guild, "guild", string) ?? null),
+    discord_create_emoji: async args => {
+      const options = record(args.options, "options");
+      return host.discord.createEmoji({ ...options, image: await expressionImage(options.image) } as never);
+    },
+    discord_delete_emoji: args => host.discord.deleteEmoji(string(args.emoji, "emoji"), record(args.options ?? {}, "options")),
+    discord_list_stickers: args => host.discord.listStickers(optional(args.guild, "guild", string) ?? null),
+    discord_create_sticker: async args => {
+      const options = record(args.options, "options");
+      return host.discord.createSticker({ ...options, image: await expressionImage(options.image) } as never);
+    },
+    discord_delete_sticker: args => host.discord.deleteSticker(string(args.sticker, "sticker"), record(args.options ?? {}, "options")),
+    discord_list_events: args => host.discord.listScheduledEvents(optional(args.guild, "guild", string) ?? null),
+    discord_create_event: args => host.discord.createScheduledEvent(record(args.options, "options") as never),
+    discord_edit_event: args => host.discord.editScheduledEvent(string(args.event, "event"), record(args.edit, "edit") as never),
+    discord_delete_event: args => host.discord.deleteScheduledEvent(string(args.event, "event")),
     sql_exec: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(() => host.sql.exec(sql, params));
@@ -445,18 +609,34 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open = true; }),
     sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open = false; }),
     sql_rollback: () => serial(async () => { transaction.open = false; await host.sql.rollback(); }),
+    games_status: args => host.games.status(record(args.options, "options") as never),
     fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);
       if (headers && !Object.values(headers).every(value => typeof value === "string")) throw new TypeError("headers must be strings");
-      const method = optional(init.method, "method", string), body = optional(init.body, "body", string);
+      const method = optional(init.method, "method", string), given = optional(init.body, "body", string);
+      // The bot's own URL (its stand-ins, not their values) names a file it fetched.
       const url = string(args.url, "url");
-      const response = await host.fetch(url, { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}) });
-      if (!response.bytes) return { status: response.status, headers: response.headers, body: response.body };
+      const asked = { url, ...(headers ? { headers: headers as Record<string, string> } : {}), ...(given !== undefined ? { body: given } : {}) };
+      // ctx.secrets' stand-ins become their values here, on the way out (src/runtime/secrets.ts).
+      const request = secrets ? await secrets.fill(asked) : asked;
+      const { body } = request;
+      let response: Awaited<ReturnType<BotHost["fetch"]>>;
+      // A file it gets is kept as the event's: no bigger than what is left of their room.
+      try { response = await host.fetch(request.url, { ...(method ? { method } : {}), ...(request.headers ? { headers: request.headers } : {}), ...(body !== undefined ? { body } : {}), maxBytes: files.room }); }
+      catch (error) {
+        if (!secrets?.opened) throw error;
+        throw new Error(secrets.hide(errorText(error)));
+      }
+      // A value an API echoes back never reaches the bot.
+      if (secrets?.opened) response = { ...response, body: secrets.hide(response.body), headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [key, secrets.hide(value)])) };
+      // ctx.files reads an attachment as a file, even text.
+      if (!response.bytes && args.file !== true) return { status: response.status, headers: response.headers, body: response.body };
       // A picture or other file stays here, as a file of the event: the bot sends it, or gives it to ctx.ai, by handle.
-      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+      const bytes = response.bytes ?? Buffer.from(response.body);
+      const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || (response.bytes ? "application/octet-stream" : "text/plain");
       const name = fetchedName(url, contentType);
-      return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(response.bytes, name, contentType), name, contentType, size: response.bytes.byteLength } };
+      return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(bytes, name, contentType), name, contentType, size: bytes.byteLength } };
     },
     ai: args => {
       const messages = optional(args.messages, "messages", value => {
@@ -464,7 +644,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         return value.map(entry => ({ role: entry.role as "user" | "assistant", content: entry.content as string }));
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
-      const audio = optional(args.audio, "audio", value => audioList(value, own));
+      const audio = optional(args.audio, "audio", toAudioList);
       const images = optional(args.images, "images", aiImages);
       // Images alone reach the host, which says what they need with them.
       if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
@@ -476,10 +656,27 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     transcribe: args => {
       const options = optional(args.options, "options", record) ?? {};
       const language = optional(options.language, "language", string), prompt = optional(options.prompt, "prompt", string);
-      return host.transcribe(audioInput(args.audio, "the attachment", own), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
+      return host.transcribe(toAudio(args.audio, "the attachment"), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
     },
     // As ctx.ai's: it gives up in time for the handler to answer.
     decide: args => host.decide(decisionRequest(args.request), { deadline: aiDeadline }),
+    // A webhook's text, read in parts: escaped as JSON, control characters could take it past the code's limit.
+    webhook_body: async args => {
+      body ??= event.kind === "webhook" ? Buffer.from(event.rawBody, "base64").toString("utf8").replace(/\u0000/g, "\ufffd") : undefined;
+      const offset = args.offset;
+      if (body === undefined || !Number.isInteger(offset) || (offset as number) < 0 || (offset as number) > body.length) throw new TypeError("Invalid webhook body offset");
+      return body.slice(offset as number, (offset as number) + WEBHOOK_BODY_PART);
+    },
+    webhook_create: args => webhooks().create(string(args.name, "name")),
+    webhook_list: async () => webhooks().list(),
+    webhook_rotate: args => webhooks().rotate(string(args.name, "name")),
+    webhook_remove: args => webhooks().remove(string(args.name, "name")),
+    crypto_hmac: args => hmacCalls.call(args),
+    crypto_equal: async args => safeEqual(args.a, args.b),
+    feeds_watch: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.watch(string(args.url, "url"), optional(args.name, "name", string)); },
+    feeds_unwatch: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.unwatch(string(args.url, "url")); },
+    feeds_list: () => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.list(); },
+    feeds_read: args => { if (!host.feeds) throw new Error("Feeds are not available here"); return host.feeds.read(string(args.url, "url")); },
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
       return host.schedule.every(string(args.name, "name"), args.spec, args.data as Json | undefined);
@@ -509,7 +706,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         if (!Object.values(given).every(entry => typeof entry === "string")) throw new TypeError("data's values must be strings");
         return given as Record<string, string>;
       });
-      const audio = optional(options.audio, "audio", value => audioList(value, own));
+      const audio = optional(options.audio, "audio", toAudioList);
       // As ctx.ai's: the host checks them, and what they need with them.
       const images = optional(options.images, "images", aiImages);
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
@@ -518,6 +715,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       });
     },
     file_put: async args => files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),
+    file_read: async args => files.read(args.handle, args.at ?? 0),
+    file_info: async args => files.info(args.handle),
     images_generate: async args => {
       const prompt = string(args.prompt, "prompt");
       if (!prompt.trim()) throw new TypeError("prompt must not be empty");
@@ -530,13 +729,45 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         if (value.length > IMAGE_INPUT.images) throw new TypeError(`images takes at most ${IMAGE_INPUT.images}`);
         return value.map((entry, index) => imageInput(entry, `images[${index}]`));
       });
+      // As ctx.ai's: it gives up in time for the handler to answer.
       const image = await host.images.generate({
         prompt, ...(size ? { size: size as ImageRequest["size"] } : {}), ...(quality ? { quality: quality as ImageRequest["quality"] } : {}), ...(images?.length ? { images } : {}),
-      });
+      }, { deadline: aiDeadline });
       const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
     },
     // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
+    // ctx.roblox: ids and names are checked by the host (src/app/roblox.ts), which says what it wants.
+    roblox_user: async args => roblox().user(args.user as never),
+    roblox_users: async args => roblox().users(args.ids as never),
+    roblox_avatar: async args => roblox().avatar(args.user as never, record(args.options ?? {}, "options")),
+    roblox_groups: async args => roblox().groups(args.user as never),
+    roblox_group: async args => roblox().group(args.group as never),
+    roblox_game: async args => roblox().game(args.game as never, record(args.options ?? {}, "options")),
+    roblox_linked: async args => roblox().linked(string(args.user, "user")),
+    roblox_link_url: async () => roblox().linkUrl(),
+    // One part of an ER:LC server's state (the whole is one read, kept 5 s), so the bridge carries only what was asked.
+    roblox_erlc: async args => {
+      const parts = { server: "server", players: "players", queue: "queue", staff: "staff", vehicles: "vehicles", logs: "logs" } as const;
+      const part = parts[args.part as keyof typeof parts];
+      if (!part) throw new TypeError("part must be server, players, queue, staff, vehicles or logs");
+      const snapshot = await roblox().erlc(optional(args.secret, "secret", string) ?? null);
+      return part === "server" ? { id: snapshot.id, ...snapshot.server } : snapshot[part];
+    },
+    roblox_erlc_command: async args => {
+      const options = record(args.options ?? {}, "options");
+      return roblox().erlcCommand(optional(args.secret, "secret", string) ?? null, string(args.command, "command"), {
+        ...(options.reason !== undefined ? { reason: options.reason as string } : {}),
+        ...(options.guild !== undefined && options.guild !== null ? { guild: string(options.guild, "guild") } : {}),
+      });
+    },
+    roblox_set_rank: async args => {
+      const options = record(args.options ?? {}, "options");
+      return roblox().setRank(args.group as never, args.user as never, args.role as never, {
+        ...(options.reason !== undefined ? { reason: options.reason as string } : {}), ...(options.secret !== undefined ? { secret: options.secret as string } : {}),
+        ...(options.guild !== undefined && options.guild !== null ? { guild: string(options.guild, "guild") } : {}),
+      });
+    },
     voice_join: async args => {
       if (!host.voice) throw new Error(VOICE_OFF);
       // Its options are checked by the host, which knows the voices and limits.
@@ -554,16 +785,76 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.leave(optional(args.guild, "guild", string) ?? null);
     },
-    // ctx.voice.say and converse, removed with realtime voice (bundle's removedVoiceCalls): a released bot's code that
-    // still calls them is told what to do instead.
-    voice_removed: async args => {
-      const [said] = removedVoiceCalls(`voice.${args.api === "converse" ? "converse" : "say"}(`);
+    // ctx.voice.converse, removed with realtime voice (bundle's removedVoiceCalls): a released bot's code that still
+    // calls it is told what to do instead.
+    voice_removed: async () => {
+      const [said] = removedVoiceCalls("voice.converse(");
       throw new Error(said!);
+    },
+    // Words said and speaking up in its call (the host checks that it talks there).
+    voice_say: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const text = string(args.text, "text");
+      if (!text.trim()) throw new TypeError("text must say something");
+      if (text.length > VOICE_OUTPUT.sayChars) throw new TypeError(`text is ${text.length} characters; ctx.voice.say takes ${VOICE_OUTPUT.sayChars} at most`);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      return host.voice.say(text, { guild: optional(options.guild, "options.guild", string) ?? null, ...(options.interrupt === true ? { interrupt: true } : {}) });
+    },
+    voice_prompt: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const instructions = string(args.instructions, "instructions");
+      if (!instructions.trim()) throw new TypeError("instructions must say something");
+      if (instructions.length > VOICE_OUTPUT.promptChars) throw new TypeError(`instructions are ${instructions.length} characters; ctx.voice.prompt takes ${VOICE_OUTPUT.promptChars} at most`);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      return host.voice.prompt(instructions, { guild: optional(options.guild, "options.guild", string) ?? null, ...(options.interrupt === true ? { interrupt: true } : {}) });
+    },
+    // Audio played in its call: an https URL (a string, or an attachment's), or a file of this event (bytes).
+    voice_play: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      const volume = optional(options.volume, "options.volume", value => {
+        if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new TypeError("options.volume must be a number from 0 to 1");
+        return value;
+      });
+      const title = optional(options.title, "options.title", string)?.slice(0, 200);
+      return host.voice.play(audioSource(args.source, files), {
+        guild: optional(options.guild, "options.guild", string) ?? null, ...(title ? { title } : {}), ...(options.next === true ? { next: true } : {}), ...(volume !== undefined ? { volume } : {}),
+      });
+    },
+    voice_audio: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const action = optional(args.action, "action", string);
+      if (action !== undefined && !["pause", "resume", "skip", "stop", "volume", "state"].includes(action)) throw new TypeError("action must be pause, resume, skip, stop or volume");
+      const volume = optional(args.volume, "volume", value => {
+        if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new TypeError("volume must be a number from 0 to 1");
+        return value;
+      });
+      return host.voice.audio({
+        guild: optional(args.guild, "guild", string) ?? null,
+        ...(action === "pause" || action === "resume" || action === "skip" || action === "stop" ? { action } : {}), ...(volume !== undefined ? { volume } : {}),
+      });
     },
     voice_stop: async args => {
       if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.stop(optional(args.guild, "guild", string) ?? null);
     },
+    // Recording its call (`recordVoice`): the host checks the manifest, the call and the options; the files it gives
+    // back are the event's.
+    voice_record_start: async args => {
+      const options = optional(args.options, "options", record) ?? {};
+      return recorder().start(optional(options.guild, "guild", string) ?? null, options);
+    },
+    voice_record_stop: async args => withFiles(await recorder().stop(optional(args.guild, "guild", string) ?? null)),
+    voice_record_get: async args => withFiles(await recorder().get(string(args.id, "id"))),
+    voice_record_delete: async args => recorder().delete(string(args.id, "id")),
+    // The host checks logins and options (src/app/twitch.ts).
+    twitch_channel: async args => twitchOf(host).channel(string(args.login, "login")),
+    twitch_stream: async args => twitchOf(host).stream(string(args.login, "login")),
+    twitch_clips: async args => twitchOf(host).clips(string(args.login, "login"), record(args.options ?? {}, "options")),
+    twitch_videos: async args => twitchOf(host).videos(string(args.login, "login"), record(args.options ?? {}, "options")),
+    twitch_follow: async args => twitchOf(host).follow(string(args.login, "login")),
+    twitch_unfollow: async args => twitchOf(host).unfollow(string(args.login, "login")),
+    twitch_following: async () => twitchOf(host).following(),
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),
   };
@@ -578,5 +869,6 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       ended = true;
       await statements;
     },
+    recording: withFiles,
   };
 }

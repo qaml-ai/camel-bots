@@ -3,7 +3,8 @@ import { schema, tool, type Tool, type ToolContext, type Tools } from "@camelai/
 import { bearerToken, serveTools, verifyRuntimeToken, type RuntimeIdentity } from "@camelai/run/server";
 import { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { CamelRun } from "../app/camelrun.ts";
+import { CamelRunError, type CamelRun } from "../app/camelrun.ts";
+import { creditRefused } from "../app/credits.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { opsTools, type OpsTool } from "./mcp.ts";
@@ -11,6 +12,7 @@ import { CHECK_CLASS, fixFor } from "./watcher.ts";
 import type { Alarm, AlarmChange, AlarmHistory, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue, type GitHubPull } from "./triage-github.ts";
 import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_LIMITS, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
+import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 
 /**
  * The alert-triage agent's tool server, at /ops/triage/mcp (docs/operations/triage-agent.md). The agent runs on
@@ -116,7 +118,7 @@ export const TRIAGE_LIMITS: Readonly<TriageLimits> = {
 };
 
 /** Every label the tools may put on an issue; `triage` is on each one. */
-export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "product-signal", "quiet", "feature-request", "severity-critical", "needs-reply", "flapping"] as const;
+export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "product-signal", "quiet", "feature-request", "integration", "severity-critical", "needs-reply", "flapping"] as const;
 /**
  * Labels a person puts on an issue to say its problem is by design: camel-triage then files and reopens nothing for it
  * until the label is removed (triage_issues.held_label, read from GitHub by list_problems). Made in the repository
@@ -137,10 +139,11 @@ const OWNER_TOLD = ["app_status", "app_gateway", "moderation_breaker", "missing_
 const ownerTold = (problem: { class: string; check: string }) => problem.class === "user_fault" && OWNER_TOLD.includes(problem.check);
 /**
  * Abuse and safety signals: a bot stopped by its moderation breaker (a user's app or the shared one), the model
- * provider blocking a person's requests to camel-builder. Ops only, never an issue: the digest's safety section and
- * `scripts/ops.ts triage` list them (safety), with the bots the profiler flagged for a look (bot_insights).
+ * provider blocking a person's requests to camel-builder, a bot whose owner raised its safety limits. Ops only, never
+ * an issue: the digest's safety section and `scripts/ops.ts triage` list them (safety), with the bots the profiler
+ * flagged for a look (bot_insights).
  */
-const SAFETY = ["moderation_breaker", "builder_refusals"];
+const SAFETY = ["moderation_breaker", "builder_refusals", "raised_safety_limits"];
 /**
  * Why a problem is never filed on GitHub, or null. Kept in our record and on the dashboard only: owner notices tell
  * each owner (OWNER_TOLD), or it is an abuse and safety signal (SAFETY). An issue filed before is closed with this note.
@@ -149,11 +152,13 @@ const notFiled = (problem: { class: string; check: string }) =>
   SAFETY.includes(problem.check) ? "abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage"
   : ownerTold(problem) ? "owners are told directly by notices; tracked in scripts/ops.ts triage" : null;
 /** The ops tools the agent reads, of src/ops/mcp.ts's: no accounts list, no servers, and no AI-written bot summaries. */
-export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots"] as const;
+export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots", "fetch_hosts"] as const;
 /** A key: a problem's (problemKey), a watcher finding's (`check:subject`), or one the agent makes for what is no finding (FREE_KEY). */
 const KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,199}$/;
 /** Keys that need no finding: a feature-request theme, or one report. */
 const FREE_KEY = /^(?:feature|report):[a-z0-9][a-z0-9-]{0,80}$/;
+/** A feature theme asking to connect an outside service, one per service: labelled integration, the demand list for native integrations. */
+const INTEGRATION_KEY = /^feature:integration-[a-z0-9]/;
 const REQUESTER = /^[A-Za-z0-9_]{1,40}$/;
 const MAX_TITLE = 160;
 const MAX_BODY = 12_000;
@@ -1008,7 +1013,7 @@ export class Triage {
     const severity = free ? null : problem!.critical ? "critical" : "warn";
     const unknown = (args.labels ?? []).filter(label => !(TRIAGE_LABELS as readonly string[]).includes(label));
     if (unknown.length) throw new Refused(`labels: only ${TRIAGE_LABELS.join(", ")} (not ${unknown.map(label => JSON.stringify(label.slice(0, 40))).join(", ")})`);
-    const labels = [...new Set(["triage", classLabel(kind, problem?.check), ...(severity === "critical" ? ["severity-critical"] : []), ...(args.labels ?? [])])];
+    const labels = [...new Set(["triage", classLabel(kind, problem?.check), ...(severity === "critical" ? ["severity-critical"] : []), ...(INTEGRATION_KEY.test(key) ? ["integration"] : []), ...(args.labels ?? [])])];
     const asked = [...new Set(args.requesters ?? [])];
     if (asked.some(id => !REQUESTER.test(id))) throw new Refused("requesters: internal user ids as the reports tool gives them (user_id), nothing else");
     const title = oneLine(runnable(args.title), MAX_TITLE).replace(/\s*\(\d+\)$/, "");
@@ -1370,8 +1375,9 @@ export class Triage {
 
   /**
    * Abuse and safety, ops only (never an issue: SAFETY): moderation breakers tripped in the last 24 hours, people whose
-   * requests the model provider blocked, and published bots the profiler flagged for a look (bot_insights risk
-   * review: its reasons, from a fixed list; never its AI-written summary). The team's own bots and people left out.
+   * requests the model provider blocked, published bots the profiler flagged for a look (bot_insights risk review: its
+   * reasons, from a fixed list; never its AI-written summary), and bots whose owners raised their safety limits
+   * (bot_safety_limits). The team's own bots and people left out.
    */
   private async safety(sql: Sql | Db) {
     const { rows: breakers } = await sql.query(`
@@ -1386,17 +1392,23 @@ export class Triage {
       select i.bot, d.name as bot_name, b.owner, i.risk_reasons as reasons, i.status, i.profiled_at, count(*) over ()::int as total
       from bot_insights i join app_bots b using (bot) left join discord_bots d using (bot)
       where i.risk = 'review' and not (b.owner = any($1)) order by i.profiled_at desc nulls last limit 20`, [this.config.team]);
-    return { breakers, refusals, flagged, flaggedTotal: (flagged[0]?.total as number | undefined) ?? 0 };
+    const { rows: raisedRows } = await sql.query(`
+      select s.bot, d.name as bot_name, b.owner, s.limits, s.set_by, s.set_at
+      from bot_safety_limits s join app_bots b using (bot) left join discord_bots d using (bot)
+      where not (b.owner = any($1)) order by s.set_at desc limit 20`, [this.config.team]);
+    const raised = raisedRows.map(row => ({ bot: row.bot as string, bot_name: row.bot_name as string | null, owner: row.owner as string, set_by: row.set_by as string, set_at: row.set_at as Date, raised: raisedText(safetyLimitsFrom(row.limits)) }));
+    return { breakers, refusals, flagged, flaggedTotal: (flagged[0]?.total as number | undefined) ?? 0, raised };
   }
 
   /** The digest's safety section, or nothing when there is none: never on GitHub. */
   private async safetyText(sql: Sql): Promise<string | null> {
-    const { breakers, refusals, flagged, flaggedTotal } = await this.safety(sql);
-    if (!breakers.length && !refusals.length && !flaggedTotal) return null;
+    const { breakers, refusals, flagged, flaggedTotal, raised } = await this.safety(sql);
+    if (!breakers.length && !refusals.length && !flaggedTotal && !raised.length) return null;
     const name = (row: { bot: string | null; bot_name: string | null; finding: string }) => row.bot ? `${oneLine(row.bot_name ?? "a bot", 40)} (${row.bot})` : row.finding;
     const lines = ["Abuse and safety (ops only, never on GitHub; scripts/ops.ts triage):"];
     for (const row of breakers) lines.push(`- moderation breaker: ${name(row)}, ${row.problem.split(":")[1] ?? "?"}${row.problem.endsWith(":platform") ? " on the shared camel app" : ""}, ${row.resolved_at ? "lifted" : "tripped"} (${row.count} ${row.count === 1 ? "time" : "times"})`);
     for (const row of refusals) lines.push(`- provider refusal: ${oneLine(row.summary, 160)}`);
+    for (const row of raised) lines.push(`- raised safety limits: ${oneLine(row.bot_name ?? "a bot", 40)} (${row.bot}), by its owner ${row.set_at.toISOString().slice(0, 10)}: ${row.raised}`);
     if (flaggedTotal) lines.push(`- ${flaggedTotal} published ${flaggedTotal === 1 ? "bot" : "bots"} flagged for a look by the profiler: ${flagged.slice(0, 5).map(row => `${oneLine(row.bot_name ?? row.bot, 40)} (${(row.reasons as string[]).join(", ") || row.status})`).join("; ")}${flaggedTotal > 5 ? "; the rest on /ops (What bots do)" : ""}`);
     return lines.join("\n");
   }
@@ -1600,6 +1612,20 @@ export class Triage {
    */
   private async tick(context: ToolContext): Promise<Record<string, unknown>> {
     const call = await this.caller(context);
+    // Why the last tick moved nothing (ops' "last tick"): a failure, or a run the tick would not start; cleared by one that did.
+    const failed = (reason: string | null) => this.config.db.query("update triage_state set tick_failure = $1, tick_failed_at = case when $1::text is null then null else now() end", [reason]);
+    let answer: Record<string, unknown>;
+    try {
+      answer = await this.ticked(call);
+    } catch (error) {
+      await failed(tickFailure(error)).catch(() => {});
+      throw error;
+    }
+    await failed(answer.prompted === false ? String(answer.reason) : null);
+    return answer;
+  }
+
+  private async ticked(call: Call): Promise<Record<string, unknown>> {
     const { db, camelRun } = this.config;
     const reports = (await this.read("reports", { days: 7 })).rows as Array<{ id: string }>;
     // CloudWatch and GitHub's pull requests are read before the lock is taken: a slow answer holds nobody up, and a failed one changes nothing.
@@ -1932,7 +1958,7 @@ export class Triage {
     const { rows } = await db.query(`
       select id, at, action, key, dry, outcome, reason, issue, run, detail from triage_writes
       where at > now() - $1 * interval '1 second' order by id desc limit $2`, [sinceSeconds, limit]);
-    const { rows: [state] } = await db.query("select ticked_at, spend_day, github_failures, breaker_until, labels_missing from triage_state");
+    const { rows: [state] } = await db.query("select ticked_at, tick_failure, tick_failed_at, spend_day, github_failures, breaker_until, labels_missing from triage_state");
     const { rows: [issues] } = await db.query("select count(*) filter (where state = 'open')::int as open, count(*)::int as total from triage_issues where dry = $1", [this.dry]);
     const { problems, others } = await this.state(db);
     // Live: what still waits for its first real issue (the dry run's backlog among it), and the dry run's open ones, for the record.
@@ -1951,7 +1977,7 @@ export class Triage {
         signalPeople: this.limits.signalPeople, signalHours: this.limits.signalHours, signalQuietHours: this.limits.signalQuietHours, statusStaleDays: this.limits.statusStaleDays,
       },
       state: {
-        tickedAt: state.ticked_at, spendDay: state.spend_day, githubFailures: state.github_failures, breakerUntil: state.breaker_until, openIssues: issues.open, issues: issues.total,
+        tickedAt: state.ticked_at, tickFailure: state.tick_failure ?? null, tickFailedAt: state.tick_failed_at ?? null, spendDay: state.spend_day, githubFailures: state.github_failures, breakerUntil: state.breaker_until, openIssues: issues.open, issues: issues.total,
         pending, labelsMissing: state.labels_missing ?? [], ...(this.dry ? {} : { dryRunOpen: dryOpen.n }),
       },
       problems, others, occurrences, writes: rows,
@@ -2050,4 +2076,15 @@ export class Triage {
       }),
     };
   }
+}
+
+/**
+ * Why a tick failed, in a line for ops: camelRun out of the triage bucket's credit (402 END_USER_CREDIT) or past the
+ * agent's spend limit, another camelRun refusal, or the error itself. Scrubbed, as every string ops shows.
+ */
+export function tickFailure(error: unknown): string {
+  if (creditRefused(error)) return `out of credit (triage $${TRIAGE_DAILY_USD}/day used): ${scrub(error, 200)}`;
+  if (error instanceof CamelRunError && error.code === "SPEND_LIMIT") return `the agent's spend limit is reached: ${scrub(error.message, 200)}`;
+  if (error instanceof CamelRunError) return `camelRun refused the run (${error.status}${error.code ? ` ${error.code}` : ""}): ${scrub(error.message, 200)}`;
+  return scrub(error, 200);
 }

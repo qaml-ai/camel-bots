@@ -25,7 +25,7 @@
  * its owner wrote it. A server whose look was set before the line, or that shows an earlier line, is queued once when a
  * node starts (`backfill`). Which line is per server: the About me line test's in its test servers while it is on
  * (src/discord/bio-test.ts), the usual one everywhere else. While paid credits are on (`madeWithOff`), a server whose
- * identity bot goes without the line (src/discord/made-with-off.ts: its owner's plan, or paid for) gets none, test or
+ * identity bot goes without the line (src/discord/made-with-off.ts: one its owner's plan covers, or paid for) gets none, test or
  * not; a change to that is queued like any other (queueBotGuilds, from src/app/made-with-off.ts).
  */
 
