@@ -128,14 +128,11 @@ Terraform is applied only through `infra/apply.sh`, by an operator with AWS cred
 4. It applies only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then uploads the changed
    `prod.tfvars`.
 
-**Settings that reach the tasks take two steps.** The services ignore `task_definition` changes
-(`lifecycle.ignore_changes` in ecs.tf). An apply that changes the environment, a secret's wiring or CPU/memory only
-registers a new revision, and the running tasks keep the old one. To ship it:
-
-1. `infra/apply.sh …` with the `ALLOW_DESTROY` above.
-2. Roll the services onto it: `infra/ecs-deploy.sh <running tag>` (the tag is the image in
-   `aws ecs describe-task-definition`, or the sha in `scripts/ops.ts health`). Or wait for the next merge's deploy,
-   which copies the latest revision.
+**Settings that reach the tasks roll out with the apply.** The services ignore `task_definition` changes
+(`lifecycle.ignore_changes` in ecs.tf), so an apply that changes the environment, a secret's wiring or CPU/memory
+replaces the task definitions (`ALLOW_DESTROY` above) and then rolls the services onto them with the image they run:
+`infra/ecs-deploy.sh <running tag>`, with its checks. If that roll fails, the apply has still happened, and the
+script prints the command to roll again. `NO_ROLL=1 infra/apply.sh …` leaves the new revisions for the next deploy.
 
 A change to an IAM policy alone (`aws_iam_role_policy.task`) needs no roll: running tasks get it at once.
 
@@ -182,7 +179,7 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 2. Open a PR that changes the line in `app_env`'s default, and merge it. The merge deploys code only.
 3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
    with the new value.
-4. Roll the services (`infra/ecs-deploy.sh <running tag>`), or let the next merge deploy it.
+4. The apply rolls the services out, waiting for the smoke and the deploy check.
 5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
    revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
    `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
