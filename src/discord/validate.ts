@@ -660,7 +660,9 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
     if (total.chars > Limits.embedTotal) throw new ValidationError(`embeds have ${total.chars} characters in all; the limit is ${Limits.embedTotal}`);
   }
   if (message.components !== undefined) out.components = components(message.components, ctx);
-  if (bool(message.ephemeral, "ephemeral")) {
+  // An edit's privacy was settled when the message was sent, so an edit carrying the flag (a card made for a private
+  // reply, edited later) leaves it as it is rather than failing.
+  if (bool(message.ephemeral, "ephemeral") && !ctx.edit) {
     if (!ctx.allowEphemeral) throw new ValidationError(EPHEMERAL_ONLY);
     out.flags = (out.flags ?? 0) | MessageFlags.EPHEMERAL;
   }
