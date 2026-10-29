@@ -1,0 +1,81 @@
+# Giveaways
+
+Staff start a timed giveaway with one command. Members press **Join**. At the end time the bot draws winners fairly,
+announces them with a ping, and keeps a public record of every draw (Results). A role rule, an account-age gate,
+extra entries for chosen roles, rerolls, ending early, cancelling, a claim window that redraws, prize tickets (with
+the tickets module), a role ping and a staff log come with it. The spec is docs/templates/giveaways.md.
+
+## How it works
+
+- **No message handler**: chatting costs this module nothing.
+- **Join** (`enter.ts`) is one read (the giveaway with their entry), the rules (`rules.ts`; the member is read only
+  when a role rule, time in the server, blocked roles or extra-entry roles need it; account age is read from the user
+  id), one insert, one counter update and a private reply. The post's entry count is edited at once while it's quiet,
+  else by one `refresh` timer at most every 10 seconds.
+- **The end** (`finish.ts`, `runRound`): every draw is a round (1 is the end; a reroll or an unclaimed prize starts
+  the next), run in saved steps: draw, post, commit, announce, log. Each run sets its retry first (the `end` timer, 2
+  minutes on), stops early when the event is short of time (and goes on 2 s later), and after 5 failed runs stops and
+  shows `Giveaway #n couldn't finish…` in /settings (`giveaway end n` tries again). The draw is seeded (`draw.ts`),
+  so a run that has to be redone names the same winners. Entries made after the end time never count; a late draw
+  says so on the post.
+- **The draw** is weighted by entries, nobody twice, and each person drawn is checked again (left the server, lost
+  the role, now blocked, too new, below the level): skipped ones are kept, so they're never drawn again and Results
+  counts them. A Discord error reading someone keeps them, and the log says so.
+- **Claims** (`claim.ts`): with a claim window, winners press Claim in time or a new winner is drawn, 3 times at
+  most. With tickets in the bot, the button opens a prize ticket through `tickets:open` (type `prize`).
+- **Ping a role** (setting): the start's post pings that role, as its first line. The bot can only ping roles the
+  server lets anyone mention (manifest `mentionRoles`), and the Giveaways page of /settings says so when it can't
+  tell or the role isn't mentionable. Since `mentionRoles` holds for the whole bot, the post's first send leaves the
+  rules' role mentions out, and an edit (which never pings) adds them.
+
+## Commands (group `giveaway`, all private)
+
+`start prize duration [winners] [channel] [role] [about]`, `end [giveaway]`, `reroll [giveaway] [member]`,
+`cancel [giveaway]` (staff: the owner and General's staff roles, checked in code with `core.isStaff`; their
+descriptions start "Staff:"), and `list` (anyone). With `LEVEL_RULE`, `start` has `level`.
+
+## Settings (/settings, Giveaways page)
+
+Giveaway channel, Ping a role, Staff log, Account age to enter (7 days), Time in the server to enter (0), Roles that
+can't enter, Roles with extra entries and how many (1), Time to claim a prize (0: no claiming), Winner message
+(`{winners}`, `{prize}`, `{host}`).
+
+## Tables (`store.ts`)
+
+`giveaways_giveaways` (one row a giveaway: its post, rules, counters, the draw key, the round and its step),
+`giveaways_entries` (who entered, with how many entries, deleted 30 days after the end) and `giveaways_winners`
+(everyone drawn, with what happened to them). Add a column with a new migration at the end of `MIGRATIONS`.
+
+## Where to change what
+
+| To change | Edit |
+|---|---|
+| The words: the post, the replies, the announcement, the log | `TEXT` and `LOG` in `config.ts` (servers change the Winner message in /settings) |
+| The look of the post, the announcement, Results, the list | `views.ts` |
+| The Join button's label and emoji | `BUTTONS` in `config.ts` |
+| Only Manage Server can start | `COMMANDS` in `index.ts`: add `requires: ["manageServer"]` to `start` (and the others), and drop the `core.isStaff` check in `command` |
+| DM the winners | `GIVEAWAYS_DM = true` in `config.ts` (adds `messages: true`, so servers are asked for Manage Messages) |
+| Give winners a role, coins or an item | `onWin` in `prizes.ts` (it says how). A role needs `roles: true` in the manifest and the bot's role above it |
+| Entries that cost coins | `joinClick` in `enter.ts`, before `addEntry`: emit `economy:charge` and enter only on `ok` |
+| A prize ticket for every winner, without pressing | `onWin` in `prizes.ts`: emit `tickets:open` as `claim.ts` does, with `answer: false` |
+| A level to enter | `LEVEL_RULE = true` in `config.ts` (needs leveling in the bot) |
+| Different extra entries per role | `ticketsFor` in `rules.ts`, with a map of role to extra in `config.ts` |
+| Who may win (no repeat winners, no staff) | `eligible` in `rules.ts` |
+| Ping a role when one starts | The Ping a role setting. The role must let anyone mention it |
+| Extend a giveaway or fix its prize | A new `edit` command reusing `readEnd` in `start.ts`; setting the `end` timer again moves it |
+| Limits (winners, how long, how many at once, the refresh, redraws, tries) | The constants at the top of `config.ts` |
+
+## Typed times
+
+`start`'s `duration` is read by `readWhen` in `when.ts`: a stand-in that reads lengths of time ("30m", "2h", "3d",
+"1 hour", "in 2 days") and "2026-12-01 18:00" in the server's time zone. Core's typed-time parser
+(`lib/core/when.ts`, events.md §8.2) has the same shape. **To switch** once it exists, make `when.ts` re-export it
+as `readWhen` (`export { <its name> as readWhen } from "../core/when.ts";`, or a one-line wrapper if its arguments
+come in another order). `readEnd` in `start.ts` uses only `at`, refuses a repeat, and shows its own sentences, so
+nothing else changes.
+
+## For other modules
+
+Giveaways emits `tickets:open` (a prize ticket, `from: "giveaways"`, `ref: "giveaway:<n>"`) and reads
+`core.module("leveling")?.levelOf` (the level rule) and `core.module("tickets")` (whether to offer prize tickets).
+It has no `api` and nothing listens to it.
