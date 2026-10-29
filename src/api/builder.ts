@@ -2355,7 +2355,7 @@ export class Builder {
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
-        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx and ctx.voice), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
+        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
         input: schema.Object({ part: schema.Optional(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
