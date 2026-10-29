@@ -15,34 +15,42 @@ file. A module that adds an event or a read adds it in both places.
 for three things: a module that returns `STOP` must come before the modules it hides a message from; the AI modules
 come last; and agents (section 2). Every order is unique, so the list reads one way.
 
-**Bundle budget.** Core is 80 KB at most. A module's own bundled code (its bot's bundle less core alone's) is held to
-its tier: tier 1 60 KB, tier 2 45 KB, tier 3 35 KB. `tests/templates.test.ts` prints each. A tier is how much of its
-kind a template covers: the more popular the kind, the more it does.
+**Bundle budget.** Core is 96 KB at most, with the typed-time parser (when.ts) a module pulls in. A module's own
+bundled code (its bot's bundle less core alone's) is held to its tier: tier 1 90 KB, tier 2 60 KB, tier 3 45 KB. These
+were raised on 2026-10-29 from 60/45/35 after the first full builds: the specs' must-haves came to 80-130 KB, and the
+founder's bar is the best version, not the smallest. Every must-have is built; code is tightened for reading, never
+packed; a module over its tier cuts its spec's section 14 "later" items in order, only as far as needed, and reports
+its size. `tests/templates.test.ts` prints each. A tier is how much of its kind a template covers: the more popular
+the kind, the more it does. The commonest all-in-one (`ALL_IN_ONE` in the harness: moderation, welcome, leveling,
+tickets, verification, economy, giveaways, character) must leave 64 KB of the bundle limit for the bot's own code; at
+these tiers it needs the platform's script limit raised from 512 KB to 1 MB (about 15 ms of CPU to parse a 1 MB
+bundle), which lands with the templates PR.
 
 | Order | Module id | Spec | Tier (budget) | Needs | Why here |
 |---|---|---|---|---|---|
-| 10 | `moderation` | moderation.md | 1 (60 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
-| 20 | `verification` | verification.md | 2 (45 KB) | | No message handler. Before welcome, which waits on it. |
-| 30 | `welcome` | welcome.md | 1 (60 KB) | | No message handler. |
-| 50 | `leveling` | (built: `templates/lib/leveling/`) | 1 (60 KB) | | XP for every message moderation let through. |
-| 55 | `economy` | economy.md | 2 (45 KB) | | Chat coins, after moderation. |
-| 56 | `giveaways` | giveaways.md | 3 (35 KB) | | No message handler. |
-| 57 | `collecting` | collecting.md | 3 (35 KB) | | Drops count messages, after moderation. |
-| 60 | `tickets` | tickets.md | 1 (60 KB) | | |
-| 62 | `applications` | applications.md | 3 (35 KB) | | Reads messages in its own threads. |
-| 63 | `store` | store.md | 3 (35 KB) | `tickets` | After tickets. Reads its own order tickets' messages. |
-| 64 | `trivia` | games.md | 2 (45 KB) | | `STOP`s replies to its question card, before any chat module. |
-| 65 | `voice` | voice-character.md (file name kept) | 2 (45 KB) | | `firstAgent: true` (section 2). Answers only addressed messages. |
-| 66 | `counting` | games.md | 3 (35 KB) | | |
-| 68 | `dice` | games.md | 3 (35 KB) | | |
-| 70 | `events` | events.md | 3 (35 KB) | | |
-| 71 | `roster` | rp-community.md | 3 (35 KB) | | No message handler. |
-| 72 | `discipline` | rp-community.md | 3 (35 KB) | | No message handler. |
-| 73 | `shifts` | rp-community.md | 3 (35 KB) | | No message handler. |
-| 74 | `sessions` | rp-community.md | 3 (35 KB) | | No message handler. |
-| 75 | `erlc` | rp-community.md | 3 (35 KB) | | Opt-in plug-in. |
-| 78 | `helpdesk` | ai-helpdesk.md (file name kept) | 2 (45 KB) | | `STOP`s the help-channel questions it judged, before the character. |
-| 80 | `character` | ai-character.md | 1 (60 KB) | | Answers last. The commonest single-purpose kind (162 bots). |
+| 10 | `moderation` | moderation.md | 1 (90 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
+| 20 | `verification` | verification.md | 2 (60 KB) | | No message handler. Before welcome, which waits on it. |
+| 30 | `welcome` | welcome.md | 1 (90 KB) | | No message handler. |
+| 50 | `leveling` | (built: `templates/lib/leveling/`) | 1 (90 KB) | | XP for every message moderation let through. |
+| 55 | `economy` | economy.md | 2 (60 KB) | | Chat coins, after moderation. |
+| 56 | `giveaways` | giveaways.md | 3 (45 KB) | | No message handler. |
+| 57 | `collecting` | collecting.md | 3 (45 KB) | | Drops count messages, after moderation. |
+| 60 | `tickets` | tickets.md | 1 (90 KB) | | |
+| 62 | `applications` | applications.md | 3 (45 KB) | | Reads messages in its own threads. |
+| 63 | `store` | store.md | 3 (45 KB) | `tickets` | After tickets. Reads its own order tickets' messages. |
+| 64 | `trivia` | games.md | 2 (60 KB) | | `STOP`s replies to its question card, before any chat module. |
+| 65 | `voice` | voice-character.md (file name kept) | 2 (60 KB) | | `firstAgent: true` (section 2). Answers only addressed messages. |
+| 66 | `counting` | games.md | 3 (45 KB) | | |
+| 68 | `dice` | games.md | 3 (45 KB) | | |
+| 69 | `announce` | events.md | 2 (60 KB) | | Scheduled posts and reminders (split from events, 2026-10-29). |
+| 70 | `events` | events.md | 2 (60 KB) | `announce`, if its builder reuses announce's delivery | Events with sign-ups. |
+| 71 | `roster` | rp-community.md | 3 (45 KB) | | No message handler. |
+| 72 | `discipline` | rp-community.md | 3 (45 KB) | | No message handler. |
+| 73 | `shifts` | rp-community.md | 3 (45 KB) | | No message handler. |
+| 74 | `sessions` | rp-community.md | 3 (45 KB) | | No message handler. |
+| 75 | `erlc` | rp-community.md | 3 (45 KB) | | Opt-in plug-in. |
+| 78 | `helpdesk` | ai-helpdesk.md (file name kept) | 2 (60 KB) | | `STOP`s the help-channel questions it judged, before the character. |
+| 80 | `character` | ai-character.md | 1 (90 KB) | | Answers last. The commonest single-purpose kind (162 bots). |
 | last | `custom` | | | | The bot's own code (`lib/core/README.md`). |
 
 Tiers stated in the specs: economy 2; giveaways, collecting, store, events and rp-community 3; welcome 1. The character
