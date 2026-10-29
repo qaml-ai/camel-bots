@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { crisisWords } from "../templates/lib/character/crisis.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -546,6 +547,82 @@ test("a turn's text stays under camel's 16,000 characters with the longest serve
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ok" });
     const next = await rig.message("Person3 here again", { user: people[3]!, channel: HANGOUT });
     assert.match(next.agentSends[0]!.text, /⟦bot⟧ About Person3\. .*Person3 note 10/);
+  } finally { rig.close(); }
+});
+
+test("a note saved or forgotten in a server, or Memory flipped there, reaches the DM conversation's About line, which uses notes from every place", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    decisions(rig);
+    const server = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    const turn = server.agentSends[0]!.turn;
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'plays the cello', 1)", IDS.guildA, alex.id);
+    const first = await dm(rig, "hey mochi");
+    assert.match(first.agentSends[0]!.text, /⟦bot⟧ About Alex\. plays the cello\./);
+    await rig.agent({ key: `d:${alex.id}`, guild: "", text: "hi alex" });
+    // Told, so a second DM carries no About line.
+    assert.doesNotMatch((await dm(rig, "how are you")).agentSends[0]!.text, /About Alex/);
+    await rig.agent({ key: `d:${alex.id}`, guild: "", text: "good" });
+    // A note saved in the server: the next DM turn carries it.
+    assert.deepEqual((await toolCall(rig, "remember_note", { person: "Alex", note: "plays chess" }, { turn })).outcome.result, { saved: true });
+    const second = await dm(rig, "what's up");
+    assert.match(second.agentSends[0]!.text, /⟦bot⟧ About Alex\. .*plays chess/);
+    await rig.agent({ key: `d:${alex.id}`, guild: "", text: "not much" });
+    // Forgetting it in the server does too.
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "chess" }, { turn })).outcome.result, { forgotten: 1 });
+    const third = await dm(rig, "anything new");
+    assert.match(third.agentSends[0]!.text, /⟦bot⟧ About Alex\. plays the cello\./);
+    assert.doesNotMatch(third.agentSends[0]!.text, /chess/);
+    await rig.agent({ key: `d:${alex.id}`, guild: "", text: "no" });
+    // Stop remembering me in the server: its notes leave the DM's.
+    const shown = await rig.command("memories", {}, { user: alex, channel: TRY });
+    await rig.click("character:off", { messageId: rig.lastMessageId(shown), user: alex, channel: TRY });
+    assert.doesNotMatch((await dm(rig, "and now")).agentSends[0]!.text, /plays the cello/);
+  } finally { rig.close(); }
+});
+
+test("what other modules read through notesAbout respects Memory off, the server's and the person's own", { skip, timeout: 90_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["character"]);
+  const probe = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "reader", title: "Reader",
+  manifest: { commands: [{ name: "read", group: "reader", description: "Read notes", options: [{ name: "who", description: "user", type: "string", required: true }] }] },
+  async command(event, ctx, core) {
+    const guild = event.guild ?? "", who = String(event.options.who);
+    const character = core.module("character");
+    await ctx.reply({ content: JSON.stringify([await character?.notesAbout(guild, who), await character?.memoryOn(guild, who)]), ephemeral: true });
+  },
+});`;
+  const rig = await TemplateRig.start({ ...files, "lib/reader/index.ts": probe, "bot.ts": botTs([...modules.filter(id => id !== "character"), "reader", "character"]) }, pool);
+  try {
+    decisions(rig);
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'plays the cello', 1)", IDS.guildA, alex.id);
+    const read = async () => JSON.parse(replies(await rig.command("reader read", { who: alex.id }, { channel: TRY }))[0]!);
+    assert.deepEqual(await read(), [["plays the cello"], true]);
+    // Their own Stop remembering me.
+    const shown = await rig.command("memories", {}, { user: alex, channel: TRY });
+    await rig.click("character:off", { messageId: rig.lastMessageId(shown), user: alex, channel: TRY });
+    assert.deepEqual(await read(), [[], false]);
+    await rig.click("character:on", { messageId: rig.lastMessageId(shown), user: alex, channel: TRY });
+    assert.deepEqual(await read(), [["plays the cello"], true]);
+    // The server's Memory off.
+    setSettings(rig, { memory: false });
+    assert.deepEqual(await read(), [[], false]);
+  } finally { rig.close(); }
+});
+
+test("the daily sweep removes notes saved through the bus for someone who never talked here, a year after they were saved", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec(`insert into character_notes (guild_id, user_id, id, text, at) values
+      (?, ?, 1, 'saved by voice a year ago', ?), (?, ?, 1, 'saved by voice last week', ?), (?, ?, 1, 'told to mochi a year ago, seen yesterday', ?)`,
+      IDS.guildA, "800000000000000001", Date.now() - 400 * DAY, IDS.guildA, "800000000000000002", Date.now() - 7 * DAY, IDS.guildA, alex.id, Date.now() - 400 * DAY);
+    rig.exec("delete from core_state where name = 'sweep_day'");
+    const swept = await rig.schedule("core:sweep");
+    assert.equal(swept.outcome.ok, true, swept.outcome.error);
+    assert.deepEqual(rig.query<{ text: string }>("select text from character_notes order by text").map(row => row.text), ["saved by voice last week", "told to mochi a year ago, seen yesterday"]);
   } finally { rig.close(); }
 });
 

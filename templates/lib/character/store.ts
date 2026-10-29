@@ -224,5 +224,8 @@ export async function sweepTables(ctx: Ctx, now: number, daily: boolean): Promis
   // A server that turned Memory off 30 days ago loses its notes; someone not seen in a place for a year, theirs there.
   await run("delete from character_notes where guild_id in (select guild_id from character_servers where memory_off_at < ?)", 30 * DAY);
   await run("delete from character_notes where exists (select 1 from character_people p where p.guild_id = character_notes.guild_id and p.user_id = character_notes.user_id and p.last_at < ?)", 365 * DAY);
+  // A note another module saved for someone who never talked here (voice's, through the bus) has no row to say when they
+  // were last seen: it goes a year after it was saved.
+  await run("delete from character_notes where at < ? and not exists (select 1 from character_people p where p.guild_id = character_notes.guild_id and p.user_id = character_notes.user_id)", 365 * DAY);
   await run("delete from character_people where last_at < ?", 365 * DAY);
 }

@@ -41,9 +41,12 @@ export async function whyNoMemory(ctx: Ctx, core: CharacterCore, guild: string, 
   return row?.memory_off ? `${name} doesn't want notes kept.` : null;
 }
 
-/** Their notes changed (in one place, or `guild` null: all): About lines carry them again (notes_rev). */
+/**
+ * Their notes changed (in one place, or `guild` null: all): About lines carry them again (notes_rev). Their DM
+ * conversation uses the notes of every place, so it is told again too.
+ */
 const bumpNotes = (ctx: Ctx, guild: string | null, user: string) =>
-  ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where user_id = ? and guild_id = coalesce(?, guild_id)", user, guild);
+  ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where user_id = ? and (? is null or guild_id = ? or guild_id = '')", user, guild, guild);
 
 /** Save a note (not twice, the oldest going past the limit), unless memory is off for them here. */
 export async function saveNote(ctx: Ctx, core: CharacterCore, guild: string, user: string, name: string, text: string): Promise<Saved> {
@@ -94,9 +97,11 @@ export async function forgetNotes(ctx: Ctx, guild: string | null, user: string, 
 export async function setMemoryOff(ctx: Ctx, guild: string, user: string, off: boolean): Promise<void> {
   await ctx.sql.exec(
     `insert into character_people (guild_id, user_id, first_at, last_at, last_day, memory_off) values (?, ?, ?, ?, ?, ?)
-on conflict (guild_id, user_id) do update set memory_off = excluded.memory_off, notes_rev = notes_rev + 1`,
+on conflict (guild_id, user_id) do update set memory_off = excluded.memory_off`,
     guild, user, Date.now(), Date.now(), utcDay(Date.now()), off ? 1 : 0,
   );
+  // Here, and in their DMs, which use the notes of every place that has memory on.
+  await bumpNotes(ctx, guild, user);
 }
 
 // The agent's tools. `person` must be someone speaking in the calling turn (character_turns), so nobody can plant notes

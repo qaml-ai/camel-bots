@@ -3,13 +3,13 @@
 // keeps to its safety rules and daily limits. README.md says what to change where.
 import type { AgentConfig } from "camel-bots";
 import { defineModule, fillTemplate, formatNumber, joinList, plural } from "../core/index.ts";
-import { DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
+import { DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS } from "./settings.ts";
 import { DAY, MIGRATIONS, sweepTables, utcDay } from "./store.ts";
-import { TOOLS, forgetNotes, notesOf, saveNote, whyNoMemory } from "./memory.ts";
+import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
 import { AGENT, drain, turnEnded } from "./converse.ts";
 import { armStarter, listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
@@ -79,6 +79,8 @@ export default defineModule({
          on conflict (guild_id) do update set memory_off_at = case when excluded.memory_off_at is null then null else coalesce(character_servers.memory_off_at, excluded.memory_off_at) end`,
         guild, utcDay(Date.now()), settings.memory ? null : Date.now(),
       );
+      // Everyone's DM conversation uses the notes of every place that has Memory on: told again.
+      await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where guild_id = ''");
     }
     if (changed.includes("chatChannels") || changed.includes("starter")) await armStarter(core, ctx, guild, settings, null, Date.now());
   },
@@ -102,7 +104,11 @@ export default defineModule({
   // What other modules read (core.module("character")): voice-character's notes and server facts.
   api: (ctx, core) => ({
     persona: { name: CHARACTER.name, names: CHARACTER.names, oneLine: CHARACTER.oneLine, spoken: CHARACTER.spoken, language: CHARACTER.language },
-    notesAbout: async (guild, user) => (await notesOf(ctx, guild, user)).map(note => note.text),
+    // What it may use: none where the server turned Memory off or the person pressed Stop remembering me.
+    notesAbout: async (guild, user) => {
+      if (await whyNoMemory(ctx, core, guild, user)) return [];
+      return (guild ? await notesOf(ctx, guild, user) : await notesForDms(ctx, user, NOTE_LIMITS.perPerson)).map(note => note.text);
+    },
     serverNotes: async guild => (await core.settings(guild)).serverNotes,
     memoryOn: async (guild, user) => (await whyNoMemory(ctx, core, guild, user)) === null,
   }),
