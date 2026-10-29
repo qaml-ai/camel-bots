@@ -85,6 +85,18 @@ export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake, per
   return grantUrl(applicationId, guildId, permissions);
 }
 
+/**
+ * The link that adds an app to someone's own account ("Add to my apps"): its `userInstall` commands, usable anywhere.
+ * It works once the app has a user install (installLinkUpdate turns it on with a release that has such a command).
+ */
+export function userInstallUrl(applicationId: Snowflake): string {
+  const url = new URL("https://discord.com/oauth2/authorize");
+  url.searchParams.set("client_id", applicationId);
+  url.searchParams.set("integration_type", "1");
+  url.searchParams.set("scope", USER_INSTALL_SCOPE);
+  return url.toString();
+}
+
 /** An application's install settings by integration type ("0" guild, "1" user), as Discord gives and takes them. */
 export type IntegrationTypesConfig = Record<string, { oauth2_install_params?: { scopes?: string[]; permissions?: string } | null } | null>;
 

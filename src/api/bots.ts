@@ -42,7 +42,7 @@ import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
-import { HostError, addressedOnly } from "../discord/index.ts";
+import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -112,6 +112,11 @@ export interface PreviewInput {
   args?: Record<string, unknown>;
   /** tool: the call, when one of the preview's agents made it (else as the manifest's first agent would). */
   call?: ToolEvent["call"];
+  /**
+   * command, interaction: run through someone's own install of its app ("Add to my apps") where the app isn't, as
+   * live: `context: "user"` (a `userInstall` command, or a click on its answer), where the bot can only answer.
+   */
+  userInstall?: boolean;
 }
 
 /** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
@@ -217,6 +222,28 @@ export function crowdWarnings(handlers: string[] | undefined, code: Record<strin
   if (Object.entries(code).some(([path, content]) => !path.endsWith(".md") && /\b(forOtherBot|mentionsBot)\b/.test(content))) return [];
   return [`It shares a channel with ${others.join(", ")} (camel bots, one @camelBot): its message handler answers messages for them too. Start it with \`if (event.message.forOtherBot) return;\`, unless it should see every message (moderation, logging)`];
 }
+
+/**
+ * What check and save warn of for a bot on the camel app (not its own) whose commands say `userInstall` or `dms`: the
+ * camel app's commands are server commands, and its "Add to my apps" is /camel's (one app can't hold every bot's
+ * commands in people's accounts), so neither does anything there.
+ */
+export function sharedAppWarnings(manifest: BotManifest | undefined, ownApp: boolean): string[] {
+  if (ownApp) return [];
+  const named = (key: "userInstall" | "dms") => (manifest?.commands ?? []).filter(command => command[key] === true)
+    .map(command => `/${command.group ? `${command.group} ` : ""}${command.name}`).join(", ");
+  const user = named("userInstall");
+  const dms = named("dms");
+  return [
+    ...(user ? [`${user}: userInstall ("Add to my apps") does nothing on the camel app, where commands work only in servers the bot is added to. ` +
+      "It needs the bot on its own Discord app (request_bot_token, then switch_app): offer that, and never say \"Add to my apps\" works before"] : []),
+    ...(dms ? [`${dms}: dms does nothing on the camel app (its commands work only in servers); people chat with it in DMs through dmChat. A command in DMs needs its own app (request_bot_token)`] : []),
+  ];
+}
+
+/** Why a bot on the camel app has no "Add to my apps" (a preview's `userInstall`, sharedAppWarnings). */
+const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot on its own Discord app (request_bot_token, then switch_app); " +
+  "on the camel app its commands work only in servers it's added to";
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
@@ -1192,8 +1219,16 @@ export class Bots {
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
     const checked = await this.checkDraft(files);
-    const warnings = [...(checked.warnings ?? []), ...crowdWarnings(checked.handlers, codeOf(files.files), await this.channelCompany(bot))];
+    const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
     return { ...checked, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** What check and save warn of that depends on the bot's place (crowdWarnings, sharedAppWarnings), for its checked code. */
+  async botWarnings(bot: string, checked: { handlers?: string[]; manifest?: BotManifest }, files: Record<string, string>): Promise<string[]> {
+    return [
+      ...crowdWarnings(checked.handlers, codeOf(files), await this.channelCompany(bot)),
+      ...sharedAppWarnings(checked.manifest, !!(await this.deps.admin.directory.bot(bot))?.app),
+    ];
   }
 
   /**
@@ -1310,6 +1345,8 @@ export class Bots {
     const person = input.as && input.as !== "pip" ? PREVIEW_PEOPLE[input.as] : undefined;
     if ((input.as && !pip && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex, sam or pip; channel: try or general");
     if (pip && input.kind !== "message") throw badRequest("as pip (a camel bot): a message only; bots' other events never reach bots");
+    if (input.userInstall && input.kind !== "command" && input.kind !== "interaction") throw badRequest("userInstall: a command, or a click on its answer (kind interaction)");
+    if (input.userInstall && !(await this.deps.admin.directory.bot(bot))?.app) throw badRequest(USER_INSTALL_SHARED);
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
@@ -1565,6 +1602,19 @@ export class Bots {
           };
         };
       }
+    }
+    // Through someone's own install, as live (interactions.ts routeApp): only a userInstall command (or a click on its
+    // answer) runs, with `context: "user"`, and the host lets it only answer (preview.ts).
+    if (input.userInstall) {
+      const asked = event;
+      request = { ...request, userInstall: true };
+      event = bundled => {
+        const made = asked(bundled);
+        if (made.kind === "command" && previewCommand(bundled.manifest, input.command!)?.userInstall !== true) {
+          throw badRequest(`/${input.command} has no userInstall: live, from someone's own install ("Add to my apps") it isn't offered, and camel answers "not available". The bot didn't run`);
+        }
+        return { ...made, context: "user" } as BotEvent;
+      };
     }
     const runs = this.runs;
     const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
@@ -2081,6 +2131,14 @@ export class Bots {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
     const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
     return botPermissions(rows[0]?.manifest, { sharedApp: shared });
+  }
+
+  /** Its own app's "Add to my apps" link when its release has a `userInstall` command; null otherwise (and on the camel app). */
+  async userInstallLink(bot: string): Promise<string | null> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app;
+    if (!app) return null;
+    const manifest = await this.deps.admin.directory.manifest(bot);
+    return manifest?.commands?.some(command => command.userInstall === true) ? userInstallUrl(app) : null;
   }
 
   /**

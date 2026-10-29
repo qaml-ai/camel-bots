@@ -1571,7 +1571,7 @@ export interface components {
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
             handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized")[];
             problems: components["schemas"]["Problem"][];
-            /** @description What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it */
+            /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
@@ -1634,6 +1634,8 @@ export interface components {
              * @enum {string}
              */
             channel?: "try" | "general";
+            /** @description command, interaction: as from someone's own install of the bot's app ("Add to my apps") where the app isn't: event.context "user" (an own-app bot's userInstall commands) */
+            userInstall?: boolean;
         };
         Outcome: {
             ok: boolean;
@@ -1738,6 +1740,8 @@ export interface components {
                 blank?: boolean;
                 /** @description A message as Pip (another camel bot): its chain depth */
                 depth?: number;
+                /** @description command, interaction: as from someone's own install of its app ("Add to my apps") */
+                userInstall?: boolean;
                 /** @description interaction: a form, submitted */
                 fields?: {
                     [key: string]: string;

@@ -61,6 +61,8 @@ export interface PreviewRunRequest {
   blank?: boolean;
   /** A message as Pip, another camel bot: its chain depth (src/discord/hear-bots.ts). */
   depth?: number;
+  /** command, interaction: run through someone's own install of its app ("Add to my apps"): `context: "user"`. */
+  userInstall?: boolean;
   /** interaction: a form, submitted: a command's, or `modal` (by name) a button opened; its values as given. */
   fields?: Record<string, string>;
   selected?: Record<string, string[]>;

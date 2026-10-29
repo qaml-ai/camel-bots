@@ -244,7 +244,7 @@ export const CheckResult = z.object({
   handlers: z.array(z.enum(HANDLERS)).optional()
     .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
-  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it"),
+  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it"),
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
@@ -269,6 +269,7 @@ export const PreviewRequest = z.object({
   as: z.enum(["alex", "sam", "pip"]).optional().describe("Say it as someone else in the server, not the bot's owner; pip: another camel bot (a message only), which reaches only a bot with hearBots"),
   depth: z.number().int().min(1).max(10).optional().describe("A message as pip: how far down a chain of bots answering bots it is (1 by default); camel delivers none of depth 3 or more"),
   channel: z.enum(["try", "general"]).optional().describe("In the test channel's other channel (#general), not its own"),
+  userInstall: z.boolean().optional().describe("command, interaction: as from someone's own install of the bot's app (\"Add to my apps\") where the app isn't: event.context \"user\" (an own-app bot's userInstall commands)"),
 }).meta({ id: "PreviewRequest" });
 
 export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
@@ -307,6 +308,7 @@ export const PreviewRun = z.object({
     })).optional().describe("A message's files, or a command's attachment options', as the bot got them"),
     replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
     depth: z.number().optional().describe("A message as Pip (another camel bot): its chain depth"),
+    userInstall: z.boolean().optional().describe("command, interaction: as from someone's own install of its app (\"Add to my apps\")"),
     fields: z.record(z.string(), z.string()).optional().describe("interaction: a form, submitted"),
     selected: z.record(z.string(), z.array(z.string())).optional().describe("interaction: a form's selects and checkbox groups"),
     checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes"),

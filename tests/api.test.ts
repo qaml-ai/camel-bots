@@ -990,6 +990,24 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(bo, "GET", `/api/apps/${own.id}`)).status, 404);
   assert.equal((await call(bo, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id })).status, 404);
 
+  // "Add to my apps" (userInstall) is an own app's: on the camel app, the builder's check warns and its preview is refused.
+  const userSource = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { commands: [{ name: "add", description: "Add one", userInstall: true }, { name: "setup", description: "Set it up" }] } satisfies Manifest;
+    export default {
+      async command(event, ctx) {
+        await ctx.reply("context " + (event.context ?? "none"));
+        if (event.context === "user") await ctx.discord.send(event.channel!, "elsewhere");
+      },
+    } satisfies Bot;`;
+  const draftBot = volume.files.get("/bot.ts")!.content.toString();
+  edit("bot.ts", userSource);
+  const userWarnings = async () => ((await tool("check", { bot: bot.id })).value.warnings ?? []).filter((warning: string) => /userInstall/.test(warning));
+  assert.match((await userWarnings()).join("\n"), /^\/add: userInstall \("Add to my apps"\) does nothing on the camel app/);
+  const onShared = await tool("preview", { bot: bot.id, kind: "command", command: "add", userInstall: true });
+  assert.equal(onShared.error, true);
+  assert.match(onShared.value, /userInstall: "Add to my apps" is only for a bot on its own Discord app \(request_bot_token, then switch_app\)/);
+
   const moved = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
   assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" });
@@ -997,6 +1015,26 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(moved.body.name, "counter-deluxe");
   assert.deepEqual(own.commands.map(command => command.name), ["add"]);
   assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).body.botId, bot.id);
+  // On its own app: no warning, and a preview runs a userInstall command as from someone's own install, where the bot
+  // can only answer; a command without userInstall isn't offered there. Its "Add to my apps" link comes with a release
+  // that has one (list_apps, publish_bot).
+  assert.deepEqual(await userWarnings(), []);
+  const asUser = (await tool("preview", { bot: bot.id, kind: "command", command: "add", userInstall: true })).value;
+  assert.equal(asUser.request.userInstall, true);
+  assert.deepEqual(asUser.actions.map((action: { type: string; message?: { content?: string } }) => [action.type, action.message?.content]), [["reply", "context user"]]);
+  assert.match(asUser.outcome.error, /^Error: send: where the bot runs through someone's own install of its app/);
+  const notUser = await tool("preview", { bot: bot.id, kind: "command", command: "setup", userInstall: true });
+  assert.equal(notUser.error, true);
+  assert.match(notUser.value, /\/setup has no userInstall: live, from someone's own install \("Add to my apps"\) it isn't offered/);
+  const asInstalled = (await tool("preview", { bot: bot.id, kind: "command", command: "add" })).value;
+  assert.deepEqual(asInstalled.actions.map((action: { message?: { content?: string } }) => action.message?.content), ["context none"]);
+  edit("bot.ts", draftBot);
+  const releasedBefore = await node.directory.manifest(bot.id);
+  const appsListed = async () => (await tool("list_apps", {})).value.apps.find((entry: { id: string }) => entry.id === own.id);
+  assert.equal((await appsListed()).userInstallUrl, undefined, "no release with a userInstall command yet");
+  await node.directory.setManifest(bot.id, { commands: [{ name: "add", description: "Add one", userInstall: true }] });
+  assert.equal((await appsListed()).userInstallUrl, `https://discord.com/oauth2/authorize?client_id=${own.id}&integration_type=1&scope=applications.commands`);
+  await node.directory.setManifest(bot.id, releasedBefore);
   // Its channels and servers, as its own app sees them.
   const before = discord.requests.length;
   assert.equal((await call(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).body.length, 2);

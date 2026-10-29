@@ -26,7 +26,7 @@ import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, un
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { crowdWarnings, type Bots, type DeletedBot } from "./bots.ts";
+import { type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
@@ -2026,6 +2026,16 @@ export class Builder {
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
   }
 
+  /** For publish_bot's result: a bot on its own app released with a `userInstall` command, its "Add to my apps" link. */
+  private async addToMyApps(bot: string): Promise<{ userInstallUrl?: string; userInstall?: string }> {
+    const link = await Promise.resolve().then(() => this.config.bots.userInstallLink(bot)).catch(() => null);
+    return link ? {
+      userInstallUrl: link,
+      userInstall: "Its userInstall commands are in its app's \"Add to my apps\" now: give the person userInstallUrl, which adds the app to " +
+        "anyone's own account; they then use those commands in any server or DM (Discord can take a minute to show them)",
+    } : {};
+  }
+
   /**
    * Whether `request` is the run of one of the person's camel-builder turns in a camelBot DM (builder_dm_turns: its run,
    * or the one resuming it after a card), which builder-dm.ts follows.
@@ -2393,7 +2403,7 @@ export class Builder {
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
           const { draft, handlers, manifest } = checked!;
-          const warnings = [...(checked!.warnings ?? []), ...crowdWarnings(handlers, draft.files, await bots.channelCompany(found.id))];
+          const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
           const saved = await bots.saveDraft(found.id, draft.files, version);
           return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
@@ -2422,6 +2432,7 @@ export class Builder {
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
           as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip: another camel bot (kind message only), to try a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
           depth: schema.Optional(schema.Number({ description: "A message as pip: how far down a chain of bots answering bots it is (1 by default; 3 or more is never delivered)" })),
+          userInstall: schema.Optional(schema.Boolean({ description: "command, interaction: as from someone's own install (\"Add to my apps\") where the app isn't: event.context \"user\", only answering works (an own-app bot's userInstall commands)" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
@@ -2703,7 +2714,7 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, and the bot it runs. `counted` of `max` (5): apps deleted on Discord don't count.",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max` (5): apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -2714,6 +2725,7 @@ export class Builder {
             apps: await Promise.all(apps.map(async app => ({
               ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null,
               ...(app.status === "ready" ? { installUrl: appInstallUrl(app.applicationId, undefined, app.bot ? await bots.permissions(app.bot, "own") : undefined) } : {}),
+              ...(app.status === "ready" && app.bot ? await bots.userInstallLink(app.bot).then(link => link ? { userInstallUrl: link } : {}) : {}),
             }))),
             counted: apps.filter(app => app.status !== "deleted").length, max: MAX_APPS_PER_OWNER,
           };
@@ -3017,6 +3029,7 @@ export class Builder {
               return {
                 bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
                 ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
+                ...(await this.addToMyApps(kept.bot.id)),
               };
             });
         },

@@ -213,8 +213,10 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
   with `ctx.reply`, or edit or delete the message its button is on. Every other `ctx.discord` call is refused: its app
   isn't there. Make such commands self-contained (a lookup, a game, a card, an AI answer); `event.guild` may be a
   server the bot isn't in. Where the app is installed, the same command runs as any other, with no `context`.
-- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed:
-  someone who wants it needs the bot on its own app (`request_bot_token`). Previews run it as an ordinary command.
+- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed
+  (its "Add to my apps" is /camel's): someone who wants it needs the bot on its own app (`request_bot_token`, then
+  `switch_app`); never say it works there. Preview with `userInstall: true` (the command, or a click on its answer)
+  to run it as from someone's own install. After the release, give them `userInstallUrl` (publish_bot, list_apps).
 
 ## DMs with camelBot
 

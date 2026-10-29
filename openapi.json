@@ -4618,7 +4618,7 @@
             }
           },
           "warnings": {
-            "description": "What it accepts but ignores (a model the bot names: camel chooses the model), and a message handler that would answer what is said to another camel bot in its channel. Never fails it",
+            "description": "What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it",
             "type": "array",
             "items": {
               "type": "string"
@@ -4794,6 +4794,10 @@
               "try",
               "general"
             ]
+          },
+          "userInstall": {
+            "description": "command, interaction: as from someone's own install of the bot's app (\"Add to my apps\") where the app isn't: event.context \"user\" (an own-app bot's userInstall commands)",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5099,6 +5103,10 @@
               "depth": {
                 "description": "A message as Pip (another camel bot): its chain depth",
                 "type": "number"
+              },
+              "userInstall": {
+                "description": "command, interaction: as from someone's own install of its app (\"Add to my apps\")",
+                "type": "boolean"
               },
               "fields": {
                 "description": "interaction: a form, submitted",

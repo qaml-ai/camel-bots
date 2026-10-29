@@ -4,7 +4,7 @@ import type {
   ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, CHANNEL_KINDS, avatarUrl, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
+  ButtonStyle, CHANNEL_KINDS, USER_CONTEXT_ONLY, answeringOnly, avatarUrl, ComponentType, HostError, inUserContext, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
   parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
@@ -152,6 +152,8 @@ export class RecordingDiscordHost implements DiscordHost {
     for (const [user, roles] of Object.entries(state?.members ?? {})) this.memberRoles.set(user, new Set(roles));
     const people = options.people ?? [];
     this.people = event.user && event.user.name && !people.some(p => p.id === event.user!.id) ? [{ id: event.user.id, name: event.user.name }, ...people] : people;
+    // As live: through someone's own install (a `userInstall` command), every call but answering is refused.
+    if (inUserContext(event)) return answeringOnly(this, ["keep", "voiceNote"]);
   }
 
   /**
@@ -241,6 +243,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
+    if (!this.componentMessage(target, messageId) && inUserContext(this.event)) throw new HostError(`edit: ${USER_CONTEXT_ONLY}`);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
     const written = this.message(message, false, null, true);
     if (!written.layout && await this.isLayout(messageId)) {
@@ -261,14 +264,21 @@ export class RecordingDiscordHost implements DiscordHost {
    */
   private async own(channel: Snowflake, messageId: Snowflake): Promise<boolean> {
     const e = this.event;
-    if (e.kind === "interaction" && e.message?.id === messageId && channel === e.channel) return true;
+    if (this.componentMessage(channel, messageId)) return true;
     if (this.actions.some(action => action.type === "reply" && action.id === messageId && channel === e.channel || action.type === "send" && action.id === messageId && action.channel === channel)) return true;
     return await this.sent?.(messageId).catch(() => false) ?? false;
+  }
+
+  /** Whether it is the message the event's component is on (the bot's own, as live). */
+  private componentMessage(channel: Snowflake, messageId: Snowflake): boolean {
+    const e = this.event;
+    return e.kind === "interaction" && e.message?.id === messageId && channel === e.channel;
   }
 
   async delete(channel: Snowflake, messageId: Snowflake) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
+    if (!this.componentMessage(target, messageId) && inUserContext(this.event)) throw new HostError(`delete: ${USER_CONTEXT_ONLY}`);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only delete its own messages");
     this.actions.push({ type: "delete", channel: target, messageId, ...await this.warning(target) });
   }

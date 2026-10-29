@@ -229,6 +229,24 @@ const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { 
 const USER_CONTEXT_CALLS: ReadonlySet<string> = new Set(["reply", "edit", "delete", "takeResponse", "progress", "finalize", "acted", "authorizeLink"]);
 export const USER_CONTEXT_ONLY = "where the bot runs through someone's own install of its app (event.context \"user\": its app isn't in this server or chat), it can only answer: ctx.reply, or edit or delete the message its button is on";
 
+/** Whether an event ran through someone's own install of its app (`context: "user"`): only answering works (USER_CONTEXT_CALLS). */
+export const inUserContext = (e: BotEvent) => (e.kind === "command" || e.kind === "interaction") && e.context === "user";
+
+/**
+ * `host` with every call but answering (USER_CONTEXT_CALLS) refused before it does anything: live, and in previews.
+ * `also`: the host's own bookkeeping camel calls (a preview's), which never reach Discord.
+ */
+export function answeringOnly<T extends object>(host: T, also: readonly string[] = []): T {
+  return new Proxy(host, {
+    get: (target, prop) => {
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (typeof prop === "string" && (USER_CONTEXT_CALLS.has(prop) || also.includes(prop))) return value.bind(target);
+      return () => Promise.reject(new HostError(`${String(prop)}: ${USER_CONTEXT_ONLY}`));
+    },
+  });
+}
+
 export class DiscordBotHost implements DiscordHost {
   readonly #rest: DiscordRest;
   readonly #app: Snowflake;
@@ -302,22 +320,12 @@ export class DiscordBotHost implements DiscordHost {
     this.#dms = options.dms ?? null;
     this.#dmChat = options.dmChat ?? null;
     // Through someone's own install: every call but answering is refused before it reaches Discord.
-    if (this.#userContext) {
-      return new Proxy(this, {
-        get: (target, prop) => {
-          const value = Reflect.get(target, prop, target);
-          if (typeof value !== "function") return value;
-          if (typeof prop === "string" && USER_CONTEXT_CALLS.has(prop)) return value.bind(target);
-          return () => Promise.reject(new HostError(`${String(prop)}: ${USER_CONTEXT_ONLY}`));
-        },
-      });
-    }
+    if (this.#userContext) return answeringOnly(this);
   }
 
   /** Whether the event ran through someone's own install of the app (USER_CONTEXT_CALLS). */
   get #userContext(): boolean {
-    const e = this.#event;
-    return (e.kind === "command" || e.kind === "interaction") && e.context === "user";
+    return inUserContext(this.#event);
   }
 
   /**
