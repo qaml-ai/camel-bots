@@ -16,6 +16,8 @@ export type OpsEventKind =
   | "signin_held"
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
   | "bot_profile_set"
+  // A bot's "Made with camelAI" line switched on or off by its owner (paid credits: src/app/made-with-off.ts): who, and which.
+  | "bot_made_with_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
   | "create_flow_step"
   // After a sign-up (src/shared/app-start.ts): the web app started for someone signed in (once an account), it
@@ -57,7 +59,10 @@ export type OpsEventKind =
   // first-user notice sent (by dm or email), and what the owner clicked on one. Each once per bot.
   | "bot_first_other_user" | "follow_up_sent" | "first_user_sent" | "tip_answered"
   // The win-back to someone who connected an MCP app and left, once their first bot was built (MCP_WIN_BACK=on).
-  | "win_back_sent" | "schedule_paused" | "schedule_resumed";
+  | "win_back_sent" | "schedule_paused" | "schedule_resumed"
+  // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
+  // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
+  | "credit_skus_wrong" | "purchase_event_abandoned";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take

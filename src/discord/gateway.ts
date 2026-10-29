@@ -563,7 +563,8 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
  * (visibility.ts). A role update that could let the app change its name or make webhooks there (Change Nickname,
  * Manage Webhooks or Administrator), the app's own member update and GUILD_CREATE tell the directory its roles may have
- * changed (`rolesChanged`: a name or a persona's webhook Discord refused is tried again).
+ * changed (`rolesChanged`: a name or a persona's webhook Discord refused is tried again). Purchases (ENTITLEMENT_* and
+ * SUBSCRIPTION_*) go to `purchases`.
  */
 /** How recent a GUILD_CREATE's `joined_at` is when the app has just joined the server (`gatewayHandler`'s `joined`). */
 export const JOINED_MS = 10 * 60_000;
@@ -607,6 +608,12 @@ export function gatewayHandler(options: {
    * can't read DMs messaged them, is taken there and goes no further here; DM edits and deletes change what it holds.
    */
   asks?: Pick<DmAsks, "typed" | "changed">;
+  /**
+   * Discord's purchase events (ENTITLEMENT_CREATE/UPDATE/DELETE, SUBSCRIPTION_CREATE/UPDATE/DELETE), which come on shard
+   * 0 only: paid credits' (src/app/purchases.ts `receive`, which writes each down for the node holding the purchases
+   * lease). Without it (CREDIT_SKUS unset) they are dropped.
+   */
+  purchases?: (type: string, data: unknown) => Promise<unknown>;
   /**
    * The app just joined a server (a GUILD_CREATE whose `joined_at` is under `JOINED_MS` old, not a new session's):
    * its bots bound there before it was in get their commands now. Each one's release or binding tried, and Discord
@@ -783,6 +790,13 @@ export function gatewayHandler(options: {
           if (!guild.unavailable) await options.directory.guildRemoved(guild.id);
           return;
         }
+        case "ENTITLEMENT_CREATE":
+        case "ENTITLEMENT_UPDATE":
+        case "ENTITLEMENT_DELETE":
+        case "SUBSCRIPTION_CREATE":
+        case "SUBSCRIPTION_UPDATE":
+        case "SUBSCRIPTION_DELETE":
+          return void await options.purchases?.(type, data);
       }
     };
     return run().then(() => {}, onError);

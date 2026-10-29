@@ -21,6 +21,7 @@ import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { connectionLost, retrying, type Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
@@ -71,7 +72,15 @@ export interface ApiConfig {
   emails?: ContactEmails;
   /** The front door's counts (src/api/front-door.ts): absent, POST /api/front-door counts nothing. */
   frontDoor?: FrontDoorCounts;
+  /**
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: /api/me says the person's credits, plan and
+   * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
+   */
+  paidCredits?: PaidCredits;
 }
+
+/** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
+export const WALLET_WAIT_MS = 1_500;
 
 /** A version number in a path. */
 const versionOf = (params: Params) => {
@@ -195,7 +204,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
       pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
       helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
-      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}) })
+      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) })
     : undefined;
 
   const routes: Route<Context>[] = [];
@@ -690,14 +699,40 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
   });
 
+  /**
+   * The person's credits for /api/me (the account menu): balance, plan and the store's link; null while paid credits
+   * are off (then /api/me has none). camelRun slow or down never holds /api/me up: past WALLET_WAIT_MS (or failing) the
+   * balance and plan are null, and the store's link is still there.
+   */
+  const creditsOf = async (user: string) => {
+    const paid = config.paidCredits;
+    if (!paid) return null;
+    const store = storeUrl(paid.applicationId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const wallet = await Promise.race([
+        paid.wallet(user),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WALLET_WAIT_MS} ms`)), WALLET_WAIT_MS); }),
+      ]);
+      return { balance: wallet.credits, plan: wallet.plan, store };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "wallet_read_failed", user, error: (error as Error).message }));
+      return { balance: null, plan: null, store };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
+  const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
+    const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(credits ? { credits } : {}) });
+  };
+
   // The user.
-  route("GET", "/api/me", async (_request, _params, context) => {
-    const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
-  });
+  route("GET", "/api/me", async (_request, _params, context) => meOf(signedIn(context).user));
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
+    return meOf(user, await body(request, S.UpdateMe));
   });
   // Agreeing to the Terms and Privacy Policy in the web app's dialog, which shows while /api/me says termsAgreed false.
   // Only to the version they are now: a tab opened before they changed showed other words, so it reloads first.
@@ -705,7 +740,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     if ((await body(request, S.AgreeToTerms)).version !== TERMS_VERSION) throw new ApiError(409, "terms_changed", "The Terms changed. Reload the page to read the new ones.");
     await auth.agreeToTerms(user.id, "dialog");
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
+    return meOf(user);
   });
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts), for operations.
   route("POST", "/api/me/create-flow", async (request, _params, context) => {
@@ -764,7 +799,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/me/email/confirm", async (request, _params, context) => {
     const { user } = signedIn(context);
     await emails().confirm(user.id, (await body(request, S.EmailConfirm)).code);
-    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
+    return meOf(user);
   });
 
   // Get help: a request to the team, stored once per requestId (201, then 200 for the same one again).
@@ -882,7 +917,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Bots.
   route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
-  route("POST", "/api/bots", async (request, _params, context) => ok(S.Bot, await bots.create(signedIn(context).user.id, await body(request, S.CreateBot)), 201));
+  // One bot's answers carry its "Made with camelAI" line while paid credits are on (Bots.withMadeWith), so the web app's
+  // copy of it keeps the switch after any change.
+  const oneBot = <T extends { id: string }>(user: string, bot: T) => bots.withMadeWith(user, bot);
+  route("POST", "/api/bots", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.Bot, await oneBot(user, await bots.create(user, await body(request, S.CreateBot))), 201);
+  });
   route("GET", "/api/bots/:id/webhooks", async (_request, params, context) => ok(S.Webhook.array(), await bots.webhooks.list((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/webhooks", async (request, params, context) => {
     const bot = (await owned(context, params)).bot;
@@ -893,16 +934,29 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await bots.webhooks.remove((await owned(context, params)).bot, params.name);
     return new Response(null, { status: 204 });
   });
-  route("GET", "/api/bots/:id", async (_request, params, context) => ok(S.Bot, await bots.get(signedIn(context).user.id, params.id)));
-  route("PATCH", "/api/bots/:id", async (request, params, context) => ok(S.Bot, await bots.update(signedIn(context).user.id, params.id, await body(request, S.UpdateBot))));
+  route("GET", "/api/bots/:id", async (_request, params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.Bot, await oneBot(user, await bots.get(user, params.id)));
+  });
+  route("PATCH", "/api/bots/:id", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.Bot, await oneBot(user, await bots.update(user, params.id, await body(request, S.UpdateBot))));
+  });
+  // Its "Made with camelAI" line, on or off (paid credits: src/app/made-with-off.ts).
+  route("PUT", "/api/bots/:id/made-with", async (request, params, context) => {
+    const { shown, expect } = await body(request, S.SetMadeWith);
+    return ok(S.Bot, await bots.setMadeWith(signedIn(context).user.id, params.id, shown, expect));
+  });
   route("DELETE", "/api/bots/:id", async (_request, params, context) => {
     await bots.remove(signedIn(context).user.id, params.id, "page");
     return new Response(null, { status: 204 });
   });
 
   // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
-  route("PUT", "/api/bots/:id/safety-limits", async (request, params, context) =>
-    ok(S.Bot, await bots.setSafetyLimits(signedIn(context).user.id, params.id, await body(request, S.SafetyLimitsInput))));
+  route("PUT", "/api/bots/:id/safety-limits", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.Bot, await oneBot(user, await bots.setSafetyLimits(user, params.id, await body(request, S.SafetyLimitsInput))));
+  });
   route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
@@ -922,8 +976,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
-  route("PUT", "/api/bots/:id/app", async (request, params, context) =>
-    ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
+  route("PUT", "/api/bots/:id/app", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.Bot, await oneBot(user, await bots.move(user, params.id, (await body(request, S.SetBotApp)).appId)));
+  });
 
   route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
@@ -1020,7 +1076,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // Its hello, at its first go-live: camel-builder offers it where its call goes on; else the success screen.
     await config.firstUsers?.offer(session.user.id, bot, resumed ? "builder" : "elsewhere", "web").catch(error =>
       console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message })));
-    return ok(S.Bot, added, 201);
+    return ok(S.Bot, await oneBot(session.user.id, added), 201);
   });
   route("GET", "/api/bots/:id/hello", async (_request, params, context) => {
     const { session, bot } = await owned(context, params);
@@ -1286,6 +1342,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
   { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, and the moderation breaker's limit for each kind, each up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },

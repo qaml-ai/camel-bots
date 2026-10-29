@@ -8,6 +8,7 @@ import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
+import { mockSetMadeWith } from "./made-with";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe } from "./help";
@@ -458,6 +459,12 @@ export const mockApi: Api = {
   async bot(id) {
     await latency();
     return botView(state, find(id).bot);
+  },
+  async setMadeWith(id, shown, expect) {
+    await latency();
+    const entry = find(id);
+    mockSetMadeWith(id, shown, expect);
+    return botView(state, entry.bot);
   },
   async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {
     await latency();

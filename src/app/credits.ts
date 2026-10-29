@@ -6,9 +6,14 @@
  *
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
- * from `builder`. The allowances are today's free amounts: `builder` BUILDER_DAILY_USD ($50), every `bot:*`
- * AI_DAILY_USD ($5), the triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong
- * bucket is refused rather than free. Nobody has a paid balance yet.
+ * from `builder`. The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
+ * `bot:*` AI_DAILY_USD (1 in code; production's app_env sets 5 until paid credits launch), the triage agent's its own
+ * cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather than free.
+ *
+ * Paid credits (docs/paid-credits.md), with CREDIT_SKUS set (`paid`): a person's balance is credits they bought in
+ * Discord (src/app/purchases.ts grants them), spent once a free amount is used up, charged at cost +75%
+ * (CREDIT_MARKUP_BPS), at most 500 credits a UTC day (CREDIT_DAILY_LIMIT), and only by camel-builder and bots: every
+ * other bucket's paid limit is 0. Without CREDIT_SKUS nobody has a balance, and the settings are sent as before.
  *
  * Each agent's bucket is set as it is made (and on its update), never only per message: camelRun starts runs of its own
  * (a queued run, a sub-agent's or worker's result, an answered card), which spend from the agent's bucket.
@@ -20,10 +25,11 @@
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
 import type pg from "pg";
-import { Agents, endUserCredit, type EndUser, type EndUsers } from "@camelai/run";
+import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
+import { CREDIT_DAILY_LIMIT, CREDIT_MARKUP_BPS, microOfCredits } from "./credit-skus.ts";
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
@@ -65,7 +71,12 @@ export interface CreditsOptions {
   botDailyUsd: number;
   /** The triage agent's (TRIAGE_DAILY_USD). */
   triageDailyUsd: number;
+  /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
+  paid?: boolean;
 }
+
+/** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
+export interface Posted { entry: EndUserLedgerEntry; replayed: boolean }
 
 export class EndUserCredits {
   readonly options: CreditsOptions;
@@ -84,19 +95,29 @@ export class EndUserCredits {
   }
 
   /**
-   * Metering on with the allowances (PUT /v1/end-user-settings; markup, daily limit and low balance left as they are),
-   * then each person the team gave their own bots' budget (users.ai_daily_usd) that allowance for every bot. Every node
-   * does it as it starts: the same settings again change nothing. A tenant whose metering an operator turned off (off,
-   * and set before: the rollback) is left off, its allowances still brought up to date, and says so (`paused`).
+   * Paid credits' settings (docs/paid-credits.md): paid spend at cost +75%, at most the day's cap of it a person, and
+   * only camel-builder's and bots' buckets may spend it (each up to the day's cap; every other bucket 0).
    */
-  async configure(): Promise<{ paused: boolean }> {
+  paidSettings() {
+    const dailyLimit = microOfCredits(CREDIT_DAILY_LIMIT);
+    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit, bucketLimits: { "*": 0, [BUILDER_BUCKET]: dailyLimit, "bot:*": dailyLimit } };
+  }
+
+  /**
+   * Metering on with the allowances (PUT /v1/end-user-settings), then each person the team gave their own bots' budget
+   * (users.ai_daily_usd) that allowance for every bot. With `paid`, paid credits' markup, daily limit and bucket limits
+   * too; without, those and the low balance are left as they are. Every node does it as it starts: the same settings
+   * again change nothing. A tenant whose metering an operator turned off (off, and set before: the rollback) is left
+   * off, its allowances still brought up to date, and says so (`paused`).
+   */
+  async configure(paid = this.options.paid === true): Promise<{ paused: boolean }> {
     const settings = await this.endUsers.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
-    await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances() });
+    await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances(), ...(paid ? this.paidSettings() : {}) });
     const { rows } = await this.options.db.query("select id, ai_daily_usd from users where ai_daily_usd is not null order by id");
     for (const row of rows) await this.setBotAllowance(row.id, Number(row.ai_daily_usd));
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
@@ -113,6 +134,44 @@ export class EndUserCredits {
   /** A page of a person's ledger, newest first. */
   ledger(owner: string, options: { limit?: number; before?: number } = {}) {
     return this.endUsers.ledger(owner, options);
+  }
+
+  /** A person as they stand: balance, what calls in flight hold of it, today's spend (the SDK's, which retries). */
+  get(owner: string, buckets: string[] = []): Promise<EndUser> {
+    return this.endUsers.get(owner, { buckets });
+  }
+
+  /** A person's UTC days, newest first, a page at a time (`next` as `to`): what each bucket spent, free and paid, and what entries moved. */
+  days(owner: string, options: { from?: string; to?: string; limit?: number } = {}) {
+    return this.endUsers.days(owner, options);
+  }
+
+  /** Add credit (a purchase), once per key: the same key again posts nothing and answers its first entry. */
+  grant(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    return this.endUsers.grant(owner, input);
+  }
+
+  /** Move a balance by a signed amount, once per key. camelRun checks no balance: a negative one can take it below zero. */
+  adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
+    return this.endUsers.adjust(owner, input);
+  }
+
+  /**
+   * Take credit back, once per key: at most the balance calls in flight don't hold. Short of that camelRun takes nothing
+   * (409 INSUFFICIENT_BALANCE) and this answers what it may take now (`refundable`). The SDK keeps no `refundable` from
+   * that answer, so it is read again: the balance less what is held. A refund is silent for camelRun's low-balance
+   * webhooks (camel-bots has none).
+   */
+  async refund(owner: string, input: EndUserEntryInput): Promise<Posted | { refundable: number }> {
+    try {
+      return await this.endUsers.refund(owner, input);
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
+      const given = (error as { refundable?: unknown }).refundable;
+      if (typeof given === "number") return { refundable: Math.max(0, given) };
+      const user = await this.endUsers.get(owner);
+      return { refundable: Math.max(0, user.balance - user.held) };
+    }
   }
 }
 

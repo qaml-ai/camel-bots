@@ -63,14 +63,31 @@ export const meSchema = z
      * doesn't know (a later node's) are left out; a node from before them sends none.
      */
     announcements: z.array(z.string()).optional().catch([]),
+    /**
+     * Paid AI credits (the server's docs/paid-credits.md), for the account menu and what the chat says when camel-builder's
+     * free AI is used up: whole credits held (null: not read just now), the monthly plan, and the store's link. Absent
+     * while paid credits are off (and from a server from before them): null.
+     */
+    credits: z
+      .object({
+        balance: z.number().nullable(),
+        plan: z.object({ left: z.number(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() }).nullable(),
+        store: z.string(),
+      })
+      .nullable()
+      .optional()
+      .catch(null),
   })
-  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, ...me }) => ({
+  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, credits, ...me }) => ({
     ...me,
     email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
     termsAgreed: termsAgreed ?? true,
     termsChanged: termsChanged ?? false,
     announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
+    credits: credits ?? null,
   }));
+/** A person's credits as /api/me says them (null while paid credits are off). */
+export type MeCredits = Me["credits"];
 export type Me = z.infer<typeof meSchema>;
 /** /api/me as the server sends it (the mock answers it so too). */
 export type MeResponse = z.input<typeof meSchema>;
@@ -464,6 +481,23 @@ export const botAppSchema = z.object({
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
+/**
+ * A bot's "Made with camelAI" line (docs/paid-credits.md), while paid credits are on: whether it shows, and why. `until`:
+ * when paid, the paid 30 days' end; when shown, a paid period still running (switching off again is free until then).
+ * `plan`: with camelBot Plus, how many of the person's bots it covers now, of how many (switching off is free while
+ * there's room); absent or null without it. `price`: what switching it off costs now, by the server's own checks (a
+ * payment still going through, `paying`, keeps a bot from a free place): shown, and sent back as `expect`.
+ */
+export const madeWithSchema = z.object({
+  shown: z.boolean(),
+  why: z.enum(["plan", "paid", "shown", "short", "paying"]),
+  until: z.string().nullable(),
+  plan: z.object({ used: z.number(), of: z.number() }).nullable().optional(),
+  price: z.union([z.literal(0), z.literal(100)]),
+  storeUrl: z.string(),
+});
+export type MadeWith = z.output<typeof madeWithSchema>;
+
 export const botSchema = z.object({
   id: z.string(),
   /** Also its slash command in Discord (`/mochi`): lowercase letters, digits, - and _. */
@@ -507,6 +541,8 @@ export const botSchema = z.object({
     .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
     .optional()
     .transform((channels) => channels ?? []),
+  /** Its "Made with camelAI" line, in one bot's answers while paid credits are on; absent otherwise (no switch). */
+  madeWith: madeWithSchema.optional(),
 });
 export type Bot = z.output<typeof botSchema>;
 

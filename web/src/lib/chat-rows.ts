@@ -155,7 +155,11 @@ function turnTexts(messages: readonly ChatMessage[]): { working: Set<string>; sh
   return { working, shown, empty };
 }
 
-export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[]): Row[] {
+/**
+ * `credits`: the person's paid credits (/api/me), null while they are off: a turn stopped for camel-builder's day says
+ * its AI for today is used up, with a link to buy credits (freeAiUsedMessage), instead of the daily limit's words.
+ */
+export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[], credits: ChatCredits = null): Row[] {
   const rows: Row[] = [];
   const texts = turnTexts(messages);
   /** Working text waiting for the step it leads to (in the turn's next message, maybe). */
@@ -245,8 +249,10 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !isWorkerCall(last) && !steps.some((part) => part.type === "tool" && cardKind(part));
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
-    // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit, not in camelRun's words.
-    else if (message.stopReason === "error" && creditStopped(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: DAILY_LIMIT_MESSAGE, streaming: false });
+    // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit (with paid
+    // credits on, that its AI for today is used up), not in camelRun's words.
+    else if (message.stopReason === "error" && creditStopped(message.error))
+      builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: credits ? freeAiUsedMessage(credits) : DAILY_LIMIT_MESSAGE, streaming: false });
     else if (cut) builder().blocks.push({ kind: "text", key: `${message.id}-cut`, text: CUT_SHORT, streaming: false });
     // Ended with nothing to show (a model declining in silence, say): said so, never a blank.
     else if (texts.empty.has(message.id)) builder().blocks.push({ kind: "text", key: `${message.id}-empty`, text: NO_ANSWER_MESSAGE, streaming: false });
@@ -265,6 +271,18 @@ export const creditStopped = (error: unknown) => typeof error === "string" && /^
 
 /** What the chat says then: the server's dailyBuilderLimit, without the amount and the hours (src/api/builder.ts). */
 export const DAILY_LIMIT_MESSAGE = "camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets at midnight UTC.";
+
+/** A person's paid credits as the chat needs them (/api/me's `credits`): the store. */
+export type ChatCredits = { store: string } | null;
+
+/**
+ * What the chat says then with paid credits on, with a link to buy credits (Discord's store, in a new tab). The chat's
+ * history doesn't say why camelRun stopped it (free AI used up, or the day's cap of paid spend), and the balance now
+ * can't tell: so words true of both.
+ */
+export function freeAiUsedMessage(credits: NonNullable<ChatCredits>): string {
+  return `camel-builder's AI for today is used up. It comes back at midnight UTC, or [buy credits](${credits.store}) to keep going.`;
+}
 
 /** What the chat says under a turn that ended on its steps, without an answer (camel-builder's time limit stopped it). */
 export const CUT_SHORT = 'camel-builder stopped before it could answer: one answer has a time limit. Say "continue" and it picks up where it stopped.';

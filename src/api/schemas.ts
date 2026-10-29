@@ -42,6 +42,15 @@ export const Me = z.object({
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
   announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
+  credits: z.object({
+    balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
+    plan: z.object({
+      left: z.number().int().describe("This month's plan credits left"),
+      renewsAt: z.string().nullable().describe("When the next month's credits come (ISO time); null when the plan ends instead"),
+      endsAt: z.string().nullable().describe("When the plan ends (ISO time), once cancelled"),
+    }).nullable().describe("Their monthly plan while it lasts; null: none, or not read just now"),
+    store: z.string().describe("camelBot's store in Discord's App Directory, where credits are bought"),
+  }).optional().describe("Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
   rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed"),
@@ -161,6 +170,23 @@ export const BotApp = z.object({
   entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
+/** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */
+export const MadeWith = z.object({
+  shown: z.boolean().describe(`Its About me ends with "${MADE_WITH_LINE}" in Discord`),
+  why: z.enum(["plan", "paid", "shown", "short", "paying"]).describe("plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"),
+  until: z.string().nullable().describe("ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null"),
+  plan: z.object({
+    used: z.number().int().describe("How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"),
+    of: z.number().int().describe("How many it covers at most"),
+  }).nullable().describe("With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan"),
+  price: z.union([z.literal(0), z.literal(100)]).describe("What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"),
+  storeUrl: z.string().describe("Where credits and camelBot Plus are sold (Discord's store page)"),
+}).meta({ id: "MadeWith" });
+export const SetMadeWith = z.object({
+  shown: z.boolean().describe("false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
+  expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
+}).meta({ id: "SetMadeWith" });
+
 /** A limit an owner can set: a whole number from its default to SAFETY_CEILING times it. */
 const safetyLimit = (defaultValue: number, what: string) =>
   z.number().int().min(defaultValue).max(defaultValue * SAFETY_CEILING).describe(`${what}: ${defaultValue} (the default) to ${defaultValue * SAFETY_CEILING}`);
@@ -197,6 +223,7 @@ export const Bot = z.object({
   chatsInDms: z.boolean().describe("People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
+  madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
   safetyLimits: BotSafetyLimits.optional().describe("The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });

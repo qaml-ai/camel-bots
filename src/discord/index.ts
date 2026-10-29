@@ -23,6 +23,7 @@ export * from "./install.ts";
 export * from "./interactions.ts";
 export * from "../shared/known-names.ts";
 export * from "../shared/made-with.ts";
+export * from "./made-with-off.ts";
 export * from "./messages.ts";
 export * from "./modals.ts";
 export * from "./personas.ts";

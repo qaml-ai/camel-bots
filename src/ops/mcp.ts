@@ -12,6 +12,7 @@ import { journeyHealth, journeyFunnel, journeyAccounts, journeyAccount } from ".
 import { dashboardServers } from "./servers.ts";
 import { CATEGORIES, botInsights, profilerSpend } from "./profiler.ts";
 import { RATE_DAYS, spendReport } from "./spend.ts";
+import { LIST_PRICE_USD, purchasesReport } from "../app/purchases.ts";
 import { bioTestReadout } from "./bio-test.ts";
 import { BIO_TEST } from "../discord/bio-test.ts";
 import { BIO_TEST_LINE, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -45,7 +46,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -384,6 +385,24 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "purchases", title: "Paid credits",
+    description: "Paid credits sold in Discord (docs/paid-credits.md; src/app/purchases.ts), from our records of what was granted, taken away and spent: counts, credits (1 credit = 1 US cent of what we charge) and USD at Discord's list prices; no names. Empty until CREDIT_SKUS is set. " +
+      "Application Test Mode purchases (the team's, entitlement type 4) are in tests alone, in no other count. " +
+      "rows, one per UTC day, oldest first, today's so far the last: day (YYYY-MM-DD), pack500, pack1000 and pack2500 (packs granted that day), plan_starts (camelBot Plus subscriptions' first months granted) and plan_renewals (later months granted), " +
+      "credits_granted (the packs' and plan months' credits), credits_expired and months_expired (what was left of plan months taken away when the next month came or the plan ended, and how many months), " +
+      "refunds (entitlements Discord deleted that day: refunds), credits_clawed_back (what those refunds took back) and credits_unrecovered (what they couldn't: spent already), spends and credits_spent (credits spent on other things: a bot's month without the \"Made with camelAI\" line), " +
+      `gross_usd (what the packs and plan months granted that day sell for at list price: ${Object.entries(LIST_PRICE_USD).map(([product, usd]) => `${product} $${usd}`).join(", ")}; before Discord's cut and taxes) and tests (test purchases and test plan months granted). ` +
+      "summary: the window's totals of those (packs is the three together), and now: live_plans (camelBot Plus plans live, tests left out), events_waiting (purchase events from Discord not handled yet), events_failing (of those, ones that failed and wait to be tried again) and event_error (the latest one's error), unconsumed (packs granted but not consumed in Discord yet: nobody can buy that pack again until it is) and skus_wrong_at (the last time in a day a node found CREDIT_SKUS naming an id Discord lists with another type: that product's purchases wait; null: none).",
+    input: z.object({
+      days: z.number().int().min(1).max(90).default(30).describe("How many UTC days, today's included (1 to 90; 30 by default)"),
+    }),
+    async run(args) {
+      const report = await purchasesReport(db, args.days);
+      return { ...report, summary: { ...report.summary, event_error: report.summary.event_error === null ? null : scrub(report.summary.event_error, 300) } };
+    },
+  });
+
+  define({
     name: "blockers", title: "What blocks builders",
     description: "What stopped outside people building, the last UTC days (today's so far the last), the team's accounts left out: counts, names and times; never what anyone wrote, and no error text but a failing bot's latest error line (cut short, tokens, emails and keys removed, anything in quotes emptied to \"…\", long numbers folded). " +
       "rows, one per person with any, latest first: id, name, budget (times camel-builder turned them away at their daily budget) and budget_days (days it did), tool_errors (camel-builder's tool calls that failed for them, its own retried mistakes included), turn_errors (its replies that failed, refusals not counted), refusals (replies the AI provider's safety filter refused), reports (issue reports camel-builder sent for them, and help requests they sent from Get help), apps_need_token and apps_turned_off (their own Discord apps that need a fix now, whenever that began), last_at (the latest of those events in the window; null: only an app) and app_refused_at (when Discord last refused one of those apps' tokens; null: not known). " +
@@ -407,7 +426,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "web_signups (web sign-ups that week who share a server in that arm, from signup_servers), new_builders (create_accounts and web_signups, each person once), " +
       "live_7d (of new_builders, those who had a bot of theirs published and in a server within 7 days of signing up: a week's is final only 14 days after the week starts, once its last sign-ups have had their 7 days), waiting_7d (of new_builders, those with no bot live yet whose 7 days aren't over: live_7d can still grow), " +
       "live_per_100_servers (live_7d per 100 of the arm's servers: the test's figure; null in a week that isn't comparable, since /camel create's accounts alone favour the test). " +
-      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm. " +
+      "summary: salt, one_in, test_line, control_line, state (on, off, or not started), started_at, stopped_at, servers (each arm's servers now), showing_test_line (servers whose About me ends with the test's line now: camel-create's servers once its one-time re-send is done; 0 once the test is off and re-sent), web_signups_since (signup_servers' first row: weeks starting from then on are comparable), dm_runs (/camel create runs in DMs) and user_app_runs (in servers Camel's app isn't in, from someone's own apps), both in no arm; servers.no_line and no_line_runs: servers whose look shows no line at all (its bot's owner paid to take it off: docs/paid-credits.md) and runs there, in no arm either. " +
       "The founder's stop rule: after 7 days, if camel-create's live_per_100_servers is behind control's, switch the test off (BIO_TEST=off, docs/operations/README.md). It applies only to weeks where comparable is true. A week's figure is final 14 days after it starts (waiting_7d is 0 in both arms by then); before that, live_7d can still grow. The counts are small, so look at them too, not the rate alone. A stopped test stays stopped: testing again takes a new salt, a new test. The team's accounts are left out.",
     input: z.object({}),
     async run() { return await bioTestReadout(db, team); },

@@ -524,6 +524,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/made-with": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
+        put: operations["putApiBotsBy_idMadewith"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/safety-limits": {
         parameters: {
             query?: never;
@@ -1298,6 +1315,22 @@ export interface components {
             } | null;
             /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
             announcements: "voice-2026-10"[];
+            /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
+            credits?: {
+                /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
+                balance: number | null;
+                /** @description Their monthly plan while it lasts; null: none, or not read just now */
+                plan: {
+                    /** @description This month's plan credits left */
+                    left: number;
+                    /** @description When the next month's credits come (ISO time); null when the plan ends instead */
+                    renewsAt: string | null;
+                    /** @description When the plan ends (ISO time), once cancelled */
+                    endsAt: string | null;
+                } | null;
+                /** @description camelBot's store in Discord's App Directory, where credits are bought */
+                store: string;
+            };
         };
         OpsRows: {
             /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times, spend in USD and error text with secrets removed */
@@ -1557,6 +1590,34 @@ export interface components {
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
         };
+        MadeWith: {
+            /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
+            shown: boolean;
+            /**
+             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
+             * @enum {string}
+             */
+            why: "plan" | "paid" | "shown" | "short" | "paying";
+            /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
+            until: string | null;
+            /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
+            plan: {
+                /** @description How many of the owner's bots their camelBot Plus covers now (this one too, when it's one) */
+                used: number;
+                /** @description How many it covers at most */
+                of: number;
+            } | null;
+            /** @description What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect` */
+            price: 0 | 100;
+            /** @description Where credits and camelBot Plus are sold (Discord's store page) */
+            storeUrl: string;
+        };
+        SetMadeWith: {
+            /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
+            shown: boolean;
+            /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
+            expect?: 0 | 100;
+        };
         /** @description Every limit, each from its default up to its ceiling; all at their defaults (queue false) sets the bot back to the defaults */
         SafetyLimitsInput: {
             /** @description moderation and role actions a minute: 30 (the default) to 150 */
@@ -1680,6 +1741,8 @@ export interface components {
                 /** Format: uri */
                 previewUrl?: string;
             };
+            /** @description Its "Made with camelAI" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list */
+            madeWith?: components["schemas"]["MadeWith"];
             /** @description The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults */
             safetyLimits?: components["schemas"]["BotSafetyLimits"];
             /** @description ISO 8601 */
@@ -3820,6 +3883,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelloResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idMadewith: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMadeWith"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
                 };
             };
             /** @description An error */
