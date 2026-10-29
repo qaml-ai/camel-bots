@@ -1108,6 +1108,24 @@ test("a layout message crosses the bridge as written, its files by handle", { sk
   assert.deepEqual(edit[3], { layout: [{ type: "text", content: "done" }] });
 });
 
+test("createThread's forum post crosses as a message: its files by handle, their bytes to the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.discord.createThread("f1", { name: "Sunset", post: { content: "today's", files: [{ name: "a.png", data: new Uint8Array([1, 2, 3]) }] } });
+        await ctx.discord.createThread("f1", { name: "Plain", post: "hello" });
+        await ctx.discord.createThread("c1", { name: "ticket" });
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const made = (calls as any[]).filter(call => call[0] === "createThread");
+  assert.deepEqual(made.map(call => [call[1], call[2].name, typeof call[2].post === "string" ? call[2].post : call[2].post?.content]), [["f1", "Sunset", "today's"], ["f1", "Plain", "hello"], ["c1", "ticket", undefined]]);
+  assert.deepEqual(made[0][2].post.files.map((file: any) => [file.name, [...file.data]]), [["a.png", [1, 2, 3]]]);
+});
+
 test("files: a message's files cross by handle, uploaded in chunks; images made and edited are handles too", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {
