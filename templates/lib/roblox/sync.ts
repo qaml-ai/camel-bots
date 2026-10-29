@@ -11,7 +11,7 @@ import type { Ctx, GuildMember, RobloxLink, RobloxMembership } from "camel-bots"
 import { errorText, escapeMarkdown, hasAnyRole, roleMention, userMention } from "../core/index.ts";
 import { BUSY_RETRY_MS, NICKNAMES, READBACK_HOLD, REQUIREMENTS_ONGOING, TEXT } from "./config.ts";
 import { nicknameTemplate, type RobloxCore, type Values } from "./settings.ts";
-import { blankPerson, deletePending, getPending, getPerson, listBinds, markLeft, parseRanks, savePerson, setChecked, type Bind, type Flag, type Person, type Ranks } from "./store.ts";
+import { addRankRow, blankPerson, deletePending, getPending, getPerson, listBinds, markLeft, parseRanks, savePerson, setChecked, type Bind, type Flag, type Person, type Ranks } from "./store.ts";
 import { boundGroups, wantedFromBinds } from "./binds.ts";
 import { heldLogLine, holdFor } from "./requirements.ts";
 import { nicknameFor } from "./nickname.ts";
@@ -93,7 +93,7 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
       await deletePending(ctx, guild, user);
       pending = null;
     } else if (current >= 1) {
-      const name = await groupName(ctx, guild, pending.group_id);
+      const name = escapeMarkdown(await groupName(ctx, guild, pending.group_id));
       const from = { rank: current, name: ranks[String(pending.group_id)]![1] };
       const done = await applicationRank(ctx, core, guild, settings, { roblox: link.id, name: link.name, user }, pending.group_id, name, from, pending.rank, pending.application);
       if (done.ok) {
@@ -110,7 +110,7 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const wasFlag = person.flag;
   if (changed || (person.flag && !person.allowed_by) || REQUIREMENTS_ONGOING) person.flag = await holdFor(ctx, guild, settings, person, ranks, banned, now);
   const held = person.flag !== null && !person.allowed_by;
-  const heldLine = held && person.flag !== wasFlag ? await heldLogLine(ctx, guild, person.flag!, person, settings, await groupName(ctx, guild, settings.group), now) : "";
+  const heldLine = held && person.flag !== wasFlag ? await heldLogLine(ctx, guild, person.flag!, person, settings, escapeMarkdown(await groupName(ctx, guild, settings.group)), now) : "";
 
   // 7. The gate. With verification in the bot, its Verified role opens the server: nothing here gives a role before it.
   const verifiedRole = verification ? await verification.verifiedRole(guild) : null;
@@ -275,11 +275,15 @@ async function nickname(ctx: Ctx, core: RobloxCore, guild: string, settings: Val
 
 /** A rank a check saw change on Roblox: the rank log (with Show rank changes made on Roblox), the log when they left, the bus. */
 async function seenOnRoblox(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, person: Person, before: Person, ranks: Ranks, main: number): Promise<void> {
-  const name = await groupName(ctx, guild, settings.group);
+  const name = escapeMarkdown(await groupName(ctx, guild, settings.group));
   const from = { rank: before.main_rank, name: parseRanks(before)[String(settings.group)]?.[1] ?? "" };
   const to = { rank: main, name: ranks[String(settings.group)]?.[1] || "Guest" };
   if (main === 0) await logLine(core, guild, settings.logChannel, TEXT.logLeftGroup(userMention(person.user_id), name));
-  else if (from.rank > 0 && settings.showRobloxChanges) await logLine(core, guild, settings.rankLog, TEXT.logSeen(userMention(person.user_id), to.name, name, from.name), "ranks");
+  else if (from.rank > 0) {
+    // Kept as a rank change made on Roblox (`by` ""): whois's last rank change.
+    await addRankRow(ctx, guild, { roblox_id: person.roblox_id, user_id: person.user_id, group_id: settings.group, from_rank: from.rank, from_name: from.name, to_rank: to.rank, to_name: to.name, by: "", reason: "" });
+    if (settings.showRobloxChanges) await logLine(core, guild, settings.rankLog, TEXT.logSeen(userMention(person.user_id), escapeMarkdown(to.name), name, escapeMarkdown(from.name)), "ranks");
+  }
   await core.emit("roblox:rank-changed", {
     guild, user: person.user_id, account: { id: person.roblox_id, name: person.roblox_name }, group: { id: settings.group, name },
     from: { rank: from.rank, name: from.name || "Guest" }, to, by: "", reason: "",

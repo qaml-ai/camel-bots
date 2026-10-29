@@ -147,7 +147,7 @@ export function robloxApi(ctx: Ctx, core: RobloxCore): Apis["roblox"] {
       person.ranks = JSON.stringify(ranks);
       const flag = person.allowed_by ? null : await holdFor(ctx, guild, settings, person, ranks, banned, now);
       if (!flag || flag === "unlinked") return { ok: true, account: accountOf(person, settings.group) };
-      const name = await groupName(ctx, guild, settings.group);
+      const name = escapeMarkdown(await groupName(ctx, guild, settings.group));
       return {
         ok: false, why: flag, text: heldText(flag, person, settings, name, await core.timezone(guild), now),
         staffText: await staffReason(ctx, guild, flag, person, settings, name, now),

@@ -63,7 +63,7 @@ export async function memberCard(ctx: Ctx, core: RobloxCore, guild: string, chec
   if (checked.kind === "busy") return privately(TEXT.busy);
   if (checked.kind === "gated") return privately(TEXT.waitForVerification);
   if (!person || checked.kind === "none" || checked.kind === "unlinked" || checked.kind === "left") return linkCard(ctx);
-  const group = await groupName(ctx, guild, settings.group);
+  const group = escapeMarkdown(await groupName(ctx, guild, settings.group));
   const rows: Row[] = [];
   if (checked.kind === "held") {
     const text = heldText(person.flag!, person, settings, group, await core.timezone(guild), Date.now());
@@ -71,10 +71,10 @@ export async function memberCard(ctx: Ctx, core: RobloxCore, guild: string, chec
     return card({ title: TEXT.beforeSetupTitle, text: [accountLine(person), text, TEXT.mistake], color: COLORS.warn, rows, ephemeral: true });
   }
   const main = parseRanks(person)[String(settings.group)];
-  const lines = [`${accountLine(person)}${main && main[0] >= 1 ? ` ${TEXT.rankLine(escapeMarkdown(main[1]), escapeMarkdown(group))}` : ""}`];
+  const lines = [`${accountLine(person)}${main && main[0] >= 1 ? ` ${TEXT.rankLine(escapeMarkdown(main[1]), group)}` : ""}`];
   const changes = changesText(checked);
   lines.push([changes || (checked.first ? "" : TEXT.nothingChanged), checked.nick ? TEXT.nickNow(escapeMarkdown(checked.nick)) : ""].filter(Boolean).join(" ") || TEXT.nothingChanged);
-  if (checked.notInGroup) lines.push(TEXT.notInGroup(escapeMarkdown(group)));
+  if (checked.notInGroup) lines.push(TEXT.notInGroup(group));
   for (const role of checked.refused) lines.push(TEXT.roleRefused(roleMention(role)));
   if (checked.nickFailed) lines.push(checked.nickFailed === "owner" ? TEXT.nickOwner : TEXT.nickAbove);
   lines.push(TEXT.wrongAccount);

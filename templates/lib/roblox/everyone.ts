@@ -4,7 +4,7 @@
 // for anyone linked for another camel bot (listMembers, 1,000 a page from the `everyone` timer). Raid mode holds the
 // bulk checks until it ends, so moderation's actions get the role budget first.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { card, idParts, privately, userMention, type Job, type Sweep, type Timer } from "../core/index.ts";
+import { card, escapeMarkdown, idParts, privately, userMention, type Job, type Sweep, type Timer } from "../core/index.ts";
 import { NAME_REFRESH, SWEEP_PER_HOUR, TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { countLinked, getServer, knownUsers, linkedUsers, updateServer } from "./store.ts";
@@ -41,7 +41,7 @@ export async function staffAnswer(ctx: Ctx, core: RobloxCore, guild: string, use
   if (checked.kind === "gated") return TEXT.updatedGated(who);
   if (checked.kind === "held" && checked.person?.flag) {
     const settings = await core.settings(guild);
-    return TEXT.updatedHeld(who, await staffReason(ctx, guild, checked.person.flag, checked.person, settings, await groupName(ctx, guild, settings.group), Date.now()));
+    return TEXT.updatedHeld(who, await staffReason(ctx, guild, checked.person.flag, checked.person, settings, escapeMarkdown(await groupName(ctx, guild, settings.group)), Date.now()));
   }
   const changes = [changesText(checked, true), checked.nick ? TEXT.theirNick(checked.nick) : ""].filter(Boolean).join(" ");
   return changes ? TEXT.updated(who, changes) : TEXT.nothingFor(who);

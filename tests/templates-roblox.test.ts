@@ -296,6 +296,14 @@ test("roblox: setup picks the group, applies the military preset, matches ranks 
     const page = await settingsText(rig);
     assert.match(page, /Your Roblox group/);
     assert.doesNotMatch(page, /Nickname|Leave these nicknames alone/);
+    // The Roles page: a line a rank, highest first; Remove a role takes a bind away (nobody loses the role).
+    const roles = await rig.click(`roblox:setup:roles:${IDS.ada}`, { messageId: id });
+    assert.match(text(roles), /`254` High Command → <@&\d+>[\s\S]*`200` Lieutenant → <@&400000000000000200>[\s\S]*`1` Recruit → <@&400000000000000101>/);
+    const remove = await rig.click(`roblox:bind:del:${IDS.ada}`);
+    const pick = components(lastMessage(remove)).find(component => component.type === "select")!;
+    const recruit = (pick.options as Array<{ label: string; value: string }>).find(option => option.label.startsWith("@Recruit"))!;
+    assert.match(text(await rig.click(`roblox:bind:del:${IDS.ada}:0`, { values: [recruit.value] })), /Removed\. Nobody loses <@&400000000000000101> now\./);
+    assert.equal(binds().length, 6);
 
     // 6. Test it on me with the bot's role below @Verified: the runner is told, and /settings shows the problem.
     rig.refuseRoles.set(verified.id, BELOW);
@@ -661,6 +669,9 @@ test("roblox: rank changes with canRank, the rank log and the read-back hold (28
     const after = await rig.click("roblox:me", { user: bo });
     assert.deepEqual(held(rig, IDS.bo), [ROLE.verified, ROLE.sergeant].sort());
     assert.deepEqual(sentTo(after, RANKLOG), ["🔄 <@300000000000000002> is now **Sergeant** in Ace Military (was Staff Sergeant). Changed on Roblox."]);
+    // whois's small line: the last rank change made or seen.
+    noCooldowns(rig);
+    assert.match(text(await rig.command("roblox whois", { member: IDS.bo })), /-# Demoted to Sergeant, <t:\d+:R>\./);
     fake.ranksApply = true;
 
     // 31-34. canRank's rules.
