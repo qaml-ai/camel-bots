@@ -1,0 +1,8 @@
+{
+  "id": "moderation",
+  "title": "Moderation",
+  "summary": "Staff commands (warn, warnings, unwarn, timeout, kick, ban, unban, purge), warnings that expire and add up to a timeout, kick or ban, a mod log, and automod: scam links, invites, links, blocked words, mass mentions, caps, repeats, then one AI check (toxic, spam, NSFW, harassment).",
+  "needs": [],
+  "kind": "module",
+  "order": 10
+}

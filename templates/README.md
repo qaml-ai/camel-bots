@@ -19,7 +19,7 @@ description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
 
 ## Layout
 
-- `catalog.json`: one entry per module or combo: `id`, `title`, `summary` (one line, for the builder's tool
+- `catalog/<id>.json`: one file per module or combo (each template owns its entry): `id`, `title`, `summary` (one line, for the builder's tool
   description), `needs` (modules it needs), `kind` (`module` or `combo`), `modules` (a combo's), `order` (its place in
   compose's list, lower first).
 - `lib/core/`: copied into every bot. Its README.md is the API modules are written against.
@@ -74,7 +74,7 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 12. **No state at the top level**: no `let`, `var` or empty `[]`, `{}`, `Map`, `Set` (each event is a fresh sandbox, and
     draft-lint warns). Constants are fine.
 13. **README.md**: what it does, its commands, settings and tables, and where to change what. The builder reads it.
-14. **catalog.json**: its entry, with `order` (moderation and filters early, since they can STOP; leveling 50; AI chat
+14. **catalog/<id>.json**: its entry, with `order` (moderation and filters early, since they can STOP; leveling 50; AI chat
     late).
 15. **Size**: a module's bundle is 40 KB at most of its own (its bot's bundle less core alone's 77 KB), so seven
     modules and core fit in 360 KB of the 512 KB limit. `tests/templates.test.ts` checks it and prints each.

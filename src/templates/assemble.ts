@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** What templates/catalog.json lists: a module (lib/<id>/), or a combo of modules. */
+/** What a templates/catalog/<id>.json holds: a module (lib/<id>/), or a combo of modules. */
 export interface CatalogEntry {
   id: string;
   title: string;
@@ -69,8 +69,11 @@ export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.u
 const BOT_FILE = /\.(m?[tj]s|json|md)$/;
 const LIMITS = { files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024 };
 
+/** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
 export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
-  return JSON.parse(readFileSync(posix.join(dir, "catalog.json"), "utf8")) as CatalogEntry[];
+  const folder = posix.join(dir, "catalog");
+  return readdirSync(folder).filter(name => name.endsWith(".json")).sort()
+    .map(name => JSON.parse(readFileSync(posix.join(folder, name), "utf8")) as CatalogEntry);
 }
 
 /** A template's files (lib/<id>/…) as a bot has them, by path. */

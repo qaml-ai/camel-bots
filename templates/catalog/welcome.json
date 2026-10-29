@@ -1,0 +1,8 @@
+{
+  "id": "welcome",
+  "title": "Welcome",
+  "summary": "Welcome cards for new members ({user}, {server}, {count}), roles on joining, an optional DM, goodbyes, self-role pickers (buttons or a select, one or many) and a preview command.",
+  "needs": [],
+  "kind": "module",
+  "order": 30
+}

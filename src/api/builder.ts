@@ -2322,7 +2322,7 @@ export class Builder {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
-    // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog.json), in use_template's
+    // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog/*.json), in use_template's
     // description, which stays whole however long the conversation (a summary never takes tool definitions).
     const templates = this.config.templates !== false;
     const catalog = templates ? readCatalog() : [];
