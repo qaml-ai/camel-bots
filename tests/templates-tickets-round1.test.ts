@@ -318,6 +318,32 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+test("the AI's second answer sees its earlier answer and every message since", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    faq(rig);
+    decides(rig, 1, 0.95);
+    const prompts: string[] = [];
+    rig.ai = async request => { prompts.push(String(request.prompt)); return { text: "", json: { answer: `Press Verify, try ${prompts.length}.`, handOff: false } }; };
+    const thread = madeIn(await openSupport(rig, panelId, bo, "How do I get verified?"));
+    const [first] = await drain(rig);
+    // The thread as Discord holds it: the AI's card (known by its id), then what Bo wrote since.
+    const card = BigInt(sentId(first!, thread));
+    const message = (id: bigint, content: string, who: { id: string; name: string; bot?: boolean }): FetchedMessage => ({ id: String(id), content, at: Date.now(), author: { id: who.id, name: who.name, avatar: "", bot: who.bot === true } });
+    rig.history.set(thread, [message(card, "", { id: "400000000000000999", name: "bot", bot: true }), message(card + 1n, "I pressed it", bo), message(card + 2n, "and nothing happened", bo)]);
+    ok(await rig.message("and nothing happened", { channel: thread, user: bo }));
+    const [second] = await drain(rig);
+    assert.match(sendText(second!, thread), /Press Verify, try 2\./);
+    const lines = prompts[1]!.split("\n");
+    const from = lines.indexOf("The ticket so far, in order (answer the member's newest words):");
+    assert.ok(from > 0, prompts[1]);
+    assert.deepEqual(lines.slice(from + 1, from + 5), [
+      "What do you need help with?: How do I get verified?", "Your earlier answer: Press Verify, try 1.", "The member: I pressed it", "The member: and nothing happened"]);
+    assert.equal(prompts[1]!.split("and nothing happened").length - 1, 1, "the newest message once");
+  } finally { rig.close(); }
+});
+
 test("stats read numbers, not words: 5,000 closed tickets with long answers; a reopen keeps the first-answer time", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
