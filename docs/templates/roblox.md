@@ -8,7 +8,7 @@ post. Switched on in code: nicknames from the Roblox name or rank, and reports a
 server's own game.
 
 Module id `roblox`, command group `roblox`, tables `roblox_…`, customIds `roblox:…`, forms `roblox-…`, webhook
-`roblox`. Catalog order 25: after verification (20), whose gate it serves, and before welcome (30). Tier 1 (60 KB).
+`roblox`. Catalog order 25: after verification (20), whose gate it serves, and before welcome (30). Tier 1 (90 KB).
 Needs nothing. It has a passive message handler (section 8), which never answers and never returns `STOP`.
 
 It is built on main's `ctx.roblox` (commit 303484f2): cached reads (`user`, `users`, `avatar`, `groups`, `rank`,
@@ -561,7 +561,7 @@ local midnight. The post deleted or refused: core's problem, and setup's Game pa
 
 ### 5.8 In-game events (`GAME_EVENTS`, off)
 
-The first thing cut if the module goes over its 60 KB. The server's own game sends things to the bot through the
+The first thing cut if the module goes over its 90 KB. The server's own game sends things to the bot through the
 bot's inbound webhook: reports from players, game pass purchases, and which listed passes a joining player owns. It
 is for a game the server's people make; ER:LC servers use the `erlc` feed instead (section 12). The webhook is the
 manifest's `roblox` hook (one for the bot; its address is on the bot's page, Settings, Webhooks). camel's budget for
@@ -917,6 +917,8 @@ so when the AI budget runs out only the suggestions stop (exact matches still wo
     `unlinked`, `young`, `group`, `banned`, `shared`, `busy`. For verification's gate; it refreshes the module's own
     row and changes nothing in Discord.
   - `discordOf(guild, robloxId)` → the member linked to that Roblox account here, or null. For `erlc`.
+  - `namesOf(guild, users)` → `{ [user]: Roblox username }` for those of `users` linked here, in one query. For
+    roster's panel lines.
   - `boundRoles(guild)` → every role it keeps in sync (binds and the Role for linked members).
   - `group(guild)` → `{ id, name, url }` or null.
   - `ranksFromDiscord(guild)` → true when Rank from accepted applications is on and a key is saved.
@@ -1266,7 +1268,7 @@ above the key's account; how long Roblox's public groups read lags after a rank 
   `verification:verified`, `applications:decided`, `applications:reopened`, `roster:changed` (nickname only); the
   `api`.
 - `GAME_EVENTS` (off): the hook, the derived keys, reports, purchases, `owns`, pass binds, the script. The first thing
-  cut if the module goes over 60 KB.
+  cut if the module goes over 90 KB.
 
 **Later**
 - Visit milestones and "the game was updated" posts on the status post.
@@ -1396,7 +1398,7 @@ migrations. In order through verification.md:
 
    | Order | Module id | Spec | Tier (budget) | Needs | Why here |
    |---|---|---|---|---|---|
-   | 25 | `roblox` | roblox.md | 1 (60 KB) | | Passive message handler (never `STOP`s). After verification, whose gate it serves; before welcome, so a joining linked member has roles first. |
+   | 25 | `roblox` | roblox.md | 1 (90 KB) | | Passive message handler (never `STOP`s). After verification, whose gate it serves; before welcome, so a joining linked member has roles first. |
 
    And in "Tiers stated in the specs": "roblox 1 (13% of published bots are Roblox bots)".
 

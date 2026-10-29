@@ -1,0 +1,8 @@
+{
+  "id": "events",
+  "title": "Events with sign-ups",
+  "summary": "Events planned in Discord with a preview (game nights, raids, meetings; weekly if you like), checked before posting; a card with Going, Maybe and Can't go, spots and a waiting list, a reminder ping to those going, a live and ended state, host tools (ping everyone going, move, cancel), and an upcoming list.",
+  "needs": [],
+  "kind": "module",
+  "order": 70
+}
