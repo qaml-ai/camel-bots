@@ -93,7 +93,8 @@ export const COPY = {
   dailyClosed: (channel: string) => `This question has closed. Today's is in ${channel}.`,
   notifyOn: "Done. I'll mention you when each daily question posts. Press 🔔 again to stop.",
   notifyOff: "Done. No more mentions for the daily question.",
-  notifyFull: `The list is full, sorry. ${n(40)} people get mentioned at most.`,
+  // Plain text, not formatNumber: it would start Intl (about 8 ms) as every event loads this file.
+  notifyFull: "The list is full, sorry. 40 people get mentioned at most.",
 
   // Leaderboards (5.8)
   boardTitle: "Trivia leaderboard",
@@ -134,7 +135,7 @@ export const COPY = {
   needThree: "Give three wrong options, or leave them empty.",
   wrongIsRight: "One of the wrong options is the right answer.",
   duplicate: (id: number) => `That question is in your list already (question ${id}).`,
-  full: `You have ${n(500)} questions, the most a server can keep. Remove some first.`,
+  full: "You have 500 questions, the most a server can keep. Remove some first.",
   imported: (count: number, skipped: number) => `Imported ${n(count)} questions. Skipped ${n(skipped)}.`,
   importTwoWrong: (line: number) => `Line ${line} has two wrong options, so give three or none.`,
   importWrongCount: (line: number, count: number) => `Line ${line} has ${count} wrong options, so give three or none.`,

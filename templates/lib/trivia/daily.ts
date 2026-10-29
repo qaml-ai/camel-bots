@@ -13,6 +13,12 @@ import { addPoints, addUsage, periodsAt, usageToday } from "./store.ts";
 
 type Day = { day: number; date: string; snap: string; channel_id: string; message_id: string; closes_at: number };
 
+/** The latest daily question posted (today's, once it is posted), or null. */
+async function latestDay(ctx: Ctx, guild: string): Promise<Day | null> {
+  const [day] = await ctx.sql.query<Day>("select day, date, snap, channel_id, message_id, closes_at from trivia_daily where guild_id = ? order by day desc limit 1", guild);
+  return day ?? null;
+}
+
 /** The next daily question's time after `after`, in the server's zone. */
 export const nextDaily = (after: number, zone: string, hour: string) => nextRepeat({ kind: "daily", time: `${hour.padStart(2, "0")}:00` }, after, zone);
 /** The weekly results: Mondays, a minute before the daily question. */
@@ -55,7 +61,7 @@ export async function postDaily(ctx: Ctx, core: TriviaCore, timer: Timer): Promi
   await core.timers.set({ guild, kind: "daily", key: "", when: new Date(next) });
   if (zonedParts(timer.due, zone).hour !== Number(settings.dailyHour)) return;
   const date = localDate(timer.due, zone);
-  const [last] = await ctx.sql.query<Day>("select day, date, snap, channel_id, message_id, closes_at from trivia_daily where guild_id = ? order by day desc limit 1", guild);
+  const last = await latestDay(ctx, guild);
   if (last?.date === date) return;
   const question = await pickDaily(ctx, guild, settings);
   if (!question) return;
@@ -101,7 +107,7 @@ function yesterdayCard(day: Day, correct: number, total: number): LayoutMessage 
 
 /** An answer to the daily question (a button's option, or the form's typed text): one try, private, with a streak. */
 export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, user: { id: string; name: string }, day: number, pick: { option?: number; typed?: string }, at: number): Promise<string> {
-  const [today] = await ctx.sql.query<Day>("select day, date, snap, channel_id, message_id, closes_at from trivia_daily where guild_id = ? order by day desc limit 1", guild);
+  const today = await latestDay(ctx, guild);
   if (!today || today.day !== day) return COPY.dailyClosed(channelMention(today?.channel_id ?? ""));
   const asked = JSON.parse(today.snap) as Asked;
   const [done] = await ctx.sql.query<{ correct: number }>("select correct from trivia_daily_answers where guild_id = ? and day = ? and user_id = ?", guild, day, user.id);

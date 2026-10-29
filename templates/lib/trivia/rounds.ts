@@ -369,11 +369,9 @@ export async function typedMessage(ctx: Ctx, core: TriviaCore, live: Round & { s
  * the earliest right guess wins, by Discord's clock. No winner: the question stays open.
  */
 export async function settle(ctx: Ctx, core: TriviaCore, guild: string, channel: string, step: Step, closing = false): Promise<void> {
-  const round = await getRound(ctx, guild, channel);
-  if (!round || round.round_id !== step.round || round.n !== step.n || round.state !== "asking") return;
-  const question = await roundQuestion(ctx, round, round.n);
-  if (!question || question.revealed) return;
-  const asked = JSON.parse(question.snap) as Asked;
+  const open = await openStep(ctx, guild, channel, step);
+  if (!open) return;
+  const { round, question, asked } = open;
   if (asked.typed) await judgePending(ctx, core, round, asked);
   const [winner] = asked.typed ? await ctx.sql.query<Winner>(
     "select message_id, user_id, name, text, at, state from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state in ('right', 'ai') order by at, length(message_id), message_id limit 1",
@@ -408,12 +406,18 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
 
 /** The `hint` timer of a typed question: the card shows the answer's shape, and the winner gets half points from now. */
 export async function hint(ctx: Ctx, guild: string, channel: string, step: Step): Promise<void> {
+  const open = await openStep(ctx, guild, channel, step);
+  if (!open || open.round.hinted_at) return;
+  await setRound(ctx, open.round, { hinted_at: Date.now() });
+  await ctx.discord.edit(open.round.message_id, questionCard(open.round, open.round.n, open.asked, { closesAt: open.round.closes_at, hinted: true }), channel).catch(() => undefined);
+}
+
+/** The round and its open question, when they are still the ones a timer was set for (a timer can run twice). */
+async function openStep(ctx: Ctx, guild: string, channel: string, step: Step): Promise<{ round: Round; question: RoundQuestion; asked: Asked } | null> {
   const round = await getRound(ctx, guild, channel);
-  if (!round || round.round_id !== step.round || round.n !== step.n || round.state !== "asking" || round.hinted_at) return;
+  if (!round || round.round_id !== step.round || round.n !== step.n || round.state !== "asking") return null;
   const question = await roundQuestion(ctx, round, round.n);
-  if (!question || question.revealed) return;
-  await setRound(ctx, round, { hinted_at: Date.now() });
-  await ctx.discord.edit(round.message_id, questionCard(round, round.n, JSON.parse(question.snap) as Asked, { closesAt: round.closes_at, hinted: true }), channel).catch(() => undefined);
+  return question && !question.revealed ? { round, question, asked: JSON.parse(question.snap) as Asked } : null;
 }
 
 /** The `close` timer: settle what's pending, then reveal. */

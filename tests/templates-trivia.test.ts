@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BUNDLE_BUDGET, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
+import { BANK } from "../templates/lib/trivia/bank.ts";
 import { codeMatches, hintPattern } from "../templates/lib/trivia/judge.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 
@@ -81,10 +82,18 @@ test("judging by code: case, accents, articles, number words, small typos; lists
   assert.deepEqual(hintPattern("New York City"), { pattern: "N__ Y___ C___", letters: 11 });
 });
 
+/** A bot of these modules with every export of lib/core kept, bundled: its bytes (as tests/templates.test.ts measures). */
+async function withAllOfCore(ids: string[]): Promise<number> {
+  const { files } = await assembleTemplate(ids);
+  const bot = `${files["bot.ts"]}\nimport * as allOfCore from "./lib/core/index.ts";\nexport const keepAllOfCore = allOfCore;\n`;
+  return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
+}
+
 test("trivia, counting, dice and the games combo check clean: no problems, no warnings; sizes, commands and times", { skip, timeout: 120_000 }, async () => {
-  const core = (await checkBot((await assembleTemplate([])).files, { pool })).bundleBytes;
+  const core = await withAllOfCore([]);
   const coreCommands = (await checkBot((await assembleTemplate([])).files, { pool })).commands!.characters;
-  const over: string[] = [];
+  // The bank is data beside trivia's code: one string in the bundle.
+  const bankBytes = Buffer.byteLength(BANK);
   for (const ids of [["trivia"], ["counting"], ["dice"], ["games"]]) {
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, []);
@@ -92,12 +101,12 @@ test("trivia, counting, dice and the games combo check clean: no problems, no wa
     assert.deepEqual(checked.problems, [], ids.join());
     assert.deepEqual(checked.warnings, [], ids.join());
     const budget = checked.commands!;
-    const own = checked.bundleBytes - core;
-    console.log(JSON.stringify({ template: ids.join(), own, target: ids[0] === "games" ? null : BUNDLE_BUDGET.target(ids[0]!), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters, own: budget.characters - coreCommands } }));
-    if (ids[0] !== "games" && own > BUNDLE_BUDGET.module(ids[0]!)) over.push(`${ids[0]} adds ${own} bytes, over ${BUNDLE_BUDGET.module(ids[0]!)}`);
+    const own = (await withAllOfCore(ids)) - core;
+    const bank = ids[0] === "trivia" || ids[0] === "games" ? bankBytes : 0;
+    console.log(JSON.stringify({ template: ids.join(), code: own - bank, bank, target: ids[0] === "games" ? null : BUNDLE_BUDGET.target(ids[0]!), bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters, own: budget.characters - coreCommands } }));
+    if (ids[0] !== "games") assert.ok(own <= BUNDLE_BUDGET.module(ids[0]!), `${ids[0]} adds ${own} bytes, over ${BUNDLE_BUDGET.module(ids[0]!)}`);
     assert.ok(checked.typecheckMs.warm < 4_000 && budget.characters < 8_000);
   }
-  assert.deepEqual(over, []);
 });
 
 test("rounds: zero-config start, picks lock, speed points and the reveal, late and in-time clicks, closing early (scenarios 1-6)", { skip, timeout: 120_000 }, async () => {
