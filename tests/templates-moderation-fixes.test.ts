@@ -330,6 +330,52 @@ test("S1: the raid card says when timeouts wait on camel's rate and where the ow
   } finally { rig.close(); }
 });
 
+// ── Should fix: staff setup ──
+
+test("S2: roles picked in setup after the bot made #mod-alerts are told how to get in; roles it was made for are not", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["moderation"], pool);
+  try {
+    await rig.command("help");
+    decideWith(rig, {});
+    await message(rig, "you absolute r3tard", { user: CY });
+    assert.equal(rowValue(rig, IDS.guildA, "alerts_made").roles.length, 0, "made before any staff roles");
+    const setup = await rig.command("mod setup");
+    const pick = await rig.click("moderation:setup:staff", { values: [MODERATOR], messageId: rig.lastMessageId(setup), user: ADA });
+    const shown = JSON.stringify(calls(pick, "edit")[0]!.args);
+    assert.match(shown, /can't see <#\d+> yet\. The bot can't change that\. Open the channel's settings, then Permissions, add <@&100000000000000011> and turn on View Channel\./);
+  } finally { rig.close(); }
+
+  const staffFirst = await TemplateRig.start(["moderation"], pool);
+  try {
+    await staffFirst.command("help");
+    decideWith(staffFirst, {});
+    setStaff(staffFirst, [MODERATOR]);
+    await message(staffFirst, "you absolute r3tard", { user: CY });
+    assert.deepEqual(rowValue(staffFirst, IDS.guildA, "alerts_made").roles, [MODERATOR]);
+    const setup = await staffFirst.command("mod setup");
+    const pick = await staffFirst.click("moderation:setup:staff", { values: [MODERATOR], messageId: staffFirst.lastMessageId(setup), user: ADA });
+    assert.doesNotMatch(JSON.stringify(calls(pick, "edit")[0]!.args), /can't see/);
+  } finally { staffFirst.close(); }
+});
+
+test("S2: an admin or moderator by Discord permission presses the cards' buttons without a staff role; someone with neither is told who can", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    setStaff(rig, [IDS.roleA]);
+    const mod = newAccount(400, "Mo");
+    rig.roles.set(mod.id, new Set([MODERATOR]));
+    decideWith(rig, { respect: 0.97 });
+    await message(rig, "you are so dumb nobody likes you", { user: CY });
+    const strike = cases(rig, IDS.cy)[0]!;
+    const refused = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: BO });
+    assert.match(replyText(refused), /^Only staff can use these buttons\./);
+    assert.equal(cases(rig, IDS.cy)[0]!.status, "open");
+    const undone = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: mod });
+    assert.match(replyText(undone), /^Undone by you/);
+    assert.equal(cases(rig, IDS.cy)[0]!.status, "undone");
+  } finally { rig.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 

@@ -262,6 +262,7 @@ export const INTRO = {
     "To spot raids and show the conversation around a message, the bot keeps messages' text for 24 hours, then deletes it.",
   ],
   topic: "Moderation cards from this bot. Only staff can see this channel.",
+  staffCantSee: (channel: string, roles: string) => `${roles} can't see ${channel} yet. The bot can't change that. Open the channel's settings, then Permissions, add ${roles} and turn on View Channel.`,
   noChannel: (setup: string) => `The bot has no Mod alerts channel, and it couldn't make #mod-alerts. It needs Manage Channels. Or pick a channel in ${setup}.`,
   noPlace: (server: string, setup: string) => `I removed a message in **${server}**, but I have no place to tell staff. Run ${setup} there to pick a channel. I couldn't make a #mod-alerts channel. The bot needs Manage Channels.`,
 };

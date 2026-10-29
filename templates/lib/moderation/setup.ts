@@ -128,8 +128,12 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     return void (await show(2));
   }
   if (what === "staff") {
-    try { await core.setGeneral(guild, "staffRoles", event.values ?? []); } catch (error) { return void (await show(2, `⚠️ ${(error as Error).message}`)); }
-    return void (await show(2, "Saved."));
+    const picked = event.values ?? [];
+    try { await core.setGeneral(guild, "staffRoles", picked); } catch (error) { return void (await show(2, `⚠️ ${(error as Error).message}`)); }
+    // The private #mod-alerts the bot made was made for the staff roles of that day; these others can't see it yet.
+    const made = rowOf<{ channel: string; roles?: string[] } | null>(server.rows, "alerts_made", null);
+    const blind = made && made.channel === settings.alertChannel ? picked.filter(role => !(made.roles ?? []).includes(role)) : [];
+    return void (await show(2, blind.length ? `Saved. ⚠️ ${INTRO.staffCantSee(channelMention(made!.channel), joinList(blind.map(roleMention)))}` : "Saved."));
   }
   if (what === "full") {
     await saveRow(ctx, guild, "ended_gentle", Date.now());

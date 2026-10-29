@@ -96,9 +96,11 @@ export async function alertsChannel(ctx: Ctx, core: ModCore, server: Server, set
   const today = new Date().toISOString().slice(0, 10);
   if (made && made.at > Date.now() - 86_400_000) return null;
   try {
-    const { id } = await ctx.discord.createChannel({ guild: server.guild, name: "mod-alerts", private: true, roles: (await core.staffRoles(server.guild)).slice(0, 20), topic: INTRO.topic });
-    await saveRow(ctx, server.guild, "alerts_made", { channel: id, at: Date.now() });
-    server.rows.set("alerts_made", { channel: id, at: Date.now() });
+    // Private to the staff roles of now (the bot can't change who sees it later: that needs Manage Roles, which it doesn't ask for).
+    const roles = (await core.staffRoles(server.guild)).slice(0, 20);
+    const { id } = await ctx.discord.createChannel({ guild: server.guild, name: "mod-alerts", private: true, roles, topic: INTRO.topic });
+    await saveRow(ctx, server.guild, "alerts_made", { channel: id, at: Date.now(), roles });
+    server.rows.set("alerts_made", { channel: id, at: Date.now(), roles });
     await core.setSetting(server.guild, "alertChannel", id);
     settings.alertChannel = id;
     await postIntro(ctx, core, server, id);
