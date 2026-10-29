@@ -71,11 +71,11 @@ async function preview(ctx: Ctx, core: EventsCore, guild: string, n: number, dra
     role ? say(TEXT.pingsRole, { role: roleMention(role) }) : "",
   ];
   const hour = when.ambiguous ? zonedParts(when.at, when.zone) : null;
-  const options = Object.entries(TEXT.remindChoices).map(([value, label]) => ({ label, value, ...(value === draft.remind ? { default: true } : {}) }));
+  const options = Object.entries(TEXT.remindChoices).map(([value, label]) => ({ label, value }));
   const controls = [
     { type: "text", content: lines.filter(Boolean).join("\n") },
     row(channelSelect(`${id}:chan`, TEXT.elsewhere, draft.channel)),
-    row({ type: "select", customId: `${id}:remind`, options: options as never }),
+    row({ type: "select", customId: `${id}:remind`, placeholder: TEXT.remindChoices[draft.remind] ?? "", options }),
     ...(askZone ? [zoneSelect(`${id}:zone`)] : []),
     row(passes(check) ? button(`${id}:post`, TEXT.postIt, "primary") : button(`${id}:check`, TEXT.checkAgain, "primary"), change, button(`${id}:cancel`, TEXT.cancel)),
     row(hour && button(`${id}:flip`, say(TEXT.makeIt, { time: clockText(`${(hour.hour + 12) % 24}:${hour.minute}`) })), !!settings.pingRole && button(`${id}:role`, say(TEXT.rolePing, { state: role ? TEXT.on : TEXT.off }))),
