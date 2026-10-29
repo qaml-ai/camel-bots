@@ -4,7 +4,7 @@
 // timer, and `tickets:opened`. A ticket that can't open says why, honestly, and staff are told how to fix it.
 import type { Attachment, BotFile, CommandEvent, Ctx, InteractionEvent, Row } from "camel-bots";
 import { card, channelMention, errorText, fitText, hasAnyRole, joinList, timestamp, userMention, type Answers } from "../core/index.ts";
-import { BURST, BURST_MS, COOLDOWN_MS, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
+import { BURST, BURST_MS, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
 import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
@@ -73,13 +73,17 @@ async function makePlace(ctx: Ctx, core: TicketsCore, req: OpenRequest, s: Ticke
   });
 }
 
-/** Files a form's file fields brought: kept on the welcome card; big ones listed for the member to post. */
+/**
+ * Files a form's file fields brought: kept on the welcome card when a message may carry them (FILE_TYPES, FILE_MAX each,
+ * FILES_MAX in all, counted before any is fetched); the rest are listed for the member to post themselves.
+ */
 async function keepFiles(ctx: Ctx, files: readonly Attachment[] = []): Promise<{ kept: BotFile[]; tooBig: string[] }> {
   const kept: BotFile[] = [], tooBig: string[] = [];
+  let room = FILES_MAX;
   for (const file of files.slice(0, 10)) {
-    const fetched = file.size <= 8 * 1024 * 1024 ? (await ctx.fetch(file.url).catch(() => null))?.file : undefined;
-    if (fetched) kept.push({ ...fetched, name: file.name });
-    else tooBig.push(file.name);
+    const fits = FILE_TYPES.test(file.name) && file.size <= Math.min(FILE_MAX, room);
+    const fetched = fits ? (await ctx.fetch(file.url).catch(orNull))?.file : undefined;
+    if (fetched) { kept.push({ ...fetched, name: file.name }); room -= file.size; } else tooBig.push(file.name);
   }
   return { kept, tooBig };
 }
@@ -140,24 +144,23 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
     return refuse(said.member);
   }
 
-  // Stored first (Discord's actions aren't undone), then shown.
-  const files = await keepFiles(ctx, req.files);
-  const question = req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
+  // Stored first (Discord's actions aren't undone), then the files fetched and everything shown.
+  const question =req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
   const aiOff = state.ai_off_day === today() || s.ai === "off";
   const recent = state.burst.filter(at => at > now - BURST_MS);
   const mayAnswer = !!question && !aiOff && !req.question && !req.from && type.ai !== false && s.ai === "answer" && recent.length + 1 < BURST && (await hasFaq(ctx, core, guild, s));
   await insertTicket(ctx, guild, number, {
     type: type.id, type_name: type.name, opener_id: req.user.id, opener_name: req.user.name, kind: s.where, channel_id: place.id, parent_id: place.parent,
     answers: req.answers, members: [req.user.id], joined: addNow, pinged: pinged.ids, from_module: req.from, ref: req.ref,
-    extra: { heading: req.heading, lines: req.lines?.length ? req.lines : undefined, rows: req.rows?.length ? req.rows.slice(0, 1) : undefined,
-      files: files.kept.length ? files.kept.map(file => file.name) : undefined, tooBig: files.tooBig.length ? files.tooBig : undefined, timedOut: refused.timedOut || undefined },
+    extra: { heading: req.heading, lines: req.lines?.length ? req.lines : undefined, rows: req.rows?.length ? req.rows.slice(0, 1) : undefined, timedOut: refused.timedOut || undefined },
     opened_at: now, asked_at: mayAnswer ? 0 : now, last_at: now, last_side: req.answers.length ? "member" : "bot", last_member_at: req.answers.length ? now : 0,
     ai_state: mayAnswer ? "waiting" : question || aiOff ? "off" : "",
   });
   await saveState(ctx, guild, { next_number: number + 1, burst: [...recent, now] });
   const t = (await getTicket(ctx, guild, number))!;
-  const welcome = welcomeCard(t, s);
-  await save(ctx, t, { message_id: (await sendIn(ctx, core, t, files.kept.length ? { ...welcome, files: files.kept } : welcome)) ?? "" });
+  const files = await keepFiles(ctx, req.files);
+  if (files.kept.length || files.tooBig.length) await save(ctx, t, { extra: { ...t.extra, files: files.kept.length ? files.kept.map(file => file.name) : undefined, tooBig: files.tooBig.length ? files.tooBig : undefined } });
+  await save(ctx, t, { message_id: (await sendWelcome(ctx, core, t, s, files.kept)) ?? "" });
   await tellStaff(ctx, core, t, s, pinged, mayAnswer, state.ai_off_day === today());
   if (s.where === "thread" && !(await listPanels(ctx, guild)).some(panel => panel.channel_id === parent)) await checkThreads(ctx, core, t, parent!);
 
@@ -168,6 +171,15 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   await core.emit("tickets:opened", { guild, ticket: info(t) });
   if (req.answer) await tell(ctx, fill(TEXT.opened, { channel: channelMention(t.channel_id) }));
   return { opened: { number, channel: t.channel_id } };
+}
+
+/** The welcome card with its files. If Discord refuses the files, the card goes again without them, and they are listed for the member to post. Its id, or null. */
+async function sendWelcome(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, files: BotFile[]): Promise<string | null> {
+  const welcome = welcomeCard(t, s);
+  const id = await sendIn(ctx, core, t, files.length ? { ...welcome, files } : welcome);
+  if (id || !files.length || t.status !== "open") return id;
+  await save(ctx, t, { extra: { ...t.extra, files: undefined, tooBig: [...(t.extra.tooBig ?? []), ...files.map(file => file.name)] } });
+  return sendIn(ctx, core, t, welcomeCard(t, s));
 }
 
 /**

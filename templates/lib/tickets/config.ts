@@ -86,6 +86,10 @@ export const SUMMARY_PROMPT = "Sum up this support ticket for the server's staff
 
 /** A ticket's thread or channel name: {type} and {number}, or {user} (their name, which staff see). */
 export const NAME_FORMAT = "{type}-{number}";
+/** Files from a form's file fields are kept on the welcome card: the types a message may carry, each up to FILE_MAX and FILES_MAX in all. */
+export const FILE_TYPES = /\.(png|jpe?g|gif|webp|txt|log|md|csv|tsv|json|xml|ya?ml|toml|pdf|lua|luau|rbxmx|rbxlx|mp3|ogg|wav|m4a|flac|mp4|mov|mkv|webm)$/i;
+export const FILE_MAX = 8 * 1024 * 1024;
+export const FILES_MAX = 24 * 1024 * 1024;
 /** The time between one person's new tickets. */
 export const COOLDOWN_MS = 60_000;
 /** Past this many new tickets in a server in BURST_MS, new ones wait (a raid), and the AI stops answering. */
@@ -195,7 +199,7 @@ export const TEXT = {
   opened: "Your ticket is open. Go to {channel}.",
   waiting: "🔔 {people}, a new ticket is waiting.",
   channelTopic: "{type} ticket for {name}.",
-  tooBig: "Too big to keep here. Please post it in this ticket.",
+  tooBig: "Couldn't keep this file here. Please post it in this ticket.",
 
   // The welcome card
   welcomeTitle: "{emoji} {name} ticket #{number}",

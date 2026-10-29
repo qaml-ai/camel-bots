@@ -318,6 +318,67 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+/** The Report form with a file field, and `ctx.fetch` answering each file from its own details (the rig's fetch has no files). */
+const withFiles = () => bot({
+  "config.ts": ['formTitle: "Report a member",\n    questions: [', 'formTitle: "Report a member",\n    questions: [\n      { id: "shots", type: "file", label: "Screenshots", required: false, max: 10 },'],
+  "open.ts": ["(await ctx.fetch(file.url).catch(orNull))?.file", '({ name: file.name, data: new Uint8Array(3), contentType: "text/plain" })'],
+});
+const MiB = 1024 * 1024;
+const attachment = (name: string, size: number, id = name) => ({ id, name, url: `https://cdn.example/${name}`, contentType: null, size });
+/** Bo sends the Report form with files (the rig's click has no files option). */
+const reportWithFiles = (rig: TemplateRig, panelId: string, files: ReturnType<typeof attachment>[]) =>
+  (rig as unknown as { run(event: unknown): Promise<Run> }).run({
+    kind: "interaction", bot: "btemplatetest0001", guild: IDS.guildA, channel: IDS.general, user: bo, at: Date.now(), customId: "tickets:open:report", interaction: { id: "9", token: "rig" },
+    message: { id: panelId }, modal: "tickets-report", fields: { who: "Mallory", what: "He sent me a scam link in DMs." }, files: { shots: files },
+  });
+const send = RecordingDiscordHost.prototype.send;
+const refuseFiles = (on: boolean) => {
+  RecordingDiscordHost.prototype.send = async function (this: RecordingDiscordHost, channel, message) {
+    if (on && typeof message !== "string" && message.files?.length) throw new Error("Discord refused the files (50035)");
+    return send.call(this, channel, message);
+  };
+};
+
+test("files from a form: only the types and sizes a message can carry, 24 MiB in all; the row is stored first; a refused send goes again without the files", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(await withFiles(), pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { logChannel: STAFF, maxOpen: 5 });
+    // Kept: pictures and a PDF. Not kept, and listed: a program, a file over 8 MiB, and one past the 24 MiB in all.
+    const opened = await reportWithFiles(rig, panelId, [
+      attachment("proof.png", 2 * MiB), attachment("setup.exe", 1000), attachment("video.mp4", 9 * MiB), attachment("a.pdf", 8 * MiB), attachment("b.pdf", 8 * MiB), attachment("c.pdf", 7 * MiB), attachment("d.png", 1 * MiB)]);
+    ok(opened);
+    const thread = madeIn(opened);
+    const welcome = sends(opened, thread)[0] as { files: Array<{ name: string }> };
+    assert.deepEqual(welcome.files.map(file => file.name), ["proof.png", "a.pdf", "b.pdf", "d.png"], "2 + 8 + 8 + 1 MiB; c.pdf would make 25");
+    const shown = textOf(welcome);
+    for (const name of ["setup.exe", "video.mp4", "c.pdf"]) assert.match(shown, new RegExp(`📎 ${name.replace(".", "\\.")}: Couldn't keep this file here\\. Please post it in this ticket\\.`));
+    assert.deepEqual(JSON.parse(String(ticket(rig).extra)).tooBig, ["setup.exe", "video.mp4", "c.pdf"]);
+    assert.notEqual(ticket(rig).message_id, "");
+  } finally { rig.close(); }
+
+  // Discord refuses the message with its files: the row is there, and the card goes again without them.
+  refuseFiles(true);
+  const refused = await TemplateRig.start(await withFiles(), pool);
+  try {
+    const { panelId } = await panel(refused);
+    const opened = await reportWithFiles(refused, panelId, [attachment("proof.png", 2 * MiB)]);
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.equal(ticket(refused).status, "open");
+    const cards = sends(opened, thread).filter(message => /Report a member ticket/.test(textOf(message))) as Array<{ files?: unknown[] }>;
+    assert.equal(cards.length, 2, "tried with the files, then without");
+    assert.equal(cards[0]!.files?.length, 1);
+    assert.equal(cards[1]!.files, undefined);
+    assert.match(textOf(cards[1]), /📎 proof\.png: Couldn't keep this file here/);
+    assert.notEqual(ticket(refused).message_id, "", "the ticket has its welcome card");
+    assert.equal(JSON.parse(String(ticket(refused).extra)).files, undefined);
+  } finally {
+    refuseFiles(false);
+    refused.close();
+  }
+});
+
 test("the AI's second answer sees its earlier answer and every message since", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
