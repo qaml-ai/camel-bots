@@ -8,7 +8,8 @@ import { avatarUrl } from "../src/discord/api.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter, createLimiter, moderationLimiter } from "../src/discord/host.ts";
-import { BOT_PERMISSIONS, MODERATION_PERMISSIONS, ROLE_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, MANAGE_ROLE_PERMISSIONS, MODERATION_PERMISSIONS, ROLE_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
+import type { BreakerLimits } from "../src/discord/breaker.ts";
 import { MANAGE_LIMITS, MEMBER_ALLOW } from "../src/discord/manage.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
@@ -110,7 +111,7 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
   message: { id: snowflake(), content: "!ban", mentionsBot: true }, ...fields,
 });
 const all = { channels: true, history: true, moderation: true, roles: true };
-type Capabilities = Partial<typeof all>;
+type Capabilities = Partial<typeof all> & { manageRoles?: boolean };
 const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; moderation?: SendLimiter; logs?: string[] } = {}) =>
   new DiscordBotHost({
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
@@ -355,4 +356,45 @@ test("a bot asks its servers for what it declares: Kick, Ban and Moderate Member
   assert.ok(botPermissions({ roles: true }) & (1n << 28n));
   // Never Administrator or Manage Server.
   for (const bit of [3n, 5n]) assert.equal(botPermissions({ channels: true, moderation: true, roles: true }) & (1n << bit), 0n);
+});
+
+test("manageRoles: editRole and deleteRole take any role in its servers, never @everyone or a bot's; Discord's refusals said", async () => {
+  const logs: string[] = [];
+  const h = host(messageEvent(), { capabilities: { manageRoles: true }, logs });
+  await h.editRole(STAFF, { name: "Moderators", color: 0x3498db });
+  assert.deepEqual(fake.find("PATCH", `/guilds/${GUILD}/roles/${STAFF}`)[0]!.body, { name: "Moderators", color: 0x3498db });
+  await assert.rejects(h.editRole(GUILD, { name: "all" }), refused(/@everyone can't be edited or deleted by a bot/));
+  await assert.rejects(h.deleteRole(BOT_ROLE), refused(/belongs to a bot or an integration/));
+  await assert.rejects(h.deleteRole("400000000000000099"), refused(/deleteRole takes a role in a server the bot is added to/));
+  // Above the bot's own role: Discord refuses it, said as its refusal.
+  override = (req) => req.method === "DELETE" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined;
+  await assert.rejects(h.deleteRole(STAFF), refused(/won't let the bot delete that role: its app needs the Manage Roles permission/));
+  override = null;
+  await h.deleteRole(STAFF);
+  assert.equal(roles.has(STAFF), false);
+  assert.equal(await directory.destroyed("mod1", ["deleteServerRole"], 600_000), 1, "in the ledger as a role it didn't make");
+  assert.deepEqual(logs, [`edited role ${STAFF} in server ${GUILD}`, `deleted role ${STAFF} in server ${GUILD}`]);
+  // Without it, only its own; with `roles` alone the refusal says what to add.
+  roles.set(STAFF, { id: STAFF, name: "Staff", position: 2 });
+  await assert.rejects(host().deleteRole(STAFF), refused(/takes a role the bot made \(createRole\); any role in its servers needs `manageRoles: true`/));
+  await assert.rejects(host(messageEvent(), { capabilities: { moderation: true } }).deleteRole(STAFF), refused(/deleteRole needs `roles: true` or `manageRoles: true`/));
+  assert.equal(botPermissions({ manageRoles: true }), BOT_PERMISSIONS | MANAGE_ROLE_PERMISSIONS);
+});
+
+test("the moderation breaker counts roles deleted that the bot didn't make; its own aren't counted", async () => {
+  await directory.upsertBot({ id: "wipe2", name: "wipe" });
+  await directory.bind("wipe2", GUILD, [BOUND]);
+  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 2, messages: 500, joins: 50 } };
+  const h = () => new DiscordBotHost({
+    rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: messageEvent({ bot: "wipe2", delivery: snowflake() }), maxActionsPerEvent: 100,
+    capabilities: { roles: true, manageRoles: true }, createLimiter: createLimiter(), moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), breaker,
+  });
+  for (let n = 0; n < 4; n++) await h().deleteRole((await h().createRole({ name: `temp-${n}` })).id);
+  const server = ["400000000000000011", "400000000000000012", "400000000000000013"];
+  for (const id of server) roles.set(id, { id, name: id, position: 1 });
+  await h().deleteRole(server[0]!);
+  await h().deleteRole(server[1]!);
+  await assert.rejects(h().deleteRole(server[2]!), refused(/^camel bots stopped this bot's .*deletes of roles.* for 30 more min .*: more than 2 roles deleted in 10 minutes/));
+  assert.ok(roles.has(server[2]!));
+  assert.deepEqual([(await directory.breaker("wipe2"))?.kind, (await directory.breaker("wipe2"))?.count], ["roles", 3]);
 });

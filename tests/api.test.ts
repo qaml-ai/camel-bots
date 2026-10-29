@@ -488,6 +488,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(joined.outcome.ok, true, joined.outcome.error);
   assert.equal(joined.actions[0].message.content, "leave Sam");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "not an emoji" })).status, 400);
+  // Roles it didn't make and pings past users: publishing shows those too.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { manageRoles: true, mentionEveryone: true, mentionRoles: true } satisfies Manifest;
+    export default { async message(event, ctx) { await ctx.discord.deleteRole(event.message.content); } } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities,
+    [{ name: "manageRoles", added: true }, { name: "mentionEveryone", added: true }, { name: "mentionRoles", added: true }]);
   // A /nuke on any channel: publishing shows what it asks; previews describe it.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { manageChannels: true } satisfies Manifest;

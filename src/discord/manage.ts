@@ -57,6 +57,11 @@ export const MANAGE_LIMITS = Object.freeze({
   moderationPerMinute: 30,
   /** People a bot adds to servers per minute (addToServer), besides the moderation breaker's count of them. */
   joinsPerMinute: 10,
+  /**
+   * Messages that ping @everyone or @here a bot sends per channel per hour (`mentionEveryone`); past it they go without
+   * the ping. Announcements need a few a day; more is spam.
+   */
+  everyonePingsPerHour: 3,
   /** Roles someone added to a server gets with addToServer. */
   joinRoles: 10,
   /** Roles a bot has made and not deleted, per server. */
@@ -98,11 +103,13 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 /** What hideChannel denies @everyone (and unhideChannel lifts). */
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
-export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "members" | "audit" | "invites" | "joinServers";
+export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "members" | "audit" | "invites" | "joinServers"
+  | "mentionEveryone" | "mentionRoles";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,
- * `messages`, `manageChannels`, `members`, `audit` and `invites` when publishing. With several, any one of them will do.
+ * `messages`, `manageChannels`, `manageRoles`, `members`, `audit` and `invites` when publishing. With several, any one of
+ * them will do.
  */
 export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
   const any = Array.isArray(capability) ? capability : [capability];

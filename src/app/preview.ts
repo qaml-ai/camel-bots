@@ -73,7 +73,7 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
-type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "modals" | "members" | "audit" | "invites" | "joinServers">;
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "audit" | "invites" | "joinServers">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -525,10 +525,17 @@ export class RecordingDiscordHost implements DiscordHost {
     const known = PREVIEW_ROLES.find(role => role.id === id);
     return this.labels.get(id) ?? (known ? `role ${known.name}` : `role ${id}`);
   }
-  /** A test server role (PREVIEW_ROLES): not the bot's, so editRole and deleteRole refuse it as live. */
+  /** A test server role (PREVIEW_ROLES): not the bot's, so editRole and deleteRole refuse it as live, unless `manageRoles`. */
   private ownRole(role: unknown, call: string) {
+    requireCapability(this.manifest, ["roles", "manageRoles"], call);
     const id = snowflake(role, "role");
-    if (PREVIEW_ROLES.some(known => known.id === id)) throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); give and take others with addRole and removeRole`);
+    if (this.manifest.manageRoles) {
+      if (id === this.event.guild) throw new HostError("@everyone can't be edited or deleted by a bot: its permissions are the server's to set");
+      return id;
+    }
+    if (PREVIEW_ROLES.some(known => known.id === id)) {
+      throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); any role in its servers needs \`manageRoles: true\` in the bot's manifest (give and take roles with addRole and removeRole)`);
+    }
     return id;
   }
   private why(options: ModerationOptions) { return options.reason ? ` (reason: ${options.reason})` : ""; }
@@ -608,7 +615,6 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   async editRole(role: Snowflake, edit: RoleEdit) {
-    requireCapability(this.manifest, "roles", "editRole");
     const id = this.ownRole(role, "editRole");
     const { body, position } = checkRoleEdit(edit);
     this.note(`Edited ${this.role(id)}: ${[...Object.keys(body), ...(position !== undefined ? [`position ${position}`] : [])].join(", ")}`, { id });
@@ -638,7 +644,6 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   async deleteRole(role: Snowflake) {
-    requireCapability(this.manifest, "roles", "deleteRole");
     const id = this.ownRole(role, "deleteRole");
     this.note(`Deleted ${this.role(id)}`, { id });
     const index = this.roles.findIndex(made => made.id === id);

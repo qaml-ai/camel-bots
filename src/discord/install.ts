@@ -21,7 +21,8 @@
  * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname and Manage Webhooks, for its look in
  * Discord). A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
  * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, one with `manageChannels`
- * MANAGE_CHANNEL_PERMISSIONS, one with `audit` AUDIT_PERMISSIONS, one with `invites` INVITE_PERMISSIONS and one with
+ * MANAGE_CHANNEL_PERMISSIONS, one with `manageRoles` MANAGE_ROLE_PERMISSIONS, one with `mentionEveryone`
+ * MENTION_PERMISSIONS, one with `audit` AUDIT_PERMISSIONS, one with `invites` INVITE_PERMISSIONS and one with
  * `listen` LISTEN_PERMISSIONS, one with `speak` SPEAK_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
  */
 
@@ -63,6 +64,15 @@ export const ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
  */
 export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
 
+/** What `manageRoles` adds (ctx.discord.editRole and deleteRole on any role below the app's own): Manage Roles. */
+export const MANAGE_ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
+
+/**
+ * What `mentionEveryone` adds (its messages ping @everyone and @here, and roles nobody may mention, with
+ * `mentionRoles`): Mention Everyone. `mentionRoles` alone pings roles anyone may mention, which needs nothing.
+ */
+export const MENTION_PERMISSIONS = Permissions.MENTION_EVERYONE;
+
 /** What `audit` adds (ctx.discord.fetchAuditLog, and the audit log entries Discord sends as they are made): View Audit Log. */
 export const AUDIT_PERMISSIONS = Permissions.VIEW_AUDIT_LOG;
 
@@ -90,12 +100,13 @@ export const SPEAK_PERMISSIONS = Permissions.SPEAK;
 export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean; joinServers?: boolean } | null | undefined,
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; manageRoles?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean; joinServers?: boolean; mentionEveryone?: boolean } | null | undefined,
   options: { sharedApp?: boolean } = {}): bigint {
   return BOT_PERMISSIONS | (options.sharedApp ? SHARED_APP_PERMISSIONS : 0n) | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
     | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n) | (manifest?.audit ? AUDIT_PERMISSIONS : 0n)
     | (manifest?.invites ? INVITE_PERMISSIONS : 0n) | (manifest?.listen ? LISTEN_PERMISSIONS : 0n)
-    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n) | (manifest?.joinServers ? JOIN_PERMISSIONS : 0n);
+    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n) | (manifest?.joinServers ? JOIN_PERMISSIONS : 0n)
+    | (manifest?.manageRoles ? MANAGE_ROLE_PERMISSIONS : 0n) | (manifest?.mentionEveryone ? MENTION_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
@@ -107,6 +118,7 @@ export function permissionNames(permissions: bigint): string[] {
     [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
     [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"], [Permissions.VIEW_AUDIT_LOG, "View Audit Log"], [Permissions.MANAGE_GUILD, "Manage Server"],
     [Permissions.CONNECT, "Connect"], [Permissions.SPEAK, "Speak"], [Permissions.CREATE_INSTANT_INVITE, "Create Invite"],
+    [Permissions.MENTION_EVERYONE, "Mention Everyone"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }

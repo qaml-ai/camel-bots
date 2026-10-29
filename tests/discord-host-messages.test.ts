@@ -173,10 +173,10 @@ test("deleteMessages: Discord's bulk delete for 2-100 messages under 14 days old
 test("the moderation breaker counts each message deleted, a bulk delete's every one; past its limit deletes, bans and kicks stop, DMs don't", async () => {
   await directory.upsertBot({ id: "purge1", name: "purge" });
   await directory.bind("purge1", GUILD, [BOUND]);
-  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, messages: 10, joins: 50 } };
+  const breaker: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 10, joins: 50 } };
   const h = () => host(messageEvent({ bot: "purge1" }), { breaker });
   const fresh = (n: number) => Array.from({ length: n }, () => posted(BOUND));
-  const stopped = refused(/^camel bots stopped this bot's bans and kicks, deletes of channels, deletes of other people's messages and adding people to servers for 30 more min .*: more than 10 messages deleted in 10 minutes/);
+  const stopped = refused(/^camel bots stopped this bot's bans and kicks, deletes of channels, deletes of roles, deletes of other people's messages and adding people to servers for 30 more min .*: more than 10 messages deleted in 10 minutes/);
   await h().deleteMessage(BOUND, posted(BOUND), {});
   await h().deleteMessages(BOUND, fresh(6), {});
   // One already gone isn't counted: nothing was deleted.

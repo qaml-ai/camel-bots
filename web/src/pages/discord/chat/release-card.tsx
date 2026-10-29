@@ -48,6 +48,7 @@ const CAPABILITY = {
   roles: "give, take and make roles, and change who may use the channels it made (its servers are asked for Manage Roles)",
   messages: "delete anyone's messages in its channels and DM its servers' members (its servers are asked for Manage Messages)",
   manageChannels: "edit, lock, hide, copy and delete any channel in its servers, and set anyone's permissions there (its servers are asked for Manage Channels and Manage Roles)",
+  manageRoles: "edit and delete any role in its servers below its own, not only those it made (its servers are asked for Manage Roles)",
   reactions: "see reactions in its channels and on its messages",
   members: "see members join and leave its servers, and list them (Discord's Server Members intent)",
   edits: "see messages edited and deleted in its channels",
@@ -58,6 +59,8 @@ const CAPABILITY = {
   listen: "join voice calls with its /join and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
   speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may speak; its servers are asked for Speak)",
   joinServers: "ask people to authorize its own app, and add those who did to its servers (its servers are asked for Create Invite)",
+  mentionEveryone: "ping @everyone and @here in its messages, 3 per channel an hour at most (its servers are asked for Mention Everyone)",
+  mentionRoles: "ping the roles its messages mention",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */

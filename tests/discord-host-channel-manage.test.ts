@@ -245,7 +245,7 @@ test("the moderation breaker: more than 5 channels the bot didn't make, deleted 
   assert.equal(await directory.destroyed("wipe1", ["deleteChannel"], 600_000), 5);
   assert.equal(await directory.breaker("wipe1"), null);
   // The sixth trips it, and stays.
-  const stopped = refused(/^camel bots stopped this bot's bans and kicks, deletes of channels, deletes of other people's messages and adding people to servers for 30 more min .*: more than 5 channels deleted in 10 minutes/);
+  const stopped = refused(/^camel bots stopped this bot's bans and kicks, deletes of channels, deletes of roles, deletes of other people's messages and adding people to servers for 30 more min .*: more than 5 channels deleted in 10 minutes/);
   await assert.rejects(h().deleteChannel(server[5]!), stopped);
   await assert.rejects(h().deleteChannel(server[6]!), stopped);
   assert.ok(channels.has(server[5]!) && channels.has(server[6]!));

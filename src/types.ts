@@ -929,6 +929,19 @@ export interface BotManifest {
    * sees that when publishing and adding it.
    */
   manageChannels?: boolean;
+  /**
+   * It edits and deletes any role in its servers below the app's own (ctx.discord.editRole, deleteRole), not only those
+   * it made: its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
+   */
+  manageRoles?: boolean;
+  /**
+   * Its messages ping @everyone and @here (validate.ts ALLOWED_MENTIONS pings users only), at most
+   * MANAGE_LIMITS.everyonePingsPerHour per channel: its servers are asked for Mention Everyone, and the owner sees that
+   * when publishing and adding it.
+   */
+  mentionEveryone?: boolean;
+  /** Its messages ping the roles they mention: those anyone may mention, or any with Mention Everyone. */
+  mentionRoles?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**

@@ -110,6 +110,8 @@ export interface DispatcherOptions {
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
+    /** `pingLimiter`: its @everyone and @here pings, per channel. */
+    pingLimiter?: SendLimiter;
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
     /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
     personas?: Personas;
@@ -415,7 +417,8 @@ export class Dispatcher {
     const capabilities = {
       channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
       manageChannels: manifest.manageChannels === true, members: manifest.members === true, audit: manifest.audit === true, invites: manifest.invites === true,
-      joinServers: manifest.joinServers === true,
+      joinServers: manifest.joinServers === true, manageRoles: manifest.manageRoles === true, mentionEveryone: manifest.mentionEveryone === true,
+      mentionRoles: manifest.mentionRoles === true,
     };
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = Date.now() + (event.kind === "tool" ? toolLimits(manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs);

@@ -10,15 +10,16 @@ import type { Snowflake } from "../types.ts";
  * It counts the ledger (discord_actions, summing `n`), from before Discord is asked. What a kind costs:
  *   members: each member banned or kicked;
  *   channels: each channel deleted that the bot didn't make;
+ *   roles: each role deleted that the bot didn't make (deleteRole with `manageRoles`);
  *   messages: each of other people's messages deleted (a bulk delete counts every message);
  *   joins: each person added to a server (addToServer): not destructive, but pulling people into servers en masse is
  *     the abuse the feature invites, so it trips the same way.
  * An action counts once its name is in DESTRUCTIVE.
  *
  * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
- * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _MESSAGES and _COOLOFF_MIN.
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES and _COOLOFF_MIN.
  */
-export type DestructiveKind = "members" | "channels" | "messages" | "joins";
+export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins";
 
 /** The ledger's actions that destroy something, and what kind. */
 export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
@@ -27,6 +28,7 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   deleteMessage: "messages",
   deleteMessages: "messages",
   deleteChannel: "channels",
+  deleteServerRole: "roles",
   addToServer: "joins",
 });
 
@@ -42,7 +44,7 @@ export interface BreakerLimits {
 export const BREAKER_DEFAULTS: BreakerLimits = Object.freeze({
   windowMin: 10,
   cooloffMin: 30,
-  max: Object.freeze({ members: 20, channels: 5, messages: 500, joins: 50 }),
+  max: Object.freeze({ members: 20, channels: 5, roles: 5, messages: 500, joins: 50 }),
 });
 
 /** The limits, with the environment's overrides (positive whole numbers; anything else keeps the default). */
@@ -58,6 +60,7 @@ export function breakerLimits(env: Record<string, string | undefined> = {}): Bre
     max: {
       members: over("MODERATION_BREAKER_MEMBERS", max.members),
       channels: over("MODERATION_BREAKER_CHANNELS", max.channels),
+      roles: over("MODERATION_BREAKER_ROLES", max.roles),
       messages: over("MODERATION_BREAKER_MESSAGES", max.messages),
       joins: over("MODERATION_BREAKER_JOINS", max.joins),
     },
@@ -77,8 +80,8 @@ export interface BreakerTrip {
 /** The ledger's actions of one kind. */
 export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
 
-const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", messages: "deletes of other people's messages", joins: "adding people to servers" };
-const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", messages: "messages deleted", joins: "people added to servers" };
+const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", messages: "deletes of other people's messages", joins: "adding people to servers" };
+const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", messages: "messages deleted", joins: "people added to servers" };
 
 /** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
 export function stoppedActions(): string {

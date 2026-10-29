@@ -769,10 +769,15 @@ declare module "camel-bots" {
       /** A role in the event's server (or `guild`): 50 the bot made per server at most; the same create in a retried event returns the first one's. */
       createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
       /**
-       * Only a role the bot made. `position` orders it among the server's roles (higher is above; 1 is just over
+       * A role the bot made, or (with `manageRoles`) any in its servers below the app's highest (not @everyone, nor a
+       * bot's or an integration's). `position` orders it among the server's roles (higher is above; 1 is just over
        * @everyone; listRoles gives theirs), below the bot's own role: Discord refuses a place at or above it.
        */
       editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">> & { position?: number }): Promise<void>;
+      /**
+       * As editRole. Past 5 roles deleted (not its own) in 10 minutes a bot's deletes, bans and kicks are stopped for 30
+       * minutes (they throw, saying until when).
+       */
       deleteRole(role: Snowflake): Promise<void>;
       /** The server's roles, highest first (@everyone, whose id is the server's, last). */
       listRoles(guild: Snowflake): Promise<GuildRole[]>;
@@ -1266,6 +1271,22 @@ declare module "camel-bots" {
      * (@everyone's too): its servers are asked for Manage Channels and Manage Roles, and its owner sees that when publishing it.
      */
     manageChannels?: boolean;
+    /**
+     * It edits and deletes any role in its servers below the app's highest, not only those it made (ctx.discord.editRole,
+     * deleteRole): its servers are asked for Manage Roles, and its owner sees that when publishing it.
+     */
+    manageRoles?: boolean;
+    /**
+     * Its messages ping @everyone and @here (without it they show as text): 3 such messages per channel an hour, the
+     * rest sent without the ping. Its servers are asked for Mention Everyone, and its owner sees that when publishing it.
+     * Messages it posts under a persona (a server with other camel bots) ping users only.
+     */
+    mentionEveryone?: boolean;
+    /**
+     * Its messages ping the roles they mention (`<@&id>`): those the server lets anyone mention, or any with
+     * `mentionEveryone` too. Without it they show as text.
+     */
+    mentionRoles?: boolean;
     /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
     reactions?: boolean;
     /**
