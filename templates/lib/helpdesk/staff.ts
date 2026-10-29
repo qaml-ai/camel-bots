@@ -4,11 +4,11 @@
 // press Ping me are mentioned on new help requests and safety alerts, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, LIMITS } from "./config.ts";
+import { COPY, LIMITS, PING_ROLE, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, updateQuestion, weekCounts, type Question } from "./store.ts";
+import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay } from "./answers.ts";
 import { saveNote, teach } from "./notes.ts";
 import { named, unansweredCard } from "./views.ts";
@@ -51,21 +51,35 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
   ] }] };
 }
 
-/** Post a card for a question in the help requests channel; false when there is none, or it refused. */
-export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<boolean> {
+/**
+ * Post a card for a question in the help requests channel: "posted"; "busy" (Discord said wait: a `card` timer posts it
+ * in 30 s); "refused" (no channel, or it refused).
+ */
+export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<"posted" | "busy" | "refused"> {
   const channel = settings.staffChannel;
   const row = await getQuestion(ctx, guild, id);
-  if (!channel || !row) return false;
+  if (!channel || !row) return "refused";
   const people = kind === "unanswered" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
-  const mentions = [...people.map(person => userMention(person.user_id)), ...(settings.pingRole ? [roleMention(settings.pingRole)] : [])].join(" ");
+  const role = PING_ROLE && settings.pingRole ? [roleMention(settings.pingRole)] : [];
+  const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, row, kind, mentions));
-  if (!posted.ok) {
-    if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
-    return false;
+  if (posted.ok) {
+    await updateQuestion(ctx, guild, id, { card_id: posted.id, card_kind: kind });
+    return "posted";
   }
-  await updateQuestion(ctx, guild, id, { card_id: posted.id, card_kind: kind });
-  return true;
+  if (posted.problem === "busy") {
+    await core.timers.set({ guild, kind: "card", key: String(id), when: 30_000, data: kind });
+    return "busy";
+  }
+  if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
+  return "refused";
+}
+
+/** A card Discord was too busy for: posted now (or, busy again, in another 30 s). */
+export async function cardTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const row = await getQuestion(ctx, timer.guild, Number(timer.key));
+  if (row && !row.card_id) await postCard(ctx, core, timer.guild, row.id, timer.data as CardKind, await core.settings(timer.guild));
 }
 
 /** A button on a card in the help requests channel (`helpdesk:card:<action>[:<question>]`): staff only. */
@@ -81,7 +95,8 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   }
   if (action === "list") return void (await ctx.reply({ ...(await unansweredCard(ctx, guild, 0)), ephemeral: true }));
   const row = await getQuestion(ctx, guild, Number(id));
-  if (!row) return void (await say(COPY.gone));
+  // The card must be this question's own (an old card never acts on another question).
+  if (!row || row.card_id !== event.message?.id) return void (await say(COPY.gone));
   const staff = escapeMarkdown(event.user.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
@@ -108,7 +123,11 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   if (saved) await closeSameWording(ctx, guild, row.norm, "answered");
   await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
-  if (await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, () => false)) return;
+  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+    unlessBusy("staff answer not posted")(error);
+    return false;
+  });
+  if (posted) return;
   const where = channelMention(row.channel_id);
   if (!row.answer_id) return void (await say(fillTemplate(COPY.couldntReach, { channel: where })));
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
@@ -117,15 +136,9 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   await say(fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }));
 }
 
-/**
- * The next Monday 10:00 in the server's time zone: the weekly summary's timer. Every zone's offset is whole quarter
- * hours, so a walk of a quarter hour at a time (a week is 672 steps) lands on it exactly, daylight saving included.
- */
+/** The next Monday 10:00 in the server's time zone: the weekly summary's timer. */
 export async function armWeekly(core: HelpdeskCore, guild: string, after = Date.now()): Promise<void> {
-  const local = new Intl.DateTimeFormat("en-US", { timeZone: await core.timezone(guild), weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const isMonday10 = (at: number) => local.formatToParts(at).filter(part => part.type !== "literal").map(part => part.value).join(" ") === "Mon 10 00";
-  let at = Math.ceil((after + 1) / 900_000) * 900_000;
-  while (!isMonday10(at)) at += 900_000;
+  const at = nextRepeat({ kind: "weekly", time: "10:00", days: [1] }, after, await core.timezone(guild));
   await core.timers.set({ guild, kind: "weekly", key: "summary", when: new Date(at) });
 }
 
@@ -137,7 +150,7 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const week = await weekCounts(ctx, guild);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
   const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000)).sort((a, b) => b.times - a.times).slice(0, 5);
-  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: fitText(row.text.replace(/\s+/g, " "), 100), n: row.times }));
+  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: fitText(row.text.replace(/\s+/g, " "), 100), times: times(row.times) }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,
     text: [fillTemplate(COPY.weeklyAnswered, { a: week.answered, h: week.helpful, u: week.unhelpful }), [fillTemplate(COPY.weeklyUnknown, { k: week.unanswered }), ...asked].join("\n")],

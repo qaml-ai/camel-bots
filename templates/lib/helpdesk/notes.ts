@@ -4,7 +4,7 @@ import type { Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, fillTemplate, fitText, idParts, privately, userMention } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, STARTER_NOTES } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { closeSameWording, getNote, readState, refreshCounts, type Question, type State } from "./store.ts";
+import { closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
 import { armWeekly, quoted } from "./staff.ts";
@@ -147,7 +147,7 @@ export async function teach(event: InteractionEvent, ctx: Ctx, core: HelpdeskCor
   await closeSameWording(ctx, guild, row.norm, "answered");
   if (event.checked?.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && row.mode !== "private" && row.channel_id && row.user_id) {
     const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
-    await ctx.discord.send(row.channel_id, fitText(text, 2_000)).catch(error => console.warn(`[helpdesk] couldn't tell ${row.user_id}: ${error}`));
+    await ctx.discord.send(row.channel_id, fitText(text, 2_000)).catch(unlessBusy(`couldn't tell ${row.user_id}`));
   }
   await reply(ctx, fillTemplate(COPY.noteSaved, { title }));
   return true;

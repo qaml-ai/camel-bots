@@ -52,7 +52,10 @@ export interface Verdict {
 }
 
 const ASKS = { type: "noul", instructions: "The newest message asks a question or asks for help." } as const;
-const DANGER = { type: "noul", instructions: "The newest message talks about hurting themselves or someone else, abuse, or an emergency." } as const;
+const DANGER = {
+  type: "noul",
+  instructions: "The newest message says a real person is at risk: of hurting themselves or someone else, of abuse, or in an emergency. Not a game, a joke, a story, or a problem with the server.",
+} as const;
 const STAFF = {
   type: "noul",
   instructions: "Only a staff member could do what the newest message asks: change someone's account, roles, rank or purchase, give a refund, review an appeal, ban or unban, or deal with a report about a member.",

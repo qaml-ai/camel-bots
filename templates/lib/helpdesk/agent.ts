@@ -4,9 +4,9 @@
 // edits the placeholder into the answer. Past 4 turns at once, questions wait in line. Change the instructions here.
 import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
 import { errorText, escapeMarkdown, fitText, type Timer } from "../core/index.ts";
-import { COPY, LIMITS, PERSONA, THRESHOLDS } from "./config.ts";
+import { COPY, LIMITS, PERSONA, PING_ROLE, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, updateQuestion, utcDay, type Note, type Question } from "./store.ts";
+import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question } from "./store.ts";
 import { answerMessage, staffEnding, staffWay } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
@@ -74,7 +74,7 @@ export const pauseAi = (ctx: Ctx) => ctx.kv.set(AI_OFF, utcDay());
  */
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, stream = false): Promise<"sent" | "waiting" | "full" | "budget" | "failed"> {
   const late = { guild, kind: "late", key: String(row.id) };
-  await updateQuestion(ctx, guild, row.id, { status: "answering", prompt: "" });
+  if (row.status !== "answering") await updateQuestion(ctx, guild, row.id, { status: "answering", prompt: "" });
   await core.timers.set({ ...late, when: LIMITS.lateMs });
   try {
     // `user`: a turn the drain timer sends has no event user.
@@ -86,7 +86,7 @@ export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row:
   } catch (error) {
     const said = errorText(error);
     await core.timers.cancel(late);
-    await updateQuestion(ctx, guild, row.id, { status: row.status });
+    if (row.status !== "answering") await updateQuestion(ctx, guild, row.id, { status: row.status });
     if (isBudget(said)) {
       await pauseAi(ctx);
       return "budget";
@@ -105,28 +105,41 @@ export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row:
   }
 }
 
-/** The last line's "Notes: 1, 3" taken off: the notes it used, or every note it was given when it named none it had. */
+/** The answer's last line when it is "Notes: 1, 3" or "Notes: none" (and nothing else). */
+const NOTES_LINE = /^\W*notes?\W*:\W*(none|\d+(?:\W*(?:and\W+)?\d+)*)\W*$/i;
+
+/**
+ * The last line's "Notes: 1, 3" taken off: the notes it used, none for "Notes: none", or every note it was given when
+ * it wrote no such line or named a note it wasn't given.
+ */
 export function parseUsed(text: string, given: readonly number[]): { answer: string; used: number[] } {
   const lines = text.trim().split("\n");
-  const last = lines[lines.length - 1] ?? "";
-  if (!/^\W*notes?\W*:/i.test(last)) return { answer: text.trim(), used: [...given] };
-  const picked = (last.match(/\d+/g) ?? []).map(number => given[Number(number) - 1]);
-  const named = picked.length > 0 && picked.every(id => id !== undefined);
-  return { answer: lines.slice(0, -1).join("\n").trim(), used: named ? [...new Set(picked as number[])] : [...given] };
+  const named = NOTES_LINE.exec(lines[lines.length - 1] ?? "");
+  if (!named) return { answer: text.trim(), used: [...given] };
+  const answer = lines.slice(0, -1).join("\n").trim();
+  if (/none/i.test(named[1]!)) return { answer, used: [] };
+  const picked = named[1]!.match(/\d+/g)!.map(number => given[Number(number) - 1]);
+  return { answer, used: picked.every(id => id !== undefined) ? [...new Set(picked as number[])] : [...given] };
 }
 
-/** No mentions, and no link that isn't in the notes (a member can't make it share one), cut to LIMITS.answerChars. */
+const URL = /https?:\/\/[^\s<>()\]]+/gi;
+const bareUrl = (url: string) => url.replace(/[.,!?;:'"]+$/, "");
+
+/**
+ * No mentions of people, and no link that isn't one of the notes' own (a member can't make it share one), cut to
+ * LIMITS.answerChars. A role mention a note has stays (it shows as the role's name), unless PING_ROLE makes it ping.
+ */
 export function cleanAnswer(text: string, notes: readonly Note[]): string {
-  const known = notes.map(note => `${note.title}\n${note.body}\n${note.also}`).join("\n");
-  const cleaned = text.replace(/<@[!&]?\d+>/g, "").replace(/@(everyone|here)/gi, "@​$1").replace(/https?:\/\/[^\s<>()\]]+/gi, url => {
-    const bare = url.replace(/[.,!?;:'"]+$/, "");
-    return known.includes(bare) ? url : `${COPY.linkRemoved}${url.slice(bare.length)}`;
+  const known = new Set(notes.flatMap(note => `${note.title}\n${note.body}\n${note.also}`.match(URL) ?? []).map(bareUrl));
+  const cleaned = text.replace(PING_ROLE ? /<@[!&]?\d+>/g : /<@!?\d+>/g, "").replace(/@(everyone|here)/gi, "@​$1").replace(URL, url => {
+    const bare = bareUrl(url);
+    return known.has(bare) ? url : `${COPY.linkRemoved}${url.slice(bare.length)}`;
   });
   return fitText(cleaned.replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").trim(), LIMITS.answerChars);
 }
 
 const SUPPORTED = { type: "noul", instructions: "Everything the answer says is in the notes, or it only says it doesn't know." } as const;
-const REFUSES = { type: "noul", instructions: "The answer says it doesn't know or can't help." } as const;
+const REFUSES = { type: "noul", instructions: "The answer only says it doesn't know, and gives nothing from the notes." } as const;
 
 /** The after-check: is everything the answer says in the notes it used? (About $0.00006, off the message path.) */
 async function afterCheck(ctx: Ctx, question: string, notes: readonly Note[], answer: string): Promise<{ supported: number; refuses: number }> {
@@ -157,12 +170,13 @@ async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
     ...row, status, answer: note ? quoteText(note) : quiet ? "" : said, notes: note ? JSON.stringify([note.id]) : row.notes,
     mode: note ? "quote" : quiet ? "" : row.mode === "private" ? "private" : "reply",
   };
-  await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes });
+  // Quiet, its placeholder goes, and so does the row's link to it: the question stays on the unanswered list.
+  await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes, ...(quiet ? { answer_id: "" } : {}) });
   if (note) await bumpNotes(ctx, guild, [note.id], "uses");
   await bumpDay(ctx, guild, note ? { quoted: 1, unsure: why === "stopped" ? 1 : 0 } : { [status]: 1 });
   if (row.mode === "private" || !row.answer_id) return;
-  if (quiet) await ctx.discord.delete(row.answer_id, row.channel_id).catch(error => console.warn(`[helpdesk] placeholder not deleted: ${error}`));
-  else await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id).catch(error => console.warn(`[helpdesk] not edited: ${error}`));
+  if (quiet) await ctx.discord.delete(row.answer_id, row.channel_id).catch(unlessBusy("placeholder not deleted"));
+  else await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id).catch(unlessBusy("answer not edited"));
   if (!note && why !== "failed" && settings.unknownToStaff === "each") await postCard(ctx, core, guild, row.id, "unanswered", settings);
 }
 
@@ -174,6 +188,7 @@ export async function fallback(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
 
 /** A turn of the help desk's agent ended (`data.q` names its question): show the answer, then send the next in line. */
 export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  if (event.agent.name !== AGENT_NAME) return;
   const id = Number(event.data?.q);
   const guild = event.data?.guild || event.guild;
   if (id && guild) await finishTurn(event, ctx, core, guild, id);
@@ -198,7 +213,8 @@ async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild
     });
     if (!judged) return endWithout(ctx, core, guild, row, "failed");
     if (judged.refuses >= THRESHOLDS.refuses) return endWithout(ctx, core, guild, row, "refused");
-    if (judged.supported < THRESHOLDS.supported) return endWithout(ctx, core, guild, row, "stopped");
+    // "Notes: none" from the notes alone: what it says came from nowhere, unless it only says it doesn't know.
+    if (!notes.length || judged.supported < THRESHOLDS.supported) return endWithout(ctx, core, guild, row, "stopped");
   }
   const shown = { ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
   await updateQuestion(ctx, guild, row.id, { status: shown.status, answer: shown.answer, notes: shown.notes, answered_at: Date.now() });
@@ -206,7 +222,7 @@ async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild
   await bumpDay(ctx, guild, { written: 1 });
   if (row.mode === "private" || !row.answer_id) return;
   const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
-  await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id).catch(error => console.warn(`[helpdesk] not edited: ${error}`));
+  await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id).catch(unlessBusy("answer not edited"));
 }
 
 /** Send the oldest question waiting in line, across every server: what happened ("none" when none waits). */

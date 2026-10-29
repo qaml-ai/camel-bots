@@ -4,11 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { exportText, parseFile, splitNotes } from "../templates/lib/helpdesk/importer.ts";
 import { normalize, noteTerms, words } from "../templates/lib/helpdesk/words.ts";
+import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
+import { asked as askedText } from "../templates/lib/helpdesk/ask.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -198,7 +201,8 @@ test("5, 6. I don't know: said when addressed, quiet in help channels unless set
     assert.equal(text(replies(alone)[0]), "I don't have anything about that in my notes yet. Please ask a staff member.\n-# I've saved your question so the staff can add an answer.");
     assert.deepEqual(components((replies(alone)[0] as { message: unknown }).message), []);
     assert.equal(alone.agentSends.length, 0);
-    assert.match(await unansweredText(rig), /“mochi, can I bring my dog\?”/);
+    // Stored without the bot's name in front.
+    assert.match(await unansweredText(rig), /“can I bring my dog\?”/);
 
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
     const withStaff = await rig.message("mochi, can I bring my cat?", { user: cy, mentionsBot: true, channel: RULES });
@@ -276,7 +280,7 @@ test("8, 9, 10, 11. rating, didn't help, Ask the staff, a staff answer back to t
     ok(passed);
     const [card] = sends(passed, STAFF);
     assert.match(text(card), /## 🙋 Bo needs help/);
-    assert.match(text(card), /> mochi, the verify button is greyed out/);
+    assert.match(text(card), /> the verify button is greyed out/);
     assert.match(text(card), /\*\*I said\*\*\nPress the green button in #verify\./);
     assert.match(text(card), /\[Go to the question\]\(https:\/\/discord\.com\/channels\//);
     assert.equal(text(replies(passed)[0]), "I've passed your question to the staff. Someone will answer you here.");
@@ -291,7 +295,7 @@ test("8, 9, 10, 11. rating, didn't help, Ask the staff, a staff answer back to t
     });
     ok(staffAnswer);
     const [posted] = sends(staffAnswer, HELP);
-    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\n> mochi, the verify button is greyed out\nUse /verify in #verify.`);
+    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\n> the verify button is greyed out\nUse /verify in #verify.`);
     const cardNow = text(edits(staffAnswer)[0]);
     assert.match(cardNow, /-# Answered by Cy\.\n-# Saved as a note\./);
     assert.ok(notes(rig).some(found => found.body === "Use /verify in #verify."));
@@ -330,7 +334,10 @@ export default defineModule({
     if (event.name === "faq-of") return ctx.reply({ content: await helpdesk.notesFor(event.guild!, "how long do refunds take", 12000), ephemeral: true });
     return ctx.reply({ content: JSON.stringify(await helpdesk.handoffFor(event.guild!, event.user.id)), ephemeral: true });
   },
-  async interaction(event, ctx) { await ctx.reply({ content: "ticket opened", ephemeral: true }); },
+  async interaction(event, ctx, core) {
+    await core.emit("tickets:opened", { guild: event.guild!, ticket: { number: 1, type: "support", opener: event.user.id, channel: "1", from: null, ref: null, status: "open", claimedBy: null, outcome: null, rating: null } });
+    await ctx.reply({ content: "ticket opened", ephemeral: true });
+  },
 });`;
 
 test("12, 13. with tickets: Ask the staff opens a ticket with the question, and tickets reads the notes as its FAQ", { skip, timeout: 60_000 }, async () => {
@@ -351,11 +358,14 @@ test("12, 13. with tickets: Ask the staff opens a ticket with the question, and 
     const [open] = components(reply.message);
     assert.equal(open!.customId, "tickets:open:support");
     assert.equal(open!.modal, undefined);
-    assert.equal(lastQuestion(rig).status, "handed");
+    // Handed to the staff only once the ticket opens; until then tickets reads it through handoffFor.
+    assert.equal(lastQuestion(rig).status, "answered");
     const handoff = JSON.parse(text(replies(await rig.command("ticket handoff", {}, { user: bo }))[0]));
     assert.equal(handoff.question, "how long do refunds take?");
     assert.equal(handoff.answer, "Refunds take 3 days.");
     assert.match(handoff.link, /^https:\/\/discord\.com\/channels\//);
+    ok(await rig.click("tickets:open:support", { user: bo }));
+    assert.equal(lastQuestion(rig).status, "handed");
     const faq = text(replies(await rig.command("ticket faq-of"))[0]);
     assert.match(faq, /Q: Refunds/);
     assert.match(faq, /Refunds take 3 days\./);
@@ -390,14 +400,14 @@ test("16. day one with no notes: three questions, no button, listed; taught, the
     assert.equal(text(replies(run)[0]), "The staff haven't given me any answers for this server yet. I've saved your question for them.");
     assert.deepEqual(components((replies(run)[0] as { message: unknown }).message), []);
     const list = await rig.command("faq unanswered");
-    assert.match(textOf(lastMessage(list)), /“mochi, what's the server IP\?”/);
+    assert.match(textOf(lastMessage(list)), /“what's the server IP\?”/);
     assert.match(textOf(lastMessage(list)), /Tip\. Import #rules or #faq/);
     const [answer] = components(lastMessage(list)).filter(button => String(button.customId).startsWith("helpdesk:teach:"));
     const taught = await submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title: "" }, checked: { tell: true } });
     ok(taught);
-    assert.equal(notes(rig)[0]!.title, "mochi, what's the server IP?");
-    assert.match(text(sends(taught, HELP)[0]), new RegExp(`^<@${IDS.bo}>, the staff added an answer to your question\\.\\n> mochi, what's the server IP\\?\\nIt's play\\.example\\.net\\.$`));
-    assert.match(text(replies(taught)[0]), /^Saved \*\*mochi, what's the server IP\?\*\*\. I'll answer from it from now on\./);
+    assert.equal(notes(rig)[0]!.title, "what's the server IP?");
+    assert.match(text(sends(taught, HELP)[0]), new RegExp(`^<@${IDS.bo}>, the staff added an answer to your question\\.\\n> what's the server IP\\?\\nIt's play\\.example\\.net\\.$`));
+    assert.match(text(replies(taught)[0]), /^Saved \*\*what's the server IP\?\*\*\. I'll answer from it from now on\./);
     assert.equal(lastQuestion(rig).status, "answered");
     await rig.message("mochi, what's the server IP?", { user: bo, mentionsBot: true });
     assert.deepEqual(Object.keys(asked[1]!.questions.best.criteria), ["n1", "none"]);
@@ -634,11 +644,13 @@ test("notes: the list, a note, Replace and Remove; export; first-use tips; the s
     assert.match(reply!.message.content, /^Here are all 1 note\. Change them/);
     assert.equal(reply!.message.files?.[0]?.name, "help-desk-notes.md");
 
-    settings(rig, { staffChannel: STAFF, pingRole: IDS.roleB });
+    settings(rig, { staffChannel: STAFF });
     const opened = await rig.command("settings");
     const panel = textOf(lastMessage(await rig.click("core:s:go", { values: ["helpdesk"], messageId: rig.lastMessageId(opened) })));
     assert.match(panel, /\*\*Notes\*\* 1\. 1 added by staff\./);
-    assert.match(panel, /I can only ping <@&400000000000000002> if the role lets everyone mention it/);
+    // PING_ROLE is off: no role pings, and no Ping a role setting.
+    assert.doesNotMatch(panel, /Ping a role|ping <@&/);
+    assert.equal(rig.version.manifest.mentionRoles, undefined);
   } finally { rig.close(); }
 });
 
@@ -665,7 +677,7 @@ test("each unanswered question to staff, and the weekly summary", { skip, timeou
     ok(weekly!);
     const summary = text(sends(weekly!, STAFF)[0]);
     assert.match(summary, /## Help desk this week/);
-    assert.match(summary, /\*\*1\*\* questions I couldn't answer\. The ones asked most are below\.\n• “can I bring my cat to the meetup\?” \(1 times\)/);
+    assert.match(summary, /\*\*1\*\* questions I couldn't answer\. The ones asked most are below\.\n• “can I bring my cat to the meetup\?” \(1 time\)/);
     assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'weekly'").length, 1, "armed for next week");
   } finally { rig.close(); }
 });

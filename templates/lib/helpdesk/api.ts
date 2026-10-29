@@ -4,9 +4,9 @@ import type { Ctx } from "camel-bots";
 import type { Apis } from "../core/index.ts";
 import { LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { allNotes, readState } from "./store.ts";
+import { allNotes, getQuestion, readState } from "./store.ts";
 import { search } from "./words.ts";
-import { isAnswer, messageLink } from "./answers.ts";
+import { handoffKey, isAnswer, messageLink } from "./answers.ts";
 import { ensureState } from "./notes.ts";
 
 export function helpdeskApi(ctx: Ctx, core: HelpdeskCore): Apis["helpdesk"] {
@@ -28,11 +28,15 @@ export function helpdeskApi(ctx: Ctx, core: HelpdeskCore): Apis["helpdesk"] {
       }
       return blocks.join("\n\n");
     },
-    /** Their latest Ask the staff in the last 15 minutes: the question, what the bot said, and a link to it. */
+    /**
+     * Their latest Ask the staff in the last 15 minutes (a ticket they're opening first): the question, what the bot
+     * said, and a link to it.
+     */
     async handoffFor(guild, user) {
-      const [row] = await ctx.sql.query<{ text: string; mode: string; answer: string; channel_id: string; message_id: string }>(
-        `select text, mode, answer, channel_id, message_id from helpdesk_questions where guild_id = ? and user_id = ? and handed_at > ?
-         order by handed_at desc limit 1`, guild, user, Date.now() - LIMITS.handoffMs);
+      const since = Date.now() - LIMITS.handoffMs;
+      const pending = await ctx.kv.get<{ q: number; at: number }>(handoffKey(guild, user));
+      const [row] = pending && pending.at > since ? [await getQuestion(ctx, guild, pending.q)] : await ctx.sql.query<{ text: string; mode: string; answer: string; channel_id: string; message_id: string }>(
+        "select * from helpdesk_questions where guild_id = ? and user_id = ? and handed_at > ? order by handed_at desc limit 1", guild, user, since);
       if (!row) return null;
       return { question: row.text, answer: isAnswer(row.mode) ? row.answer : "", link: row.message_id ? messageLink(guild, row.channel_id, row.message_id) : "" };
     },

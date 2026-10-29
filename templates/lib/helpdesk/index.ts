@@ -2,13 +2,13 @@
 // know" instead of guessing, and puts a person one press away. README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
-import { ADDRESSED_ONLY, COPY, LIMITS } from "./config.ts";
+import { ADDRESSED_ONLY, COPY, LIMITS, PING_ROLE } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, closeSameWording, getQuestion, setStaffDown, utcDay } from "./store.ts";
 import { askCommand, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
-import { answerClick, questionsDeleted } from "./answers.ts";
-import { armWeekly, cardClick, weeklySummary } from "./staff.ts";
+import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
+import { armWeekly, cardClick, cardTimer, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
 import { exportCommand, forgetUnsynced, importCommand, syncDeleted, syncEdited } from "./importer.ts";
 import { panelLines, unansweredCard } from "./views.ts";
@@ -57,13 +57,13 @@ export default defineModule({
   // Its staff buttons check core.isStaff (no flag needed); its weekly summary follows the server's time zone.
   staff: true,
   timezone: true,
-  // history: imports. edits: synced notes and deleted questions. mentionRoles: Ping a role on staff cards. Help channels
-  // need every message ("all"), unless ADDRESSED_ONLY.
+  // history: imports. edits: synced notes and deleted questions. mentionRoles (with PING_ROLE): Ping a role on staff
+  // cards. Help channels need every message ("all"), unless ADDRESSED_ONLY.
   manifest: {
-    history: true, edits: true, mentionRoles: true, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
+    history: true, edits: true, mentionRoles: PING_ROLE, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
     ...(ADDRESSED_ONLY ? { messageEvents: "addressed" as const } : {}),
   },
-  hidden: () => (ADDRESSED_ONLY ? ["helpChannels"] as const : []),
+  hidden: () => [...(ADDRESSED_ONLY ? ["helpChannels" as const] : []), ...(PING_ROLE ? [] : ["pingRole" as const])],
 
   message: (event, ctx, core) => onMessage(event, ctx, core),
 
@@ -103,7 +103,10 @@ export default defineModule({
 
   agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
 
-  timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : agentTimer(timer, ctx, core)),
+  timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
+
+  // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
+  on: { "tickets:opened": (data, ctx) => ticketOpened(data.guild, data.ticket.opener, ctx) },
 
   messageEdited: (event, ctx, core) => syncEdited(event, ctx, core),
 

@@ -3,9 +3,9 @@
 // the asker), and Ask the staff whenever the server has a way to reach them: tickets, or the help requests channel.
 import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent, Row } from "camel-bots";
 import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
-import { COPY, TICKETS_TYPE } from "./config.ts";
+import { COPY, LIMITS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { bumpDay, bumpNotes, getQuestion, idList, notesById, readState, updateQuestion, type Note, type Question, type State } from "./store.ts";
+import { bumpDay, bumpNotes, getQuestion, idList, notesById, readState, unlessBusy, updateQuestion, type Note, type Question, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
 
@@ -31,9 +31,9 @@ export type Answered = Pick<Question, "id" | "mode" | "answer" | "rating" | "han
 export const isAnswer = (mode: string) => mode === "notes" || mode === "general" || mode === "quote";
 export const messageLink = (guild: string, channel: string, message: string) => `https://discord.com/channels/${guild}/${channel}/${message}`;
 
-/** "From the notes." and the notes used: one imported from a channel links to its message, one added by hand is its title. */
+/** "From the notes." and the notes used (3 at most): one imported from a channel links to its message, one added by hand is its title. */
 function sourcesLine(guild: string, notes: readonly Note[]): string {
-  const titles = notes.map(note => (note.source_message ? `[${escapeMarkdown(note.title)}](${messageLink(guild, note.source_channel, note.source_message)})` : escapeMarkdown(note.title)));
+  const titles = notes.slice(0, 3).map(note => (note.source_message ? `[${escapeMarkdown(note.title)}](${messageLink(guild, note.source_channel, note.source_message)})` : escapeMarkdown(note.title)));
   return fillTemplate(COPY.sources, { titles: titles.join(" · ") });
 }
 
@@ -50,11 +50,11 @@ export function answerMessage(guild: string, row: Answered, used: readonly Note[
   return { content: fitText(lines.join("\n"), 2_000), components: buttons.length ? [{ type: "row", components: buttons }] : [] };
 }
 
-/** Edit a question's posted answer to show its row now (a follow-up rated it). Nothing when it's gone. */
+/** Edit a question's posted answer to show its row now (rated, passed on). Nothing when it's gone. */
 export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way): Promise<void> {
   if (!row.answer_id || row.mode === "private") return;
   const message = answerMessage(guild, row, await notesById(ctx, guild, idList(row.notes)), way);
-  await ctx.discord.edit(row.answer_id, message, row.channel_id).catch(error => console.warn(`[helpdesk] answer ${row.answer_id} not edited: ${error}`));
+  await ctx.discord.edit(row.answer_id, message, row.channel_id).catch(unlessBusy(`answer ${row.answer_id} not edited`));
 }
 
 /** Rate an answer once: its notes get a 👍 or 👎, and a 👍 teaches them the question's words. The row as it is now. */
@@ -78,12 +78,10 @@ export async function answerClick(event: InteractionEvent, ctx: Ctx, core: Helpd
   if (row.user_id !== event.user.id) return void (await say(fillTemplate(action === "staff" ? COPY.onlyAskerPasses : COPY.onlyAskerRates, { name: row.user_name })));
   const settings = await core.settings(guild);
   const way = staffWay(core, settings, await readState(ctx, guild));
-  const show = async (shown: Question) => {
-    if (event.message && shown.mode !== "private") await ctx.discord.edit(event.message.id, answerMessage(guild, shown, await notesById(ctx, guild, idList(shown.notes)), way));
-  };
+  // The answer itself is edited, wherever the button was (Ask the staff is on the "Sorry…" follow-up too).
   if (action !== "staff") {
     const rated = await rate(ctx, guild, row, action === "helped" ? 1 : -1);
-    await show(rated);
+    await refreshAnswer(ctx, guild, rated, way);
     return void (await say(rated.rating === 1 ? COPY.thanks : hasWay(way) ? COPY.sorry : COPY.sorryNoStaff));
   }
   if (row.handed_at) return void (await say(COPY.alreadyPassed));
@@ -96,19 +94,40 @@ export async function answerClick(event: InteractionEvent, ctx: Ctx, core: Helpd
       components: [{ type: "row", components: [button(`tickets:open:${TICKETS_TYPE}`, COPY.openTicket, "🎫", "primary")] }],
     }));
   }
-  await show({ ...row, handed_at: Date.now() });
+  await refreshAnswer(ctx, guild, { ...row, handed_at: Date.now() }, way);
   await say(COPY.passed);
 }
 
-/** Pass a question to the staff: a ticket when the bot has tickets, else a help request. "none": no way, or it refused. */
+/** A question waiting for its ticket to open (Ask the staff with tickets), by person: tickets reads it through handoffFor. */
+export const handoffKey = (guild: string, user: string) => `helpdesk:handoff:${guild}:${user}`;
+
+/** A ticket opened: the question its opener passed on in the last 15 minutes is handed to the staff now. */
+export async function ticketOpened(guild: string, opener: string, ctx: Ctx): Promise<void> {
+  const pending = await ctx.kv.get<{ q: number; at: number }>(handoffKey(guild, opener));
+  if (!pending || Date.now() - pending.at > LIMITS.handoffMs) return;
+  await ctx.kv.delete(handoffKey(guild, opener));
+  await updateQuestion(ctx, guild, pending.q, { status: "handed", handed_at: Date.now() });
+  await bumpDay(ctx, guild, { handed: 1 });
+}
+
+/**
+ * Pass a question to the staff: a ticket when the bot has tickets (handed once it opens), else a help request (posted
+ * now, or in a moment when Discord is busy). "none": no way to them, or the channel refused it.
+ */
 export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, settings: HelpdeskSettings, way: Way): Promise<"ticket" | "posted" | "none"> {
-  if (!hasWay(way)) return "none";
+  if (way.tickets) {
+    await ctx.kv.set(handoffKey(guild, row.user_id), { q: row.id, at: Date.now() });
+    return "ticket";
+  }
+  if (!way.channel) return "none";
   // Written first: a click Discord retries finds it passed already.
   await updateQuestion(ctx, guild, row.id, { status: "handed", handed_at: Date.now() });
-  const passed = way.tickets ? "ticket" : (await postCard(ctx, core, guild, row.id, "request", settings)) ? "posted" : "none";
-  if (passed === "none") await updateQuestion(ctx, guild, row.id, { status: row.status, handed_at: 0 });
-  else await bumpDay(ctx, guild, { handed: 1 });
-  return passed;
+  if ((await postCard(ctx, core, guild, row.id, "request", settings)) === "refused") {
+    await updateQuestion(ctx, guild, row.id, { status: row.status, handed_at: 0 });
+    return "none";
+  }
+  await bumpDay(ctx, guild, { handed: 1 });
+  return "posted";
 }
 
 /**
@@ -122,8 +141,8 @@ export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx): Pr
   for (const row of rows) {
     if (event.messages.includes(row.message_id)) {
       await ctx.sql.exec("delete from helpdesk_questions where guild_id = ? and id = ?", event.guild, row.id);
-      if (row.answer_id && !event.messages.includes(row.answer_id)) await ctx.discord.delete(row.answer_id, row.channel_id).catch(() => undefined);
-    } else {
+      if (row.answer_id && !event.messages.includes(row.answer_id)) await ctx.discord.delete(row.answer_id, row.channel_id).catch(unlessBusy("answer not deleted"));
+    } else if (row.mode) {
       await updateQuestion(ctx, event.guild, row.id, { status: "removed" });
       if (isAnswer(row.mode) && row.rating !== -1) await bumpNotes(ctx, event.guild, idList(row.notes), "unhelpful");
     }

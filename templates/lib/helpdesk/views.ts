@@ -3,7 +3,7 @@
 // button edits them (an edit takes none): a reply to a click adds it.
 import type { Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
 import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, pager, roleMention, timestamp } from "../core/index.ts";
-import { COPY, LIMITS } from "./config.ts";
+import { COPY, LIMITS, PING_ROLE, times } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { allNotes, unansweredGroups, weekCounts, type Note } from "./store.ts";
 
@@ -28,7 +28,7 @@ export async function notesCard(ctx: Ctx, core: HelpdeskCore, guild: string, pag
   const at = Math.min(Math.max(0, page), pages - 1);
   const shown = notes.slice(at * 10, at * 10 + 10);
   const lines = shown.map(note => `${note.unhelpful >= note.helpful + 3 ? "⚠️ " : ""}${fillTemplate(COPY.noteLine, { number: note.id, title: escapeMarkdown(note.title), source: sourceLabel(note) })}\n`
-    + fillTemplate(COPY.noteStats, { uses: note.uses, helpful: note.helpful, unhelpful: note.unhelpful }));
+    + fillTemplate(COPY.noteStats, { times: times(note.uses), helpful: note.helpful, unhelpful: note.unhelpful }));
   const options = shown.map(note => ({ label: fitText(`${note.id}. ${note.title}`, 100), value: String(note.id) }));
   const select: Row | null = shown.length ? { type: "row", components: [{ type: "select", customId: "helpdesk:pick", placeholder: COPY.pickNote, options }] } : null;
   return card({
@@ -44,7 +44,7 @@ export function noteView(note: Note): LayoutMessage {
     title: escapeMarkdown(note.title),
     text: [
       note.body, note.also ? fillTemplate(COPY.noteAlso, { also: escapeMarkdown(note.also) }) : "",
-      fillTemplate(COPY.noteUsed, { source: source.charAt(0).toUpperCase() + source.slice(1), n: note.uses }), COPY.formEmpty,
+      fillTemplate(COPY.noteUsed, { source: source.charAt(0).toUpperCase() + source.slice(1), times: times(note.uses) }), COPY.formEmpty,
       note.source_message ? fillTemplate(COPY.fromChannel, { channel: channelMention(note.source_channel) }) : "",
     ],
     rows: [{ type: "row", components: [
@@ -66,7 +66,7 @@ export async function unansweredCard(ctx: Ctx, guild: string, page: number, tip 
   ];
   for (const row of groups.slice(at * 5, at * 5 + 5)) {
     const question = escapeMarkdown(fitText(row.text.replace(/\s+/g, " "), 300));
-    components.push({ type: "text", content: fillTemplate(COPY.unansweredItem, { question, name: escapeMarkdown(row.user_name), time: timestamp(row.asked_at), k: row.times }) });
+    components.push({ type: "text", content: fillTemplate(COPY.unansweredItem, { question, name: escapeMarkdown(row.user_name), time: timestamp(row.asked_at), times: times(row.times) }) });
     components.push({ type: "row", components: [
       { type: "button", customId: `helpdesk:teach:${row.id}`, label: COPY.answer, style: "primary", modal: "helpdesk-teach" },
       { type: "button", customId: `helpdesk:dismiss:${row.id}:${at}`, label: COPY.dismiss, style: "secondary" },
@@ -98,7 +98,7 @@ export async function panelLines(ctx: Ctx, core: HelpdeskCore, guild: string, pa
     fillTemplate(COPY.panelWeek, { a: week.answered, h: week.helpful, u: week.unhelpful, k: week.unanswered }),
     COPY.panelHear, paused ? COPY.panelPaused : "",
   ];
-  const role = (await core.settings(guild)).pingRole;
+  const role = PING_ROLE ? (await core.settings(guild)).pingRole : null;
   if (role) {
     // Whether it lets everyone mention it: unknown (null) when the bot can't read roles (`roles` or `moderation`).
     const mentionable = await ctx.discord.listRoles(guild).then(roles => roles.find(found => found.id === role)?.mentionable ?? null, () => null);

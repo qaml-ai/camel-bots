@@ -3,7 +3,7 @@
 // server's owner, bots, the person importing, staff who imported that channel before, and people with a staff role.
 // Embeds count as text (a bot's rules embed), so only pictures can't be read.
 import type { Attachment, CommandEvent, Ctx, FetchedMessage, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReceivedEmbed } from "camel-bots";
-import { channelMention, escapeMarkdown, fillTemplate, fitText, privately } from "../core/index.ts";
+import { channelMention, escapeMarkdown, fillTemplate, fitText, isBusy, privately } from "../core/index.ts";
 import { COPY, IMPORT_FROM, LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { allNotes, notesFromMessage, type Note } from "./store.ts";
@@ -12,7 +12,8 @@ import { named } from "./views.ts";
 
 export interface Piece { title: string; body: string; also: string }
 
-const HEADING = /^\s*#{1,6}\s+(.+?)\s*#*\s*$|^\s*(?:\*\*|__)([^*_].*?)(?:\*\*|__):?\s*$/;
+/** A heading: `#` or `##`, a whole **bold** line, or a FAQ's "Q:" (its "A:" lines are the note). */
+const HEADING = /^\s*#{1,6}\s+(.+?)\s*#*\s*$|^\s*(?:\*\*|__)([^*_].*?)(?:\*\*|__):?\s*$|^\s*q\s*[:.]\s*(.+?)\s*$/i;
 const NUMBERED = /^\s*(?:\*\*)?(?:rule\s*)?(\d{1,3})(?:[.):]|\s*-)(?:\*\*)?\s+(.+)$/i;
 /** Authors an import checks for a staff role at most (each a Discord read). */
 const ROLE_CHECKS = 30;
@@ -42,9 +43,9 @@ export function splitNotes(text: string): Piece[] {
   for (const line of lines) {
     const heading = headings ? HEADING.exec(line) : null;
     const item = numbered ? NUMBERED.exec(line) : null;
-    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? ""), body: [], size: line.length });
-    else if (item) sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words: plainTitle(item[2]!).split(" ").slice(0, 6).join(" ") }), body: [item[2]!], size: 0 });
-    else sections[sections.length - 1]!.body.push(line);
+    if (heading) sections.push({ title: plainTitle(heading[1] ?? heading[2] ?? heading[3] ?? ""), body: [], size: line.length });
+    else if (item) sections.push({ title: fillTemplate(COPY.ruleTitle, { n: item[1]!, words: plainTitle(item[2]!).split(" ").slice(0, 6).join(" ") }), body: [item[2]!], size: line.length });
+    else sections[sections.length - 1]!.body.push(line.replace(/^\s*a\s*:\s*/i, ""));
   }
   return sections.flatMap(section => {
     const body = section.body.join("\n").trim();
@@ -52,18 +53,17 @@ export function splitNotes(text: string): Piece[] {
   });
 }
 
-/** A file's notes: `## ` lines start notes and "Also asked as:" fills their other ways; or Q: and A: pairs; or as a message. */
+/** A file's notes: `## ` lines start notes and "Also asked as:" fills their other ways; else read as a message. */
 export function parseFile(text: string): Piece[] {
   const lines = text.replace(/\r/g, "").split("\n");
-  const start = lines.some(line => /^##\s+\S/.test(line)) ? /^##\s+(.+)$/ : lines.some(line => /^\s*q\s*:/i.test(line)) ? /^\s*q\s*:\s*(.+)$/i : null;
-  if (!start) return splitNotes(text);
+  if (!lines.some(line => /^##\s+\S/.test(line))) return splitNotes(text);
   const notes: Array<{ title: string; body: string[]; also: string }> = [];
   for (const line of lines) {
-    const opened = start.exec(line);
+    const opened = /^##\s+(.+)$/.exec(line);
     const note = notes[notes.length - 1];
     if (opened) notes.push({ title: fitText(opened[1]!.trim(), 100), body: [], also: "" });
     else if (note && line.trim().toLowerCase().startsWith(COPY.alsoAsked.toLowerCase())) note.also = line.trim().slice(COPY.alsoAsked.length).trim();
-    else note?.body.push(line.replace(/^\s*a\s*:\s*/i, ""));
+    else note?.body.push(line);
   }
   return notes.flatMap(note => (note.body.join("\n").trim() ? fitPieces(note.title, note.body.join("\n").trim(), note.also) : []));
 }
@@ -78,18 +78,8 @@ const messageText = (content: string, embeds: readonly ReceivedEmbed[] = []) => 
   embed.title ? `## ${embed.title}` : "", embed.description ?? "", ...(embed.fields ?? []).map(field => `**${field.name}**\n${field.value}`),
 ])].filter(text => text.trim()).join("\n");
 
-/** UTF-8 bytes of a text (a file to attach), and back. */
-export function utf8(text: string): Uint8Array {
-  const bytes: number[] = [];
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    if (code < 0x80) bytes.push(code);
-    else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 63));
-    else if (code < 0x10000) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
-    else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
-  }
-  return new Uint8Array(bytes);
-}
+/** UTF-8 bytes of a text (a file to attach: the sandbox has no TextEncoder), and back. */
+const utf8 = (text: string) => Uint8Array.from(unescape(encodeURIComponent(text)), char => char.charCodeAt(0));
 const fromUtf8 = (bytes: Uint8Array) => decodeURIComponent(Array.from(bytes, byte => `%${byte.toString(16).padStart(2, "0")}`).join(""));
 
 /** A message's notes, kept in step with what it says now: matched in order, then added or removed. */
@@ -128,16 +118,16 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
       if (page.length < 100) { all = true; break; }
     }
   } catch (error) {
+    if (isBusy(error)) throw error;
     console.warn(`[helpdesk] import of ${channel}: ${error}`);
     return fillTemplate(COPY.cantRead, { channel: where });
   }
   const before = (await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? [];
-  const owner = await ctx.discord.getServer(guild).then(server => [server.owner], () => []);
-  const people = new Set([...before, by.id, ...owner]);
-  let checks = 0;
-  for (const { author } of messages) {
-    if (people.has(author.id) || author.bot) continue;
-    if (IMPORT_FROM === "anyone" || (checks++ < ROLE_CHECKS && core.timeLeft() > 5_000 && (await core.isStaff(guild, author.id)))) people.add(author.id);
+  const people = new Set([...before, by.id, (await ctx.discord.getServer(guild)).owner]);
+  // Each author once: the owner, staff roles, or (IMPORT_FROM "anyone") everyone.
+  const authors = [...new Set(messages.filter(({ author }) => !author.bot && !people.has(author.id)).map(({ author }) => author.id))];
+  for (const author of IMPORT_FROM === "anyone" ? authors : authors.slice(0, ROLE_CHECKS)) {
+    if (IMPORT_FROM === "anyone" || (core.timeLeft() > 5_000 && (await core.isStaff(guild, author)))) people.add(author);
   }
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
@@ -180,14 +170,27 @@ async function importFile(ctx: Ctx, guild: string, file: Attachment, by: { id: s
     console.warn(`[helpdesk] file ${file.name}: ${error}`);
     return COPY.fileUnreadable;
   }
-  // A file imported again replaces the notes it made before.
-  await removeNotes(ctx, guild, (await allNotes(ctx, guild)).filter(note => note.source === "file" && note.source_file === file.name).map(note => note.id));
-  let made = 0;
-  for (const piece of parseFile(text)) {
-    if ((await saveNote(ctx, guild, { ...piece, source: "file", file: file.name, author: by })) === null) return `${COPY.fileMade(made, escapeMarkdown(file.name))}\n${COPY.noteCap}`;
-    made++;
+  const pieces = parseFile(text);
+  const name = escapeMarkdown(file.name);
+  if (!pieces.length) return fillTemplate(COPY.nothingUsable, { channel: name });
+  // A note of the same title changes in place (an export, edited, then imported), and one this file made before and
+  // left out now goes: so importing a file again never makes doubles.
+  const notes = await allNotes(ctx, guild);
+  const key = (title: string) => title.trim().toLowerCase();
+  const counts = { u: 0, a: 0, r: 0, full: false };
+  for (const piece of pieces) {
+    const same = notes.find(note => key(note.title) === key(piece.title));
+    if (same) {
+      if (same.body !== piece.body || same.also !== piece.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
+    } else if ((await saveNote(ctx, guild, { ...piece, source: "file", file: file.name, author: by })) === null) counts.full = true;
+    else counts.a++;
   }
-  return COPY.fileMade(made, escapeMarkdown(file.name));
+  const kept = new Set(pieces.map(piece => key(piece.title)));
+  const gone = notes.filter(note => note.source === "file" && note.source_file === file.name && !kept.has(key(note.title))).map(note => note.id);
+  await removeNotes(ctx, guild, gone);
+  counts.r = gone.length;
+  const said = counts.u || counts.r ? fillTemplate(COPY.reimported, { u: counts.u, a: counts.a, r: counts.r, channel: name }) : COPY.fileMade(counts.a, name);
+  return counts.full ? `${said}\n${COPY.noteCap}` : said;
 }
 
 /** `faq import-notes channel: file:`. */

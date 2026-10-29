@@ -37,6 +37,12 @@ export const ADDRESSED_ONLY = false;
 export const TICKETS_TYPE: string | null = null;
 
 /**
+ * true: help requests and safety alerts can ping a role (the Ping a role setting appears). It turns on the manifest's
+ * `mentionRoles`, which makes every module's role mentions ping, so it's off until the owner asks for role pings.
+ */
+export const PING_ROLE = false;
+
+/**
  * true when another module chats (the AI character): the help desk then keeps help channels only, leaves chat,
  * greetings and mentions elsewhere to it, and Answer when mentioned starts off.
  */
@@ -57,7 +63,7 @@ export const IMPORT_FROM: "trusted" | "anyone" = "trusted";
  * note as written from this confidence.
  */
 export const THRESHOLDS = {
-  danger: 0.6, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
+  danger: 0.75, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
   confidence: { careful: 0.85, balanced: 0.7, eager: 0.55 },
   byTitle: 0.6, refuses: 0.7, supported: 0.6, quote: 0.7,
 } as const;
@@ -78,6 +84,8 @@ export const LIMITS = {
 
 /** "1 note", "3 notes". */
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+/** "1 time", "3 times": fills `{times}`. */
+export const times = (count: number) => n(count, "time");
 
 /**
  * Every fixed text people see, in one place (English; translate here for another language). `{name}` fills in; an
@@ -118,7 +126,7 @@ export const COPY = {
   limitButton: "Or press the button for the staff.",
   safety: "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time.",
   safetyTold: "I've told the staff, and someone will check on you.",
-  busy: "I'm answering a lot of questions right now. Ask me again in a minute.",
+  answeringMany: "I'm answering a lot of questions right now. Ask me again in a minute.",
 
   // Members' buttons.
   thanks: "Thanks for telling me!",
@@ -168,7 +176,7 @@ export const COPY = {
   weeklyTitle: "Help desk this week",
   weeklyAnswered: "I answered **{a}** questions. **{h}** people said it helped, and **{u}** said it didn't.",
   weeklyUnknown: "**{k}** questions I couldn't answer. The ones asked most are below.",
-  weeklyLine: "• “{question}” ({n} times)",
+  weeklyLine: "• “{question}” ({times})",
   seeUnanswered: "See unanswered questions",
 
   // Notes.
@@ -177,11 +185,11 @@ export const COPY = {
   notesTitle: "Notes · {n}",
   noNotesYet: "No notes yet.",
   noteLine: "**{number}. {title}** · {source}",
-  noteStats: "-# Used {uses} times · 👍 {helpful} · 👎 {unhelpful}",
+  noteStats: "-# Used {times} · 👍 {helpful} · 👎 {unhelpful}",
   pickNote: "Pick a note to see it",
   notesFooter: "Add one with `{note}`. Import more with `{import}`.",
   noteAlso: "-# Other ways people ask. {also}",
-  noteUsed: "-# {source}. Used {n} times.",
+  noteUsed: "-# {source}. Used {times}.",
   formEmpty: "-# The form starts empty. Copy the text above into it and change what you need.",
   fromChannel: "-# This note came from {channel}. Replacing it here stops it following that message.",
   replace: "Replace",
@@ -202,6 +210,7 @@ export const COPY = {
   imported: (notes: number, messages: number, channel: string) =>
     `Made **${notes}** ${notes === 1 ? "note" : "notes"} from ${n(messages, "message")} in ${channel}. When those messages change, the notes change too.`,
   reimported: "Updated {u}, added {a} and removed {r} notes from {channel}.",
+  busy: "Discord is busy right now. Try again in a moment.",
   skipped: (count: number) =>
     `I skipped ${n(count, "message")} by other people. I only use messages by you, the server's owner, bots and staff who imported this channel before. Anyone else on the staff can run this import too.`,
   pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures, which I can't read. Add those with \`{note}\`, or import them as a file.`,
@@ -219,7 +228,7 @@ export const COPY = {
   // The unanswered list.
   unansweredHeading: "Questions I couldn't answer",
   unansweredSub: "-# {n} in the last 30 days. Newest first.",
-  unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {k} times",
+  unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {times}",
   unansweredEmpty: "Nothing waiting. I answered everything in the last 30 days, or nobody asked.",
 
   // First-use tips on staff commands' private replies, the first that applies.
