@@ -52,7 +52,7 @@ const ACTIONS: Record<string, { who: Who; state?: "open" | "closed"; refusal: st
   sclose: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: staffClose },
   close: { who: "openerOrStaff", state: "open", refusal: TEXT.mayNotClose, run: closeForm },
   solved: { who: "opener", state: "open", refusal: TEXT.onlyOpener, run: solvedByAi },
-  human: { who: "openerOrStaff", state: "open", refusal: TEXT.onlyOpener, run: (event, ctx, core, t) => needPerson(ctx, core, t, event.message?.id) },
+  human: { who: "openerOrStaff", state: "open", refusal: TEXT.onlyOpener, run: (event, ctx, core, t) => needPerson(ctx, core, t) },
   done: { who: "openerOrStaff", state: "open", refusal: TEXT.onlyOpener, run: closeYes },
   keep: { who: "opener", state: "open", refusal: TEXT.onlyOpener, run: stillNeed },
   rate: { who: "opener", state: "closed", refusal: TEXT.onlyOpenerRate, run: (event, ctx, core, t, stars) => rate(event, ctx, core, t, Number(stars)) },

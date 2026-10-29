@@ -121,7 +121,11 @@ export async function insertTicket(ctx: Ctx, guild: string, number: number, fiel
 }
 
 /** The conditions a conditional write may add, so two clicks can't both win. */
-const ONLY = { open: " and status = 'open'", closed: " and status = 'closed'", unclaimed: " and claimed_by = ''" } as const;
+const ONLY = {
+  open: " and status = 'open'", closed: " and status = 'closed'", unclaimed: " and claimed_by = ''",
+  /** The AI is still on (so only the first "I need a person" ends it), and a close request is still out. */
+  aiOn: " and ai_state in ('waiting', 'answering')", asked: " and close_asked_at <> 0",
+} as const;
 
 /** Change a ticket, in the database and in `t`. `only`: if it still is so (false when it wasn't, and `t` is left). */
 export async function save(ctx: Ctx, t: Ticket, fields: Fields, only?: keyof typeof ONLY): Promise<boolean> {

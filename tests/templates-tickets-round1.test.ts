@@ -240,6 +240,59 @@ test("2. a mention never pulls anyone into a private thread: former staff, staff
   } finally { done.close(); }
 });
 
+const pings = (run: Run) => sends(run, STAFF).filter(message => /needs a person/.test(words(message))).length;
+
+test("3. \"I need a person\" pings staff once, when the AI stops, and takes the buttons off every AI card", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    faq(rig);
+    decides(rig, 1, 0.95);
+    rig.ai = async () => ({ text: "", json: { answer: "Press Verify in #welcome.", handOff: false } });
+    const thread = madeIn(await openSupport(rig, panelId, bo, "How do I get verified?"));
+    const [first] = await drain(rig);
+    const older = sentId(first!, thread);
+    ok(await rig.message("It didn't work", { channel: thread, user: bo }));
+    const [second] = await drain(rig);
+    const newer = sentId(second!, thread);
+    // Pressed on the older card: staff are pinged, and both cards lose their buttons.
+    const one = await rig.click("tickets:human:1", { messageId: older, channel: thread, user: bo });
+    ok(one);
+    assert.equal(pings(one), 1);
+    for (const id of [older, newer]) assert.deepEqual(ids(edits(one).find(edit => edit.messageId === id)!.message), [], id);
+    // Again, on either card, with Staff silent: nobody is pinged.
+    for (const id of [older, newer, older]) {
+      const again = await rig.click("tickets:human:1", { messageId: id, channel: thread, user: bo });
+      ok(again);
+      assert.equal(pings(again), 0);
+      assert.match(answer(again), /I've let the staff know/);
+    }
+  } finally { rig.close(); }
+});
+
+test("3. \"I still need help\" pings staff once, and the close request loses its buttons", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    const answered = Date.now() - DAY;
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 1", answered);
+    const request = sentId(await fire(rig, 1, answered + DAY), thread);
+    assert.ok(ticket(rig).close_asked_at);
+    const first = await rig.click("tickets:keep:1", { messageId: request, channel: thread, user: bo });
+    ok(first);
+    assert.equal(pings(first), 1);
+    const card = edits(first).find(edit => edit.messageId === request)!.message;
+    assert.deepEqual([ids(card), words(card)], [[], "Okay. It stays open, and the staff will be with you."]);
+    assert.deepEqual([ticket(rig).close_asked_at, ticket(rig).last_side], [0, "member"]);
+    for (let n = 0; n < 2; n++) {
+      const again = await rig.click("tickets:keep:1", { messageId: request, channel: thread, user: bo });
+      ok(again);
+      assert.equal(pings(again), 0);
+    }
+  } finally { rig.close(); }
+});
+
 test("2. taking someone out of a ticket names them in words: a mention would add them to the thread again", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

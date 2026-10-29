@@ -133,10 +133,12 @@ export async function aiJob(job: Job, ctx: Ctx, core: TicketsCore): Promise<void
   await handOff(ctx, core, t, null, false);
 }
 
-/** "I need a person" on an AI card (the opener or staff): the AI is off here, staff are pinged, its buttons go. */
-export async function needPerson(ctx: Ctx, core: TicketsCore, t: Ticket, card: string | undefined): Promise<void> {
+/**
+ * "I need a person" on an AI card (the opener or staff): the AI is off here, every AI card loses its buttons, and staff
+ * are pinged once, when the AI stops. A second press, or one on an older card, pings nobody.
+ */
+export async function needPerson(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
   await ctx.reply(TEXT.humanOk);
-  const shown = card ? t.extra.ai?.[card] : undefined;
-  if (card && shown) await ctx.discord.edit(card, aiCard(t.number, shown, false)).catch(() => undefined);
-  await handOff(ctx, core, t, null, true);
+  for (const [card, shown] of Object.entries(t.extra.ai ?? {})) await ctx.discord.edit(card, aiCard(t.number, shown, false), t.channel_id).catch(() => undefined);
+  await handOff(ctx, core, t, null, await save(ctx, t, { ai_state: "off" }, "aiOn"));
 }

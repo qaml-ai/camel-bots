@@ -3,7 +3,7 @@
 // closed; then the cards, the thread locked (or the channel read-only), the `after` timer, the transcript job, and
 // `tickets:closed` on the bus. Who may press each button is checked in index.ts (ACTIONS).
 import type { CommandEvent, Ctx, InteractionEvent } from "camel-bots";
-import { channelMention, fitText, privately, timestamp, userMention } from "../core/index.ts";
+import { card, channelMention, fitText, privately, timestamp, userMention } from "../core/index.ts";
 import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { info, save, ticketIn, type Ticket } from "./store.ts";
@@ -85,10 +85,15 @@ export const closeYes: Action = async (event, ctx, core, t) => {
   await closeTicket(ctx, core, t, { by: event.user.id, reason: t.close_reason || fill(TEXT.saidSorted, { opener: t.opener_name }), reply: true });
 };
 
-/** "I still need help": the request is off, it waits on staff again, and they're pinged. */
+/**
+ * "I still need help": the request is off, it waits on staff again, and they're pinged once, when the request ends. The
+ * request's card loses its buttons, so a second press (or one on an older request) pings nobody.
+ */
 export const stillNeed: Action = async (event, ctx, core, t) => {
-  await save(ctx, t, { close_asked_at: 0, close_reason: "", last_side: "member", last_at: Date.now(), reminders: 0 });
-  await ctx.reply(TEXT.staysOpen);
+  const asked = await save(ctx, t, { close_asked_at: 0, close_reason: "", last_side: "member", last_at: Date.now(), reminders: 0 }, "asked");
+  const stays = card({ text: TEXT.staysOpen });
+  await (event.message ? ctx.discord.edit(event.message.id, stays) : ctx.reply(stays));
+  if (!asked) return;
   await refreshCards(ctx, core, t);
   await notify(ctx, core, t, here => fill(TEXT.needsPerson, { people: here.people, type: typeName(t), number: t.number }), { claimer: true });
   await setCheck(ctx, core, t);
