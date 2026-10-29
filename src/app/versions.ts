@@ -13,6 +13,8 @@ export interface VersionSource {
    * whether a message is routed to it. Left out, its first message works them out (src/app/dispatcher.ts).
    */
   handlers?: HandlerName[];
+  /** Its label (src/shared/version-label.ts), checked by the caller; a taken one fails the insert (unique per bot). */
+  label?: string;
 }
 
 /**
@@ -71,10 +73,10 @@ export class Versions {
    */
   async create(bot: string, script: string, manifest: BotManifest, from: VersionSource = {}): Promise<BotVersion> {
     const { rows } = await this.db.query(`
-      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version)
-      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7, $8, (select version from bot_releases where bot = $1))
+      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
+      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7, $8, (select version from bot_releases where bot = $1), $9)
       returning version, extract(epoch from created_at) * 1000 as created_at`,
-      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null]);
+      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
     return { bot, version: rows[0].version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
   }
 
@@ -84,6 +86,12 @@ export class Versions {
    */
   async fillHandlers(bot: string, version: number, handlers: HandlerName[]): Promise<boolean> {
     const { rowCount } = await this.db.query("update bot_versions set handlers = $3 where bot = $1 and version = $2 and handlers is null", [bot, version, handlers]);
+    return !!rowCount;
+  }
+
+  /** Give `version` a label, or take it off (null): false when the bot has no such version. A taken label fails (unique per bot). */
+  async setLabel(bot: string, version: number, label: string | null): Promise<boolean> {
+    const { rowCount } = await this.db.query("update bot_versions set label = $3 where bot = $1 and version = $2", [bot, version, label]);
     return !!rowCount;
   }
 

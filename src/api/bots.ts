@@ -11,27 +11,32 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
+import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
+import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
+import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
 import { DEFAULT_VOICE, VOICE_LIST, VOICE_PREVIEW_LIMITS, botVoice, previewLine } from "../shared/voices.ts";
+import { raisedText, safetyLimitsFrom, safetyLimitsProblem, safetyLimitsRaised, type SafetyLimits } from "../shared/safety-limits.ts";
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
+import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
@@ -43,11 +48,12 @@ import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
-import { HostError, addressedOnly } from "../discord/index.ts";
+import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
+import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -57,6 +63,8 @@ export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "
 /** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
 export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
+/** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
+export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
 
@@ -69,11 +77,11 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
-  /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move. */
-  action?: "add" | "remove" | "join" | "leave" | "move";
+  /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
+  action?: "add" | "remove" | "join" | "leave" | "move" | "online" | "offline";
   /** audit: what the entry did (an AuditAction: channelDelete, ban…), by `as` (the person by default). */
   auditAction?: string;
   /**
@@ -97,9 +105,15 @@ export interface PreviewInput {
   modal?: string;
   /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments; command: its attachment options' files, in order. */
   attachments?: string[];
+  /** webhook: the hook name and optional signature headers for an isolated test. */
+  webhook?: string;
+  headers?: Record<string, string>;
+  /** feed: the public HTTPS feed whose latest item to run as a fake event. */
+  feed?: string;
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
+  /** command: its name, or its group and name as typed after the bot's (`giveaway create`); a command's form: its customId so. */
   command?: string;
   options?: Record<string, string | number | boolean>;
   customId?: string;
@@ -110,6 +124,11 @@ export interface PreviewInput {
   args?: Record<string, unknown>;
   /** tool: the call, when one of the preview's agents made it (else as the manifest's first agent would). */
   call?: ToolEvent["call"];
+  /**
+   * command, interaction: run through someone's own install of its app ("Add to my apps") where the app isn't, as
+   * live: `context: "user"` (a `userInstall` command, or a click on its answer), where the bot can only answer.
+   */
+  userInstall?: boolean;
 }
 
 /** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
@@ -143,6 +162,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
   journey?: import("../journey/journey.ts").BotJourney;
   db: Db;
@@ -170,7 +190,7 @@ export interface BotsDeps {
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
   /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
-  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice">;
+  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice" | "forgetRecordings">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
   /**
@@ -178,6 +198,8 @@ export interface BotsDeps {
    * A bot then has `madeWith` (withMadeWith) and its switch (setMadeWith).
    */
   madeWith?: MadeWithOff;
+  /** Bots' secrets (ctx.secrets); without them (no vault on this server), a bot can't have any. */
+  secrets?: BotSecrets;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -220,6 +242,28 @@ export function crowdWarnings(handlers: string[] | undefined, code: Record<strin
   if (Object.entries(code).some(([path, content]) => !path.endsWith(".md") && /\b(forOtherBot|mentionsBot)\b/.test(content))) return [];
   return [`It shares a channel with ${others.join(", ")} (camel bots, one @camelBot): its message handler answers messages for them too. Start it with \`if (event.message.forOtherBot) return;\`, unless it should see every message (moderation, logging)`];
 }
+
+/**
+ * What check and save warn of for a bot on the camel app (not its own) whose commands say `userInstall` or `dms`: the
+ * camel app's commands are server commands, and its "Add to my apps" is /camel's (one app can't hold every bot's
+ * commands in people's accounts), so neither does anything there.
+ */
+export function sharedAppWarnings(manifest: BotManifest | undefined, ownApp: boolean): string[] {
+  if (ownApp) return [];
+  const named = (key: "userInstall" | "dms") => (manifest?.commands ?? []).filter(command => command[key] === true)
+    .map(command => `/${command.group ? `${command.group} ` : ""}${command.name}`).join(", ");
+  const user = named("userInstall");
+  const dms = named("dms");
+  return [
+    ...(user ? [`${user}: userInstall ("Add to my apps") does nothing on the camel app, where commands work only in servers the bot is added to. ` +
+      "It needs the bot on its own Discord app (request_bot_token, then switch_app): offer that, and never say \"Add to my apps\" works before"] : []),
+    ...(dms ? [`${dms}: dms does nothing on the camel app (its commands work only in servers); people chat with it in DMs through dmChat. A command in DMs needs its own app (request_bot_token)`] : []),
+  ];
+}
+
+/** Why a bot on the camel app has no "Add to my apps" (a preview's `userInstall`, sharedAppWarnings). */
+const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot on its own Discord app (request_bot_token, then switch_app); " +
+  "on the camel app its commands work only in servers it's added to";
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
@@ -340,9 +384,22 @@ export function previewComponents(actions: readonly PreviewAction[]): Array<{ cu
   return [];
 }
 
+/**
+ * The command a preview names: by its group and name as typed after the bot's (`giveaway create`), or by its name
+ * alone when no other command has it (the ungrouped one when one is). Throws when the name is several groups'.
+ */
+export function previewCommand(manifest: Pick<BotManifest, "commands">, named: string): NonNullable<BotManifest["commands"]>[number] | undefined {
+  const [first = "", second] = named.trim().split(/\s+/);
+  if (second !== undefined) return findCommand(manifest.commands, second, first);
+  const found = findCommand(manifest.commands, first, undefined, true);
+  const groups = (manifest.commands ?? []).filter(entry => entry.name === first && entry.group !== undefined).map(entry => commandPath(entry));
+  if (!found && groups.length > 1) throw badRequest(`/${first} is in more than one group (${groups.map(path => `/${path}`).join(", ")}): name it with its group, as "${groups[0]}"`);
+  return found;
+}
+
 function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: string): string {
-  const command = manifest.commands?.find(entry => entry.name === customId);
-  const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name);
+  const command = previewCommand(manifest, customId);
+  const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => commandPath(entry));
   const modals = Object.keys(manifest.modals ?? {});
   return [
     command ? `/${customId} has no form: run it with kind command.` : `No command is named "${customId}", so it has no form.`,
@@ -419,6 +476,28 @@ export function previewPicks(type: string, values: string[], owner: { id: string
 }
 
 /**
+ * A form's values given in the wrong place where what was meant is plain (#276, camel-builder's usual slip): a select's
+ * value in fields is that one choice, a single choice in selected for a text input or radio is its text, and "true" or
+ * "false" in fields for a checkbox is checked. Anything else stays where it was given, for previewForm to refuse.
+ */
+function moved<Field extends { id: string }>(
+  given: Pick<PreviewInput, "fields" | "selected" | "checked">, byId: Map<string, Field>, bucket: (field: Field) => string,
+): Pick<PreviewInput, "fields" | "selected" | "checked"> {
+  const fields = { ...given.fields }, selected = { ...given.selected }, checked = { ...given.checked };
+  for (const [id, value] of Object.entries(given.fields ?? {})) {
+    const field = byId.get(id);
+    const to = field && bucket(field);
+    if (to === "selected") { delete fields[id]; selected[id] ??= [value]; }
+    if (to === "checked" && /^(true|false)$/.test(value)) { delete fields[id]; checked[id] ??= value === "true"; }
+  }
+  for (const [id, values] of Object.entries(given.selected ?? {})) {
+    const field = byId.get(id);
+    if (field && bucket(field) === "fields" && values.length === 1) { delete selected[id]; fields[id] ??= values[0]!; }
+  }
+  return { fields, selected, checked };
+}
+
+/**
  * A form submitted in a preview, checked as Discord's modal would have it (required fields, lengths, choices, how
  * many): its values as the live edge reads them. A form's files are the uploads given, filling its file fields in
  * order (one each; a form with one file field takes them all).
@@ -434,6 +513,7 @@ export function previewForm(
     : field.type === "checkbox" ? "checked" : field.type === "file" ? "attachments" : "selected";
   const byId = new Map(inputs.map(field => [field.id, field]));
   const where = (field: (typeof inputs)[number]) => `${field.label} (${bucket(field)}${bucket(field) === "attachments" ? "" : `.${field.id}`})`;
+  given = moved(given, byId, bucket);
   for (const [place, ids] of [["fields", Object.keys(given.fields ?? {})], ["selected", Object.keys(given.selected ?? {})], ["checked", Object.keys(given.checked ?? {})]] as const) {
     for (const id of ids) {
       const field = byId.get(id);
@@ -514,6 +594,7 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  readonly webhooks: Webhooks;
   /** What they made of the test server (roles, channels, people's roles). */
   readonly server: PreviewServer;
   /** Their per-server profiles on the shared app. */
@@ -528,6 +609,7 @@ export class Bots {
   private readonly binding = new Map<string, Promise<unknown>>();
   constructor(deps: BotsDeps) {
     this.deps = deps;
+    this.webhooks = deps.webhooks ?? new Webhooks(deps.db as import("pg").default.Pool, "https://bots.camelai.com");
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
     this.server = new PreviewServer(deps.db);
@@ -558,8 +640,9 @@ export class Bots {
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
-        v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms
-      from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
+        v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
+        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
+      from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
@@ -605,6 +688,7 @@ export class Bots {
       // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
+      ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -670,6 +754,38 @@ export class Bots {
     }
     void opsEvent(this.deps.db, "bot_made_with_set", bot, { by: user, shown });
     return this.withMadeWith(user, await this.get(user, bot));
+  }
+
+  /** A bot's secrets for its page: names and when each was set, never a value. */
+  async secrets(user: string, bot: string): Promise<{ secrets: SecretListing[]; max: number; available: boolean }> {
+    await this.owned(user, bot);
+    const { secrets } = this.deps;
+    return { secrets: secrets ? await secrets.list(bot) : [], max: SECRET_LIMITS.count, available: !!secrets };
+  }
+
+  /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
+  async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
+    await this.owned(user, bot);
+    try { return await this.secretsOn().set(bot, name, value); }
+    catch (error) {
+      if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
+      throw error;
+    }
+  }
+
+  async removeSecret(user: string, bot: string, name: string): Promise<void> {
+    await this.owned(user, bot);
+    if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
+  }
+
+  /** A bot's secrets' names (camel-builder's view: never a value), by bot. */
+  secretNames(bots: readonly string[]): Promise<Map<string, string[]>> {
+    return this.deps.secrets ? this.deps.secrets.namesOf(bots) : Promise.resolve(new Map());
+  }
+
+  private secretsOn(): BotSecrets {
+    if (!this.deps.secrets) throw new ApiError(503, "secrets_unavailable", "Secrets are not set up on this camel-bots server");
+    return this.deps.secrets;
   }
 
   /** Whether a bot chats in DMs now (BotDirectory.dmChats: on the camel app, released with `dmChat`, not paused). */
@@ -766,6 +882,29 @@ export class Bots {
     return this.get(user, bot);
   }
 
+  /**
+   * Its safety limits (src/shared/safety-limits.ts), for this bot alone: only its owner, signed in, sets them (camel-builder
+   * has no tool for it). Kept with who set them and when, and every change in bot_safety_limit_changes; all at their
+   * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
+   */
+  async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
+    await this.owned(user, bot);
+    const problem = safetyLimitsProblem(input);
+    if (problem) throw badRequest(problem);
+    const limits = safetyLimitsRaised(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
+    await transaction(this.deps.db, async sql => {
+      if (limits) {
+        await sql.query(`insert into bot_safety_limits (bot, limits, set_by) values ($1, $2, $3)
+          on conflict (bot) do update set limits = excluded.limits, set_by = excluded.set_by, set_at = now()`, [bot, JSON.stringify(limits), user]);
+      } else {
+        await sql.query("delete from bot_safety_limits where bot = $1", [bot]);
+      }
+      await sql.query("insert into bot_safety_limit_changes (bot, limits, set_by) values ($1, $2, $3)", [bot, limits && JSON.stringify(limits), user]);
+    });
+    console.log(JSON.stringify({ type: "bot_safety_limits", bot, user, raised: limits ? raisedText(limits) : null }));
+    return this.get(user, bot);
+  }
+
   /** A bot's public picture by its hash: an image of its server profile, or the picture uploaded for it in Camel. */
   async pictureFile(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
     const profile = await this.profiles.picture(bot, hash);
@@ -831,7 +970,11 @@ export class Bots {
     await this.deps.dispatcher.destroy(bot);
     await this.deps.dispatcher.destroy(previewStore(bot, previewGeneration));
     await this.deps.previewFiles?.drop(bot);
+    // Its voice recordings, at camelRun (their audio) and here.
+    await this.deps.voice?.forgetRecordings(bot);
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
+    // The Twitch channels it heard (camel's subscriptions nobody else wants go at the next reconcile).
+    await this.deps.db.query("delete from twitch_follows where bot = $1", [bot]);
     // What its events held (src/ops/heal.ts), kept 3 days for a fix: there's nothing to fix now.
     await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);
     // Its self-healing attempts (their diffs are its code).
@@ -842,6 +985,8 @@ export class Bots {
     // they come from go: a failure here fails the delete, which can be asked again. The next rollup anonymizes them.
     await keepDeletedBot(this.deps.db, bot);
     await deleteBotEventHistory(this.deps.db, bot);
+    // Its secrets (the foreign key would take them with app_bots' row too).
+    await this.deps.db.query("delete from bot_secrets where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
@@ -1101,7 +1246,7 @@ export class Bots {
    * kept), and the commands it adds and removes.
    */
   async changes(bot: string) {
-    const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select version from bot_releases where bot = $1", [bot])]);
+    const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select r.version, v.label from bot_releases r join bot_versions v using (bot, version) where r.bot = $1", [bot])]);
     const version: number | null = live.rows[0]?.version ?? null;
     const before = version === null ? {} : codeOf((await this.deps.drafts.version(bot, version)) ?? {});
     const files: Array<{ path: string; change: "added" | "changed" | "removed" }> = [];
@@ -1122,11 +1267,11 @@ export class Bots {
     // The commands people gain and lose, by the manifests' names: none said when either manifest can't be read.
     const commands = { added: [] as string[], removed: [] as string[] };
     if (bundled?.ok && released !== undefined) {
-      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => command.name));
+      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => commandPath(command)));
       commands.added = now.filter(name => !before.includes(name));
       commands.removed = before.filter(name => !now.includes(name));
     }
-    return { live: version, nextVersion: next, files, capabilities, commands };
+    return { live: version, liveLabel: version === null ? null : (live.rows[0]?.label ?? null), nextVersion: next, files, capabilities, commands };
   }
 
   /** The saved code's sources (its notes left out). */
@@ -1188,8 +1333,16 @@ export class Bots {
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
     const checked = await this.checkDraft(files);
-    const warnings = [...(checked.warnings ?? []), ...crowdWarnings(checked.handlers, codeOf(files.files), await this.channelCompany(bot))];
+    const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
     return { ...checked, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** What check and save warn of that depends on the bot's place (crowdWarnings, sharedAppWarnings), for its checked code. */
+  async botWarnings(bot: string, checked: { handlers?: string[]; manifest?: BotManifest }, files: Record<string, string>): Promise<string[]> {
+    return [
+      ...crowdWarnings(checked.handlers, codeOf(files), await this.channelCompany(bot)),
+      ...sharedAppWarnings(checked.manifest, !!(await this.deps.admin.directory.bot(bot))?.app),
+    ];
   }
 
   /**
@@ -1306,12 +1459,14 @@ export class Bots {
     const person = input.as && input.as !== "pip" ? PREVIEW_PEOPLE[input.as] : undefined;
     if ((input.as && !pip && !person) || (input.channel && !PREVIEW_CHANNELS[input.channel])) throw badRequest("as: alex, sam or pip; channel: try or general");
     if (pip && input.kind !== "message") throw badRequest("as pip (a camel bot): a message only; bots' other events never reach bots");
+    if (input.userInstall && input.kind !== "command" && input.kind !== "interaction") throw badRequest("userInstall: a command, or a click on its answer (kind interaction)");
+    if (input.userInstall && !(await this.deps.admin.directory.bot(bot))?.app) throw badRequest(USER_INSTALL_SHARED);
     // A click or reaction on a message happens where the message is, as on Discord: a thread the bot sent it to, say.
     const on = (input.kind === "interaction" || input.kind === "reaction") && input.messageId && /^\d{17,20}$/.test(input.messageId)
       ? await previewMessageChannel(this.deps.db, bot, input.messageId) : null;
     const channel = on ? on.sent ?? PREVIEW_CHANNELS[on.home] : input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
     const who = pip ? { id: PREVIEW_BOT.id, name: PREVIEW_BOT.name } : person ?? { id: user.id, name: user.name };
-    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who) }, at: Date.now() };
+    const base = { bot, guild: PREVIEW_GUILD, channel, user: { ...who, avatar: discordAvatar(who), ...(person === PREVIEW_PEOPLE.sam ? { serverTag: { ...PREVIEW_SERVER_TAG } } : {}) }, at: Date.now() };
     // Alex and Sam are members without any permission; the person is the test server's owner. A command that needs
     // one is refused them, as Discord does: the run's outcome (reason "refused"), the bot not run.
     const refuse = (spec: Parameters<typeof missingPermissions>[0], command: string) => {
@@ -1366,7 +1521,7 @@ export class Bots {
       request = { kind: "command", command, options: values, ...(files.length ? { attachments: files } : {}), ...where };
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
-        const spec = bundled.manifest.commands?.find(entry => entry.name === command);
+        const spec = previewCommand(bundled.manifest, command);
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
@@ -1375,16 +1530,40 @@ export class Bots {
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
         if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
+        // #513: Discord sends a command only with its required options, so its handler never gets one undefined.
+        const missing = (spec?.options ?? []).filter(option => option.required && (option.type === "attachment" ? pickers.indexOf(option) >= files.length : values[option.name] === undefined || values[option.name] === ""));
+        if (missing.length) {
+          throw badRequest(`/${command} needs ${missing.map(option => option.type === "attachment" ? `${option.name} (a file: attachments, in the order of its attachment options)` : `${option.name} (options.${option.name})`).join(", ")}: Discord doesn't send it without them`);
+        }
         // Discord's picker offers only the files an option's fileTypes allow.
         const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
         if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
         const named = previewMentions(spec, values, base.user, made);
         const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
         return {
-          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          ...base, kind: "command", name: spec?.name ?? command, ...(spec?.group ? { group: spec.group } : {}), options, ...(named.resolved ? { resolved: named.resolved } : {}),
           interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
         };
       };
+    } else if (input.kind === "webhook") {
+      const name = input.webhook;
+      try { webhookName(name); } catch { throw badRequest("webhook: a name starting with a lowercase letter, up to 64 letters, digits, - or _"); }
+      const fake = await webhookEvent(bot, name!, new Request("https://preview.invalid/", {
+        method: "POST", headers: input.headers ?? { "content-type": "application/json" }, body: input.content ?? "{}",
+      }));
+      request = { kind: "webhook", webhook: name };
+      event = () => fake;
+    } else if (input.kind === "feed") {
+      if (!input.feed) throw badRequest("feed: provide a public HTTPS feed URL to preview its latest item");
+      const items = await new Feeds(this.deps.db).read(bot, input.feed, true).catch(error => {
+        if (error instanceof HostError) throw badRequest(`Feed preview: ${error.message}`);
+        throw error;
+      });
+      const item = items[0];
+      if (!item) throw badRequest("The feed has no items to preview");
+      request = { kind: "feed", feed: input.feed };
+      event = bundled => ({ kind: "feed", bot, at: Date.now(), guild: null, channel: null, user: null,
+        feed: bundled.manifest.feeds?.find(f => f.url === input.feed) ?? { url: input.feed! }, item });
     } else if (input.kind === "schedule") {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");
@@ -1460,6 +1639,50 @@ export class Bots {
         if (!bundled.manifest.joinServers) throw badRequest("The bot adds nobody to servers: its manifest needs `joinServers: true` (and an authorized handler)");
         return { kind: "authorized", bot, guild: null, channel: null, user: base.user, at: Date.now(), scopes: ["identify", "guilds.join"], ...(data ? { data } : {}) };
       };
+    } else if (input.kind === "twitch") {
+      // A Twitch channel the bot hears went live (or offline): `content` its login, else the manifest's first channel.
+      // Made up, as Twitch would send it: a preview needs no Twitch.
+      if (input.action && input.action !== "online" && input.action !== "offline") throw badRequest("action: online (the default: the channel went live) or offline");
+      const action = input.action === "offline" ? "offline" : "online";
+      const given = input.content?.trim();
+      let login: string | undefined;
+      try { login = given ? twitchLogin(given) : undefined; } catch (error) { throw badRequest(`content: ${(error as Error).message}`); }
+      request = { kind: "twitch", action, ...(login ? { content: login } : {}) };
+      event = bundled => {
+        const twitch = manifestTwitch(bundled.manifest);
+        if (!twitch) throw badRequest("The bot hears no Twitch channels: its manifest needs `twitch` (and a twitch handler)");
+        const channel = login ?? twitch.channels[0] ?? "camelai";
+        if (!twitch.events.includes(action)) throw badRequest(`The bot hears its Twitch channels go ${twitch.events.join(" and ")}, not ${action}: its manifest's twitch.events`);
+        return previewTwitchEvent(bot, channel, action);
+      };
+    } else if (input.kind === "presence") {
+      // Someone (the person, or `as`) set their custom status to `content`, came online (no content), or went offline
+      // (action leave), as their next presence change would say it.
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join (came online, or changed status) or leave (went offline)");
+      const status = input.content?.trim().slice(0, 128) || null;
+      request = { kind: "presence", action, ...(status ? { content: status } : {}), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.presence) throw badRequest("The bot reads no presences: its manifest needs `presence: true` (and a presence handler)");
+        const custom = (text: string | null) => ({ status: "online" as const, customStatus: text, activities: text ? [{ type: "custom" as const, name: "Custom Status", state: text }] : [] });
+        const offline = { status: "offline" as const, customStatus: null, activities: [] };
+        const [before, after] = action === "leave" ? [custom(status), offline] : status ? [custom(null), custom(status)] : [offline, custom(null)];
+        return { kind: "presence", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
+      };
+    } else if (input.kind === "erlc") {
+      // A new entry in the bot's ER:LC server's logs: the person (or `as`) ran `content` there (a command, ":h hi"), or
+      // joined (the default) or left it (action leave), as the log feed would deliver it.
+      const command = input.content?.trim().startsWith(":") ? input.content.trim().slice(0, 500) : null;
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join (the default) or leave the ER:LC server");
+      request = { kind: "erlc", ...(command ? { content: command } : { action }), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.erlc) throw badRequest("The bot hears no ER:LC server: its manifest needs `erlc: {}` (and an erlc handler)");
+        const player = { name: (person?.name ?? "you").replace(/[^A-Za-z0-9_]/g, "") || "Player", id: 1 };
+        const at = Date.now();
+        return { kind: "erlc", bot, guild: null, channel: null, user: null, at, server: { id: "PreviewServer", name: "Test server" },
+          entries: [command ? { type: "command", at, player, command } : { type: action, at, player }] };
+      };
     } else if (input.kind === "boost") {
       const messageId = id();
       request = { kind: "boost", messageId, ...where };
@@ -1517,15 +1740,15 @@ export class Bots {
           ...(uploads.length ? { attachments: uploads } : {}), ...where,
         };
         event = bundled => {
-          const spec = modal ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const spec = modal ? undefined : previewCommand(bundled.manifest, customId);
           const form = modal ? bundled.manifest.modals?.[modal] : spec && commandModal(bundled.manifest, spec.modal);
           if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : noForm(bundled.manifest, customId));
           // A command's form is checked again on submit, as live: whoever may not use the command is refused.
           if (spec) refuse(spec, customId);
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
-            // A select's form carries what was chosen, as live.
-            ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            // A select's form carries what was chosen, as live; a command's, the command's name and group.
+            ...base, kind: "interaction", customId: spec?.name ?? customId, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -1533,18 +1756,22 @@ export class Bots {
         // The component, from the message the preview showed it on: a member, role or channel select's values name the
         // test server's; a click on a Chat in DMs button (dm: true) is marked dmOpened, as live once the DM is open.
         const component = input.messageId ? await this.component(bot, input.messageId, customId) : undefined;
+        // #477: a button or select with a form opens it, as live: the bot's code runs only on its submit, never on the click.
+        if (component?.modal) {
+          throw badRequest(`${customId} opens form ${JSON.stringify(component.modal)}: a click runs no code, as live. Submit the form: kind interaction, modal "${component.modal}", customId "${customId}", messageId "${messageId}", with its values (fields, selected, checked)${component.type === "button" ? "" : " and values (what was chosen)"}`);
+        }
         const picker = values?.length ? component?.type : undefined;
         const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
         const dmOpened = component?.type === "button" && component.dm === true;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
         event = bundled => {
           // A command's name with no values: its form, submitted empty (previewForm says what it needs, if anything).
-          const spec = input.messageId ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const spec = input.messageId ? undefined : previewCommand(bundled.manifest, customId);
           const form = spec && commandModal(bundled.manifest, spec.modal);
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId, ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: spec!.name, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -1552,6 +1779,19 @@ export class Bots {
           };
         };
       }
+    }
+    // Through someone's own install, as live (interactions.ts routeApp): only a userInstall command (or a click on its
+    // answer) runs, with `context: "user"`, and the host lets it only answer (preview.ts).
+    if (input.userInstall) {
+      const asked = event;
+      request = { ...request, userInstall: true };
+      event = bundled => {
+        const made = asked(bundled);
+        if (made.kind === "command" && previewCommand(bundled.manifest, input.command!)?.userInstall !== true) {
+          throw badRequest(`/${input.command} has no userInstall: live, from someone's own install ("Add to my apps") it isn't offered, and camel answers "not available". The bot didn't run`);
+        }
+        return { ...made, context: "user" } as BotEvent;
+      };
     }
     const runs = this.runs;
     const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
@@ -1688,8 +1928,8 @@ export class Bots {
       ]);
       const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
       return {
-        commands: (manifest.commands ?? []).map(entry => entry.name),
-        forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name),
+        commands: (manifest.commands ?? []).map(entry => commandPath(entry)),
+        forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => commandPath(entry)),
         schedules: [...new Set([...set.map(entry => entry.name), ...(manifest.schedules ?? []).map(entry => entry.name)])],
         components,
       };
@@ -1760,16 +2000,18 @@ export class Bots {
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
-/** The component with this custom id on a message the preview showed (its latest version), as written: its type, and a button's `dm`. */
-  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean } | undefined> {
+/** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
+  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
       "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
       [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
-    type Written = { type?: string; customId?: string; dm?: boolean; components?: unknown[]; accessory?: unknown };
-    const walk = (components: unknown[]): { type: string; dm?: boolean } | undefined => {
+    type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; components?: unknown[]; accessory?: unknown };
+    const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string } | undefined => {
       for (const component of components as Written[]) {
-        if (component?.customId === customId && component.type) return { type: component.type, ...(component.dm ? { dm: true } : {}) };
+        if (component?.customId === customId && component.type) {
+          return { type: component.type, ...(component.dm ? { dm: true } : {}), ...(typeof component.modal === "string" ? { modal: component.modal } : {}) };
+        }
         const inner = walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]);
         if (inner) return inner;
       }
@@ -1828,7 +2070,7 @@ export class Bots {
 
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
-      select v.version, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
+      select v.version, v.label, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
         v.snapshot is not null as has_sources
       from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
       where v.bot = $1 order by v.version desc`, [bot]);
@@ -1848,10 +2090,32 @@ export class Bots {
     return checked.ok ? null : "The heal check failed";
   }
 
-  /** Release saved code once it checks clean, or an existing version. A heal also checks its scope and live base. */
-  async release(bot: string, version?: number, user?: string, healBase?: number) {
+  /**
+   * Give a version a label (src/shared/version-label.ts), or take it off with null. 400 for a label that isn't one, 404
+   * for no such version, 409 label_taken when another of the bot's versions has it.
+   */
+  async labelVersion(bot: string, version: number, label: string | null) {
+    if (label !== null) await this.checkLabel(bot, label, version);
+    const set = await labelled(label, () => this.deps.versions.setLabel(bot, version, label));
+    if (!set) throw notFound(`No version ${version}`);
+    return (await this.listVersions(bot)).find(entry => entry.version === version)!;
+  }
+
+  private async checkLabel(bot: string, label: string, version?: number) {
+    const problem = labelProblem(label);
+    if (problem) throw badRequest(problem);
+    const { rows: [taken] } = await this.deps.db.query("select version from bot_versions where bot = $1 and lower(label) = lower($2) and version is distinct from $3", [bot, label, version ?? null]);
+    if (taken) throw labelTaken(label, taken.version);
+  }
+
+  /**
+   * Release saved code once it checks clean, or an existing version, with `label` when given (checked first: a bad or
+   * taken one releases nothing). A heal also checks its scope and live base.
+   */
+  async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
     let number = version;
     let warnings: string[];
+    if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.deps.drafts.saved(bot);
@@ -1870,11 +2134,14 @@ export class Bots {
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved.files, saved.snapshot);
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
+      number = (await labelled(label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, {
+        sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}), ...(label !== undefined ? { label } : {}),
+      }))).version;
       warnings = modelWarnings(bundled.manifest, sources);
     } else {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
+      if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
     if (healBase !== undefined) {
@@ -1965,7 +2232,7 @@ export class Bots {
     const paths = Object.keys(sources).sort();
     const manifest = {
       bot, name: row.name, version, createdAt: iso(row.created_at), releasedBy: row.released_by_name ?? null, rolledBackFrom: row.rolled_back_from,
-      entry: ENTRY, commands: (row.manifest.commands ?? []).map((command: { name: string }) => command.name),
+      entry: ENTRY, commands: (row.manifest.commands ?? []).map((command: { name: string; group?: string }) => commandPath(command)),
       schedules: (row.manifest.schedules ?? []).map((schedule: { name: string }) => schedule.name), sourceHash: row.source_hash, files: paths,
     };
     return {
@@ -2066,6 +2333,14 @@ export class Bots {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
     const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
     return botPermissions(rows[0]?.manifest, { sharedApp: shared });
+  }
+
+  /** Its own app's "Add to my apps" link when its release has a `userInstall` command; null otherwise (and on the camel app). */
+  async userInstallLink(bot: string): Promise<string | null> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app;
+    if (!app) return null;
+    const manifest = await this.deps.admin.directory.manifest(bot);
+    return manifest?.commands?.some(command => command.userInstall === true) ? userInstallUrl(app) : null;
   }
 
   /**
@@ -2495,11 +2770,22 @@ const cursorOf = (cursor: string) => {
   return cursor;
 };
 
-function versionView(row: { version: number; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
+const labelTaken = (label: string, version?: number) => new ApiError(409, "label_taken", `${version ? `Version ${version}` : "Another version"} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
+
+/** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
+async function labelled<T>(label: string | null, write: () => Promise<T>): Promise<T> {
+  try { return await write(); }
+  catch (error) {
+    if (label !== null && (error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "bot_versions_label") throw labelTaken(label);
+    throw error;
+  }
+}
+
+function versionView(row: { version: number; label: string | null; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
   return {
-    version: row.version, createdAt: iso(row.created_at), released: row.released,
+    version: row.version, label: row.label, createdAt: iso(row.created_at), released: row.released,
     releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
     hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
-    manifest: { commands: (row.manifest.commands ?? []).map(command => command.name), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
+    manifest: { commands: (row.manifest.commands ?? []).map(command => commandPath(command)), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
   };
 }

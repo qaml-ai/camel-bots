@@ -6,6 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { AiCallStats, CamelRunAi } from "../src/app/ai.ts";
 import { botCredit } from "../src/app/credits.ts";
+import { idleHeld } from "../src/app/voice.ts";
 import { classOf, detect, refreshExternal, type Finding } from "../src/ops/watcher.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -95,6 +96,13 @@ for (const names of [["feeds", "welcome_pending", "scores"], ["'feeds'", "'welco
     } finally { await db.query("delete from bot_events"); }
   });
 }
+
+test("schedules refused for rejoining voice calls nobody used aren't a platform outage, however many owners' bots", async () => {
+  try {
+    for (const bot of BOTS.slice(0, 3)) await events(bot, 3, 0, 0, `HostError: ${idleHeld("idle")}\n    at schedule (bot.js:1)`);
+    assert.equal((await find("bots_failing_wide")).length, 0);
+  } finally { await db.query("delete from bot_events"); }
+});
 
 test("the same host error across owners makes a platform outage", async () => {
   try {

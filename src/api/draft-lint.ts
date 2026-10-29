@@ -42,8 +42,8 @@ const PARAMETERS = "SQL built from values (`${…}` or +): pass them as `?` para
 const MEMORY = (what: string) => `${what} at a module's top level: each event runs in a fresh sandbox, so nothing kept in memory ` +
   "lasts to the next event (a count, a cooldown, a cache all start over). Keep state in ctx.kv or ctx.sql; a constant is fine.";
 const SECRET = (kind: string) => `This looks like ${kind} in the bot's code. Its owner reads the code and every version keeps it: ` +
-  "never put a token, key or password in a bot. Take it out (don't repeat it), tell the person to revoke it, and do without " +
-  "it: ctx.ai and ctx.images need no key, and camel-bots has no secret store for bots.";
+  "never put a token, key or password in a bot. Take it out (don't repeat it), tell the person to revoke it, and ask for a " +
+  "new one as a secret (request_bot_secret: the code reads ctx.secrets.NAME); ctx.ai and ctx.images need no key.";
 const STORED = (name: string) => `The bot stores ${name}: a bot's data is its owner's to read (and shows in previews), so never collect ` +
   "people's passwords, tokens or keys in a bot. If it truly needs one, ask the person first.";
 const FIXED_CHANNEL = "`ctx.discord.send` to a fixed channel id: a bot posts only in channels it is added to, and an id is one " +
@@ -53,6 +53,15 @@ const MENTION_CAP = (count: number) => `Mentions capped at ${count} (\`.slice(0,
   "so isn't notified (an \"and N more\" names no one). If the person asked for everyone (everyone going, every member of " +
   "a role), mention them all: a message holds 2,000 characters (about 80 mentions), so send the rest in more messages. " +
   "Keep a cap only if they agreed to one, and say it in your summary.";
+const ROBLOX_API = /\b(?:users|groups|thumbnails|games|apis|presence|friends|badges)\.(?:roblox|roproxy)\.com\b/i;
+const ERLC_API = /\bapi\.(?:policeroleplay\.community|erlc\.gg)\b/i;
+const ERLC = "ER:LC's API by hand: use `ctx.roblox.erlc()` (`read_guide` roblox) with the server key in the bot's secret " +
+  "ERLC_SERVER_KEY, and an `erlc` handler for new log entries instead of polling them on a schedule. PRC refuses one address " +
+  "reading many servers without camel's application key, and every bot shares camel's addresses.";
+const ROBLOX = "Roblox's API by hand: use `ctx.roblox` (`read_guide` roblox): `user`, `avatar`, `groups`/`rank`, `group`, `game`, " +
+  "`linked(event.user)` for verification and `setRank`. Every bot shares camel's addresses and Roblox limits each one (30 user " +
+  "reads a minute): ctx.roblox caches and waits out the limit, ctx.fetch fails when it's spent. Proxies like roproxy.com are " +
+  "the same problem and someone else's server.";
 /** A list cut this short or shorter is a top-N (a leaderboard), not everyone. */
 const MENTION_CAP_MIN = 20;
 
@@ -234,6 +243,8 @@ function fileHits(path: string, content: string): Hit[] {
     const text = literal(node);
     if (text && !sqlCalls.has(node)) {
       if (CREATE_TABLE.test(text.text)) sqlHits(text.text, (message, rule) => hit(node, message, rule));
+      if (ROBLOX_API.test(text.text)) hit(node, ROBLOX, "roblox-fetch");
+      if (ERLC_API.test(text.text)) hit(node, ERLC, "erlc-fetch");
       const shape = SECRET_SHAPES.find(([pattern]) => pattern.test(text.text.trim()));
       if (shape) hit(node, SECRET(shape[1]), "secret");
       else if (!text.interpolated && /^[A-Za-z0-9._~+/=-]{16,}$/.test(text.text) && !PLACEHOLDER.test(text.text)) {

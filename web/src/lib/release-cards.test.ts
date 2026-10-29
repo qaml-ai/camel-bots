@@ -72,6 +72,9 @@ describe("the app's cards after saves and releases", () => {
       expect(publishSummary(mochi, changes([]))).toBe("Version 2 is live right now. Version 3 updates its code.");
       expect(publishSummary(mochi, changes([], [], []))).toBe("Version 2 is live right now.");
     });
+    it("names the live version's label beside its number (#499)", () => {
+      expect(publishSummary(mochi, { ...changes([]), liveLabel: "1.1" })).toBe("Version 2 (1.1) is live right now. Version 3 updates its code.");
+    });
     it("says just what's live while the changes load", () => {
       expect(publishSummary(mochi, { files: [], commands: { added: [], removed: [] } })).toBe("Version 2 is live right now.");
     });

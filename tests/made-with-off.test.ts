@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_PLAN_BOTS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { MadeWithCreditsShort, MadeWithOff, MadeWithPriceChanged, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
-import { BUILDER_INSTRUCTIONS, MADE_WITH_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, MADE_WITH_FIXED, MADE_WITH_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
 import { readGuide } from "../src/api/guides.ts";
 import { ApiError } from "../src/api/http.ts";
 import { BIO_TEST, BIO_TEST_LINE, DiscordApps, DiscordRest, LocalTokenVault, MADE_WITH_LINE, PgBotDirectory, ServerProfiles, aboutMeForDiscord, bioArm, recordCreateRun } from "../src/discord/index.ts";
@@ -615,7 +615,7 @@ test("the API: a bot's madeWith, its switch, 402 credits_short with words, and 5
 });
 
 test("camel-builder hears the line can come off only while paid credits are on: its prompt and the settings guide", () => {
-  const fixed = "(it can't be turned off)";
+  const fixed = MADE_WITH_FIXED;
   assert.ok(BUILDER_INSTRUCTIONS.includes(fixed) && readGuide("settings").includes(fixed));
   assert.equal(withMadeWithSwitch(BUILDER_INSTRUCTIONS, false), BUILDER_INSTRUCTIONS);
   for (const text of [BUILDER_INSTRUCTIONS, readGuide("settings")]) {

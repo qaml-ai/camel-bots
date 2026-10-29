@@ -171,6 +171,13 @@ test("host: a bot in every channel posts in any channel or thread of that server
     await host.send(LATER_THREAD, "in the thread");
     await host.editThread(LATER_THREAD, { archived: true });
     await assert.rejects(host.send("200000000000000099", "hi"), (e: unknown) => e instanceof HostError && /only use the channels it is added to/.test(e.message));
+    // A channel hidden from the app, or a lookup Discord didn't answer, is said as that, never as "isn't added".
+    const HIDDEN = "200000000000000098", BUSY = "200000000000000097";
+    const handler = fake.handler;
+    fake.handler = (req) => req.path === `/channels/${HIDDEN}` ? { status: 403, body: { code: 50001, message: "Missing Access" } }
+      : req.path === `/channels/${BUSY}` ? { status: 502, body: { message: "Bad Gateway" } } : handler(req);
+    await assert.rejects(host.send(HIDDEN, "hi"), (e: unknown) => e instanceof HostError && /hidden from the bot's app: its role needs View Channel there/.test(e.message));
+    await assert.rejects(host.send(BUSY, "hi"), (e: unknown) => !(e instanceof HostError) && /502/.test((e as Error).message));
     assert.equal(fake.find("POST", `/channels/${GENERAL}/messages`).length, 1);
     assert.equal(fake.find("POST", `/channels/${LATER_THREAD}/messages`).length, 1);
     assert.equal(fake.find("POST", "/channels/200000000000000099/messages").length, 0);

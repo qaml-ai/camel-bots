@@ -5,7 +5,7 @@
  * picture and name, so a wrong pick shows), pick the channel (a form with a list), and what to do next.
  */
 
-const escape = (text: string) => text.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+export const escape = (text: string) => text.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 
 export interface InstallPage {
   ok: boolean;
@@ -45,6 +45,25 @@ function selectHtml(select: NonNullable<NonNullable<InstallPage["form"]>["select
 
 const initials = (name: string) => name.split(/\s+/).map(word => [...word][0] ?? "").join("").slice(0, 2);
 
+/** The pages' look (the Roblox link page's too: src/api/roblox-link.ts). */
+export const PAGE_STYLE = `:root{color-scheme:light dark;--bg:#f2f3f5;--card:#fff;--text:#2e3338;--muted:#5c5e66;--brand:#5865f2;--line:#e3e5e8;--error:#da373c}
+@media (prefers-color-scheme:dark){:root{--bg:#313338;--card:#2b2d31;--text:#dbdee1;--muted:#949ba4;--line:#3f4147}}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;box-sizing:border-box}
+main{max-width:420px;width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
+h1{font-size:20px;margin:0 0 8px}p{margin:0 0 20px;color:var(--muted)}
+h2{font-size:14px;margin:0 0 8px}ol{margin:0 0 20px;padding-left:20px;color:var(--muted);font-size:14px}li{margin-bottom:6px}
+.guild{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 16px}
+.guild img,.guild .initials{width:32px;height:32px;border-radius:50%;flex:none}
+.guild .initials{display:grid;place-items:center;background:var(--brand);color:#fff;font-size:12px;font-weight:600}
+.guild span{display:grid;min-width:0}.guild b{overflow-wrap:anywhere}.guild small{color:var(--muted);font-size:12px}
+a,button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:10px 14px;border-radius:6px;text-decoration:none;font:inherit;font-weight:600;margin-top:8px;border:0;cursor:pointer}form{margin:0}
+.primary{background:var(--brand);color:#fff}.secondary{border:1px solid var(--line);color:var(--text)}
+label{display:block;font-size:14px;font-weight:600;margin:0 0 6px}
+select,input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);margin:0 0 4px}
+.code{font:600 18px/1.4 ui-monospace,monospace;border:1px dashed var(--line);border-radius:8px;padding:12px;margin:0 0 16px;text-align:center;user-select:all}
+.notice{border:1px solid var(--error);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px}
+`;
+
 export function installPage(page: InstallPage, status = 200): Response {
   const links = page.links.map((link, index) => `<a class="${index || page.form ? "secondary" : "primary"}" href="${escape(link.href)}">${escape(link.label)}</a>`).join("");
   const form = page.form
@@ -58,22 +77,7 @@ export function installPage(page: InstallPage, status = 200): Response {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(page.tab ?? (page.ok ? "Added to Discord" : "Not added to Discord"))} · camel bots</title>
 <style>
-:root{color-scheme:light dark;--bg:#f2f3f5;--card:#fff;--text:#2e3338;--muted:#5c5e66;--brand:#5865f2;--line:#e3e5e8;--error:#da373c}
-@media (prefers-color-scheme:dark){:root{--bg:#313338;--card:#2b2d31;--text:#dbdee1;--muted:#949ba4;--line:#3f4147}}
-body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;box-sizing:border-box}
-main{max-width:420px;width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-h1{font-size:20px;margin:0 0 8px}p{margin:0 0 20px;color:var(--muted)}
-h2{font-size:14px;margin:0 0 8px}ol{margin:0 0 20px;padding-left:20px;color:var(--muted);font-size:14px}li{margin-bottom:6px}
-.guild{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 16px}
-.guild img,.guild .initials{width:32px;height:32px;border-radius:50%;flex:none}
-.guild .initials{display:grid;place-items:center;background:var(--brand);color:#fff;font-size:12px;font-weight:600}
-.guild span{display:grid;min-width:0}.guild b{overflow-wrap:anywhere}.guild small{color:var(--muted);font-size:12px}
-a,button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:10px 14px;border-radius:6px;text-decoration:none;font:inherit;font-weight:600;margin-top:8px;border:0;cursor:pointer}form{margin:0}
-.primary{background:var(--brand);color:#fff}.secondary{border:1px solid var(--line);color:var(--text)}
-label{display:block;font-size:14px;font-weight:600;margin:0 0 6px}
-select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);margin:0 0 4px}
-.notice{border:1px solid var(--error);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px}
-</style></head>
+${PAGE_STYLE}</style></head>
 <body><main><h1>${page.ok ? "✅ " : ""}${escape(page.title)}</h1>${guild}<p>${escape(page.detail)}</p>${page.notice ? `<div class="notice" role="alert">${escape(page.notice)}</div>` : ""}${steps}${form}${links}</main></body></html>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }

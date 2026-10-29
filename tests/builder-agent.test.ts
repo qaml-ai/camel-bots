@@ -141,6 +141,13 @@ test("the chat route reaches the user's own agent; nobody else's", async () => {
   assert.equal(camelRun.agents.size, 2);
 });
 
+test("Stop on camel-builder's reply ends that reply only: its workers (work_on_bot) go on, each with its own Stop", async () => {
+  const before = camelRun.agent(agentId)!.aborts ?? 0;
+  assert.equal((await call(ana, "POST", CHAT_PATH, { action: "stop" })).status, 200);
+  assert.equal(camelRun.agent(agentId)!.aborts, before + 1);
+  assert.equal(camelRun.agent(agentId)!.abortedChildren, "keep");
+});
+
 test("messages: the person's own words, with the bot they view as metadata; at most 8,000 characters", async () => {
   const prompts = camelRun.agent(agentId)!.prompts;
   assert.equal((await send(ana, CHAT_PATH, "make it count by two", { viewing: counter.id })).status, 200);
@@ -265,6 +272,10 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
+  assert.equal(hook.status, 200);
+  assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${counter.id}/webhooks/github`)).status, 204);
   const counterVolume = (await draftVolume(counter.id))!;
   const workspace = camelRun.agent(agentId)!.mounts.find(mount => mount.path === "/workspace")!.volumeId;
   assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", workspace]]);
@@ -333,6 +344,7 @@ test("the bot SDK's types are read_sdk_reference's answer, in parts that fit cam
   const reference = listed.result.tools.find((entry: { name: string }) => entry.name === "read_sdk_reference");
   assert.match(reference.description, /"camel-bots" module/);
   assert.match(reference.description, new RegExp(`in ${SDK_PARTS} parts.*Read every part \\(part: 1 to ${SDK_PARTS}\\)`));
+  assert.match(reference.description, /ctx\.discord \(the Discord interface\) and ctx\.voice \(Voice\)/);
   assert.deepEqual(reference.inputSchema.required ?? [], []);
   const read = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", {}, asAna());
   assert.deepEqual(read, { content: [{ type: "text", text: sdkReference(1) }] });

@@ -139,6 +139,14 @@ test("a button's emoji Discord wouldn't take is left out, with a warning, where 
   bad({ content: "x", components: [row(button("c", { emoji: "fire" }))] }, /emoji must be a unicode emoji or <:name:id>/);
 });
 
+test("an embed's color reaches Discord as given; a part an embed doesn't take is left out, with a warning", () => {
+  const warnings: string[] = [];
+  const built = toDiscordMessage({ embeds: [{ title: "t", color: 0xe74c3c, colour: 0x00ff00, author: { name: "a" } } as never] }, { ...ctx, warn: (message: string) => warnings.push(message) });
+  assert.deepEqual(built.embeds, [{ title: "t", color: 0xe74c3c }]);
+  assert.deepEqual(warnings, ["embeds[0].colour, embeds[0].author left out: an embed sets title, description, url, color, fields, footer, image, thumbnail"]);
+  bad({ embeds: [{ title: "t", color: "#e74c3c" }] }, /color must be an integer from 0 to 0xFFFFFF/);
+});
+
 test("emoji: unicode or custom", () => {
   assert.deepEqual(parseEmoji("👍"), { name: "👍" });
   assert.deepEqual(parseEmoji("<:party:123456789012345678>"), { name: "party", id: "123456789012345678" });

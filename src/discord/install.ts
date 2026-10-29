@@ -21,7 +21,10 @@
  * A bot on the shared app asks for SHARED_APP_PERMISSIONS too (Change Nickname and Manage Webhooks, for its look in
  * Discord). A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
  * one with `roles` ROLE_PERMISSIONS, one with `messages` MESSAGE_PERMISSIONS, one with `manageChannels`
- * MANAGE_CHANNEL_PERMISSIONS, one with `audit` AUDIT_PERMISSIONS, one with `invites` INVITE_PERMISSIONS and one with
+ * MANAGE_CHANNEL_PERMISSIONS, one with `manageRoles` MANAGE_ROLE_PERMISSIONS, one with `mentionEveryone`
+ * MENTION_PERMISSIONS, one with `moveMembers` MOVE_PERMISSIONS, one with `manageExpressions`
+ * EXPRESSION_PERMISSIONS, one with `pins` PIN_PERMISSIONS, one with `scheduledEvents` EVENT_PERMISSIONS, one with `manageEvents`
+ * MANAGE_EVENT_PERMISSIONS, one with `audit` AUDIT_PERMISSIONS, one with `invites` INVITE_PERMISSIONS and one with
  * `listen` LISTEN_PERMISSIONS, one with `speak` SPEAK_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
  */
 
@@ -63,11 +66,41 @@ export const ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
  */
 export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
 
+/** What `manageRoles` adds (ctx.discord.editRole and deleteRole on any role below the app's own): Manage Roles. */
+export const MANAGE_ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
+
+/**
+ * What `mentionEveryone` adds (its messages ping @everyone and @here, and roles nobody may mention, with
+ * `mentionRoles`): Mention Everyone. `mentionRoles` alone pings roles anyone may mention, which needs nothing.
+ */
+export const MENTION_PERMISSIONS = Permissions.MENTION_EVERYONE;
+
+/**
+ * What `manageExpressions` adds (ctx.discord.createEmoji, createSticker, and deleting any emoji or sticker): Create
+ * Expressions, and Manage Expressions for those someone else made.
+ */
+export const EXPRESSION_PERMISSIONS = Permissions.CREATE_GUILD_EXPRESSIONS | Permissions.MANAGE_GUILD_EXPRESSIONS;
+
+/** What `pins` adds (ctx.discord.pin, unpin): Pin Messages, which Discord split from Manage Messages in 2025. */
+export const PIN_PERMISSIONS = Permissions.PIN_MESSAGES;
+
+/** What `scheduledEvents` adds (ctx.discord.createScheduledEvent, and changing the app's own events): Create Events. */
+export const EVENT_PERMISSIONS = Permissions.CREATE_EVENTS;
+
+/** What `manageEvents` adds (changing and deleting anyone's scheduled events): Manage Events, and Create Events. */
+export const MANAGE_EVENT_PERMISSIONS = Permissions.MANAGE_EVENTS | Permissions.CREATE_EVENTS;
+
 /** What `audit` adds (ctx.discord.fetchAuditLog, and the audit log entries Discord sends as they are made): View Audit Log. */
 export const AUDIT_PERMISSIONS = Permissions.VIEW_AUDIT_LOG;
 
 /** What `invites` adds (ctx.discord.listInvites): Manage Server, the permission Discord asks to read a server's invites. */
 export const INVITE_PERMISSIONS = Permissions.MANAGE_GUILD;
+
+/**
+ * What `moveMembers` adds (ctx.discord.moveMember): Move Members, and Connect, which Discord asks of an app moving
+ * someone into a voice channel.
+ */
+export const MOVE_PERMISSIONS = Permissions.MOVE_MEMBERS | Permissions.CONNECT;
 
 /** What `joinServers` adds (ctx.discord.addToServer): Create Invite, which Discord asks of an app adding someone to a server. */
 export const JOIN_PERMISSIONS = Permissions.CREATE_INSTANT_INVITE;
@@ -90,12 +123,17 @@ export const SPEAK_PERMISSIONS = Permissions.SPEAK;
 export const SHARED_APP_PERMISSIONS = Permissions.CHANGE_NICKNAME | Permissions.MANAGE_WEBHOOKS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's), on the shared app or its own. */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean; joinServers?: boolean } | null | undefined,
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; messages?: boolean; manageChannels?: boolean; manageRoles?: boolean; audit?: boolean; invites?: boolean; listen?: boolean; speak?: boolean; joinServers?: boolean; mentionEveryone?: boolean; moveMembers?: boolean ;
+  manageExpressions?: boolean; pins?: boolean; scheduledEvents?: boolean; manageEvents?: boolean } | null | undefined,
   options: { sharedApp?: boolean } = {}): bigint {
   return BOT_PERMISSIONS | (options.sharedApp ? SHARED_APP_PERMISSIONS : 0n) | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
     | (manifest?.messages ? MESSAGE_PERMISSIONS : 0n) | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n) | (manifest?.audit ? AUDIT_PERMISSIONS : 0n)
     | (manifest?.invites ? INVITE_PERMISSIONS : 0n) | (manifest?.listen ? LISTEN_PERMISSIONS : 0n)
-    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n) | (manifest?.joinServers ? JOIN_PERMISSIONS : 0n);
+    | (manifest?.speak ? SPEAK_PERMISSIONS : 0n) | (manifest?.joinServers ? JOIN_PERMISSIONS : 0n)
+    | (manifest?.manageRoles ? MANAGE_ROLE_PERMISSIONS : 0n) | (manifest?.mentionEveryone ? MENTION_PERMISSIONS : 0n)
+    | (manifest?.moveMembers ? MOVE_PERMISSIONS : 0n)
+    | (manifest?.manageExpressions ? EXPRESSION_PERMISSIONS : 0n) | (manifest?.pins ? PIN_PERMISSIONS : 0n)
+    | (manifest?.scheduledEvents ? EVENT_PERMISSIONS : 0n) | (manifest?.manageEvents ? MANAGE_EVENT_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
@@ -107,6 +145,9 @@ export function permissionNames(permissions: bigint): string[] {
     [Permissions.MANAGE_MESSAGES, "Manage Messages"], [Permissions.CHANGE_NICKNAME, "Change Nickname"],
     [Permissions.MANAGE_WEBHOOKS, "Manage Webhooks"], [Permissions.VIEW_AUDIT_LOG, "View Audit Log"], [Permissions.MANAGE_GUILD, "Manage Server"],
     [Permissions.CONNECT, "Connect"], [Permissions.SPEAK, "Speak"], [Permissions.CREATE_INSTANT_INVITE, "Create Invite"],
+    [Permissions.MENTION_EVERYONE, "Mention Everyone"], [Permissions.MOVE_MEMBERS, "Move Members"],
+    [Permissions.CREATE_GUILD_EXPRESSIONS, "Create Expressions"], [Permissions.MANAGE_GUILD_EXPRESSIONS, "Manage Expressions"],
+    [Permissions.PIN_MESSAGES, "Pin Messages"], [Permissions.CREATE_EVENTS, "Create Events"], [Permissions.MANAGE_EVENTS, "Manage Events"],
   ];
   return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }

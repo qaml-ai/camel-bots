@@ -26,8 +26,8 @@ import type { ReplayRun } from "./heal-verdict.ts";
  * - ctx.ai and ctx.decide are real (an AI timeout reproduces only so), paid by the attempt (`ai`, `decide`); without
  *   them, they fail.
  * - ctx.fetch: GET and HEAD go out through the outbound policy (`fetch`); any other method gets an empty 200 and does
- *   nothing. Schedules, agent turns, voice, images and transcription do nothing (each says so, the same on both
- *   versions, so a difference between them is the fix's).
+ *   nothing. Game-server status, schedules, agent turns, voice, images and transcription do nothing (each says so,
+ *   the same on both versions, so a difference between them is the fix's).
  */
 export interface ReplayInput {
   bot: string;
@@ -44,6 +44,8 @@ export interface ReplayInput {
   /** ctx.decide, real as ctx.ai is, paid by the attempt; without it, it fails. */
   decide?: BotHost["decide"];
   fetch?: BotHost["fetch"];
+  /** The bot's secrets, for the GET and HEAD its code sends them in. */
+  secrets?: BotHost["secrets"];
   /** Stops between events. */
   signal?: AbortSignal;
 }
@@ -111,6 +113,7 @@ function replayHost(input: ReplayInput, event: BotEvent, slot: ReturnType<Sqlite
       if ((method === "GET" || method === "HEAD") && input.fetch) return input.fetch(url, init);
       return { status: 200, headers: {}, body: "" };
     },
+    games: { status: off("ctx.games.status") },
     ai: input.ai ?? off("ctx.ai"),
     transcribe: off("ctx.transcribe"),
     images: { generate: off("ctx.images.generate") },
@@ -118,5 +121,6 @@ function replayHost(input: ReplayInput, event: BotEvent, slot: ReturnType<Sqlite
     schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
     agent: { send: async () => ({ turn: "replay" }), stop: async () => {}, reset: async () => {} },
     log: () => {},
+    ...(input.secrets ? { secrets: input.secrets } : {}),
   };
 }

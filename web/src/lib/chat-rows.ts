@@ -12,7 +12,7 @@ import { isWorkerCall, workerAgent } from "./workers";
  */
 
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
-export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "hello";
+export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "hello";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
 const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_app_pictures"]);
@@ -52,6 +52,20 @@ export function installRequestBot(url: string | undefined): string | null {
   }
 }
 
+/** A url input for a bot's secret (request_bot_secret): its page, `/bots/<bot>?secret=<NAME>`; the bot and name, else null. */
+export const BOT_PAGE = /^\/bots\/([A-Za-z0-9_-]+)$/;
+export function botSecretRequest(url: string | undefined): { bot: string; name: string } | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, "https://camel.invalid");
+    const bot = BOT_PAGE.exec(parsed.pathname)?.[1];
+    const name = parsed.searchParams.get("secret");
+    return bot && name ? { bot, name } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function cardKind(part: ToolPart): CardKind | null {
   const name = toolName(part.name);
   const kind = part.input?.kind;
@@ -62,6 +76,7 @@ export function cardKind(part: ToolPart): CardKind | null {
   if ((kind === "url" && tokenRequestId(part.input?.detail.url)) || name === "request_bot_token") return "token";
   if ((kind === "url" && installRequestBot(part.input?.detail.url)) || name === "request_install") return "install";
   if ((kind === "url" && secretRequestId(part.input?.detail.url)) || name === "request_client_secret") return "secret";
+  if ((kind === "url" && botSecretRequest(part.input?.detail.url)) || name === "request_bot_secret") return "botSecret";
   return null;
 }
 

@@ -44,6 +44,7 @@ set)
     echo "OPS_READ_TOKEN must be comma-separated tokens of at least 32 characters each (openssl rand -hex 32)." >&2; exit 1
   fi
   if [[ $name =~ ^GITHUB_APP_(INSTALLATION_)?ID$ && ! $value =~ ^[0-9]+$ ]]; then echo "$name must be digits." >&2; exit 1; fi
+  if [[ $name == TWITCH_EVENTSUB_SECRET && ! $value =~ ^[0-9A-Za-z_-]{10,100}$ ]]; then echo "TWITCH_EVENTSUB_SECRET must be 10 to 100 letters and digits (openssl rand -hex 32)." >&2; exit 1; fi
   # A PEM, newlines kept: a BEGIN line, base64 lines, the matching END line.
   pem=$'^-----BEGIN ([A-Z ]*)PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END ([A-Z ]*)PRIVATE KEY-----$'
   if [[ $name == GITHUB_APP_PRIVATE_KEY ]] && ! [[ $value =~ $pem && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]; then

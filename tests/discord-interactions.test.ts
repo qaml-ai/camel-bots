@@ -9,7 +9,7 @@ import { DM_PREFIX, DmChat, dmButtonRow, dmsClosed, withoutButton } from "../src
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
-import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
+import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler, route, routeApp } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
@@ -280,6 +280,27 @@ test("a button round-trip: the bot's id comes back without its namespace; reply 
   assert.equal(fake.requests[1]!.body.components[0].components[0].custom_id, "b:mochi1:inc");
   await h.finalize({ ok: true });
   assert.equal(fake.requests.length, 2, "a component's silent ack needs no clean-up");
+});
+
+test("a button whose handler fails before answering: the person is told privately; one that answered first isn't (#556)", async () => {
+  const failing = component("b:mochi1:broken");
+  const answered = component("b:mochi1:half");
+  await post(failing);
+  await post(answered);
+  await until(() => dispatched.length === 2);
+  const [first, second] = dispatched as InteractionEvent[];
+  await host(first!).finalize({ ok: false });
+  const h = host(second!);
+  await h.reply(second!, "working on it");
+  await h.finalize({ ok: false });
+  await host(first!).finalize({ ok: true });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`POST /webhooks/${APP}/${failing.token}`, `POST /webhooks/${APP}/${answered.token}`],
+  );
+  assert.match(fake.requests[0]!.body.content, /went wrong/);
+  assert.equal(fake.requests[0]!.body.flags, 64);
+  assert.equal(fake.requests[1]!.body.content, "working on it");
 });
 
 test("a button that removes its own message: delete goes through the interaction, and nothing is left to clean up", async () => {
@@ -814,4 +835,72 @@ test("Talk to and Back work on a bot's DM message the ledger no longer names (ov
   assert.deepEqual([stale.type, stale.data.content], [4, "This button is out of date."]);
   await chat.settled();
   assert.equal((await directory.dmTalk(USER.id))?.to, "@builder");
+});
+
+test("an own app's command its release doesn't have is refused and logged, saying whether Discord holds it as a guild command (#378, #514)", async () => {
+  const d = new MemoryBotDirectory();
+  await d.upsertBot({ id: "own1", name: "pebble", app: "600000000000000001" });
+  await d.setManifest("own1", { commands: [{ name: "ticketpanel", description: "Open the panel" }] });
+  const bot = (await d.bot("own1"))!;
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void lines.push(line);
+  try {
+    const command = (name: string, guildScoped: boolean) => routeApp(d, bot, {
+      id: snowflake(), application_id: "600000000000000001", type: 2, token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER, roles: [] } as never,
+      data: { id: snowflake(), name, type: 1, ...(guildScoped ? { guild_id: GUILD } : {}) },
+    });
+    assert.equal((await command("ticketpanel", false)).ok, true);
+    assert.deepEqual(await command("oldpanel", true), { ok: false, message: NOT_AVAILABLE });
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(lines.map(line => JSON.parse(line)), [{ type: "app_command_unknown", bot: "own1", command: "oldpanel", group: null, released: true, registered: "guild" }]);
+});
+
+test("/giveaway create and /ember create: two groups' commands of one name each reach the bot as their own, on the shared app and an own app, forms too", async () => {
+  const d = new MemoryBotDirectory();
+  const manifest = { commands: [
+    { name: "create", description: "Start a giveaway", group: "giveaway", options: [{ name: "prize", description: "Prize", type: "string" as const, required: true }] },
+    { name: "create", description: "Light an ember", group: "ember", ephemeral: true },
+    { name: "create", description: "Name it", group: "badge", modal: { title: "Badge", fields: [{ id: "name", label: "Name" }] } },
+    { name: "create", description: "Plan it", group: "party", modal: { title: "Party", fields: [{ id: "when", label: "When" }] } },
+  ] };
+  await d.upsertBot({ id: "fete1", name: "fete" });
+  await d.bind("fete1", GUILD, [CHANNEL]);
+  await d.setManifest("fete1", manifest);
+  const at = (data: object, extra: object = {}) => ({
+    id: snowflake(), application_id: APP, type: 2, token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER, roles: [] }, data, ...extra,
+  }) as never;
+  const grouped = (group: string, options: object[] = []) => at({ id: snowflake(), name: "fete", type: 1, options: [{ type: 2, name: group, options: [{ type: 1, name: "create", options }] }] });
+  const giveaway = await route(d, grouped("giveaway", [{ name: "prize", type: 3, value: "a hat" }]));
+  const ember = await route(d, grouped("ember"));
+  assert.ok(giveaway.ok && "event" in giveaway && ember.ok && "event" in ember);
+  const [g, e] = [giveaway.event as CommandEvent, ember.event as CommandEvent];
+  assert.deepEqual([g.name, g.group, g.options, g.interaction.ephemeral], ["create", "giveaway", { prize: "a hat" }, false]);
+  assert.deepEqual([e.name, e.group, e.options, e.interaction.ephemeral], ["create", "ember", {}, true], "ember's create is ephemeral, giveaway's isn't");
+
+  // Forms: each group's create opens its own, and its submit says which.
+  for (const [group, field, title] of [["badge", "name", "Badge"], ["party", "when", "Party"]] as const) {
+    const opened = await route(d, grouped(group));
+    assert.ok(opened.ok && "modal" in opened);
+    const modal = opened.modal as { data: { custom_id: string; title: string } };
+    assert.deepEqual([modal.data.custom_id, modal.data.title], [`m:fete1:${group}:create`, title]);
+    const submit = await route(d, at({ custom_id: modal.data.custom_id, components: [{ type: 18, component: { type: 4, custom_id: field, value: "x" } }] }, { type: 5 }));
+    assert.ok(submit.ok && "event" in submit);
+    const event = submit.event as InteractionEvent;
+    assert.deepEqual([event.customId, event.group, event.fields], ["create", group, { [field]: "x" }]);
+  }
+
+  // An own app: /giveaway create and /ember create are its top-level groups.
+  await d.upsertBot({ id: "own2", name: "party", app: "600000000000000002" });
+  await d.setManifest("own2", manifest);
+  const bot = (await d.bot("own2"))!;
+  const own = (group: string) => routeApp(d, bot, at({ id: snowflake(), name: group, type: 1, options: [{ type: 1, name: "create", options: [] }] }, { application_id: "600000000000000002" }));
+  const ownEmber = await own("ember");
+  assert.ok(ownEmber.ok && "event" in ownEmber);
+  assert.deepEqual([(ownEmber.event as CommandEvent).name, (ownEmber.event as CommandEvent).group, (ownEmber.event as CommandEvent).interaction.ephemeral], ["create", "ember", true]);
+  const ownBadge = await own("badge");
+  assert.ok(ownBadge.ok && "modal" in ownBadge);
+  assert.equal((ownBadge.modal as { data: { custom_id: string } }).data.custom_id, "m:own2:badge:create");
 });

@@ -73,6 +73,8 @@ export interface FakeAgent {
   connected?: boolean;
   /** How many times POST /v1/agents/:id/abort stopped it. */
   aborts?: number;
+  /** What its last abort did with its background sub-agents: "abort" (camelRun's default) or "keep". */
+  abortedChildren?: "abort" | "keep";
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
   /** Its OpenRouter data policy, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
@@ -625,6 +627,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {
         agent.aborts = (agent.aborts ?? 0) + 1;
+        agent.abortedChildren = body?.children === "keep" ? "keep" : "abort";
         agent.running = false;
         return [200, { aborted: true }];
       }

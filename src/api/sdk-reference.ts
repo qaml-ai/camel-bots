@@ -12,14 +12,21 @@ import { BOT_SDK } from "../runtime/typecheck.ts";
 export const SDK_PART_CHARACTERS = 28_000;
 /** What a part's declarations are packed to, leaving the rest for its header. */
 const BODY_CHARACTERS = 24_000;
+/**
+ * One top-level declaration at most: a part holds whole declarations, so one bigger than a part's room overflows it.
+ * Ctx outgrew it on 2026-10-29 (27,000 with ctx.discord inside): ctx.discord is now the Discord interface, which
+ * extends one interface per kind of method (DiscordMessages, DiscordChannels, …), and ctx.voice the Voice interface. A
+ * declaration that grows past this splits the same way: a new interface its parent extends, or a member typed by one.
+ */
+export const SDK_DECLARATION_CHARACTERS = 16_000;
 
 /** Where a top-level declaration of the module starts: at two spaces, not inside a doc comment (its own comment goes with it). */
 function starts(lines: string[], i: number): boolean {
   return /^  (export |\/\*\*|interface |type |const |function )/.test(lines[i]!) && !/^\s*(\/\*\*|\*)/.test(lines[i - 1] ?? "");
 }
 
-/** The .d.ts's lines cut into parts of whole declarations, each at most BODY_CHARACTERS when a declaration fits one. */
-function split(sdk: string): string[] {
+/** The .d.ts's top-level declarations, each with its doc comment, as lines: joined with newlines they are it. */
+function declarations(sdk: string): string[][] {
   const lines = sdk.split("\n");
   const blocks: string[][] = [];
   let block: string[] = [];
@@ -28,6 +35,14 @@ function split(sdk: string): string[] {
     block.push(line);
   });
   blocks.push(block);
+  return blocks;
+}
+/** Each top-level declaration's text (the test holds each to SDK_DECLARATION_CHARACTERS). */
+export const SDK_DECLARATIONS: readonly string[] = Object.freeze(declarations(BOT_SDK).map(lines => lines.join("\n")));
+
+/** The .d.ts's lines cut into parts of whole declarations, each at most BODY_CHARACTERS when a declaration fits one. */
+function split(sdk: string): string[] {
+  const blocks = declarations(sdk);
   const parts: string[][] = [[]];
   let size = 0;
   for (const lines of blocks) {
@@ -53,6 +68,6 @@ const CONTENTS = BODIES.map((body, i) => `//   part ${i + 1}: ${declared(body).j
 export function sdkReference(part = 1): string {
   if (!Number.isInteger(part) || part < 1 || part > SDK_PARTS) return `No part ${part}: the bot SDK's types are in parts 1 to ${SDK_PARTS}.`;
   const header = `// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read every part before writing a bot's code` +
-    ` (read_sdk_reference with part: 1 to ${SDK_PARTS}): ctx, its voice and the Manifest are in different parts.\n${CONTENTS}\n`;
+    ` (read_sdk_reference with part: 1 to ${SDK_PARTS}): ctx, ctx.discord (the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers), ctx.voice (Voice) and the Manifest are in different parts.\n${CONTENTS}\n`;
   return `${header}\n${BODIES[part - 1]}\n`;
 }

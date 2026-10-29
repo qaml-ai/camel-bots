@@ -9,6 +9,7 @@
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { BreakerTrip } from "./breaker.ts";
+import type { SafetyLimits } from "../shared/safety-limits.ts";
 import type { GuildDetails } from "./guilds.ts";
 import { BOT_ID } from "./validate.ts";
 import type { ChannelVisibility } from "./visibility.ts";
@@ -248,7 +249,8 @@ export interface CreatedChannel {
   guild: Snowflake;
   /** A thread's channel, or a channel's category. */
   parent: Snowflake | null;
-  kind: "channel" | "thread" | "role";
+  /** Scheduled events, emojis and stickers too (`event`, `emoji`, `sticker`): what it made, it may change and delete. */
+  kind: "channel" | "thread" | "role" | "emoji" | "sticker" | "event";
   name: string;
   /** Its id (a role's too). */
   channel: Snowflake | null;
@@ -304,6 +306,8 @@ export interface ModerationActions {
   breaker(bot: string): Promise<BreakerTrip | null>;
   /** Trip a bot's breaker for `cooloffMs`; one already tripped stays as it is. */
   tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip>;
+  /** The safety limits its owner raised for it (src/shared/safety-limits.ts; bot_safety_limits), or null: the defaults. */
+  safetyLimits(bot: string): Promise<SafetyLimits | null>;
 }
 
 export class BindingConflict extends Error {
@@ -387,6 +391,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly actions = new Map<string, Map<string, ModerationAction & { done: boolean; at: number }>>();
   /** bot → its breaker's latest trip */
   readonly breakers = new Map<string, BreakerTrip>();
+  /** bot → the safety limits its owner raised */
+  readonly safety = new Map<string, SafetyLimits>();
   readonly #maxSent: number;
 
   constructor({ maxSent = 10_000 } = {}) {
@@ -676,7 +682,7 @@ export class MemoryBotDirectory implements BotDirectory {
   async madeBy(channels: Snowflake[]) {
     const found = new Map<Snowflake, string>();
     for (const [bot, rows] of this.#created) {
-      for (const row of rows.values()) if (row.channel && channels.includes(row.channel) && row.kind !== "role" && !row.deleted) found.set(row.channel, bot);
+      for (const row of rows.values()) if (row.channel && channels.includes(row.channel) && (row.kind === "channel" || row.kind === "thread") && !row.deleted) found.set(row.channel, bot);
     }
     return found;
   }
@@ -728,5 +734,9 @@ export class MemoryBotDirectory implements BotDirectory {
     const tripped = { ...trip, until: new Date(Date.now() + cooloffMs) };
     this.breakers.set(bot, tripped);
     return tripped;
+  }
+
+  async safetyLimits(bot: string) {
+    return this.safety.get(bot) ?? null;
   }
 }

@@ -18,6 +18,7 @@ export const keys = {
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   hello: (id: string) => ["bots", id, "hello"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
+  secrets: (id: string) => ["bots", id, "secrets"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
   events: (id: string, hideIgnored = false) => ["bots", id, "events", hideIgnored ? "shown" : "all"] as const,
@@ -50,12 +51,15 @@ export const useGuildIcons = (enabled = true) =>
 /** A server's channels: asked again by itself after Discord's short limits or failures (the client's retry), not after a refusal. */
 export const useChannels = (guildId: string | null, botId?: string) =>
   useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId });
-export const useBots = (enabled = true) => useQuery({ queryKey: keys.bots, queryFn: () => api.bots(), enabled });
+// The bots, a bot and its versions are read again when the tab comes back (once stale): another tab may have published
+// it, or added it to a channel, meanwhile (issue #453).
+export const useBots = (enabled = true) => useQuery({ queryKey: keys.bots, queryFn: () => api.bots(), enabled, refetchOnWindowFocus: true });
 export function useBot(id: string) {
   const client = useQueryClient();
   return useQuery({
     queryKey: keys.bot(id),
     queryFn: () => api.bot(id),
+    refetchOnWindowFocus: true,
     // The home list already has it: show that at once.
     placeholderData: () => client.getQueryData<Bot[]>(keys.bots)?.find((bot) => bot.id === id),
   });
@@ -80,7 +84,9 @@ export const useServerProfile = (id: string, enabled = true) =>
     enabled,
     refetchInterval: (query) => (query.state.data?.servers.some((server) => server.state === "pending") ? 4000 : false),
   });
-export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
+/** Its secrets' names. */
+export const useBotSecrets = (id: string) => useQuery({ queryKey: keys.secrets(id), queryFn: () => api.botSecrets(id) });
+export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id), refetchOnWindowFocus: true });
 /** Its newest events; switching `hideIgnored` keeps the bot's last list showing until the other one comes (never another bot's). */
 export const useEvents = (id: string, { hideIgnored = false } = {}) =>
   useQuery({

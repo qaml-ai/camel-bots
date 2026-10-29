@@ -53,6 +53,7 @@ import { transaction } from "../db.ts";
 import { agreeToTerms, termsAgreed, termsChanged } from "../api/terms.ts";
 import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
+import { versionName } from "../shared/version-label.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -201,7 +202,7 @@ const listed = (items: string[]) => {
  * `/mochi roll` on Camel's app, `/roll` on its own), else that it updates its code. Never live yet, what it takes for
  * people to use them: publishing, and adding it to a server unless it's in a channel already.
  */
-export function publishSummary(bot: { name: string; app: unknown; releasedVersion: number | null; bindings: readonly unknown[] }, changes: { nextVersion: number; files: unknown[]; commands: { added: string[]; removed: string[] } }): string {
+export function publishSummary(bot: { name: string; app: unknown; releasedVersion: number | null; bindings: readonly unknown[] }, changes: { nextVersion: number; liveLabel?: string | null; files: unknown[]; commands: { added: string[]; removed: string[] } }): string {
   const command = (name: string) => bot.app ? `/${name.trim().toLowerCase()}` : `/${bot.name.toLowerCase()} ${name.trim().toLowerCase()}`;
   const [added, removed] = [changes.commands.added.map(command), changes.commands.removed.map(command)];
   if (bot.releasedVersion === null) {
@@ -209,7 +210,7 @@ export function publishSummary(bot: { name: string; app: unknown; releasedVersio
   }
   const does = [...added.length ? [`adds ${listed(added)}`] : [], ...removed.length ? [`removes ${listed(removed)}`] : []];
   const what = does.length ? does.join(" and ") : changes.files.length ? "updates its code" : "";
-  return `Version ${bot.releasedVersion} is live right now.${what ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
+  return `${versionName(bot.releasedVersion, changes.liveLabel, { capital: true })} is live right now.${what ? ` Version ${changes.nextVersion} ${what}.` : ""}`;
 }
 
 /**
@@ -291,6 +292,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "preview_data": return "🗃 looking at its test data";
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
+    case "label_version": return "🏷 labelling a version";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
     case "set_bot_profile": return `🖼 ${given.clear === true ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} look`;
     case "set_app_pictures": {
@@ -1074,7 +1076,7 @@ export class BuilderDm {
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
       const known = APPROVALS[tool];
-      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown };
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown };
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
@@ -1100,6 +1102,7 @@ export class BuilderDm {
         ...(look?.lines ?? []),
         ...(pictures ? [`-# Everyone sees the change on Discord, in every server ${whose} is in.`] : []),
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
+        ...(tool === "publish_bot" && typeof args.label === "string" && args.label ? [`-# Labelled ${clipText(args.label, 20)}`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
         ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : `-# It stops counting toward your ${MAX_APPS_PER_OWNER} apps.`] : []),
@@ -1123,7 +1126,8 @@ export class BuilderDm {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
       const path = URL.canParse(url) ? new URL(url).pathname : "";
-      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token" : "Open";
+      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
+        : /^\/bots\/[^/]+$/.test(path) && new URL(url).searchParams.has("secret") ? "Add it on its page" : "Open";
       return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];
@@ -1801,14 +1805,14 @@ export class BuilderDm {
     const card = interaction.message?.content ?? "";
     const bot = await bots.get(user.id, id);
     if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
-    let version: number;
-    try { version = (await bots.release(id, undefined, user.id)).version; }
+    let version: string;
+    try { const released = await bots.release(id, undefined, user.id); version = versionName(released.version, released.label); }
     catch (error) {
       const status = (error as { status?: number }).status;
       if (typeof status === "number" && status < 500) return void await this.followUp(interaction, clipText((error as Error).message, 1900));
       throw error;
     }
-    await edit(`${card}\n✅ Published version ${version} by ${user.global_name || user.username}`);
+    await edit(`${card}\n✅ Published ${version} by ${user.global_name || user.username}`);
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (channel) {
       // Published either way: a card that fails is logged, never said as the publish failing.

@@ -411,11 +411,12 @@ const commands: Record<string, () => Promise<void> | void> = {
       for (const entry of body.replies.filter((reply: any) => reply.draft)) console.log(`\n--- draft reply to ${entry.report} (${entry.kind}: ${entry.summary}) ---\n${entry.draft}`);
     }
     if (body.safety) {
-      const { breakers, refusals, flagged, flaggedTotal } = body.safety;
-      console.log(`\nabuse and safety (ops only, never on GitHub): ${breakers.length} moderation breakers and ${refusals.length} provider refusals in 24 h, ${flaggedTotal} bots flagged for a look`);
+      const { breakers, refusals, flagged, flaggedTotal, raised = [] } = body.safety;
+      console.log(`\nabuse and safety (ops only, never on GitHub): ${breakers.length} moderation breakers and ${refusals.length} provider refusals in 24 h, ${flaggedTotal} bots flagged for a look, ${raised.length} bots with raised safety limits`);
       for (const row of breakers) console.log(`  breaker   ${row.bot_name ? `@${row.bot_name}` : row.finding} (${row.bot ?? "-"}) ${row.problem} ${row.resolved_at ? `lifted ${ago(row.resolved_at)}` : `tripped ${ago(row.opened_at)}`}, ${row.count}x`);
       for (const row of refusals) console.log(`  refusal   ${row.summary}`);
       for (const row of flagged) console.log(`  flagged   ${row.bot_name ? `@${row.bot_name}` : row.bot} (${row.bot}, owner ${row.owner}): ${(row.reasons ?? []).join(", ") || row.status}`);
+      for (const row of raised) console.log(`  raised    ${row.bot_name ? `@${row.bot_name}` : row.bot} (${row.bot}, owner ${row.owner}, set by ${row.set_by} ${ago(row.set_at)}): ${row.raised}`);
     }
     table(`${body.writes.length} writes in the last ${since || "24h"} (newest first)`, body.writes.map((write: any) => ({
       at: ago(write.at), action: write.action, outcome: write.outcome, key: write.key, issue: write.issue ? `#${write.issue}` : "-",

@@ -11,6 +11,16 @@ export function InviteLink({ bot, app }: { bot: Pick<Bot, "name" | "app">; app: 
         <a href={app.installUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.installUrl}</a>
         <CopyButton text={app.installUrl} label="invite link" />
       </div>
+      {app.userInstallUrl && (
+        <>
+          <b className="mt-2 font-semibold text-dc-strong">Add to my apps</b>
+          <p className="text-[13px] text-muted-foreground">Anyone with this link can add {bot.app.name} to their own Discord account and use its commands in any server or DM.</p>
+          <div className="flex items-center gap-3">
+            <a href={app.userInstallUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.userInstallUrl}</a>
+            <CopyButton text={app.userInstallUrl} label="Add to my apps link" />
+          </div>
+        </>
+      )}
     </div>
   );
 }

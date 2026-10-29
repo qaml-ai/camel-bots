@@ -110,3 +110,43 @@ it("keeps any other word with a colon as part of the words", () => {
   expect(parseSlash("/poll Lunch options: pizza or tacos", commands)).toMatchObject({ options: { question: "Lunch options: pizza or tacos" }, problems: [] });
   expect(parseSlash("/poll Note: what for lunch?", commands)).toMatchObject({ options: { question: "Note: what for lunch?" }, problems: [] });
 });
+
+describe("grouped commands (#468), as Discord takes them: /<group> <command>", () => {
+  const grouped: CommandSpec[] = [
+    { name: "next", description: "Next turn", group: "init" },
+    { name: "add", description: "Add a fighter", group: "init", options: [{ name: "name", description: "Who", type: "string", required: true }, { name: "bonus", description: "Bonus", type: "integer" }] },
+    { name: "roll", description: "Roll dice", options: [{ name: "sides", description: "Sides", type: "integer" }] },
+  ];
+
+  it("runs the command by its group and name, its options unchanged; its name alone still works", () => {
+    expect(parseSlash(withoutBotName("/dice init next", "dice"), grouped)).toMatchObject({ command: { name: "next" }, options: {}, problems: [] });
+    expect(parseSlash('/init add name:"Sir Aria" bonus:3', grouped)).toMatchObject({ command: { name: "add" }, options: { name: "Sir Aria", bonus: 3 }, problems: [] });
+    expect(parseSlash("/next", grouped)).toMatchObject({ command: { name: "next" }, problems: [] });
+    expect(parseSlash("/roll 6", grouped)).toMatchObject({ command: { name: "roll" }, options: { sides: 6 }, problems: [] });
+    expect(parseSlash("/init start", grouped)).toMatchObject({ command: null, name: "init start" });
+    expect(parseSlash("/init add", grouped)?.problems).toEqual(["name is required"]);
+  });
+
+  it("offers grouped commands with their group, and completes them so", () => {
+    expect(suggest("/in", grouped).map((s) => (s.kind === "command" ? s.command.name : ""))).toEqual(["next", "add"]);
+    expect(suggest("/init ", grouped).map((s) => (s.kind === "command" ? s.command.name : ""))).toEqual(["next", "add"]);
+    const [add] = suggest("/init a", grouped);
+    expect(applySuggestion("/dice init a", add, "dice")).toBe("/dice init add ");
+    expect(suggest("/init add ", grouped).map((s) => (s.kind === "option" ? s.option.name : ""))).toEqual(["name", "bonus"]);
+    expect(enterPicks("/dice init next", suggest("/init next", grouped), 0, "dice")).toBe(false);
+  });
+});
+
+describe("two groups with a command of one name (/giveaway create, /ember create)", () => {
+  const shared: CommandSpec[] = [
+    { name: "create", description: "Start a giveaway", group: "giveaway", options: [{ name: "prize", description: "Prize", type: "string", required: true }] },
+    { name: "create", description: "Light an ember", group: "ember" },
+  ];
+
+  it("runs each by its group, and won't guess between them by name alone", () => {
+    expect(parseSlash("/giveaway create prize:hat", shared)).toMatchObject({ command: { group: "giveaway" }, options: { prize: "hat" }, problems: [] });
+    expect(parseSlash("/ember create", shared)).toMatchObject({ command: { group: "ember" }, problems: [] });
+    expect(parseSlash("/create", shared)).toMatchObject({ command: null, name: "create" });
+    expect(suggest("/cre", shared).map((s) => (s.kind === "command" ? `${s.command.group} ${s.command.name}` : ""))).toEqual(["giveaway create", "ember create"]);
+  });
+});

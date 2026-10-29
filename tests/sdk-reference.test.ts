@@ -2,7 +2,7 @@
 // bot SDK's types go in parts that each fit, and that together are the .d.ts check typechecks against.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SDK_BODIES, SDK_PART_CHARACTERS, SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
+import { SDK_BODIES, SDK_DECLARATION_CHARACTERS, SDK_DECLARATIONS, SDK_PART_CHARACTERS, SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
 import { BOT_SDK } from "../src/runtime/index.ts";
 
 /** camelRun's SANDBOX_LIMITS.outputCharacters: a direct tool call's text past it is cut. */
@@ -25,14 +25,25 @@ test("the SDK's types in parts: each fits camelRun's 32,000 characters, header i
   assert.match(sdkReference(0), /^No part 0/);
 });
 
-test("every part's header says where ctx, ctx.voice and the Manifest are, and each is whole in one part", () => {
+test("every part's header says where ctx, ctx.discord, ctx.voice and the Manifest are, and each is whole in one part", () => {
   const header = sdkReference(1).split("\n\n")[0]!;
   const where = (name: string) => [...header.matchAll(/^\/\/ {3}part (\d+): (.*)$/gm)].find(([, , names]) => names!.split(", ").includes(name))?.[1];
-  for (const name of ["Ctx", "Manifest", "SpeechEvent", "Bot", "CommandOption"]) assert.ok(where(name), name);
+  for (const name of ["Ctx", "Discord", "DiscordMessages", "DiscordChannels", "DiscordMembers", "DiscordServers", "Voice", "VoiceOutput", "VoiceAudio", "VoiceRecording", "Manifest", "SpeechEvent", "Bot", "CommandOption"]) assert.ok(where(name), name);
+  assert.match(header, /ctx\.discord \(the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers\), ctx\.voice \(Voice\)/);
   const holds = (pattern: RegExp) => SDK_BODIES.filter(body => pattern.test(body)).length;
-  assert.equal(holds(/^ {4}voice: \{\n {6}join\(/m), 1, "ctx.voice is in one part");
+  assert.equal(holds(/^ {2}export interface Voice extends VoiceOutput \{\n {4}join\(/m), 1, "ctx.voice is in one part");
+  assert.ok(SDK_BODIES[Number(where("Ctx")) - 1]!.includes("    discord: Discord;\n"));
+  assert.ok(SDK_BODIES[Number(where("Ctx")) - 1]!.includes("    voice: Voice;\n"));
   assert.ok(SDK_BODIES[Number(where("Manifest")) - 1]!.includes("listen?: boolean;"));
   assert.ok(SDK_BODIES[Number(where("Ctx")) - 1]!.includes("export interface Ctx {"));
   // No declaration is cut: each part starts at one of the module's top-level lines.
   for (const body of SDK_BODIES.slice(1)) assert.match(body, /^ {2}(export |\/\*\*|interface |type |const |function )/);
+});
+
+test("no declaration outgrows a part: Ctx, ctx.discord's interfaces and the rest each fit with room", () => {
+  // Ctx was one declaration of 27,000 characters (ctx.discord inside it) on 2026-10-29: a part can't split it.
+  for (const declaration of SDK_DECLARATIONS) {
+    const name = /^  export (?:interface|type|const|function) (\w+)/m.exec(declaration)?.[1] ?? declaration.slice(0, 60);
+    assert.ok(declaration.length <= SDK_DECLARATION_CHARACTERS, `${name} is ${declaration.length} characters: split it (an interface it extends, or a member typed by one)`);
+  }
 });

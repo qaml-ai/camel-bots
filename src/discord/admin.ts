@@ -8,7 +8,7 @@
 import type { BotManifest, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
-import { DiscordTimeoutError } from "./rest.ts";
+import { DiscordApiError, DiscordTimeoutError } from "./rest.ts";
 import { botPermissions } from "./install.ts";
 import type { ALL_CHANNELS, BindOptions, BotDirectory, BotProfile } from "./directory.ts";
 
@@ -140,6 +140,26 @@ export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake
 export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult | null> {
   await admin.directory.unbind(bot, guild);
   return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
+}
+
+/**
+ * Take a bot out of a server, as its ctx.discord.leaveServer does: under its own app (which serves only it), the app
+ * leaves the server; on the shared app, only this bot goes (its binding, and its commands there), and the camel app
+ * stays for the server's other bots and anyone adding one later.
+ */
+export async function leaveGuild(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<void> {
+  const app = (await admin.directory.bot(bot))?.app;
+  if (app) {
+    if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
+    const { rest } = await admin.apps.client(app);
+    try {
+      await rest.delete(`/users/@me/guilds/${guild}`);
+    } catch (error) {
+      // Gone already (Unknown Guild): as good.
+      if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
+    }
+  }
+  await unbindBot(admin, bot, guild);
 }
 
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */

@@ -4,6 +4,7 @@ import type { OAuth } from "../api/oauth.ts";
 import { recentReports } from "../api/team-messages.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import { redactSecrets, scrub } from "./events.ts";
+import { fetchHosts } from "./fetch-hosts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import * as Q from "./queries.ts";
 import { afterSignin } from "./after-signin.ts";
@@ -45,7 +46,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "spend", "purchases", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -144,7 +145,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included) and paused.`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included), paused, and raised_safety_limits (null: everyone's defaults; else the safety limits its owner raised for it, in words: its moderation rate and the moderation breaker's limits, up to 5 times the defaults).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
@@ -325,6 +326,13 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   });
 
   define({
+    name: "fetch_hosts", title: "Outbound services",
+    description: "The outside services bots call with ctx.fetch, one row per registrable domain (eTLD+1, private suffixes such as github.io kept apart; an IP or local name as itself), most bots first, the team's and operator accounts' bots left out. Counts arrive once a minute. Rows: domain, bots and owners (distinct counts), calls, ok (2xx/3xx), auth (401/403), rate_limited (429), server_error (5xx), network_error (no answer: DNS, connect, timeout, or an address that is blocked; not the host's own rate and size limits, which are left out), html_for_json (text/html with an Accept containing json). Each count except calls has a _rate from 0 to 1; failure_rate is non-2xx/3xx calls divided by calls. HTML overlaps HTTP outcomes. first_seen is the earliest call in retained 30-day history, not all time. Never a path, query, header or body. camel-builder's downloads are left out.",
+    input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("How many UTC days back, today included (1 to 30; 7 by default)") }),
+    async run(args) { return { rows: await fetchHosts(db, team, args.days) }; },
+  });
+
+  define({
     name: "cohorts", title: "Do people come back",
     description: `Outside sign-ups grouped by the UTC week they signed up in (cohort: its Monday, YYYY-MM-DD), the last weeks, and per week since their sign-up (week 0: their first 7 days, sign-up day included; 1: the 7 after; ...): rows of cohort, size (people who signed up that week), week, reached (members whose week has begun), active (of them, how many signed in or messaged camel-builder in it), complete (the week is over for every member) and sources (the week's members by source, like {"chatgpt": 40, "direct": 30}; source is ${SOURCE}). With source, only the members from there. A week no member has reached has no row.`,
     input: z.object({
@@ -365,7 +373,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   define({
     name: "spend", title: "Spend",
     description: "What camelBots' AI cost (camelRun's meter: models, audio and images, the whole tenant's, staging's and dev's included; what its monthly cap counts) and what it went to, the last UTC days, today's so far the last. Money in USD and names and ids only. " +
-      "rows, one per day: day (YYYY-MM-DD), camelrun_usd (the day's total; null: before camelRun's meter was first read back to), and what it went to, each dollar in one: builder_usd (people's camel-builder turns and its workers', read from their agent's daily spend limit; before builder_read_from, rebuilt from camel-builder's history, which leaves out summaries of long chats and audio), previews_usd (test runs' AI: ctx.ai and preview agents), bots_usd (bots' own AI in production: ctx.ai, audio, images and agents' turns), profiler_usd (the bot profiler), team_usd (the team's accounts' camel-builder, previews and bots, unless team is true: then they are in the others and this is 0), other_usd (camelRun's total less all of those: what we can't attribute, never below 0; null when the total isn't known) and over_usd (what our records counted past camelRun's total that day, almost always 0). " +
+      "rows, one per day: day (YYYY-MM-DD), camelrun_usd (the day's total; null: before camelRun's meter was first read back to), and what it went to, each dollar in one: builder_usd (people's camel-builder turns and its workers', read from their agent's daily spend limit; before builder_read_from, rebuilt from camel-builder's history, which leaves out summaries of long chats and audio), previews_usd (test runs' AI: ctx.ai and preview agents), bots_usd (bots' own AI in production: ctx.ai, audio, images, agents' turns and voice calls, a call's whole cost by the time it ends), profiler_usd (the bot profiler), team_usd (the team's accounts' camel-builder, previews and bots, unless team is true: then they are in the others and this is 0), other_usd (camelRun's total less all of those: what we can't attribute, never below 0; null when the total isn't known) and over_usd (what our records counted past camelRun's total that day, almost always 0). " +
       "people: the top 25 by what they drove in the window: id, name, team, builder_usd, previews_usd, bots_usd (their bots' own AI), total_usd. bots: the top 25 by their own AI in the window: id, name, owner, owner_id, team, deleted (gone since: its spend is kept), usd, days (days it spent). Team accounts are left out of both unless team is true. " +
       `summary: month (YYYY-MM), today, team_included, month_spent_usd (camelRun's this UTC month), cap_usd, cap_share, daily_rate_usd (the average of the last ${RATE_DAYS} full days the meter knows, or the month's pace before one), rate_days, days_left, projected_month_usd (month_spent_usd plus daily_rate_usd for the time left), window (days, camelrun_usd and camelrun_days (the days it knows), and builder_usd, previews_usd, bots_usd, profiler_usd, team_usd, other_usd, over_usd summed), active_builders (people who messaged camel-builder in the window) and per_active_builder_usd ((builder_usd + previews_usd) / active_builders), bots_used (bots with a used, quiet or AI event in the window: in use, or their AI at work, as bots_usd counts) and per_bot_used_usd (bots_usd / bots_used), camelrun_known_from, builder_read_from (from this day, camel-builder's spend was read as it went), builder_rebuilt_from (the first day rebuilt from its history) and builder_rebuilt (done, running or not_started).`,
     input: z.object({
