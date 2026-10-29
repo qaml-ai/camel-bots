@@ -13,8 +13,10 @@ import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, CREDIT_PRODUCTS, type CreditProduc
  * Sales, refunds, plans and buyers are our purchase records (migrations/134_paid_credits.sql, src/app/purchases.ts),
  * at Discord's list prices. What people spent from their balances, and what they hold, are camelRun's: the watcher
  * copies them (captureCreditDays, migrations/202610291935_credit_days.sql), as it does camelRun's meter
- * (src/ops/spend.ts), which is the AI bill here. Application Test Mode purchases (entitlement type 4) are in no figure but `tests`; the team's
- * accounts are left out of paid spend and balances, since their test purchases' credits are real credits in camelRun.
+ * (src/ops/spend.ts), which is the AI bill here. Application Test Mode purchases (entitlement type 4) are in no figure
+ * but `tests`, and the team's accounts' (`team`) in none but `team`: Discord gives the app's team its products free, so
+ * a team member's purchase is a real one (type 8) at $0, never a sale. Their credits are real credits in camelRun, so
+ * their paid spend and balances are left out too.
  *
  * What we keep of a sale is an estimate: Discord takes 6% and then 15% of the rest, and about a point goes to tax
  * (KEEP_SHARE). Discord's own payout reports are the real figure.
@@ -143,13 +145,14 @@ export interface MoneyDay {
   credits_clawed_back: number; credits_unrecovered: number; credits_expired: number; made_with_credits: number;
   paid_credits: number | null; builder_paid_credits: number | null; paid_cost_usd: number | null;
   ai_bill_usd: number | null; held_credits: number | null; owed_credits: number | null;
-  tests: number;
+  tests: number; team: number;
 }
 
 /**
  * The ops tool `money`: each UTC day of the last `days` (oldest first, today's so far the last) and the window's
- * totals, from our records (src/ops/money.ts's header says which are camelRun's). Team accounts (`team`) are left out
- * of paid spend, balances, the line's bots and the funnel; test purchases out of everything but `tests`.
+ * totals, from our records (src/ops/money.ts's header says which are camelRun's). Test purchases are in nothing but
+ * `tests`, and team accounts' (`team`) in nothing but `team`: not sales, buyers, plans, refunds, paid spend, balances,
+ * the line's bots or the funnel.
  */
 export async function moneyReport(db: Db, team: string[], days: number, now = new Date()) {
   const today = "(now() at time zone 'utc')::date";
@@ -157,31 +160,33 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
   const window = (column: string, days = "$1") => `(${column} at time zone 'utc')::date > ${today} - ${days}::int`;
   const day = (column: string) => `to_char((${column} at time zone 'utc')::date, 'YYYY-MM-DD')`;
   const outside = (column: string) => `not ${TEAM_SQL(column)}`;
+  /** A purchase or plan month that counts as a sale: not Test Mode, and not on a team account (the team buys at $0). */
+  const sale = (alias = "") => `not ${alias}test and ${outside(`${alias}owner`)}`;
   const params = [days], teamParams = [team, days];
   const BUYS = `
     buys as (
-      select owner, granted_at as at from credit_purchases where product <> 'plan' and not test and granted_at is not null
+      select owner, granted_at as at from credit_purchases where product <> 'plan' and ${sale()} and granted_at is not null
       union all
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
-      where first and not test and granted_at is not null
+      where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
   const [packs, months, refunds, ended, buyers, totals, expired, spends, paid, bill, held, plans, sold, line, funnel, tests, state] = await Promise.all([
     db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
-      where product <> 'plan' and not test and granted_at is not null and ${window("granted_at")} group by 1, 2`, params),
+      where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
       from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
-      where not test and granted_at is not null and ${window("granted_at")} group by 1`, params),
+      where ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1`, teamParams),
     // A refund of something never granted gave nothing back to Discord's buyer we had counted: no dollars, still a refund.
     db.query(`select ${day("coalesce(deleted_at, clawed_back_at)")} as day, product, count(*)::int as n,
         count(*) filter (where granted_at is not null or exists (select 1 from credit_plan_months m where m.entitlement = p.entitlement and m.granted_at is not null))::int as sold,
         coalesce(sum(clawed_back), 0)::bigint as micro, coalesce(sum(unrecovered), 0)::bigint as unrecovered
-      from credit_purchases p where deleted and not test and coalesce(deleted_at, clawed_back_at) is not null and ${window("coalesce(deleted_at, clawed_back_at)")} group by 1, 2`, params),
+      from credit_purchases p where deleted and ${sale("p.")} and coalesce(deleted_at, clawed_back_at) is not null and ${window("coalesce(deleted_at, clawed_back_at)", "$2")} group by 1, 2`, teamParams),
     db.query(`select ${day("ended_at")} as day, count(*)::int as n from credit_purchases
-      where product = 'plan' and not test and not deleted and ended_at is not null and ${window("ended_at")} group by 1`, params),
+      where product = 'plan' and ${sale()} and not deleted and ended_at is not null and ${window("ended_at", "$2")} group by 1`, teamParams),
     db.query(`with ${BUYS}
       select ${day("b.at")} as day, count(distinct b.owner)::int as buyers,
         count(distinct b.owner) filter (where (f.first_at at time zone 'utc')::date = (b.at at time zone 'utc')::date)::int as first_buyers
-      from buys b join firsts f using (owner) where ${window("b.at")} group by 1`, params),
+      from buys b join firsts f using (owner) where ${window("b.at", "$2")} group by 1`, teamParams),
     db.query(`with ${BUYS}, bought as (select distinct owner from buys where ${window("at", "$2")}),
       active as (select distinct owner from builder_daily where day > ${today} - $2::int and ${outside("owner")})
       select (select count(*)::int from bought) as buyers,
@@ -190,7 +195,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         (select count(*)::int from bought join active using (owner)) as active_buyers,
         (select min(at) from buys) as first_sale_at`, teamParams),
     db.query(`select ${day("expired_at")} as day, coalesce(sum(expired), 0)::bigint as micro from credit_plan_months
-      where expired_at is not null and not clawed_back and not test and ${window("expired_at")} group by 1`, params),
+      where expired_at is not null and not clawed_back and ${sale()} and ${window("expired_at", "$2")} group by 1`, teamParams),
     db.query(`select ${day("spent_at")} as day, coalesce(sum(credits), 0)::int as credits from credit_spends
       where ${window("spent_at", "$2")} and ${outside("owner")} group by 1`, teamParams),
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, sum(paid_charged)::bigint as paid, sum(builder_charged)::bigint as builder from credit_days
@@ -201,12 +206,12 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     db.query(`select count(*) filter (where not ending)::int as renewing, count(*) filter (where ending)::int as cancelling from (
       select exists (select 1 from credit_subscriptions s where (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending,
         (select max(s.period_end) from credit_subscriptions s where (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending_at
-      from credit_purchases p where product = 'plan' and not test and not deleted and ended_at is null and (ends_at is null or ends_at > now())) live
-      where not ending or ending_at is null or ending_at > now()`),
+      from credit_purchases p where product = 'plan' and ${sale("p.")} and not deleted and ended_at is null and (ends_at is null or ends_at > now())) live
+      where not ending or ending_at is null or ending_at > now()`, [team]),
     // Every sale ever not refunded, for what a credit sold brings in on average.
     db.query(`select product, count(*)::int as n, coalesce(sum(credits), 0)::bigint as credits from credit_purchases
-      where product <> 'plan' and not test and not deleted and granted_at is not null group by 1
-      union all select 'plan', count(*)::int, coalesce(sum(credits), 0)::bigint from credit_plan_months where not test and granted_at is not null and not clawed_back`),
+      where product <> 'plan' and ${sale()} and not deleted and granted_at is not null group by 1
+      union all select 'plan', count(*)::int, coalesce(sum(credits), 0)::bigint from credit_plan_months where ${sale()} and granted_at is not null and not clawed_back`, [team]),
     // Published bots without the line now (src/discord/made-with-off.ts LINE_OFF_SQL): switched off, and one of the bots
     // its owner's camelBot Plus covers (`plan_at`, MADE_WITH_PLAN_BOTS of them), or else paid for through a time to come.
     db.query(`select count(*) filter (where plan)::int as plan_bots, count(*) filter (where paid and not plan)::int as paid_bots,
@@ -227,9 +232,10 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         (select count(*)::int from ran where exists (select 1 from credit_purchases p
           where p.owner = ran.owner and not p.test and p.received_at >= ran.at and p.received_at < ran.at + make_interval(days => $4))) as bought`,
     [team, MONEY_LIMITS.funnelDays, FREE_AI_USED, MONEY_LIMITS.boughtWithinDays]),
-    db.query(`select ${day("at")} as day, count(*)::int as n from (
-        select received_at as at from credit_purchases where test and ${window("received_at")}
-        union all select granted_at from credit_plan_months where test and granted_at is not null and ${window("granted_at")}) t group by 1`, params),
+    // What isn't a sale, as purchases counts it: packs bought and plan months granted, Test Mode's or else the team's.
+    db.query(`select ${day("at")} as day, count(*) filter (where test)::int as tests, count(*) filter (where not test)::int as team from (
+        select received_at as at, test from credit_purchases where product <> 'plan' and not (${sale()}) and ${window("received_at", "$2")}
+        union all select granted_at, test from credit_plan_months where granted_at is not null and not (${sale()}) and ${window("granted_at", "$2")}) t group by 1`, teamParams),
     db.query(`select
       (select count(*)::int from credit_events where done_at is null) as events_waiting,
       (select count(*)::int from credit_events where done_at is null and tries > 0) as events_failing,
@@ -252,7 +258,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       day: date, pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0, gross_usd: 0, refunds: 0, refunds_usd: 0, kept_usd: 0,
       buyers: 0, first_buyers: 0, plans_ended: 0, credits_clawed_back: 0, credits_unrecovered: 0, credits_expired: 0, made_with_credits: 0,
       paid_credits: known(paidFrom) ? 0 : null, builder_paid_credits: known(paidFrom) ? 0 : null, paid_cost_usd: known(paidFrom) ? 0 : null,
-      ai_bill_usd: known(meterFrom) ? 0 : null, held_credits: null, owed_credits: null, tests: 0,
+      ai_bill_usd: known(meterFrom) ? 0 : null, held_credits: null, owed_credits: null, tests: 0, team: 0,
     });
   }
   const at = (date: string) => rows.get(date);
@@ -290,7 +296,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
   }
   for (const row of bill.rows) if (at(row.day) && at(row.day)!.ai_bill_usd !== null) at(row.day)!.ai_bill_usd = num(row.usd);
   for (const row of held.rows) if (at(row.day)) Object.assign(at(row.day)!, { held_credits: creditsOf(row.held), owed_credits: creditsOf(row.owed) });
-  for (const row of tests.rows) if (at(row.day)) at(row.day)!.tests += row.n;
+  for (const row of tests.rows) if (at(row.day)) Object.assign(at(row.day)!, { tests: row.tests, team: row.team });
   const list = [...rows.values()];
   for (const row of list) {
     row.kept_usd = cents((row.gross_usd - row.refunds_usd) * KEEP_SHARE);
@@ -341,7 +347,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       } : null,
       made_with: { plan_people: made.plan_people, plan_bots: made.plan_bots, paid_bots: made.paid_bots },
       funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought },
-      tests: sum(row => row.tests),
+      tests: sum(row => row.tests), team: sum(row => row.team),
       processing: { events_waiting: open.events_waiting, events_failing: open.events_failing, unconsumed: open.unconsumed, skus_wrong_at: open.skus_wrong_at ? new Date(open.skus_wrong_at).toISOString() : null },
     },
   };

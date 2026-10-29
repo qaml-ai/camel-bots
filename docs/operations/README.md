@@ -260,8 +260,9 @@ charges credits, and camelRun's settings are sent as before.
   and recorded as tests.
 - **Seeing purchases**: the ops tool `purchases` (the ops MCP connector, or `GET /api/ops/purchases` with the team's
   session; not with an `OPS_READ_TOKEN`): by UTC day, packs sold by product, plan starts and renewals, credits
-  granted, expired and spent, refunds and what they took back, gross at list price, tests apart; and now, live
-  plans, events waiting or failing, packs not consumed. One person: `scripts/ops.ts budget <user>` shows their
+  granted, expired and spent, refunds and what they took back, gross at list price; Test Mode purchases (`tests`)
+  and the team's own (`team`: Discord gives the app's team its products at $0, so theirs are real purchases, never
+  sales) apart; and now, live plans, events waiting or failing, packs not consumed. One person: `scripts/ops.ts budget <user>` shows their
   balance and ledger (each entry's key names its purchase). The records are `credit_purchases`,
   `credit_plan_months`, `credit_subscriptions`, `credit_events` and `credit_spends` (migrations/134_paid_credits.sql).
   The /ops **Money** tab (the ops tool `money`, src/ops/money.ts) has the money side: sales by product and what we

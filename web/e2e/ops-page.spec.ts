@@ -209,10 +209,10 @@ test("Money: sales and what we keep, buyers, camelBot Plus, paid AI against its 
   const funnel = card(page, "From running out of free AI to buying");
   await expect(funnel.getByRole("list", { name: "From running out of free AI to buying" }).getByRole("listitem")).toHaveCount(2);
   await expect(funnel.getByText(/^Discord tells us only about purchases, so we can't see who opens the store/)).toBeVisible();
-  await expect(page.getByText(/^3 test purchases in these days are left out/)).toHaveCount(0);
+  await expect(page.getByText(/test and team purchases in these days aren't counted\.$/)).toHaveCount(0);
   await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   await expect(sales.getByRole("img", { name: /in 90 days, / })).toBeVisible();
-  await expect(page.getByText("3 test purchases in these days are left out of every figure.")).toBeVisible();
+  await expect(page.getByText("4 test and team purchases in these days aren't counted.")).toBeVisible();
 
   // Before paid credits launch: nothing sold, no balances read; every card says so, the AI bill still shows.
   await page.goto("/ops?mock=seeded&fast&mockOps=unsold&tab=money");

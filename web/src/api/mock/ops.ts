@@ -812,7 +812,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     const empty: OpsMoneyDay = {
       day, pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0, gross_usd: 0, refunds: 0, refunds_usd: 0, kept_usd: 0, buyers: 0, first_buyers: 0,
       plans_ended: 0, credits_clawed_back: 0, credits_unrecovered: 0, credits_expired: 0, made_with_credits: 0, paid_credits: null, builder_paid_credits: null,
-      paid_cost_usd: null, ai_bill_usd: fresh ? null : ledger.meter[at], held_credits: null, owed_credits: null, tests: 0,
+      paid_cost_usd: null, ai_bill_usd: fresh ? null : ledger.meter[at], held_credits: null, owed_credits: null, tests: 0, team: 0,
     };
     if (unsold || at < launch) return empty;
     const week = (at - launch) / 7;
@@ -821,6 +821,8 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     row.plan_renewed = starts[at - 30] ?? 0;
     starts[at] = row.plan_new;
     if (at === launch) row.tests = 3;
+    // The team bought camelBot Plus for itself (Discord charges the app's team $0): not a sale.
+    if (at === launch + 1) row.team = 1;
     if (at === launch + 9 || at === SPEND_DAYS - 3) {
       row.refunds = 1;
       row.refunds_usd = at === launch + 9 ? PRICES.pack1000 : PRICES.plan;
@@ -877,7 +879,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
       held: sold ? { credits: last.held_credits ?? 0, people: 61, cost_usd: Math.round(((last.held_credits ?? 0) / 100) * COST_OF_CHARGED * 100) / 100, owed_credits: 0, owing_people: 0, read_at: new Date(Date.now() - 3 * 60_000).toISOString() } : null,
       made_with: sold ? { plan_people: 19, plan_bots: 41, paid_bots: 7 } : { plan_people: 0, plan_bots: 0, paid_bots: 0 },
       funnel: sold ? { days: 14, within_days: 7, ran_out: 148, builder: 97, bots: 63, buttons: 51, bought: 17 } : { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0 },
-      tests: sum((row) => row.tests),
+      tests: sum((row) => row.tests), team: sum((row) => row.team ?? 0),
       processing: { events_waiting: 0, events_failing: 0, unconsumed: 0, skus_wrong_at: null },
     },
   };

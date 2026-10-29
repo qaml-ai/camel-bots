@@ -29,6 +29,7 @@ import type { Db } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
 import { clip, opsEvent } from "../ops/events.ts";
+import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
 import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, signedCreditsOf, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
@@ -635,29 +636,33 @@ export class Purchases implements PaidCredits {
 
 /**
  * The ops tool `purchases` (src/ops/mcp.ts): each UTC day of the last `days`, today's so far the last, from our records.
- * Tests (Application Test Mode) are counted apart. Credits as camelRun moved them; gross at Discord's list prices.
+ * Tests (Application Test Mode) are counted apart, and so are the team's accounts' purchases (`team`, OPS_MCP_USERS):
+ * Discord gives the app's team its products free, so theirs are real purchases at $0, never sales. Credits as camelRun
+ * moved them; gross at Discord's list prices.
  */
-export async function purchasesReport(db: Db, days: number) {
-  const window = `(granted_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $1::int`;
+export async function purchasesReport(db: Db, days: number, team: string[] = []) {
+  // Each query's parameters: the team ($1, for TEAM_SQL) and the days ($2).
+  const window = `(granted_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $2::int`;
+  const params = [team, days];
   const [packs, months, expired, refunds, spends, open] = await Promise.all([
-    db.query(`select to_char((granted_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, product, test, count(*)::int as n, coalesce(sum(credits), 0)::int as credits
-      from credit_purchases where product <> 'plan' and granted_at is not null and ${window} group by 1, 2, 3`, [days]),
-    db.query(`select to_char((granted_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test, count(*) filter (where first)::int as starts, count(*) filter (where not first)::int as renewals, coalesce(sum(credits), 0)::int as credits
+    db.query(`select to_char((granted_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, product, test, ${TEAM_SQL("owner")} as team, count(*)::int as n, coalesce(sum(credits), 0)::int as credits
+      from credit_purchases where product <> 'plan' and granted_at is not null and ${window} group by 1, 2, 3, 4`, params),
+    db.query(`select to_char((granted_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test, ${TEAM_SQL("owner")} as team, count(*) filter (where first)::int as starts, count(*) filter (where not first)::int as renewals, coalesce(sum(credits), 0)::int as credits
       from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
-      where granted_at is not null and ${window} group by 1, 2`, [days]),
-    db.query(`select to_char((expired_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test, count(*)::int as n, coalesce(sum(expired), 0)::bigint as micro
-      from credit_plan_months where expired_at is not null and not clawed_back and (expired_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $1::int group by 1, 2`, [days]),
-    db.query(`select to_char((clawed_back_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test, count(*)::int as n, coalesce(sum(clawed_back), 0)::bigint as micro, coalesce(sum(unrecovered), 0)::bigint as unrecovered
-      from credit_purchases where clawed_back_at is not null and (clawed_back_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $1::int group by 1, 2`, [days]),
+      where granted_at is not null and ${window} group by 1, 2, 3`, params),
+    db.query(`select to_char((expired_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test or ${TEAM_SQL("owner")} as apart, count(*)::int as n, coalesce(sum(expired), 0)::bigint as micro
+      from credit_plan_months where expired_at is not null and not clawed_back and (expired_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $2::int group by 1, 2`, params),
+    db.query(`select to_char((clawed_back_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, test or ${TEAM_SQL("owner")} as apart, count(*)::int as n, coalesce(sum(clawed_back), 0)::bigint as micro, coalesce(sum(unrecovered), 0)::bigint as unrecovered
+      from credit_purchases where clawed_back_at is not null and (clawed_back_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $2::int group by 1, 2`, params),
     db.query(`select to_char((spent_at at time zone 'utc')::date, 'YYYY-MM-DD') as day, count(*)::int as n, coalesce(sum(credits), 0)::int as credits
-      from credit_spends where (spent_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $1::int group by 1`, [days]),
+      from credit_spends where (spent_at at time zone 'utc')::date > (now() at time zone 'utc')::date - $2::int and not ${TEAM_SQL("owner")} group by 1`, params),
     db.query(`select
-      (select count(*)::int from credit_purchases where product = 'plan' and not test and not deleted and ended_at is null and (ends_at is null or ends_at > now())) as live_plans,
+      (select count(*)::int from credit_purchases where product = 'plan' and not test and not ${TEAM_SQL("owner")} and not deleted and ended_at is null and (ends_at is null or ends_at > now())) as live_plans,
       (select count(*)::int from credit_events where done_at is null) as events_waiting,
       (select count(*)::int from credit_events where done_at is null and tries > 0) as events_failing,
       (select error from credit_events where done_at is null and tries > 0 order by id desc limit 1) as event_error,
       (select count(*)::int from credit_purchases where granted_at is not null and consumed_at is null and not deleted and product <> 'plan') as unconsumed,
-      (select max(at) from ops_events where kind = 'credit_skus_wrong' and at > now() - interval '1 day') as skus_wrong_at`),
+      (select max(at) from ops_events where kind = 'credit_skus_wrong' and at > now() - interval '1 day') as skus_wrong_at`, [team]),
   ]);
   const credits = (micro: unknown) => Math.round(Number(micro) / CREDIT_MICRO_USD * 100) / 100;
   const rows = new Map<string, Record<string, number | string>>();
@@ -666,7 +671,7 @@ export async function purchasesReport(db: Db, days: number) {
     const day = utcDay(today - back * DAY_MS);
     rows.set(day, {
       day, pack500: 0, pack1000: 0, pack2500: 0, plan_starts: 0, plan_renewals: 0, credits_granted: 0, credits_expired: 0, months_expired: 0,
-      refunds: 0, credits_clawed_back: 0, credits_unrecovered: 0, spends: 0, credits_spent: 0, gross_usd: 0, tests: 0,
+      refunds: 0, credits_clawed_back: 0, credits_unrecovered: 0, spends: 0, credits_spent: 0, gross_usd: 0, tests: 0, team: 0,
     });
   }
   const add = (day: string, field: string, value: number) => {
@@ -675,24 +680,26 @@ export async function purchasesReport(db: Db, days: number) {
   };
   for (const row of packs.rows) {
     if (row.test) { add(row.day, "tests", row.n); continue; }
+    if (row.team) { add(row.day, "team", row.n); continue; }
     add(row.day, row.product, row.n);
     add(row.day, "credits_granted", row.credits);
     add(row.day, "gross_usd", row.n * LIST_PRICE_USD[row.product as CreditProduct]);
   }
   for (const row of months.rows) {
     if (row.test) { add(row.day, "tests", row.starts + row.renewals); continue; }
+    if (row.team) { add(row.day, "team", row.starts + row.renewals); continue; }
     add(row.day, "plan_starts", row.starts);
     add(row.day, "plan_renewals", row.renewals);
     add(row.day, "credits_granted", row.credits);
     add(row.day, "gross_usd", (row.starts + row.renewals) * LIST_PRICE_USD.plan);
   }
   for (const row of expired.rows) {
-    if (row.test) continue;
+    if (row.apart) continue;
     add(row.day, "months_expired", row.n);
     add(row.day, "credits_expired", credits(row.micro));
   }
   for (const row of refunds.rows) {
-    if (row.test) continue;
+    if (row.apart) continue;
     add(row.day, "refunds", row.n);
     add(row.day, "credits_clawed_back", credits(row.micro));
     add(row.day, "credits_unrecovered", credits(row.unrecovered));
@@ -709,7 +716,7 @@ export async function purchasesReport(db: Db, days: number) {
     summary: {
       days, packs: sum("pack500") + sum("pack1000") + sum("pack2500"), plan_starts: sum("plan_starts"), plan_renewals: sum("plan_renewals"),
       credits_granted: sum("credits_granted"), credits_expired: sum("credits_expired"), refunds: sum("refunds"), credits_clawed_back: sum("credits_clawed_back"),
-      credits_unrecovered: sum("credits_unrecovered"), spends: sum("spends"), credits_spent: sum("credits_spent"), gross_usd: sum("gross_usd"), tests: sum("tests"),
+      credits_unrecovered: sum("credits_unrecovered"), spends: sum("spends"), credits_spent: sum("credits_spent"), gross_usd: sum("gross_usd"), tests: sum("tests"), team: sum("team"),
       live_plans: state.live_plans, events_waiting: state.events_waiting, events_failing: state.events_failing,
       event_error: state.event_error === null ? null : String(state.event_error).slice(0, 300), unconsumed: state.unconsumed, skus_wrong_at: state.skus_wrong_at,
     },

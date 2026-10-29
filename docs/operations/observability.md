@@ -811,7 +811,8 @@ needed. It has six tabs, each in the address so it can be linked: Growth (bare `
   whose owner built one of its bots), language (Community servers only: Discord sets every other server's to English), how
   chatty each is (what bots there saw a day, from its own `used_7d` and `heard_7d`) and the largest.
 - **Money**: what paid credits sell and cost (`money`, over 7, 30 or 90 UTC days; test purchases and the team's
-  accounts left out; [Money, kept by day](#money-kept-by-day)). Six figures: sales at list price and what we keep,
+  accounts left out, the team's own purchases too since Discord gives the team its products at $0, both counted under
+  the cards; [Money, kept by day](#money-kept-by-day)). Six figures: sales at list price and what we keep,
   buyers (first-time, and the share of active builders who bought), camelBot Plus live now (new, renewed, cancelled),
   the margin on paid AI, credits not spent yet, and refunds. Then by UTC day: sales by product with refunds below
   zero, buyers (first purchase or bought before), camelBot Plus months (new, renewed, plans ended below zero), paid AI
