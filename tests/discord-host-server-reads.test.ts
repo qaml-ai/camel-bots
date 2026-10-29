@@ -1,5 +1,5 @@
 // The host's reads of a server's channels and of permissions (src/discord/host.ts listChannels, memberPermissions,
-// listRoles' permissions), against Discord faked at its HTTP boundary.
+// listRoles' permissions), leaving a server and moving members in voice, against Discord faked at its HTTP boundary.
 import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
@@ -8,6 +8,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { CHANNEL_OBFUSCATED, Permissions } from "../src/discord/api.ts";
 import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from "../src/discord/host.ts";
 import { leaveGuild } from "../src/discord/admin.ts";
+import { BOT_PERMISSIONS, botPermissions, permissionNames } from "../src/discord/install.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   rolesFail = false;
   fake.handler = (req: RecordedRequest) => {
     const path = req.path.split("?")[0]!;
+    if (req.method === "PATCH" && path === `/guilds/${GUILD}/members/${CY}`) return { status: 400, body: { code: 40032, message: "Target user is not connected to voice." } };
     if (req.method !== "GET") return undefined;
     if (path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
     if (path === `/guilds/${GUILD}`) return { body: { id: GUILD, name: "Cafe", owner_id: BO } };
@@ -164,4 +166,42 @@ test("leaveGuild: an own app leaves the server on Discord; on the shared app onl
   await leaveGuild(admin, "shared1", GUILD);
   assert.deepEqual(fake.requests, [], "camelBot never leaves");
   assert.deepEqual([await d.botGuilds("shared1"), synced], [[], [[GUILD, "shared1"]]]);
+});
+
+test("moveMember: needs moveMembers; moves a member to a voice channel of the server, or disconnects them; refused elsewhere", async () => {
+  await assert.rejects(host({ moderation: true }).moveMember(GUILD, ANA, VOICE, {}), refused(/moveMember needs `moveMembers: true`/));
+  const logs: string[] = [];
+  const h = host({ moveMembers: true }, messageEvent(), { log: message => logs.push(message) });
+  await h.moveMember(GUILD, ANA, VOICE, { reason: "afk" });
+  await h.moveMember(GUILD, ANA, null, {});
+  const patches = fake.requests.filter(r => r.method === "PATCH");
+  assert.deepEqual(patches.map(r => [r.path, r.body]), [[`/guilds/${GUILD}/members/${ANA}`, { channel_id: VOICE }], [`/guilds/${GUILD}/members/${ANA}`, { channel_id: null }]]);
+  assert.match(String(patches[0]!.headers["x-audit-log-reason"]), /afk/);
+  assert.deepEqual(logs, [`moved user ${ANA} to voice channel ${VOICE} in server ${GUILD} (reason: afk)`, `disconnected user ${ANA} from voice in server ${GUILD}`]);
+  // Someone out of voice: a disconnect is as good; a move throws.
+  await h.moveMember(GUILD, CY, null, {});
+  await assert.rejects(h.moveMember(GUILD, CY, VOICE, {}), refused(/isn't in a voice channel/));
+  await assert.rejects(h.moveMember(GUILD, ANA, STAFF, {}), refused(/takes a voice or stage channel of that server/));
+  await assert.rejects(h.moveMember(GUILD, ANA, "200000000000000099", {}), refused(/takes a voice or stage channel of that server/));
+  await assert.rejects(h.moveMember(GUILD, APP_USER, null, {}), refused(/can't disconnect its own app/));
+  await assert.rejects(h.moveMember(OTHER_GUILD, ANA, null, {}), refused(/only in servers it is added to/));
+});
+
+test("moveMembers asks its servers for Move Members and Connect", () => {
+  assert.equal(botPermissions({ moveMembers: true }), BOT_PERMISSIONS | Permissions.MOVE_MEMBERS | Permissions.CONNECT);
+  assert.deepEqual(permissionNames(botPermissions({ moveMembers: true }) & ~BOT_PERMISSIONS), ["Connect", "Move Members"]);
+});
+
+test("moves and disconnects count toward the moderation breaker (its voice kind): past the limit they stop, and bans with them", async () => {
+  await directory.upsertBot({ id: "mover1", name: "mover" });
+  await directory.bind("mover1", GUILD, [BOUND]);
+  const event = { ...messageEvent(), bot: "mover1" };
+  const breaker = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 2 } };
+  const h = () => host({ moveMembers: true, moderation: true }, { ...event, message: { ...event.message, id: snowflake() } }, { breaker });
+  await h().moveMember(GUILD, ANA, VOICE, {});
+  await h().moveMember(GUILD, ANA, null, {});
+  const stopped = refused(/stopped this bot's .*moving and disconnecting members in voice for 30 more min .*: more than 2 members moved or disconnected in voice in 10 minutes/);
+  await assert.rejects(h().moveMember(GUILD, BO, null, {}), stopped);
+  await assert.rejects(h().ban(GUILD, BO, {}), stopped);
+  assert.equal(fake.requests.filter(r => r.method === "PATCH" || r.method === "PUT").length, 2);
 });

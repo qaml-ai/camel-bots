@@ -79,7 +79,7 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
-type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "audit" | "invites" | "joinServers">;
+type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "audit" | "invites" | "joinServers" | "moveMembers">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -753,6 +753,22 @@ export class RecordingDiscordHost implements DiscordHost {
     if (guild !== undefined && guild !== null) snowflake(guild, "guild");
     const now = Date.now();
     return [{ code: "testinv", inviter: this.people[0]?.id ?? null, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
+  }
+
+  /** Described, never done: the member moved to one of the test server's voice channels, or disconnected. */
+  async moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options: ModerationOptions = {}) {
+    requireCapability(this.manifest, "moveMembers", "moveMember");
+    snowflake(guild, "guild");
+    const checked = checkModeration(options);
+    const who = this.person(snowflake(user, "user"));
+    if (channel === null || channel === undefined) {
+      this.note(`Disconnected ${who} from voice${this.why(checked)}`);
+      return;
+    }
+    const to = snowflake(channel, "channel");
+    const type = this.channelType(to);
+    if (type !== "voice" && type !== "stage") throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them): the test server's are Lounge and Games");
+    this.note(`Moved ${who} to ${this.place(to)}${this.why(checked)}`, { channel: to });
   }
 
   /** Described, never done: live, its own app leaves the server, or on the camel app this bot alone is removed from it. */

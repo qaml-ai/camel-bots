@@ -177,8 +177,8 @@ const node = await createNode({
   ownerNotices: ownerNoticesFromEnv(env),
   bioTest,
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
-  // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS,
-  // _MESSAGES (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
+  // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES,
+  // _MESSAGES, _JOINS, _VOICE (the most in 10 minutes) and _COOLOFF_MIN override its defaults.
   moderationBreaker: breakerLimits(env),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),

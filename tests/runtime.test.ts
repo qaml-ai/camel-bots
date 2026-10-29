@@ -92,6 +92,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
       memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
+      moveMember: async (guild, user, channel, options) => record("moveMember", guild, user, channel, options),
       leaveServer: async guild => (record("leaveServer", guild), { left: true }),
       getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
       listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
@@ -1411,12 +1412,14 @@ test("bundling checks the tools export and the manifest's agents", { skip, timeo
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
 });
 
-test("server reads and acts through the host: listChannels, memberPermissions, leaveServer", { skip, timeout: 30_000 }, async () => {
+test("server reads and acts through the host: listChannels, memberPermissions, leaveServer, moveMember", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
-    export const manifest = { moderation: true };
+    export const manifest = { moderation: true, moveMembers: true };
     export default {
       async message(event, ctx) {
         const channels = await ctx.discord.listChannels();
+        await ctx.discord.moveMember(event.guild, "u2", "v2", { reason: "afk" });
+        await ctx.discord.moveMember(event.guild, "u2", null);
         const perms = await ctx.discord.memberPermissions(event.guild, event.user.id, channels[0].id);
         const gone = await ctx.discord.memberPermissions(event.guild, "u404");
         const { left } = await ctx.discord.leaveServer(event.guild);
@@ -1428,6 +1431,8 @@ test("server reads and acts through the host: listChannels, memberPermissions, l
   assert.equal((await run(bot, events.message, host)).ok, true);
   assert.deepEqual(calls, [
     ["listChannels", null],
+    ["moveMember", "g1", "u2", "v2", { reason: "afk" }],
+    ["moveMember", "g1", "u2", null, {}],
     ["memberPermissions", "g1", "u1", "c1"],
     ["memberPermissions", "g1", "u404", null],
     ["leaveServer", "g1"],

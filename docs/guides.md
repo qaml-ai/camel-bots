@@ -147,6 +147,8 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
 - `members: true` needs no `member` handler (it unlocks `listMembers` too).
+- `listChannels(g?)`; `memberPermissions(g, user, ch?)` (all for admins); `leaveServer(g)`; `moveMember(g, user,
+  voiceCh | null)` with `moveMembers: true`.
 - `voice: true` and a `voice` handler: `event.action` join, leave or move, `event.channel` (null on a leave),
   `event.from`. For voice time, a join for someone already in voice is nothing new (it can repeat after a restart).
 - `boosts: true` and a `boost` handler, from Discord's boost message (the server's system channel must post them):

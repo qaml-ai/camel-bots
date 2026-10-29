@@ -13,14 +13,16 @@ refuses them for a cool-off.
   that the bot didn't make (`deleteChannel` with `manageChannels`), roles deleted that it didn't make (`deleteRole`
   with `manageRoles`; ledger action `deleteServerRole`), and other people's messages deleted
   (`deleteMessage` one, `deleteMessages` each of its messages), and people added to servers (`addToServer`, own apps
-  with `joinServers`: not destructive, but pulling people in en masse is that feature's abuse). Timeouts, roles, unbans, nicknames, DMs (their own 10
+  with `joinServers`: not destructive, but pulling people in en masse is that feature's abuse), and members moved or
+  disconnected in voice (`moveMember` with `moveMembers`; ledger actions `moveMember`, `disconnectMember`). Timeouts, roles, unbans, nicknames, DMs (their own 10
   a minute), locking, hiding, copying and editing channels, sends, replies and deletes of the bot's own messages and
   channels are never counted and never stopped.
-- **The limits**: 20 members, 5 channels, 5 roles, 500 messages, 50 people added (`MODERATION_BREAKER_JOINS`). The call that would pass one trips the breaker (a bulk delete is refused
+- **The limits**: 20 members, 5 channels, 5 roles, 500 messages, 50 people added (`MODERATION_BREAKER_JOINS`), 60 voice
+  moves and disconnects (`MODERATION_BREAKER_VOICE`). The call that would pass one trips the breaker (a bulk delete is refused
   whole).
 - **Tripped**, for 30 minutes:
   - every destructive call throws a HostError and nothing is sent to Discord: "camel bots stopped this bot's bans and
-    kicks, deletes of channels, deletes of roles, deletes of other people's messages and adding people to servers for 30 more min (until …): more than 20 members
+    kicks, deletes of channels, deletes of roles, deletes of other people's messages, adding people to servers and moving and disconnecting members in voice for 30 more min (until …): more than 20 members
     banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts,
     roles)" (the kinds listed are those the ledger counts, `breakerMessage` in src/discord/breaker.ts; the reason is
     the one that tripped);
@@ -44,11 +46,12 @@ is taken back.
 | channels deleted (not the bot's own) | 5 | 300 | Nobody deletes six of a server's channels in ten minutes on purpose; a /nuke of one channel is one delete. Deleted channels can't be restored. |
 | roles deleted (not the bot's own) | 5 | 300 | As channels: a cleanup of a few old roles fits, emptying a server's roles doesn't. A deleted role's members and permissions can't be restored. |
 | other people's messages deleted | 500 | 60,000 (60 bulk deletes a minute) | Five full purges of 100, or an automod deleting 50 messages a minute for ten minutes. |
+| members moved or disconnected in voice | 60 | 300 (moderation's 30 a minute) | An AFK mover or a "move everyone to the stage" moves tens; disconnecting a server's calls over and over is the abuse. |
 
 A /nuke of a channel (`cloneChannel`, then `deleteChannel`) counts as one channel: the copy is a create.
 
 Environment overrides (whole numbers above 0): `MODERATION_BREAKER_MEMBERS`, `MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_ROLES`,
-`MODERATION_BREAKER_MESSAGES` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to every bot. To set one in production,
+`MODERATION_BREAKER_MESSAGES`, `MODERATION_BREAKER_JOINS`, `MODERATION_BREAKER_VOICE` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to every bot. To set one in production,
 add it to `app_env`'s default in infra/terraform/variables.tf by PR (not in prod.tfvars: a map there replaces the whole
 default), then `infra/apply.sh` and a roll ([README.md](README.md#changing-production-settings-infraapplysh)).
 

@@ -105,7 +105,7 @@ export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_I
 export const HIDE_BITS = Permissions.VIEW_CHANNEL;
 
 export type Capability = "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "members" | "audit" | "invites" | "joinServers"
-  | "mentionEveryone" | "mentionRoles";
+  | "mentionEveryone" | "mentionRoles" | "moveMembers";
 
 /**
  * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles`,

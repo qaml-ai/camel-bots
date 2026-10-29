@@ -833,6 +833,14 @@ declare module "camel-bots" {
        * Its events from there stop, and adding it back takes its install link. `left` false when it wasn't in it.
        */
       leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+      /**
+       * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
+       * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
+       * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 30 a minute, in the
+       * audit log with its reason; past 60 moves and disconnects in 10 minutes a bot's moves, deletes, bans and kicks
+       * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
+       */
+      moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
     };
     /** The bot's own SQLite database. */
     sql: Sql;
@@ -1371,6 +1379,11 @@ declare module "camel-bots" {
      * people to servers), with the app's client secret and camel's redirect, as one-screen Add to Discord needs.
      */
     joinServers?: boolean;
+    /**
+     * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers
+     * are asked for Move Members and Connect, and its owner sees that when publishing it.
+     */
+    moveMembers?: boolean;
   }
 }
 

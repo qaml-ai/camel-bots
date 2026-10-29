@@ -198,6 +198,7 @@
       authorizeLink: options => call("discord_authorize_link", { options }),
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
       leaveServer: guild => call("discord_leave_server", { guild }),
+      moveMember: (guild, user, channel, options) => call("discord_move_member", { guild, user, channel: channel ?? null, options }),
     }),
     sql,
     kv,

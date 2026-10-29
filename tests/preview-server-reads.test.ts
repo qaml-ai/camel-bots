@@ -60,3 +60,14 @@ test("a preview's leaveServer is described, never done: the bot's app leaves liv
     "Left the server (live, the bot's app leaves it)",
   ]);
 });
+
+test("a preview's moveMember (moveMembers) is described: into the test server's voice channels, or a disconnect", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { moveMembers: true }, labels, people });
+  await host.moveMember(GUILD, ALEX, LOUNGE, { reason: "afk" });
+  await host.moveMember(GUILD, ALEX, null, {});
+  assert.deepEqual(host.actions.map(a => a.type === "discord" && a.note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Moved Alex to voice channel Lounge (reason: afk)", "Disconnected Alex from voice",
+  ]);
+  await assert.rejects(host.moveMember(GUILD, ALEX, GENERAL, {}), refused(/takes a voice or stage channel/));
+  await assert.rejects(new RecordingDiscordHost(event, { labels }).moveMember(GUILD, ALEX, null, {}), refused(/moveMember needs `moveMembers: true`/));
+});

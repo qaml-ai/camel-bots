@@ -193,6 +193,7 @@ const DOES = {
   removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
   createChannel: "make that channel with those permissions", cloneChannel: "copy that channel with its permissions",
   setNickname: "change that member's nickname", addToServer: "add that person to this server",
+  moveMember: "move that member to that voice channel", disconnectMember: "disconnect that member from voice",
 } as const;
 /** Calls that set a channel's overwrites: Discord refuses one allowing or denying a permission the app hasn't itself. */
 const OVERWRITES: ReadonlySet<string> = new Set([DOES.setPermissions, DOES.createChannel, DOES.cloneChannel]);
@@ -925,6 +926,7 @@ export class DiscordBotHost implements DiscordHost {
           `Someone who manages the server can grant it: ${grant}`);
       }
       if (error.code === 10026) throw new HostError("that user isn't banned in this server");
+      if (error.code === 40032) throw new HostError("that member isn't in a voice channel");
       if (error.code === 50074) throw new HostError("Discord won't delete a channel this Community server requires (its rules or updates channel): pick another in Server Settings first");
       if (error.code === 30013) throw new HostError("this server has as many channels as Discord allows (500): delete some first");
       if (error.code === 30005) throw new HostError("this server has as many roles as Discord allows (250): delete some first");
@@ -1470,6 +1472,31 @@ export class DiscordBotHost implements DiscordHost {
     await this.#act({ guild: where, action: "setNickname", target: member, reason: reason ?? null },
       name ? `renamed user ${member} “${name}” in server ${where}` : `reset user ${member}'s nickname in server ${where}`,
       async () => this.#call("Manage Nicknames", where, async () => this.#rest.patch(`/guilds/${where}/members/${member}`, { body: { nick: name }, reason: await this.#reason(reason) }), undefined, DOES.setNickname));
+  }
+
+  /**
+   * Move a member in voice to another voice or stage channel of the server, or (null) disconnect them: the manifest's
+   * `moveMembers` (Move Members, and Connect for a move). Each is a moderation action, and the breaker's `voice` kind.
+   * A disconnect of someone already out of voice is as good.
+   */
+  async moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moveMembers", "moveMember");
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const to = channel === null || channel === undefined ? null : snowflake(channel, "channel");
+    const member = await this.#user(user, to ? "move" : "disconnect");
+    if (to) {
+      const raw = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${to}`));
+      if (raw.guild_id !== where || !VOICE_TYPES.has(channelInfo(raw).type)) throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them)");
+    }
+    try {
+      await this.#act({ guild: where, action: to ? "moveMember" : "disconnectMember", target: member, reason: reason ?? null },
+        to ? `moved user ${member} to voice channel ${to} in server ${where}` : `disconnected user ${member} from voice in server ${where}`,
+        async () => this.#call(to ? "Move Members and Connect" : "Move Members", where, async () => this.#rest.patch(`/guilds/${where}/members/${member}`, { body: { channel_id: to }, reason: await this.#reason(reason) }),
+          undefined, to ? DOES.moveMember : DOES.disconnectMember));
+    } catch (error) {
+      if (to || !(error instanceof HostError && /isn't in a voice channel/.test(error.message))) throw error;
+    }
   }
 
   async #role(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions, add: boolean): Promise<void> {

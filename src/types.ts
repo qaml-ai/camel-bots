@@ -559,6 +559,11 @@ export interface BotHost {
      * camel app never leaves). `left` false when it wasn't in it.
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /**
+     * Move a member in voice to another voice channel of the server, or (null) disconnect them (the manifest's
+     * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
+     */
+    moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options: ModerationOptions): Promise<void>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -968,6 +973,11 @@ export interface BotManifest {
   mentionEveryone?: boolean;
   /** Its messages ping the roles they mention: those anyone may mention, or any with Mention Everyone. */
   mentionRoles?: boolean;
+  /**
+   * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers are
+   * asked for Move Members (and Connect), and the owner sees that when publishing and adding it.
+   */
+  moveMembers?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**

@@ -61,6 +61,7 @@ const CAPABILITY = {
   joinServers: "ask people to authorize its own app, and add those who did to its servers (its servers are asked for Create Invite)",
   mentionEveryone: "ping @everyone and @here in its messages, 3 per channel an hour at most (its servers are asked for Mention Everyone)",
   mentionRoles: "ping the roles its messages mention",
+  moveMembers: "move members between voice channels and disconnect them (its servers are asked for Move Members and Connect)",
 } as const;
 
 /** While the changes load: what's live, and nothing more. */
