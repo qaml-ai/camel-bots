@@ -86,8 +86,6 @@ export const SUMMARY_PROMPT = "Sum up this support ticket for the server's staff
 
 /** A ticket's thread or channel name: {type} and {number}, or {user} (their name, which staff see). */
 export const NAME_FORMAT = "{type}-{number}";
-/** How this bot's ticket commands are typed, for the words that name one. */
-export const COMMAND = "/ticket";
 /** The time between one person's new tickets. */
 export const COOLDOWN_MS = 60_000;
 /** Past this many new tickets in a server in BURST_MS, new ones wait (a raid), and the AI stops answering. */
@@ -373,7 +371,7 @@ export const TEXT = {
   handoffHeading: "From the help desk",
   handoffQuestion: "Their question",
   handoffAnswer: "The help desk said",
-  faqProblem: "I can't read {channel}. Add me to that channel, or add your FAQ with {command} panel.",
+  faqProblem: "I can't read {channel}. Add me to that channel, or add your FAQ with {command}.",
 
   // The Tickets page of /settings
   pagePanels: "Panels: {panels}.",

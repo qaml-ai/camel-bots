@@ -6,7 +6,7 @@ import { card, channelMention, escapeMarkdown, pager, plural, timestamp, userMen
 import { PRIORITIES, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { pingRows, ticketsSince, type Ticket } from "./store.ts";
-import { closesAt, fill, pingMeButton, span, typeName, waitsOnStaff } from "./cards.ts";
+import { button, closesAt, fill, pingMeButton, row, span, typeName, waitsOnStaff } from "./cards.ts";
 import { typesHandled } from "./staff.ts";
 
 const PAGE = 10;
@@ -28,16 +28,12 @@ export async function queueCard(ctx: Ctx, core: TicketsCore, guild: string, user
     const claimed = t.claimed_by ? ` · ${fill(TEXT.stateHasIt, { staff: userMention(t.claimed_by) })}` : "";
     return fill(TEXT.queueLine, { dot: PRIORITIES[t.priority]!.split(" ")[0]!, number: t.number, type: typeName(t), name: escapeMarkdown(t.opener_name), state: state + claimed, channel: channelMention(t.channel_id) });
   });
-  const pinged = (await pingRows(ctx, guild, user)).some(row => row.on === 1 && types.includes(row.type));
+  // The viewer's own card, so its Ping me shows their state.
+  const pinged = (await pingRows(ctx, guild, user)).some(found => found.on === 1 && types.includes(found.type));
+  const pingMe = pinged ? button("tickets:pingme:q", TEXT.stopPings, "🔕") : pingMeButton("primary", "tickets:pingme:q");
   return card({
-    title: fill(TEXT.queueTitle, { n: open.length }), ephemeral: true,
-    text: [notice, lines.join("\n") || TEXT.queueNone],
-    rows: [pager("tickets:q", at, pages), {
-      type: "row", components: [
-        pinged ? { type: "button", customId: "tickets:pingme:q", label: TEXT.stopPings, emoji: "🔕", style: "secondary" } : { ...pingMeButton(), customId: "tickets:pingme:q" },
-        { type: "button", customId: "tickets:q:stats:7", label: TEXT.stats, emoji: "📊", style: "secondary" },
-      ],
-    }],
+    title: fill(TEXT.queueTitle, { n: open.length }), ephemeral: true, text: [notice, lines.join("\n") || TEXT.queueNone],
+    rows: [pager("tickets:q", at, pages), row(pingMe, button("tickets:q:stats:7", TEXT.stats, "📊"))],
   });
 }
 
@@ -67,7 +63,7 @@ export async function statsCard(ctx: Ctx, core: TicketsCore, guild: string, user
   const top = [...staff].sort((a, b) => b[1].helped - a[1].helped || b[1].closed - a[1].closed).slice(0, 10)
     .map(([id, row]) => fill(TEXT.staffLine, { staff: userMention(id), helped: row.helped, closed: row.closed, stars: row.ratings.length ? ` · ★ ${average(row.ratings)}` : "" }));
   const s = await core.settings(guild);
-  const button = (label: string, value: number) => ({ type: "button" as const, customId: `tickets:q:stats:${value}`, label, style: "secondary" as const, disabled: value === days });
+  const period = (label: string, value: number) => ({ ...button(`tickets:q:stats:${value}`, label), disabled: value === days });
   return card({
     title: days ? fill(TEXT.statsTitle, { days }) : TEXT.statsAll, ephemeral: true,
     text: [
@@ -78,6 +74,6 @@ export async function statsCard(ctx: Ctx, core: TicketsCore, guild: string, user
       s.ai === "answer" ? fill(TEXT.statsAi, { n: opened.filter(t => t.solved_by_ai).length, all: opened.length }) : "",
       top.length ? [TEXT.statsStaff, ...top].join("\n") : "",
     ],
-    rows: [{ type: "row", components: [button(TEXT.days7, 7), button(TEXT.days30, 30), button(TEXT.allTime, 0), { type: "button", customId: "tickets:q:0", label: TEXT.back, style: "secondary" }] }],
+    rows: [row(period(TEXT.days7, 7), period(TEXT.days30, 30), period(TEXT.allTime, 0), button("tickets:q:0", TEXT.back))],
   });
 }

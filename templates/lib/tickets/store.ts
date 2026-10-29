@@ -167,7 +167,7 @@ const FIRST_NUMBER = "(select coalesce(max(number), 0) + 1 from tickets_tickets 
 export async function getState(ctx: Ctx, guild: string): Promise<State> {
   const [row] = await ctx.sql.query<Record<string, string>>("select * from tickets_state where guild_id = ?", guild);
   const list = (text?: string) => { try { return JSON.parse(text ?? "[]"); } catch { return []; } };
-  const first = row ? 0 : (await ctx.sql.query<{ n: number }>(`select ${FIRST_NUMBER} as n`, guild))[0]!.n;
+  const first = row ? 0 : (await ctx.sql.query<{ n: number }>("select coalesce(max(number), 0) + 1 as n from tickets_tickets where guild_id = ?", guild))[0]!.n;
   return {
     next_number: row ? Number(row.next_number) : first, setup_by: row?.setup_by ?? "", ai_off_day: row?.ai_off_day ?? "", made_channel: row?.made_channel ?? "",
     overflow: list(row?.overflow), burst: list(row?.burst), made_roles: list(row?.made_roles),

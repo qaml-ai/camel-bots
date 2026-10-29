@@ -5,20 +5,16 @@ import type { Ctx } from "camel-bots";
 import type { Apis } from "../core/index.ts";
 import { FAQ } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
-import { getFaq, getTicket, info, ticketIn } from "./store.ts";
+import { getFaq, getTicket, info, ticketIn, type Ticket } from "./store.ts";
 import { isTicketStaff } from "./staff.ts";
+
+const shown = (t: Ticket | null) => (t ? info(t) : null);
 
 export function ticketsApi(ctx: Ctx, core: TicketsCore): Apis["tickets"] {
   return {
     isTicketStaff: (guild, user, type) => isTicketStaff(ctx, core, guild, user, type),
-    ticketIn: async (guild, channel) => {
-      const t = await ticketIn(ctx, guild, channel);
-      return t ? info(t) : null;
-    },
-    getTicket: async (guild, number) => {
-      const t = await getTicket(ctx, guild, number);
-      return t ? info(t) : null;
-    },
+    ticketIn: async (guild, channel) => shown(await ticketIn(ctx, guild, channel)),
+    getTicket: async (guild, number) => shown(await getTicket(ctx, guild, number)),
     faqText: async guild => [FAQ.trim(), (await getFaq(ctx, guild)).text].filter(Boolean).join("\n\n"),
   };
 }

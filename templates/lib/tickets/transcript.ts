@@ -3,12 +3,12 @@
 // staff, and posted to the Transcripts channel (or onto the closed staff card). Get a copy makes the same file without
 // the notes. It runs as a queued job: the summary is saved before anything is posted, so a retry doesn't write it again.
 import type { BotFile, Ctx, FetchedMessage } from "camel-bots";
-import { errorText, fitText, zonedParts, type Job } from "../core/index.ts";
+import { fitText, zonedParts, type Job } from "../core/index.ts";
 import { PRIORITIES, SUMMARY_PROMPT, TEXT, TRANSCRIPT_DM, TRANSCRIPT_MAX } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
-import { getState, getTicket, saveState, updateTicket, type Ticket } from "./store.ts";
-import { aiOffToday, logCard, staffCard, transcriptName, typeName } from "./cards.ts";
-import { burstOn } from "./ai.ts";
+import { getState, getTicket, save, type Ticket } from "./store.ts";
+import { logCard, refreshCards, today, transcriptName, typeName } from "./cards.ts";
+import { aiFailed, burstOn } from "./ai.ts";
 
 const PAGE = 100;
 /** Time kept back from reading, to write the file and post it. */
@@ -79,47 +79,42 @@ export function utf8(text: string): Uint8Array {
 }
 
 /** A ticket's transcript as a file (`notes`: with staff notes), or null when its messages are gone. */
-async function transcriptFile(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket, notes: boolean): Promise<{ file: BotFile; read: { messages: FetchedMessage[]; complete: boolean }; text: string } | null> {
-  let read;
-  try { read = await readMessages(ctx, core, t.channel_id); } catch { return null; }
-  const server = (await ctx.discord.getServer(guild).catch(() => null))?.name ?? "this server";
-  const text = transcriptText(t, read, { guild, server, zone: await core.timezone(guild), notes });
-  return { file: { name: transcriptName(t), data: utf8(text), contentType: "text/plain" }, read, text };
+async function transcriptFile(ctx: Ctx, core: TicketsCore, t: Ticket, notes: boolean) {
+  const read = await readMessages(ctx, core, t.channel_id).catch(() => null);
+  if (!read) return null;
+  const server = (await ctx.discord.getServer(t.guild_id).catch(() => null))?.name ?? "this server";
+  const text = transcriptText(t, read, { guild: t.guild_id, server, zone: await core.timezone(t.guild_id), notes });
+  const file: BotFile = { name: transcriptName(t), data: utf8(text), contentType: "text/plain" };
+  return { file, read, text };
 }
 
 /** Get a copy's file: without staff notes. */
-export async function copyFile(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket): Promise<BotFile | null> {
-  return (await transcriptFile(ctx, core, guild, t, false))?.file ?? null;
+export async function copyFile(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<BotFile | null> {
+  return (await transcriptFile(ctx, core, t, false))?.file ?? null;
 }
 
-/** The transcript job, queued as a ticket closes. */
+/** Two sentences for the staff, when the AI is on and three or more people's messages are there; "" when not. */
+async function summaryOf(ctx: Ctx, core: TicketsCore, t: Ticket, messages: readonly FetchedMessage[], text: string): Promise<string> {
+  const s = await core.settings(t.guild_id), state = await getState(ctx, t.guild_id);
+  if (t.summary || messages.filter(message => !message.author.bot).length < 3 || s.ai === "off" || state.ai_off_day === today() || burstOn(state)) return t.summary;
+  const prompt = `${SUMMARY_PROMPT}\n\n${text.length > 12_000 ? `${text.slice(0, 8_000)}\n…\n${text.slice(-4_000)}` : text}`;
+  return ctx.ai({ prompt }).then(reply => fitText(reply.text.trim(), 400), error => aiFailed(ctx, core, t.guild_id, error).then(() => ""));
+}
+
+/** The transcript job, queued as a ticket closes: the log card in the Transcripts channel, else the file on the staff card. */
 export async function transcriptJob(job: Job, ctx: Ctx, core: TicketsCore): Promise<void> {
-  const guild = job.guild;
-  const t = await getTicket(ctx, guild, Number((job.data as { n?: number }).n));
-  if (!t || t.status !== "closed" || t.transcript_message_id) return;
-  const made = await transcriptFile(ctx, core, guild, t, true);
-  if (!made) return;
-  const s = await core.settings(guild);
-  const state = await getState(ctx, guild);
-  const people = made.read.messages.filter(message => !message.author.bot).length;
-  if (!t.summary && people >= 3 && s.ai !== "off" && !aiOffToday(state.ai_off_day) && !burstOn(state)) {
-    const text = made.text.length > 12_000 ? `${made.text.slice(0, 8_000)}\n…\n${made.text.slice(-4_000)}` : made.text;
-    try {
-      t.summary = fitText((await ctx.ai({ prompt: `${SUMMARY_PROMPT}\n\n${text}` })).text.trim(), 400);
-    } catch (error) {
-      core.log(`ticket #${t.number}: no summary: ${errorText(error)}`);
-      if (/budget/i.test(errorText(error))) await saveState(ctx, guild, { ai_off_day: new Date().toISOString().slice(0, 10) });
-    }
-  }
-  t.message_count = made.read.messages.length;
-  await updateTicket(ctx, guild, t.number, { summary: t.summary, message_count: t.message_count });
-  if (s.transcriptChannel) {
-    const posted = await core.post({ guild, channel: s.transcriptChannel, purpose: "transcript" }, { ...logCard(t), files: [made.file] });
-    if (posted.ok) t.transcript_message_id = posted.id;
+  const t = await getTicket(ctx, job.guild, Number((job.data as { n?: number }).n));
+  const made = t?.status === "closed" && !t.transcript_message_id ? await transcriptFile(ctx, core, t, true) : null;
+  if (!t || !made) return;
+  // Saved before anything is posted: a retry doesn't ask the AI again.
+  await save(ctx, t, { summary: await summaryOf(ctx, core, t, made.read.messages, made.text), message_count: made.read.messages.length });
+  const channel = (await core.settings(t.guild_id)).transcriptChannel;
+  if (channel) {
+    const posted = await core.post({ guild: t.guild_id, channel, purpose: "transcript" }, { ...logCard(t), files: [made.file] });
+    if (posted.ok) await save(ctx, t, { transcript_message_id: posted.id });
   } else if (t.staff_message_id) {
-    t.transcript_message_id = t.staff_message_id;
-    await ctx.discord.edit(t.staff_message_id, { ...staffCard(t, s), files: [made.file] }, t.staff_channel_id).catch(error => core.log(`ticket #${t.number}: transcript not on its staff card: ${errorText(error)}`));
+    await save(ctx, t, { transcript_message_id: t.staff_message_id });
+    await refreshCards(ctx, core, { ...t, message_id: "" }, [made.file]);
   }
-  if (t.transcript_message_id) await updateTicket(ctx, guild, t.number, { transcript_message_id: t.transcript_message_id });
-  if (TRANSCRIPT_DM) await ctx.discord.dm(t.opener_id, { content: TEXT.copyHere, files: [(await copyFile(ctx, core, guild, t)) ?? made.file] }).catch(() => undefined);
+  if (TRANSCRIPT_DM) await ctx.discord.dm(t.opener_id, { content: TEXT.copyHere, files: [(await copyFile(ctx, core, t)) ?? made.file] }).catch(() => undefined);
 }

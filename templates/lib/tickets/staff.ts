@@ -1,15 +1,16 @@
-// Staff's side: who counts as staff (isTicketStaff), who is pinged for a new ticket, telling staff about a ticket, and
-// what staff do on one: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me.
-// Buttons and selects have no `requires`, so each checks the person itself.
+// Staff's side: who counts as staff (isTicketStaff), who is pinged for a ticket, telling staff about one, and what
+// staff do on it: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me. Who may
+// press each button is checked once, in index.ts (ACTIONS), before these run.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, channelMention, errorText, fitText, hasAnyRole, joinList, privately, roleMention, userMention } from "../core/index.ts";
+import { card, channelMention, errorText, fitText, hasAnyRole, joinList, roleMention, userMention } from "../core/index.ts";
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
-import { dropPing, getState, openTicketIn, pingList, pingRows, setPings, updateTicket, type Ticket } from "./store.ts";
-import { fill, joinClaimRow, mentions, pingMeButton, refreshCards, sendIn, typeName, typeOf } from "./cards.ts";
+import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
+import { button, fill, joinClaimRow, mentions, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
 import { setCheck } from "./timers.ts";
 
 const ALL_TYPES = TICKET_TYPES.map(type => type.id);
+type Action = (event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket) => Promise<void>;
 
 /** The roles that handle a type: its own team when set, else Ticket staff. */
 export function handlersOf(s: TicketSettings, type: string): string[] {
@@ -18,8 +19,8 @@ export function handlersOf(s: TicketSettings, type: string): string[] {
 }
 
 /**
- * The types (of `among`) someone handles: every one for the owner and General's staff roles; those whose handlers'
- * roles they have; and, while Ticket staff is empty, every one for whoever posted the panel. One fetchMember.
+ * The types (of `among`) someone handles: all of them for the owner and General's staff roles; those whose handlers'
+ * roles they have; and, while Ticket staff is empty, all of them for whoever posted the panel. One fetchMember.
  */
 export async function typesHandled(ctx: Ctx, core: TicketsCore, guild: string, user: string, among: readonly string[] = ALL_TYPES): Promise<string[]> {
   const member = await core.member(guild, user);
@@ -43,12 +44,12 @@ export async function pingedFor(ctx: Ctx, guild: string, type: string, staffChan
   return { ids: [(await ctx.discord.getServer(guild)).owner], owner: true };
 }
 
-/** Those of `ids` who are still staff for the type (9 at most): a ping-list row of someone who isn't is deleted. */
+/** Those of `ids` still staff for the type (9 at most: a thread is made with 10). Someone who isn't leaves its ping list. */
 export async function stillStaff(ctx: Ctx, core: TicketsCore, guild: string, ids: readonly string[], type: string): Promise<string[]> {
   const kept: string[] = [];
   for (const id of ids.slice(0, 9)) {
     if (await isTicketStaff(ctx, core, guild, id, type)) kept.push(id);
-    else await dropPing(ctx, guild, id, type);
+    else await setPings(ctx, guild, id, [type], null);
   }
   return kept;
 }
@@ -57,20 +58,19 @@ export async function stillStaff(ctx: Ctx, core: TicketsCore, guild: string, ids
 export async function rolePing(ctx: Ctx, guild: string, s: TicketSettings): Promise<string> {
   if (!s.pingRole) return "";
   const role = (await ctx.discord.listRoles(guild).catch(() => [])).find(found => found.id === s.pingRole);
-  return role && !role.mentionable ? "" : roleMention(s.pingRole);
+  return role?.mentionable === false ? "" : roleMention(s.pingRole);
 }
 
 /** Tell staff about a ticket: under its staff card in the staff channel, else (none, or it refuses) in the ticket. */
-export async function notify(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket, inStaff: Message, inTicket: Message, purpose = "remind"): Promise<void> {
-  if (t.staff_channel_id && (await core.post({ guild, channel: t.staff_channel_id, purpose }, inStaff)).ok) return;
-  await sendIn(ctx, core, guild, t, inTicket);
+export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, inStaff: Message, inTicket: Message = inStaff, purpose = "remind"): Promise<void> {
+  if (t.staff_channel_id && (await core.post({ guild: t.guild_id, channel: t.staff_channel_id, purpose }, inStaff)).ok) return;
+  await sendIn(ctx, core, t, inTicket);
 }
 
-/** Ping the people on a ticket that needs a person (the AI handed off, the member asked for one). */
-export async function pingStaff(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket, inTicket: string = TEXT.needsPerson): Promise<void> {
-  const people = mentions(t.pinged, await rolePing(ctx, guild, await core.settings(guild)));
-  const values = { people, type: typeName(t), number: t.number };
-  await notify(ctx, core, guild, t, { content: fill(TEXT.needsPerson, values), components: [joinClaimRow(t.number)] }, fill(inTicket, values), "staff");
+/** Ping a ticket's people (and the Ping a role role): the AI handed off, the member asked for a person. */
+export async function pingStaff(ctx: Ctx, core: TicketsCore, t: Ticket, inTicket: string = TEXT.needsPerson): Promise<void> {
+  const values = { people: mentions(t.pinged, await rolePing(ctx, t.guild_id, await core.settings(t.guild_id))), type: typeName(t), number: t.number };
+  await notify(ctx, core, t, { content: fill(TEXT.needsPerson, values), components: [joinClaimRow(t.number)] }, fill(inTicket, values), "staff");
 }
 
 /** Into a ticket's thread (unarchived first: Discord adds nobody to an archived one) or channel. */
@@ -79,193 +79,164 @@ export async function addToTicket(ctx: Ctx, t: Ticket, user: string, fresh = fal
   await ctx.discord.addMember(t.channel_id, user);
 }
 
-/** A staff click's ticket check: open, and theirs to handle. False once it has said why not. */
-async function mayHandle(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket, refusal: string = TEXT.onlyStaff): Promise<boolean> {
-  if (!(await isTicketStaff(ctx, core, event.guild!, event.user.id, t.type))) await ctx.reply(privately(refusal));
-  else if (t.status !== "open") await ctx.reply(privately(TEXT.ticketClosed));
-  else return true;
-  return false;
-}
-
-/** A private answer; on someone's first Join or Claim it also offers Ping me, once per person. */
-async function answerWithOffer(ctx: Ctx, guild: string, user: string, type: string, text: string | null): Promise<void> {
-  if ((await pingRows(ctx, guild, user)).length) {
-    if (text) await ctx.reply(privately(text));
-    return;
-  }
+/** A private answer; with Ping me offered on someone's first Join or Claim (once per person). */
+async function answerWithOffer(ctx: Ctx, guild: string, user: string, type: string, text: string): Promise<void> {
+  if ((await pingRows(ctx, guild, user)).length) return text ? tell(ctx, text) : undefined;
   await setPings(ctx, guild, user, [type], false, true);
-  await ctx.reply(card({ text: [text ?? "", TEXT.offerPing], rows: [{ type: "row", components: [pingMeButton("secondary")] }], ephemeral: true }));
+  await ctx.reply(card({ text: [text, TEXT.offerPing], rows: [row(pingMeButton("secondary"))], ephemeral: true }));
 }
 
-/** Staff in a thread they joined, claimed or were added to: kept so Join knows. */
-async function noteJoined(ctx: Ctx, guild: string, t: Ticket, user: string): Promise<void> {
-  if (t.joined.includes(user)) return;
-  t.joined = [...t.joined, user];
-  await updateTicket(ctx, guild, t.number, { joined: t.joined });
-}
-
-export async function join(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t, TEXT.onlyStaffJoin))) return;
-  const guild = event.guild!, user = event.user.id, where = { channel: channelMention(t.channel_id) };
-  const roles = (await core.member(guild, user))?.roles ?? [];
-  let said: string;
-  if (t.kind === "channel" && hasAnyRole(roles, handlersOf(await core.settings(guild), t.type))) said = fill(TEXT.canSee, where);
-  else if (t.joined.includes(user)) said = fill(TEXT.alreadyIn, where);
-  else {
-    try { await addToTicket(ctx, t, user); } catch (error) { return void (await ctx.reply(privately(fill(TEXT.cantAddOther, { why: errorText(error) })))); }
-    await noteJoined(ctx, guild, t, user);
-    said = fill(TEXT.joined, where);
+/** Let a staff member into a ticket's thread or channel, kept in `joined` so Join knows. Discord's refusal, or "". */
+async function letIn(ctx: Ctx, t: Ticket, user: string): Promise<string> {
+  if (t.joined.includes(user)) return "";
+  try {
+    await addToTicket(ctx, t, user);
+  } catch (error) {
+    return errorText(error);
   }
-  await answerWithOffer(ctx, guild, user, t.type, said);
+  await save(ctx, t, { joined: [...t.joined, user] });
+  return "";
 }
+
+export const join: Action = async (event, ctx, core, t) => {
+  const user = event.user.id, where = { channel: channelMention(t.channel_id) };
+  const roles = (await core.member(t.guild_id, user))?.roles ?? [];
+  let said = fill(TEXT.alreadyIn, where);
+  if (t.kind === "channel" && hasAnyRole(roles, handlersOf(await core.settings(t.guild_id), t.type))) said = fill(TEXT.canSee, where);
+  else if (!t.joined.includes(user)) {
+    const refused = await letIn(ctx, t, user);
+    said = refused ? fill(TEXT.cantAddOther, { why: refused }) : fill(TEXT.joined, where);
+  }
+  await answerWithOffer(ctx, t.guild_id, user, t.type, said);
+};
 
 /** CLAIM_LOCKS: a claimed channel ticket is read-only for the other handlers; `claimer` null opens it to them again. */
-async function lockClaim(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket, claimer: string | null): Promise<void> {
+async function lockClaim(ctx: Ctx, core: TicketsCore, t: Ticket, claimer: string | null): Promise<void> {
   if (!CLAIM_LOCKS || t.kind !== "channel") return;
   const perms: ChannelPermissions = claimer ? { allow: ["view", "history"], deny: ["send"] } : { allow: ["view", "send", "history"] };
-  for (const role of handlersOf(await core.settings(guild), t.type)) await ctx.discord.setPermissions(t.channel_id, { role }, perms).catch(() => undefined);
+  for (const role of handlersOf(await core.settings(t.guild_id), t.type)) await ctx.discord.setPermissions(t.channel_id, { role }, perms).catch(() => undefined);
   if (claimer) await ctx.discord.setPermissions(t.channel_id, { user: claimer }, { allow: ["view", "send", "history"] }).catch(() => undefined);
 }
 
-/** Claim, from the welcome card or the staff card: a conditional update, so two claims can't both win. */
-export async function claim(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t, TEXT.onlyStaffClaim))) return;
-  const guild = event.guild!, user = event.user.id;
-  if (t.claimed_by === user) return void (await ctx.reply(privately(TEXT.yours)));
-  const won = !t.claimed_by && (await updateTicket(ctx, guild, t.number, { claimed_by: user }, "unclaimed"));
-  if (!won) {
-    const holder = t.claimed_by || (await openTicketIn(ctx, guild, t.channel_id))?.claimed_by || user;
-    await ctx.reply(card({ text: fill(TEXT.hasIt, { staff: userMention(holder) }), ephemeral: true, rows: [{ type: "row", components: [{ type: "button", customId: `tickets:take:${t.number}`, label: TEXT.takeOver, style: "secondary" }] }] }));
-    return;
-  }
-  await haveIt(ctx, core, guild, t, user);
-  await answerWithOffer(ctx, guild, user, t.type, null);
+/** Someone has the ticket now: in its thread, both cards say so, and the member is told. */
+async function haveIt(ctx: Ctx, core: TicketsCore, t: Ticket, user: string): Promise<void> {
+  if (t.kind === "thread") await letIn(ctx, t, user);
+  await lockClaim(ctx, core, t, user);
+  await refreshCards(ctx, core, t);
+  await sendIn(ctx, core, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: userMention(user) }));
 }
 
-/** Someone has the ticket now: in its thread, both cards say so, and the member is told. */
-async function haveIt(ctx: Ctx, core: TicketsCore, guild: string, t: Ticket, user: string): Promise<void> {
-  t.claimed_by = user;
-  if (t.kind === "thread" && !t.joined.includes(user)) {
-    await addToTicket(ctx, t, user).then(() => noteJoined(ctx, guild, t, user), error => core.log(`ticket #${t.number}: couldn't add the claimer: ${errorText(error)}`));
+/** Claim, from either card: a conditional write, so two claims can't both win; the loser may take it over. */
+export const claim: Action = async (event, ctx, core, t) => {
+  const user = event.user.id;
+  if (t.claimed_by === user) return tell(ctx, TEXT.yours);
+  if (t.claimed_by || !(await save(ctx, t, { claimed_by: user }, "unclaimed"))) {
+    const holder = t.claimed_by || (await ticketIn(ctx, t.guild_id, t.channel_id))?.claimed_by || user;
+    const take = row(button(`tickets:take:${t.number}`, TEXT.takeOver));
+    return void (await ctx.reply(card({ text: fill(TEXT.hasIt, { staff: userMention(holder) }), rows: [take], ephemeral: true })));
   }
-  await lockClaim(ctx, core, guild, t, user);
-  await refreshCards(ctx, core, guild, t);
-  await sendIn(ctx, core, guild, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: userMention(user) }));
-}
+  await haveIt(ctx, core, t, user);
+  await answerWithOffer(ctx, t.guild_id, user, t.type, "");
+};
 
 /** Take it over: the presser becomes the claimer, and the one before is told under the staff card. */
-export async function take(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t))) return;
-  const guild = event.guild!, user = event.user.id, before = t.claimed_by;
-  await updateTicket(ctx, guild, t.number, { claimed_by: user });
-  await haveIt(ctx, core, guild, t, user);
+export const take: Action = async (event, ctx, core, t) => {
+  const user = event.user.id, before = t.claimed_by;
+  await save(ctx, t, { claimed_by: user });
+  await haveIt(ctx, core, t, user);
   if (before && before !== user && t.staff_channel_id) {
-    await core.post({ guild, channel: t.staff_channel_id, purpose: "staff" }, fill(TEXT.tookOver, { old: userMention(before), staff: userMention(user), type: typeName(t), number: t.number }));
+    const said = fill(TEXT.tookOver, { old: userMention(before), staff: userMention(user), type: typeName(t), number: t.number });
+    await core.post({ guild: t.guild_id, channel: t.staff_channel_id, purpose: "staff" }, said);
   }
-  await ctx.reply(privately(TEXT.yours));
-}
+  await tell(ctx, TEXT.yours);
+};
 
-export async function unclaim(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t))) return;
-  t.claimed_by = "";
-  await updateTicket(ctx, event.guild!, t.number, { claimed_by: "" });
-  await lockClaim(ctx, core, event.guild!, t, null);
-  await refreshCards(ctx, core, event.guild!, t);
-  await ctx.reply(privately(TEXT.unclaimed));
-}
+export const unclaim: Action = async (event, ctx, core, t) => {
+  await save(ctx, t, { claimed_by: "" });
+  await lockClaim(ctx, core, t, null);
+  await refreshCards(ctx, core, t);
+  await tell(ctx, TEXT.unclaimed);
+};
 
 /** A staff note (the Note form): on the staff card and in the transcript, never shown to the member. */
-export async function note(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t))) return;
+export const note: Action = async (event, ctx, core, t) => {
   const text = fitText((event.fields?.note ?? "").trim(), 1000);
   if (!text) return;
-  t.notes = [...t.notes, { by: event.user.id, name: event.user.name, at: Date.now(), text }];
-  await updateTicket(ctx, event.guild!, t.number, { notes: t.notes });
-  await refreshCards(ctx, core, event.guild!, t);
-  await ctx.reply(privately(TEXT.noteSaved));
-}
+  await save(ctx, t, { notes: [...t.notes, { by: event.user.id, name: event.user.name, at: Date.now(), text }] });
+  await refreshCards(ctx, core, t);
+  await tell(ctx, TEXT.noteSaved);
+};
 
 /** Priority, from the staff card's select: staff's choice sticks (a later triage leaves it), and reminders follow it. */
-export async function prioritize(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
+export const prioritize: Action = async (event, ctx, core, t) => {
   const priority = Number(event.values?.[0]);
-  if (!Number.isInteger(priority) || !PRIORITIES[priority] || !(await mayHandle(event, ctx, core, t))) return;
-  Object.assign(t, { priority, priority_by: "staff" });
-  await updateTicket(ctx, event.guild!, t.number, { priority, priority_by: "staff" });
-  await refreshCards(ctx, core, event.guild!, t);
-  await setCheck(ctx, core, event.guild!, t);
+  if (!PRIORITIES[priority]) return;
+  await save(ctx, t, { priority, priority_by: "staff" });
+  await refreshCards(ctx, core, t);
+  await setCheck(ctx, core, t);
+};
+
+/** Move's private card: a select of the other types, each with who handles it. */
+async function moveCard(ctx: Ctx, s: TicketSettings, t: Ticket): Promise<void> {
+  const roles = await ctx.discord.listRoles(t.guild_id).catch(() => []);
+  const team = (type: string) => joinList(handlersOf(s, type).map(id => roles.find(role => role.id === id)?.name ?? "").filter(Boolean)) || TEXT.ticketStaff;
+  const options = TICKET_TYPES.filter(type => type.id !== t.type).slice(0, 25)
+    .map(type => ({ label: fitText(`${type.emoji} ${type.name}`, 100), value: type.id, description: fitText(team(type.id), 100) }));
+  const select = row({ type: "select", customId: `tickets:move:${t.number}`, placeholder: TEXT.movePick, options });
+  await ctx.reply(card({ title: fill(TEXT.moveTitle, { number: t.number }), rows: [select], ephemeral: true }));
 }
 
-/** Move: the button shows a private select of the other types; picking one moves the ticket there. */
-export async function move(event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  if (!(await mayHandle(event, ctx, core, t))) return;
-  const guild = event.guild!;
-  const s = await core.settings(guild);
+/** Move to another type: renamed (once in 10 minutes), its permissions and claim to the new team, the new pinged told. */
+export const move: Action = async (event, ctx, core, t) => {
+  const s = await core.settings(t.guild_id);
   const to = typeOf(event.values?.[0] ?? "");
-  if (!to) {
-    const roles = await ctx.discord.listRoles(guild).catch(() => []);
-    const team = (type: string) => joinList(handlersOf(s, type).map(id => roles.find(role => role.id === id)?.name ?? "").filter(Boolean)) || TEXT.ticketStaff;
-    await ctx.reply(card({
-      title: fill(TEXT.moveTitle, { number: t.number }), ephemeral: true,
-      rows: [{ type: "row", components: [{ type: "select", customId: `tickets:move:${t.number}`, placeholder: TEXT.movePick,
-        options: TICKET_TYPES.filter(type => type.id !== t.type).slice(0, 25).map(type => ({ label: fitText(`${type.emoji} ${type.name}`, 100), value: type.id, description: fitText(team(type.id), 100) })) }] }],
-    }));
-    return;
-  }
+  if (!to) return moveCard(ctx, s, t);
   if (to.id === t.type) return;
   const old = typeName(t), oldHandlers = handlersOf(s, t.type), now = Date.now();
+  // Discord allows two renames in 10 minutes, and the bot renames only here.
   const rename = now - t.renamed_at > 10 * 60_000;
-  const keepClaim = !!t.claimed_by && (await isTicketStaff(ctx, core, guild, t.claimed_by, to.id));
-  const { ids } = await pingedFor(ctx, guild, to.id, !!t.staff_channel_id);
-  Object.assign(t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: keepClaim ? t.claimed_by : "", ...(rename ? { renamed_at: now } : {}) });
-  await updateTicket(ctx, guild, t.number, { type: t.type, type_name: t.type_name, pinged: ids, claimed_by: t.claimed_by, renamed_at: t.renamed_at });
+  const claimed = t.claimed_by && (await isTicketStaff(ctx, core, t.guild_id, t.claimed_by, to.id)) ? t.claimed_by : "";
+  const { ids } = await pingedFor(ctx, t.guild_id, to.id, !!t.staff_channel_id);
+  await save(ctx, t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: claimed, renamed_at: rename ? now : t.renamed_at });
   const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
-  if (rename) {
-    await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name }))
-      .catch(error => core.log(`ticket #${t.number}: not renamed: ${errorText(error)}`));
-  }
+  if (rename) await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).catch(() => undefined);
   if (t.kind === "channel") {
     for (const role of oldHandlers) await ctx.discord.setPermissions(t.channel_id, { role }, null).catch(() => undefined);
     for (const role of handlersOf(s, to.id)) await ctx.discord.setPermissions(t.channel_id, { role }, { allow: ["view", "send", "history"] }).catch(() => undefined);
   }
-  await sendIn(ctx, core, guild, t, fill(TEXT.moved, { type: to.name }));
-  await refreshCards(ctx, core, guild, t);
-  const ping = fill(TEXT.movedPing, { old, number: t.number, type: to.name, people: mentions(ids, await rolePing(ctx, guild, s)) });
-  await notify(ctx, core, guild, t, ping, ping, "staff");
-  await ctx.reply(privately(rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName));
-}
+  await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
+  await refreshCards(ctx, core, t);
+  const people = mentions(ids, await rolePing(ctx, t.guild_id, s));
+  await notify(ctx, core, t, fill(TEXT.movedPing, { old, number: t.number, type: to.name, people }), undefined, "staff");
+  await tell(ctx, rename ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);
+};
 
 /** `/ticket add-member` and `remove-member`, in a ticket: staff (and the opener with MEMBERS_MAY_ADD). */
 export async function memberCommand(event: CommandEvent, ctx: Ctx, core: TicketsCore): Promise<void> {
-  const guild = event.guild;
-  const t = guild ? await openTicketIn(ctx, guild, event.channel) : null;
-  const user = String(event.options.member ?? "");
-  if (!guild || !t) return void (await ctx.reply(privately(TEXT.outside)));
-  const may = (MEMBERS_MAY_ADD && event.user.id === t.opener_id) || (await isTicketStaff(ctx, core, guild, event.user.id, t.type));
-  if (!may) return void (await ctx.reply(privately(TEXT.onlyStaff)));
-  if (event.resolved?.users?.[user]?.bot) return void (await ctx.reply(privately(TEXT.botMember)));
-  const adding = event.name === "add-member";
-  if (!adding && user === t.opener_id) return void (await ctx.reply(privately(TEXT.isOpener)));
+  const user = String(event.options.member ?? ""), adding = event.name === "add-member";
+  const t = event.guild ? await ticketIn(ctx, event.guild, event.channel, true) : null;
+  if (!t) return tell(ctx, TEXT.outside);
+  const may = (MEMBERS_MAY_ADD && event.user.id === t.opener_id) || (await isTicketStaff(ctx, core, t.guild_id, event.user.id, t.type));
+  if (!may) return tell(ctx, TEXT.onlyStaff);
+  if (event.resolved?.users?.[user]?.bot) return tell(ctx, TEXT.botMember);
+  if (!adding && user === t.opener_id) return tell(ctx, TEXT.isOpener);
   try {
-    if (adding) await addToTicket(ctx, t, user);
-    else await ctx.discord.removeMember(t.channel_id, user);
+    await (adding ? addToTicket(ctx, t, user) : ctx.discord.removeMember(t.channel_id, user));
   } catch (error) {
-    const said = adding && t.kind === "thread" ? fill(TEXT.cantAdd, { user: userMention(user), channel: channelMention(t.parent_id) }) : fill(TEXT.cantAddOther, { why: errorText(error) });
-    return void (await ctx.reply(privately(said)));
+    const thread = adding && t.kind === "thread";
+    return tell(ctx, thread ? fill(TEXT.cantAdd, { user: userMention(user), channel: channelMention(t.parent_id) }) : fill(TEXT.cantAddOther, { why: errorText(error) }));
   }
   const members = adding ? [...new Set([...t.members, user])] : t.members.filter(id => id !== user);
-  await updateTicket(ctx, guild, t.number, { members, joined: t.joined.filter(id => id !== user) });
+  await save(ctx, t, { members, joined: t.joined.filter(id => id !== user) });
   await ctx.reply(fill(adding ? TEXT.added : TEXT.removed, { user: userMention(user), by: userMention(event.user.id) }));
 }
 
-/**
- * Ping me: the presser's pings on (or off) for every type they handle now. On the queue card it edits the card
- * (`tickets:pingme:q`); elsewhere it answers privately.
- */
+/** Ping me: the presser's pings on (or off) for every type they handle now. What to tell them. */
 export async function pingMe(event: InteractionEvent, ctx: Ctx, core: TicketsCore): Promise<string> {
   const guild = event.guild!, user = event.user.id;
   const types = await typesHandled(ctx, core, guild, user);
   if (!types.length) return TEXT.noTypes;
-  const on = (await pingRows(ctx, guild, user)).some(row => row.on === 1 && types.includes(row.type));
+  const on = (await pingRows(ctx, guild, user)).some(found => found.on === 1 && types.includes(found.type));
   await setPings(ctx, guild, user, types, !on);
   const names = (ids: readonly string[]) => joinList(ids.map(id => typeOf(id)?.name ?? id));
   if (!on) return fill(TEXT.pingOn, { types: names(types) });
