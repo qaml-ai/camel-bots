@@ -30,7 +30,7 @@ import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from
 import { zip } from "./zip.ts";
 import { AUDIT_ACTIONS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
+import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
@@ -99,6 +99,7 @@ export interface PreviewInput {
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
+  /** command: its name, or its group and name as typed after the bot's (`giveaway create`); a command's form: its customId so. */
   command?: string;
   options?: Record<string, string | number | boolean>;
   customId?: string;
@@ -334,9 +335,22 @@ export function previewComponents(actions: readonly PreviewAction[]): Array<{ cu
   return [];
 }
 
+/**
+ * The command a preview names: by its group and name as typed after the bot's (`giveaway create`), or by its name
+ * alone when no other command has it (the ungrouped one when one is). Throws when the name is several groups'.
+ */
+export function previewCommand(manifest: Pick<BotManifest, "commands">, named: string): NonNullable<BotManifest["commands"]>[number] | undefined {
+  const [first = "", second] = named.trim().split(/\s+/);
+  if (second !== undefined) return findCommand(manifest.commands, second, first);
+  const found = findCommand(manifest.commands, first, undefined, true);
+  const groups = (manifest.commands ?? []).filter(entry => entry.name === first && entry.group !== undefined).map(entry => commandPath(entry));
+  if (!found && groups.length > 1) throw badRequest(`/${first} is in more than one group (${groups.map(path => `/${path}`).join(", ")}): name it with its group, as "${groups[0]}"`);
+  return found;
+}
+
 function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: string): string {
-  const command = manifest.commands?.find(entry => entry.name === customId);
-  const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name);
+  const command = previewCommand(manifest, customId);
+  const forms = (manifest.commands ?? []).filter(entry => entry.modal).map(entry => commandPath(entry));
   const modals = Object.keys(manifest.modals ?? {});
   return [
     command ? `/${customId} has no form: run it with kind command.` : `No command is named "${customId}", so it has no form.`,
@@ -1110,7 +1124,7 @@ export class Bots {
     // The commands people gain and lose, by the manifests' names: none said when either manifest can't be read.
     const commands = { added: [] as string[], removed: [] as string[] };
     if (bundled?.ok && released !== undefined) {
-      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => command.name));
+      const [now, before] = [bundled.manifest, released].map(manifest => (manifest?.commands ?? []).map(command => commandPath(command)));
       commands.added = now.filter(name => !before.includes(name));
       commands.removed = before.filter(name => !now.includes(name));
     }
@@ -1354,7 +1368,7 @@ export class Bots {
       request = { kind: "command", command, options: values, ...(files.length ? { attachments: files } : {}), ...where };
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
-        const spec = bundled.manifest.commands?.find(entry => entry.name === command);
+        const spec = previewCommand(bundled.manifest, command);
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: "0" }) : [];
@@ -1374,7 +1388,7 @@ export class Bots {
         const named = previewMentions(spec, values, base.user, made);
         const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
         return {
-          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          ...base, kind: "command", name: spec?.name ?? command, ...(spec?.group ? { group: spec.group } : {}), options, ...(named.resolved ? { resolved: named.resolved } : {}),
           interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
         };
       };
@@ -1510,15 +1524,15 @@ export class Bots {
           ...(uploads.length ? { attachments: uploads } : {}), ...where,
         };
         event = bundled => {
-          const spec = modal ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const spec = modal ? undefined : previewCommand(bundled.manifest, customId);
           const form = modal ? bundled.manifest.modals?.[modal] : spec && commandModal(bundled.manifest, spec.modal);
           if (!form) throw badRequest(modal ? `The manifest has no modal "${modal}"` : noForm(bundled.manifest, customId));
           // A command's form is checked again on submit, as live: whoever may not use the command is refused.
           if (spec) refuse(spec, customId);
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
-            // A select's form carries what was chosen, as live.
-            ...base, kind: "interaction", customId, ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            // A select's form carries what was chosen, as live; a command's, the command's name and group.
+            ...base, kind: "interaction", customId: spec?.name ?? customId, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -1536,12 +1550,12 @@ export class Bots {
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
         event = bundled => {
           // A command's name with no values: its form, submitted empty (previewForm says what it needs, if anything).
-          const spec = input.messageId ? undefined : bundled.manifest.commands?.find(entry => entry.name === customId);
+          const spec = input.messageId ? undefined : previewCommand(bundled.manifest, customId);
           const form = spec && commandModal(bundled.manifest, spec.modal);
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId, ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: spec!.name, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -1685,8 +1699,8 @@ export class Bots {
       ]);
       const components = rows.map(row => previewComponents(row.actions)).find(found => found.length) ?? [];
       return {
-        commands: (manifest.commands ?? []).map(entry => entry.name),
-        forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => entry.name),
+        commands: (manifest.commands ?? []).map(entry => commandPath(entry)),
+        forms: (manifest.commands ?? []).filter(entry => entry.modal).map(entry => commandPath(entry)),
         schedules: [...new Set([...set.map(entry => entry.name), ...(manifest.schedules ?? []).map(entry => entry.name)])],
         components,
       };
@@ -1964,7 +1978,7 @@ export class Bots {
     const paths = Object.keys(sources).sort();
     const manifest = {
       bot, name: row.name, version, createdAt: iso(row.created_at), releasedBy: row.released_by_name ?? null, rolledBackFrom: row.rolled_back_from,
-      entry: ENTRY, commands: (row.manifest.commands ?? []).map((command: { name: string }) => command.name),
+      entry: ENTRY, commands: (row.manifest.commands ?? []).map((command: { name: string; group?: string }) => commandPath(command)),
       schedules: (row.manifest.schedules ?? []).map((schedule: { name: string }) => schedule.name), sourceHash: row.source_hash, files: paths,
     };
     return {
@@ -2499,6 +2513,6 @@ function versionView(row: { version: number; created_at: Date; manifest: BotMani
     version: row.version, createdAt: iso(row.created_at), released: row.released,
     releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
     hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
-    manifest: { commands: (row.manifest.commands ?? []).map(command => command.name), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
+    manifest: { commands: (row.manifest.commands ?? []).map(command => commandPath(command)), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
   };
 }

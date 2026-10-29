@@ -4,6 +4,7 @@ import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
+import { commandPath } from "../discord/commands.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -117,7 +118,7 @@ export async function users(db: Db, limit = 100) {
 export function manifestSummary(manifest: BotManifest | null) {
   if (!manifest) return null;
   return {
-    commands: (manifest.commands ?? []).map(command => command.name),
+    commands: (manifest.commands ?? []).map(command => commandPath(command)),
     schedules: (manifest.schedules ?? []).map(schedule => `${schedule.name} (${schedule.every})`),
     agents: Object.keys(manifest.agents ?? {}),
     tools: (manifest.tools ?? []).map(tool => tool.name),

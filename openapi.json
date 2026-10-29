@@ -4683,9 +4683,9 @@
             "maxLength": 4000
           },
           "command": {
-            "description": "command: the subcommand's name",
+            "description": "command: the command's name, or its group and name (\"giveaway create\"); a command's form: customId so",
             "type": "string",
-            "maxLength": 32
+            "maxLength": 65
           },
           "options": {
             "description": "command: its options",

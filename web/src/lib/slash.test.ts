@@ -136,3 +136,17 @@ describe("grouped commands (#468), as Discord takes them: /<group> <command>", (
     expect(enterPicks("/dice init next", suggest("/init next", grouped), 0, "dice")).toBe(false);
   });
 });
+
+describe("two groups with a command of one name (/giveaway create, /ember create)", () => {
+  const shared: CommandSpec[] = [
+    { name: "create", description: "Start a giveaway", group: "giveaway", options: [{ name: "prize", description: "Prize", type: "string", required: true }] },
+    { name: "create", description: "Light an ember", group: "ember" },
+  ];
+
+  it("runs each by its group, and won't guess between them by name alone", () => {
+    expect(parseSlash("/giveaway create prize:hat", shared)).toMatchObject({ command: { group: "giveaway" }, options: { prize: "hat" }, problems: [] });
+    expect(parseSlash("/ember create", shared)).toMatchObject({ command: { group: "ember" }, problems: [] });
+    expect(parseSlash("/create", shared)).toMatchObject({ command: null, name: "create" });
+    expect(suggest("/cre", shared).map((s) => (s.kind === "command" ? `${s.command.group} ${s.command.name}` : ""))).toEqual(["giveaway create", "ember create"]);
+  });
+});

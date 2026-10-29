@@ -78,6 +78,8 @@ declare module "camel-bots" {
   export interface CommandEvent extends EventBase {
     kind: "command";
     name: string;
+    /** Its group, when in one: `/giveaway create` and `/ember create` are both `name` "create". */
+    group?: string;
     /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe, ctx.ai and ctx.images take it as any attachment). */
     options: Record<string, string | number | boolean | Attachment>;
     /** Who and what its user, role, mentionable and channel options name (their values are ids); a mentionable's id is in `users` or `roles`. */
@@ -99,6 +101,8 @@ declare module "camel-bots" {
     kind: "interaction";
     /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
     customId: string;
+    /** A grouped command's form, submitted: its group. */
+    group?: string;
     /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names; a form a select opened: what was chosen. */
     values?: string[];
     /** A form's submit: the name of the manifest modal its button or select opened. */
@@ -1169,7 +1173,7 @@ declare module "camel-bots" {
     options?: CommandOption[];
     /**
      * Put it under a group: `/<bot> mod ban` on the shared camel app (`/mod ban` on an own app). 25 commands and groups
-     * at the top, 25 in a group, 100 in all; names stay unique across groups (`event.name` is `ban`).
+     * at the top, 25 in a group, 100 in all; groups may share command names (`event.name` "ban", `event.group` "mod").
      */
     group?: string;
     /** Answer privately: only the user who ran it sees the replies. */

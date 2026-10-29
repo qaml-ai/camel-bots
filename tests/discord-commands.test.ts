@@ -2,7 +2,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_PERMISSIONS, type BotManifest } from "../src/types.ts";
 import {
-  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel,
+  COMMAND_PERMISSION_BITS, CommandRegistrar, commandPath, findCommand, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel,
 } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
@@ -257,7 +257,9 @@ test("groups: /<bot> <group> <command> on the shared app and /<group> <command> 
   assert.match(manifestProblems({ commands: many(26, "a") }).join(), /group a has 26 commands; a group takes 25/);
   assert.match(manifestProblems({ commands: [{ name: "mod", description: "d" }, { name: "ban", description: "d", group: "mod" }] }).join(), /mod is both a command and a group/);
   assert.match(manifestProblems({ commands: [{ name: "ban", description: "d", group: "Mod" }] }).join(), /the group must be/);
-  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "h" }] }).error!.issues[0]!.message, /unique, in groups too/);
+  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "g" }] }).error!.issues[0]!.message, /can't share a name/);
+  assert.match(BotManifestSchema.safeParse({ commands: [{ name: "x", description: "d" }, { name: "x", description: "d" }] }).error!.issues[0]!.message, /can't share a name/);
+  assert.match(manifestProblems({ commands: [{ name: "x", description: "d", group: "g" }, { name: "x", description: "d", group: "g" }] }).join(), /\/g x is used twice/);
   assert.match(BotManifestSchema.safeParse({ commands: many(26) }).error!.issues.map((i) => i.message).join(), /put some commands in a group/);
 
   const mod: BotManifest = { commands: [
@@ -445,3 +447,33 @@ test("a bot bound before camel joined its server gets its commands when camel jo
   await guildCreate(Date.now() - 1000);
   assert.deepEqual([...registered.values()].map(c => c.name), ["mochi"]);
 });
+
+test("two groups may each have a command of the same name (/giveaway create, /ember create), as on Discord; its modal id names the group", () => {
+  const manifest: BotManifest = { commands: [
+    { name: "create", description: "Start a giveaway", group: "giveaway", options: [{ name: "prize", description: "Prize", type: "string", required: true }] },
+    { name: "create", description: "Light an ember", group: "ember", modal: { title: "Ember", fields: [{ id: "name", label: "Name" }] } },
+    { name: "end", description: "End it", group: "giveaway" },
+    { name: "create", description: "Make anything" },
+  ] };
+  assert.deepEqual(manifestProblems(manifest), []);
+  assert.equal(BotManifestSchema.safeParse(manifest).success, true);
+  const shared = botCommand({ id: "fete1", name: "fete" }, manifest)!;
+  assert.deepEqual(shared.options.map((o) => [o.type, o.name, o.options?.map((x) => x.name)]), [[2, "giveaway", ["create", "end"]], [2, "ember", ["create"]], [1, "create", []]]);
+  const own = appCommands({ id: "fete1", name: "fete" }, manifest);
+  assert.deepEqual(own.map((c) => [c.name, c.options.map((o) => o.name)]), [["giveaway", ["create", "end"]], ["ember", ["create"]], ["create", []]]);
+  // Read back with its group; the lookup takes group and name.
+  assert.deepEqual(readSubcommand([{ type: 2, name: "ember", options: [{ type: 1, name: "create", options: [] }] }]), { name: "create", group: "ember", options: {} });
+  assert.equal(findCommand(manifest.commands, "create", "ember")!.description, "Light an ember");
+  assert.equal(findCommand(manifest.commands, "create", "giveaway")!.description, "Start a giveaway");
+  assert.equal(findCommand(manifest.commands, "create")!.description, "Make anything");
+  assert.equal(findCommand(manifest.commands, "end"), undefined, "a grouped command by name alone only where lenient");
+  assert.equal(findCommand(manifest.commands, "end", undefined, true)!.group, "giveaway");
+  assert.equal(findCommand(manifest.commands!.slice(0, 2), "create", undefined, true), undefined, "two groups' create: which one isn't guessed");
+  assert.deepEqual(manifest.commands!.map(commandPath), ["giveaway create", "ember create", "giveaway end", "create"]);
+  // A grouped command's form id carries its group; one without (opened before) still reads.
+  assert.equal(modalCustomId("b0123456789abcdef", "create", "ember"), "m:b0123456789abcdef:ember:create");
+  assert.deepEqual(parseModalCustomId("m:b0123456789abcdef:ember:create"), { bot: "b0123456789abcdef", command: "create", group: "ember" });
+  assert.deepEqual(parseModalCustomId("m:b0123456789abcdef:create"), { bot: "b0123456789abcdef", command: "create" });
+  assert.ok(modalCustomId("b0123456789abcdef", "x".repeat(32), "y".repeat(32)).length <= 100, "within Discord's 100 characters");
+});
+

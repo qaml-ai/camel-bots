@@ -312,7 +312,7 @@ const isFile = (value: unknown) => !!value && typeof value === "object" && "size
 /**
  * A captured event's input as its bot's owner and their agents may see it (the `failures` tool;
  * docs/operations/data-handling.md): what the bot was asked, never who asked or what a message said.
- * - a command: its name and options (an attachment option as its file's name, type and size);
+ * - a command: its group and name (`giveaway create`) and options (an attachment option as its file's name, type and size);
  * - a button, select or form: its customId, the values chosen, the form's fields and choices, files as metadata;
  * - a schedule: its name and data; a reaction: its emoji; a member event: its action;
  * - a message (or an edit): its length, whether it mentioned the bot, came from a bot or replied, and its attachments'
@@ -326,10 +326,10 @@ export function safeInput(payload: Json): Record<string, Json> {
   if ("truncated" in event) return { kind: event.kind ?? null, truncated: true };
   switch (event.kind) {
     case "command":
-      return { kind: "command", command: event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
+      return { kind: "command", command: event.group ? `${event.group} ${event.name}` : event.name, options: Object.fromEntries(Object.entries(event.options ?? {}).map(([key, value]) => [key, isFile(value) ? fileMeta(value) : value as Json])) };
     case "interaction":
       return {
-        kind: "interaction", customId: event.customId ?? null,
+        kind: "interaction", customId: event.group && event.customId ? `${event.group} ${event.customId}` : event.customId ?? null,
         ...(event.values ? { values: event.values } : {}), ...(event.modal ? { modal: event.modal } : {}), ...(event.fields ? { fields: event.fields } : {}),
         ...(event.selected ? { selected: event.selected } : {}), ...(event.checked ? { checked: event.checked } : {}),
         ...(event.files ? { files: Object.fromEntries(Object.entries(event.files as Record<string, unknown[]>).map(([key, files]) => [key, (files ?? []).map(fileMeta)])) } : {}),

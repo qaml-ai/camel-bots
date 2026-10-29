@@ -162,12 +162,13 @@ export function manifestProblems(manifest: BotManifest): string[] {
   const commands = manifest.commands ?? [];
   if (!Array.isArray(commands)) return ["commands must be an array"];
   problems.push(...commandLayoutProblems(commands));
-  const names = new Set<string>();
+  const paths = new Set<string>();
   for (const [i, command] of commands.entries()) {
     const at = `commands[${i}]${typeof command?.name === "string" ? ` (${command.name})` : ""}`;
+    // A command is its group and name: /giveaway create and /ember create are two, as on Discord.
     if (!isCommandName(command?.name)) problems.push(`${at}: the name must be ${COMMAND_NAME_RULE}`);
-    else if (names.has(command.name)) problems.push(`${at}: the name is used twice`);
-    else names.add(command.name);
+    else if (paths.has(commandPath(command))) problems.push(`${at}: /${commandPath(command)} is used twice`);
+    else paths.add(commandPath(command));
     if (typeof command?.description !== "string" || command.description.length < 1 || command.description.length > Limits.commandDescription) {
       problems.push(`${at}: the description must be 1-${Limits.commandDescription} characters`);
     }
@@ -254,16 +255,34 @@ export function manifestProblems(manifest: BotManifest): string[] {
   return problems;
 }
 
-/** The custom id of a manifest modal: `m:` so a bot's own component ids (`b:`) can never produce one. */
-export function modalCustomId(bot: string, command: string): string {
-  return `m:${bot}:${command}`;
+/** A command as people type it after the bot's: its group first when it has one (`giveaway create`). Its identity in a manifest. */
+export const commandPath = (command: { name: string; group?: string }) => command.group ? `${command.group} ${command.name}` : command.name;
+
+/**
+ * The command `name` names, and `group` when given (one with no group when it is undefined). Lenient where only a name
+ * is known (`lenient`: a form opened before commands could share a name, a preview's shorthand): the ungrouped command
+ * so named, else the only one.
+ */
+export function findCommand<C extends { name: string; group?: string }>(commands: readonly C[] | undefined, name: string, group?: string, lenient = false): C | undefined {
+  const named = (commands ?? []).filter((command) => command.name === name);
+  const exact = named.find((command) => command.group === group);
+  return exact ?? (lenient && group === undefined && named.length === 1 ? named[0] : undefined);
 }
 
-const MODAL_CUSTOM_ID = new RegExp(`^m:([A-Za-z0-9_-]{1,64}):([${COMMAND_NAME_CHARS}]{1,32})$`, "u");
+/**
+ * The custom id of a manifest modal: `m:` so a bot's own component ids (`b:`) can never produce one; a grouped
+ * command's has its group (`m:<bot>:<group>:<command>`), as two groups may have a command of the same name.
+ */
+export function modalCustomId(bot: string, command: string, group?: string): string {
+  return group === undefined ? `m:${bot}:${command}` : `m:${bot}:${group}:${command}`;
+}
 
-export function parseModalCustomId(customId: string): { bot: string; command: string } | null {
+const MODAL_CUSTOM_ID = new RegExp(`^m:([A-Za-z0-9_-]{1,64}):(?:([${COMMAND_NAME_CHARS}]{1,32}):)?([${COMMAND_NAME_CHARS}]{1,32})$`, "u");
+
+/** A modal's custom id read back: `group` when the id has one (a form opened before ids had it has none). */
+export function parseModalCustomId(customId: string): { bot: string; command: string; group?: string } | null {
   const m = MODAL_CUSTOM_ID.exec(customId);
-  return m ? { bot: m[1]!, command: m[2]! } : null;
+  return m ? { bot: m[1]!, command: m[3]!, ...(m[2] ? { group: m[2] } : {}) } : null;
 }
 
 function optionDef(option: ManifestOption): RawCommandOptionDef {

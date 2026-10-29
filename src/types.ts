@@ -63,6 +63,8 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
+  /** Its group's name when it is in one (`/giveaway create`): two groups may each have a command of the same name. */
+  group?: string;
   /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
   options: Record<string, string | number | boolean | Attachment>;
   /** Who and what its user, role, mentionable and channel options name (their values are ids). */
@@ -91,6 +93,8 @@ export interface InteractionEvent extends EventBase {
    * the command's name.
    */
   customId: string;
+  /** A grouped command's form, submitted: the command's group (`customId` is its name). */
+  group?: string;
   /**
    * A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. A form a
    * select opened: what was chosen there (ids unnamed).
@@ -835,7 +839,7 @@ export interface BotManifest {
     options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[]; channelTypes?: ChannelKind[] }>;
     /**
      * Under a group: `/<bot> <group> <name>` on the shared app, `/<group> <name>` on an own app (src/discord/commands.ts,
-     * COMMAND_LIMITS). Command names stay unique across groups, so an event's `name` names one.
+     * COMMAND_LIMITS). Two groups may each have a command of the same name: an event's `group` and `name` name one.
      */
     group?: string;
     /** Answer privately: only the user who ran the command sees the replies. */
@@ -859,7 +863,7 @@ export interface BotManifest {
     requires?: CommandPermission[];
     /**
      * Open this form instead of running the bot (a command with a modal has no options): its own, or one of `modals`
-     * by name. Its submit is an `InteractionEvent` with `customId` the command's name and the fields' values.
+     * by name. Its submit is an `InteractionEvent` with `customId` the command's name (`group` its group's) and the fields' values.
      */
     modal?: BotModal | string;
   }>;

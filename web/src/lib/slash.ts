@@ -61,7 +61,9 @@ function named(text: string, commands: CommandSpec[]): { command: CommandSpec | 
     const command = grouped.find((candidate) => candidate.name === second.toLowerCase()) ?? null;
     if (command || !commands.some((candidate) => !candidate.group && candidate.name === head)) return { command, name: `${head} ${second.toLowerCase()}`.trim(), rest };
   }
-  return { command: commands.find((candidate) => candidate.name === head) ?? null, name: head, rest: after };
+  // By name alone: the ungrouped command so named, else the only one (two groups' `create` need their group).
+  const same = commands.filter((candidate) => candidate.name === head);
+  return { command: same.find((candidate) => !candidate.group) ?? (same.length === 1 ? same[0] : null), name: head, rest: after };
 }
 
 /** An option given as a file, from the files attached to the message rather than typed. */

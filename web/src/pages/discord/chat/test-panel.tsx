@@ -121,7 +121,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     setReplying(null);
   };
   const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
-    const spec = commands.find((candidate) => candidate.name === command);
+    // `command` is its group and name (`giveaway create`), as the server takes it too.
+    const spec = commands.find((candidate) => commandPath(candidate) === command);
     const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
     // As live, someone without the permission it needs is refused before its form opens (#221): the server says so.
     if (spec?.modal && acting.as && spec.requires?.length) return void preview.sendCommand(command, options, acting);

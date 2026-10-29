@@ -56,7 +56,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
   }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")
     .refine(command => !(command.userInstall && command.requires), "a command with requires can't be user-installed (userInstall)"))
-    .refine(unique, "command names must be unique, in groups too").superRefine((commands, ctx) => {
+    .refine(commands => new Set(commands.map(command => `${command.group ?? ""} ${command.name}`)).size === commands.length, "two commands in one group (or two outside groups) can't share a name; in different groups they can").superRefine((commands, ctx) => {
       for (const message of [...commandLayoutProblems(commands), ...commandSizeProblems(commands)]) ctx.addIssue({ code: "custom", message });
     }).optional(),
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)

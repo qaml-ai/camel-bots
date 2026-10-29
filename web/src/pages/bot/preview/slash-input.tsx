@@ -55,7 +55,8 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
       const parsed = parseSlash(withoutBotName(text, botName), commands, attached);
       if (!parsed?.command) return setProblem(parsed?.name ? `${botName} doesn't have /${parsed.name}. Type / to see its commands.` : "Type a command name after /");
       if (parsed.problems.length) return setProblem(parsed.problems.join(" · "));
-      onCommand(parsed.command.name, parsed.options);
+      // By its group and name (`giveaway create`): two groups may each have a command of that name.
+      onCommand(commandPath(parsed.command), parsed.options);
     } else {
       onText(text);
     }
