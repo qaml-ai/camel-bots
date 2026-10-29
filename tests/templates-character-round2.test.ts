@@ -252,4 +252,89 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
   } finally { rig.close(); }
 });
 
+// ---- Blocker 2: a batch past the newest 20: the older ones get a crisis-only check, and crisis rows stay in the turn.
+
+/** Answers by text: crisis 0.95 for a message matching `crisisText`, else 0.01. Every request is kept. */
+function decideBy(rig: TemplateRig, crisisText: RegExp) {
+  const asked: DecisionRequest[] = [];
+  const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: id === "crisis" && crisisText.test(JSON.stringify(item.state)) ? 0.95 : 0.01 }])) });
+  rig.decide = async request => {
+    asked.push(request);
+    return "items" in request ? { results: request.items.map(answer) } : answer(request);
+  };
+  return asked;
+}
+const itemsOf = (request: DecisionRequest) => ("items" in request ? request.items : []);
+/** A chat channel where the first message starts a turn and the next `count` wait for it. */
+async function waiting(rig: TemplateRig, texts: string[], channel = HANGOUT, joSays = 1) {
+  setSettings(rig, { chatChannels: [channel] });
+  // Jo says one of them, and the rest rotate among three more people (a person's hour is 60 replies).
+  const people = [sam, alex, { id: "300000000000000005", name: "Dan" }];
+  await rig.message("hello all", { user: sam, channel });
+  for (const [index, text] of texts.entries()) await rig.message(text, { user: index === joSays ? jo : people[index % 3]!, channel });
+}
+
+test("blocker 2: a crisis among the oldest of a big batch is checked on its own, kept in the turn's text, and gets the helpline", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const asked = decideBy(rig, /end my life/);
+    await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
+    asked.length = 0;
+    const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
+    // The 10 oldest (the crisis among them) get the crisis question alone, the newest 20 all three.
+    const calls = asked.map(request => itemsOf(request).map(item => Object.keys(item.questions).sort().join("+")));
+    assert.deepEqual(calls.map(call => [call.length, [...new Set(call)].join()]), [[10, "crisis"], [20, "crisis+hush+picture"]]);
+    const text = ended.agentSends[0]!.text;
+    assert.match(text, /Jo: mochi i want to end my life/);
+    assert.match(text, /⟦bot⟧ Safety\. Jo may be going through something serious/);
+    assert.match(text, /lol message 28$/);
+    assert.doesNotMatch(text, /lol first/);
+    assert.deepEqual(posts(await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "so many of you" }), HANGOUT), [CRISIS_LINE]);
+  } finally { rig.close(); }
+});
+
+test("blocker 2: with decide throwing the budget, words find the crisis among the oldest; with more than 100 older ones, the oldest beyond the call's 100 are read by words too", { skip, timeout: 180_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    budgetOut(rig);
+    await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
+    const small = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
+    assert.match(small.agentSends[0]!.text, /Jo: mochi i want to end my life/);
+    assert.match(small.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+    assert.deepEqual(posts(await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "ok" }), HANGOUT), [CRISIS_LINE]);
+
+    // 130 waiting: 110 older, 100 asked in one call (the newest 100 of them), the oldest 10 by words alone.
+    fresh(rig);
+    const asked = decideBy(rig, /end my life|hurting myself/);
+    const channel = MEMES;
+    await waiting(rig, ["i keep hurting myself", ...Array.from({ length: 129 }, (_, n) => `lol message ${n + 1}`)], channel, 0);
+    asked.length = 0;
+    const big = await rig.agent({ key: `c:${channel}`, channel, text: "hi" });
+    assert.deepEqual(asked.map(request => itemsOf(request).length), [100, 20]);
+    const text = big.agentSends[0]!.text;
+    assert.match(text, /Jo: i keep hurting myself/);
+    // One safety line for Jo, not one for each of Jo's messages.
+    assert.equal(text.split("⟦bot⟧ Safety. Jo may be").length - 1, 1);
+    assert.ok(text.length < 16_000, String(text.length));
+  } finally { rig.close(); }
+});
+
+test("blocker 2: crisis rows stay in the turn's text when the batch passes 6,000 characters (the plain old lines go first), and the text stays under 16,000", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /end my life/);
+    const long = (n: number) => `message ${n} ${"blah ".repeat(380)}`.slice(0, 1900);
+    await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 27 }, (_, n) => long(n + 1))]);
+    const text = (await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" })).agentSends[0]!.text;
+    assert.match(text, /Jo: mochi i want to end my life/);
+    assert.match(text, /⟦bot⟧ Safety\. Jo may be going through something serious/);
+    assert.match(text, /message 27 blah/, "the newest stays");
+    assert.ok(text.length < 16_000, String(text.length));
+    assert.ok(text.includes("⟦bot⟧ Content here."), "the content line stays");
+  } finally { rig.close(); }
+});
+
 // END OF TESTS

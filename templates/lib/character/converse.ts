@@ -129,7 +129,7 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   if (guild && turn.kind === "reply" && !chatChannel) context.push(...linesBefore(convo, ids, now, true));
   // The checks' lines: the safety ones first (they're kept whatever the length), then hush and pictures.
   const crisis = crisisIn(said);
-  const checks = said.filter(heard => heard.user && crisis.includes(heard.user.id)).map(heard => fillTemplate(BOT.safety, { name: clean(heard.user!.name, 80) }));
+  const checks = speakers.filter(who => crisis.includes(who.id)).map(who => fillTemplate(BOT.safety, { name: clean(who.name, 80) }));
   const pictured: string[] = [];
   for (const heard of said) {
     if (!heard.user || !heard.flags) continue;

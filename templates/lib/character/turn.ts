@@ -4,7 +4,7 @@
 // become [ ].
 import type { Attachment, Ctx } from "camel-bots";
 import { fillTemplate, fitText, plural } from "../core/index.ts";
-import { PICTURES } from "./config.ts";
+import { DECIDE, PICTURES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import type { CharacterSettings } from "./settings.ts";
 import { HOUR, MINUTE, jsonOf, linesOf, type Convo, type Person } from "./store.ts";
@@ -81,14 +81,27 @@ export function linesBefore(convo: Convo, exclude: ReadonlySet<string>, now: num
   return recent.length ? [fillTemplate(BOT.before, { lines: recent.slice(-6).map(([, name, text]) => `${clean(name, 80)}: ${text}`).join(" / ") })] : [];
 }
 
+/** What a turn quotes of what was said: past this many characters the oldest lines go. */
+const SAID_MAX = 6000;
+
 /**
- * What people (and bot lines) said, under the ⟦bot⟧ lines: one person's message as it is, several by name, the newest
- * kept when they pass 6,000 characters.
+ * What people (and bot lines) said, under the ⟦bot⟧ lines: one person's message as it is, several by name. Past
+ * SAID_MAX characters the oldest go first, and a message that may be a crisis goes last of all: it is the one the
+ * character must see. The newest line always stays.
  */
 export function saidText(said: readonly Heard[]): string {
   const people = said.filter(heard => heard.user);
   if (said.length === 1 && people.length === 1) return clean(said[0]!.text, 2000);
-  const parts = said.map(heard => (heard.user ? `${clean(heard.user.name, 80)}: ${clean(heard.text, 2000)}` : heard.text));
-  while (parts.length > 1 && parts.join("\n").length > 6000) parts.shift();
-  return [...(people.length > 1 ? [BOT.batch] : []), ...parts].join("\n");
+  const parts = said.map(heard => ({
+    text: heard.user ? `${clean(heard.user.name, 80)}: ${clean(heard.text, 2000)}` : fitText(heard.text, 2000),
+    crisis: (heard.flags?.crisis ?? 0) > DECIDE.crisis,
+  }));
+  const size = () => parts.reduce((sum, part) => sum + part.text.length + 1, -1);
+  const dropOldest = (crisis: boolean) => {
+    const at = parts.findIndex((part, index) => index < parts.length - 1 && part.crisis === crisis);
+    if (at >= 0) parts.splice(at, 1);
+    return at >= 0;
+  };
+  while (size() > SAID_MAX && (dropOldest(false) || dropOldest(true)));
+  return [...(people.length > 1 ? [BOT.batch] : []), ...parts.map(part => part.text)].join("\n");
 }
