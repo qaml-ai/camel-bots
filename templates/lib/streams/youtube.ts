@@ -1,0 +1,231 @@
+// YouTube: camel watches the feeds (ctx.feeds) and sends each new video as one `feed` event; the bot fetches nothing.
+// One watch per channel for the whole bot: its uploads-only feed (long videos, no Shorts, no lives), its Shorts feed
+// while a server following it wants Shorts, or its channel feed as the fallback when the uploads feed fails two days
+// running. Which one is in ctx.kv (`streams:yt:<id>`). camel's first poll of a watch is silent and it keeps what it
+// sent, so there is no seen list here. The daily sweep reads each feed once, since camel says nothing when one fails.
+import type { Ctx, FeedEvent } from "camel-bots";
+import { errorText } from "../core/index.ts";
+import { isBusy } from "../core/guard.ts";
+import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
+import { SETTINGS, type StreamsCore } from "./settings.ts";
+import { anyFollow, anyShorts, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
+import { fanOut, featuredRows, later, systemChannel, type Video } from "./deliver.ts";
+import { checkPingRole, pingFor } from "./pings.ts";
+import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
+import { moreVideos, videoPost } from "./views.ts";
+
+/** The bot's watch of one channel: which feed, whether its Shorts feed too, and daily reads in a row that threw. */
+export interface FeedState { feed: "uploads" | "all"; shorts: boolean; fails: number }
+const stateKey = (id: string) => `streams:yt:${id}`;
+const isFeatured = (id: string) => FEATURED.some(entry => entry.platform === "youtube" && entry.id === id);
+const SHORT_MESSAGE = "{ping} **{name}** posted a new Short!";
+
+export async function feedState(ctx: Ctx, id: string): Promise<FeedState> {
+  return (await ctx.kv.get<FeedState>(stateKey(id))) ?? { feed: "uploads", shorts: false, fails: 0 };
+}
+
+/** A new item in one of our feeds (another module's are left alone): posted in every server that follows the channel. */
+export async function onFeed(event: FeedEvent, ctx: Ctx, core: StreamsCore): Promise<void> {
+  const feed = readFeedUrl(event.feed.url);
+  if (!feed) return;
+  let rows = (await rowsFor(ctx, "youtube", feed.id)).filter(row => row.state === "on");
+  if (!rows.length) rows = await featuredRows(ctx, "youtube", feed.id);
+  if (!rows.length) return;
+  // While switching between the uploads feed and the channel feed, only the one in use posts.
+  if ((feed.kind === "all") !== ((await feedState(ctx, feed.id)).feed === "all")) return;
+  const found = videoOf(event.item);
+  const video: Video = { ...found, short: found.short || feed.kind === "shorts", title: event.item.title, published: Date.parse(event.item.published ?? "") || null, author: event.item.author };
+  const payload = { action: "video" as const, channel: feed.id, video };
+  await fanOut(ctx, core, rows, payload, row => postVideo(ctx, core, row, video));
+}
+
+/** One server's new video: fresh, not a Short unless it wants them, and 3 from a channel in 10 minutes at most. */
+export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video: Video): Promise<void> {
+  const guild = row.guild_id, now = Date.now();
+  const settings = await core.settings(guild);
+  if (video.short && !settings.shorts) return;
+  const published = video.published ?? now;
+  // Old videos made public, and ones from before this server followed the channel, stay out.
+  if (published < now - YT_FRESH || published < row.added_at) return;
+  if (video.author) row.name = video.author;
+  const name = safe(row.name, 60);
+  const channel = row.post_channel ?? settings.channel ?? await systemChannel(ctx, guild);
+  if (row.burst_at !== null && now - row.burst_at < YT_BURST_MS) row.burst_n++;
+  else Object.assign(row, { burst_at: now, burst_n: 1, burst_message: null });
+  if (row.burst_n > YT_MAX_POSTS) return moreLine(ctx, core, row, channel, name, video);
+  const { role, mention } = pingFor(row, settings, now);
+  if (mention && role) await checkPingRole(ctx, core, guild, role);
+  const template = row.message ?? (video.short && settings.videoMessage === SETTINGS.videoMessage.default ? SHORT_MESSAGE : settings.videoMessage);
+  const line = fillLine(template, { ping: mention, name, title: safe(video.title), url: video.url });
+  const posted = await core.post({ guild, channel, purpose: "video" }, videoPost(line, video.url, role));
+  if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "video", channel: row.key, video }, 30_000);
+  if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", "Pick an Alerts channel on this page.");
+  if (posted.ok && mention) row.last_ping_at = now;
+  await saveRow(ctx, row);
+  if (posted.ok) {
+    await core.emit("streams:video", { guild, channel: channel ?? "", message: posted.id, streamer: { key: row.key, name: row.name, url: row.url }, title: video.title, url: video.url, short: video.short });
+  }
+}
+
+/** Past 3 in 10 minutes: one "…and n more" line, edited as more come. It pings nobody. */
+async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: string | null, name: string, video: Video): Promise<void> {
+  const text = moreVideos(row.burst_n - YT_MAX_POSTS, name, row.key);
+  if (row.burst_message) {
+    try {
+      await ctx.discord.edit(row.burst_message, text, channel ?? undefined);
+      return saveRow(ctx, row);
+    } catch (error) {
+      if (isBusy(error)) throw error;
+    }
+  }
+  const posted = await core.post({ guild: row.guild_id, channel, purpose: "video" }, text);
+  if (!posted.ok && posted.problem === "busy") return later(core, row.guild_id, { action: "video", channel: row.key, video }, 30_000);
+  row.burst_message = posted.ok ? posted.id : null;
+  await saveRow(ctx, row);
+}
+
+/**
+ * The bot starts watching a channel (Add channels): one read of its uploads feed shows it exists and gives its name,
+ * the channel feed when that 404s, then a watch. A channel the bot watches already needs neither. Its name, or what to
+ * say instead.
+ */
+export async function startWatching(ctx: Ctx, id: string): Promise<{ name: string | null } | { refused: string }> {
+  if (await ctx.kv.get(stateKey(id))) return { name: null };
+  let feed: FeedState["feed"] = "uploads";
+  let items;
+  try {
+    items = await ctx.feeds.read(feedUrl(id, "uploads"));
+  } catch (error) {
+    if (!/HTTP 404|last fetch failed/.test(errorText(error))) return { refused: youtubeDown(error) };
+    try {
+      items = await ctx.feeds.read(feedUrl(id, "all"));
+      feed = "all";
+    } catch (again) {
+      return { refused: /HTTP 4\d\d/.test(errorText(again)) ? "I can't find that YouTube channel. Paste its link, like youtube.com/channel/UC…" : youtubeDown(again) };
+    }
+  }
+  try {
+    await ctx.feeds.watch(feedUrl(id, feed));
+  } catch (error) {
+    return { refused: await feedCapText(ctx, error) };
+  }
+  await ctx.kv.set(stateKey(id), { feed, shorts: false, fails: 0 });
+  return { name: items[0]?.author ?? null };
+}
+
+function youtubeDown(error: unknown): string {
+  console.warn(`[streams] a YouTube feed read failed: ${errorText(error)}`);
+  return "YouTube didn't answer just now. Try again in a minute.";
+}
+
+/** Why a watch was refused: camel's 20 feeds a bot, its owner's 100, or YouTube being down. */
+async function feedCapText(ctx: Ctx, error: unknown): Promise<string> {
+  if (!/Feed limit/i.test(errorText(error))) return youtubeDown(error);
+  const watched = await ctx.feeds.list().catch(() => []);
+  return watched.length >= 20 ? "This bot follows 20 YouTube feeds, the most camel allows. Remove a YouTube channel first."
+    : "Your bots follow 100 feeds together, the most camel allows.";
+}
+
+/** Watch or unwatch a feed, saying so in the logs when camel refuses. */
+async function setWatch(ctx: Ctx, url: string, on: boolean): Promise<boolean> {
+  try {
+    if (on) await ctx.feeds.watch(url);
+    else await ctx.feeds.unwatch(url);
+    return true;
+  } catch (error) {
+    console.warn(`[streams] couldn't ${on ? "watch" : "unwatch"} ${url}: ${errorText(error)}`);
+    return false;
+  }
+}
+
+/**
+ * The bot's watches of one channel made right after rows changed (an add, a removal, Shorts turned on or off): the
+ * Shorts feed while a server wants Shorts, and nothing once no server follows it. FEATURED's are the manifest's.
+ */
+export async function syncWatch(ctx: Ctx, id: string): Promise<void> {
+  const state = await ctx.kv.get<FeedState>(stateKey(id));
+  if (!state) return;
+  if (!(await anyFollow(ctx, "youtube", id)) && !isFeatured(id)) {
+    await setWatch(ctx, feedUrl(id, state.feed), false);
+    if (state.shorts) await setWatch(ctx, feedUrl(id, "shorts"), false);
+    await ctx.kv.delete(stateKey(id));
+    return;
+  }
+  const shorts = state.feed === "uploads" && await anyShorts(ctx, id);
+  if (shorts !== state.shorts && await setWatch(ctx, feedUrl(id, "shorts"), shorts)) await ctx.kv.set(stateKey(id), { ...state, shorts });
+}
+
+/**
+ * The daily check of every channel followed: one read of its feed (cached; it throws for one camel is backing off).
+ * Two days failing: each server following it sees the problem, and an uploads feed falls back to the channel feed.
+ * A channel on the fallback goes back to its uploads feed as soon as that reads again. Then camel's list is set right.
+ */
+export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
+  const ids = [...new Set([...await followedKeys(ctx, "youtube"), ...FEATURED.filter(entry => entry.platform === "youtube").map(entry => entry.id)])];
+  for (const id of ids) {
+    if (core.timeLeft() < 4_000) return;
+    const state = await feedState(ctx, id);
+    const rows = await rowsFor(ctx, "youtube", id);
+    const name = safe(rows[0]?.name ?? id, 60);
+    try {
+      await ctx.feeds.read(feedUrl(id, state.feed));
+      if (state.fails >= 2) for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, null);
+      state.fails = 0;
+      if (state.feed === "all" && await reads(ctx, feedUrl(id, "uploads"))) await switchFeed(ctx, id, state, "uploads");
+    } catch (error) {
+      // The owner's 30 reads a minute: it waits a day, uncounted.
+      if (/per owner per minute/.test(errorText(error))) continue;
+      state.fails++;
+      if (state.fails >= 2) {
+        for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
+        if (state.feed === "uploads" && await reads(ctx, feedUrl(id, "all"))) await switchFeed(ctx, id, state, "all");
+      }
+    }
+    await ctx.kv.set(stateKey(id), { ...state });
+    await syncWatch(ctx, id);
+  }
+  await reconcile(ctx, ids);
+}
+
+async function reads(ctx: Ctx, url: string): Promise<boolean> {
+  try { await ctx.feeds.read(url); return true; } catch { return false; }
+}
+
+/** Move a channel's watch to the other feed (camel's first poll of it is silent). */
+async function switchFeed(ctx: Ctx, id: string, state: FeedState, to: FeedState["feed"]): Promise<void> {
+  if (!(await setWatch(ctx, feedUrl(id, to), true))) return;
+  // FEATURED's uploads feed is the manifest's: it stays.
+  if (!(isFeatured(id) && state.feed === "uploads")) await setWatch(ctx, feedUrl(id, state.feed), false);
+  if (to === "all" && state.shorts) await setWatch(ctx, feedUrl(id, "shorts"), false);
+  Object.assign(state, { feed: to, shorts: to === "all" ? false : state.shorts, fails: to === "uploads" ? 0 : state.fails });
+}
+
+/** camel's list of the bot's feeds against the channels followed: a watch rows want and lack is made again. */
+async function reconcile(ctx: Ctx, ids: readonly string[]): Promise<void> {
+  let watched: Set<string>;
+  try { watched = new Set((await ctx.feeds.list()).map(feed => feed.url)); } catch { return; }
+  for (const id of ids) {
+    const state = await ctx.kv.get<FeedState>(stateKey(id));
+    if (!state || isFeatured(id)) continue;
+    const wanted: FeedKind[] = [state.feed, ...(state.shorts ? ["shorts" as const] : [])];
+    for (const kind of wanted) if (!watched.has(feedUrl(id, kind))) await setWatch(ctx, feedUrl(id, kind), true);
+  }
+  // Feed states of channels nobody follows any more (a removal that couldn't unwatch): try again.
+  for (const { key } of await ctx.kv.list<FeedState>("streams:yt:")) {
+    const id = key.slice("streams:yt:".length);
+    if (!ids.includes(id)) await syncWatch(ctx, id);
+  }
+}
+
+/**
+ * A YouTube @name's channel, with the owner's YOUTUBE_KEY secret (a free YouTube Data API key; 1 unit of its 10,000 a
+ * day): its id and name, or null when there is no such channel. Without the key, undefined.
+ */
+export async function channelOfHandle(ctx: Ctx, handle: string): Promise<{ id: string; name: string } | null | undefined> {
+  const key = ctx.secrets.YOUTUBE_KEY;
+  if (!key) return undefined;
+  const response = await ctx.fetch(`https://www.googleapis.com/youtube/v3/channels?part=snippet&forHandle=${encodeURIComponent(`@${handle}`)}&key=${key}`);
+  if (!response.ok) throw new Error(`YouTube answered ${response.status}`);
+  const found = (await response.json<{ items?: Array<{ id: string; snippet?: { title?: string } }> }>()).items?.[0];
+  return found ? { id: found.id, name: found.snippet?.title ?? found.id } : null;
+}

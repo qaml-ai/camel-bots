@@ -109,6 +109,15 @@ export interface Events {
   "sessions:started": { guild: string; n: number; host: string };
   "sessions:ended": { guild: string; n: number };
   "erlc:status": { guild: string };
+
+  // streams (streams.md): after each live alert it posts (not a Back live edit, not a test), each new video post, and
+  // each live alert's end. `member`: the linked member for members' channels, else null; `title` null when left out.
+  "streams:live": {
+    guild: string; channel: string; message: string; platform: "twitch"; streamer: { key: string; name: string; url: string };
+    member: string | null; title: string | null; game: string | null; list: "server" | "members";
+  };
+  "streams:video": { guild: string; channel: string; message: string; streamer: { key: string; name: string; url: string }; title: string; url: string; short: boolean };
+  "streams:ended": { guild: string; platform: "twitch"; streamer: { key: string; name: string; url: string }; member: string | null; ms: number };
 }
 
 /** What a listener may answer, for the events that ask (`emit` gives the answers back, in compose order). */
@@ -177,6 +186,12 @@ export interface Apis {
     notesFor(guild: string, text: string, maxChars: number): Promise<string>;
     handoffFor(guild: string, user: string): Promise<{ question: string; answer: string; link: string } | null>;
     noteCount(guild: string): Promise<number>;
+  };
+  streams: {
+    /** The server's ping role and the channels' own ping roles (ids). */
+    pingRoles(guild: string): Promise<string[]>;
+    /** Who is live now, from its table. */
+    liveNow(guild: string): Promise<Array<{ name: string; platform: string; url: string; title: string | null; game: string | null; startedAt: number; member: string | null }>>;
   };
   character: {
     /** Who the character is (ai-character.md 12). Voice reads the persona file at load; nothing reads this in v1. */
