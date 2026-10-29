@@ -38,7 +38,7 @@ export const DAY = 24 * HOUR;
 
 /** "2026-10-29": the UTC day, which Replies a day and the per-person day count follow. */
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
-/** The next midnight UTC: when the day's counts and the AI allowance start over. */
+/** The next midnight UTC: when the day's counts and the AI budget start over. */
 export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
 
 export function jsonOf<T>(text: string | null, empty: T): T {

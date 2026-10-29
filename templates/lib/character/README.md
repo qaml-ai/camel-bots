@@ -28,11 +28,21 @@ A crisis turn tells the character to step out of character, and the helpline lin
 an hour, where they wrote). A message that may be a crisis is never stopped: it is answered whoever it was said to,
 past every limit (a message a limit would stop is asked the crisis check alone first), and when no answer can come
 (resting, a turn that fails or never starts) the helpline line goes anyway. "mochi, stop butting in" (or "mochi talks
-too much" said to others) hushes the channel for a day: no join-ins or starters there, and in a chat channel it answers
-only what is said to it.
+too much" said to others) hushes the channel for a day: no join-ins or starters there. A chat channel still answers
+everyone.
 
-When the bot's AI allowance is used up it rests an hour, then tries again. A failing `ctx.decide` (it has an allowance
-of its own) never rests it: it answers without the checks, or stays out of a name or follow-up it couldn't judge.
+**The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
+has no allowance of its own yet. So on the day the budget runs out, the crisis check can't ask the model either, and it
+reads the message by words instead (`crisis.ts`, with `CRISIS_WORDS` and `CRISIS_NOT` in `config.ts`): plain and indirect
+phrasings in English, Spanish, Portuguese, French and German, whole words, accents and apostrophes ignored. The words
+are used wherever `ctx.decide` fails (the checks of a turn, the crisis check for a message a limit would stop, a name
+or follow-up it can't judge) and while resting. A match gets the helpline and never just a 💤.
+
+When a send fails with the day's budget ("today's AI budget" in camel's words) it rests until the next midnight UTC, and
+tries again quietly every hour: its line ("I've used up my energy for today…") goes once per conversation a day, then
+💤 for the person who talked to it. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
+`ctx.decide` never rests it by itself: it answers without the picture and hush checks, or stays out of a name or
+follow-up it couldn't judge.
 
 **Joining in** happens only with Joining in on, outside chat channels, where someone talked to it in the last day, at
 most once per channel per gap (60 minutes for Rarely, doubled after each one nobody answered, up to 8 hours), 6 a day
@@ -80,6 +90,7 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 | "Remember more" | `NOTE_LIMITS` (25 is the card's most). Days talked are already in its About line. |
 | "Post good morning every day" | The starter does this in its chat channel; or a daily `core.timers` timer in `index.ts` calling `say()`. |
 | "Speak only Spanish" | `persona.ts`: `language: "Spanish"`. |
+| "Catch more crisis phrasings" or "another language" | `config.ts`: `CRISIS_WORDS` (lowercase, accents and apostrophes don't matter) and `CRISIS_NOT` for jokes to leave out. Keep the matcher test in `tests/templates-character-round2.test.ts` passing. |
 | "Know our rules and FAQ" | A few lines: What it should know. A lot: the help desk, with its tools in `EXTRA_TOOLS` and its line in `EXTRA_INSTRUCTIONS`. |
 | "NSFW / 18+" or "be my girlfriend" | Refuse, in two lines: it keeps content suitable for teens and doesn't romance the people it talks with. Offer a warmer persona. |
 
@@ -130,6 +141,13 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
 
 - **Context size.** An agent can't set camelRun's `runLimits.contextTokens` yet (`CONTEXT_TOKENS` waits for it), so a
   conversation also starts fresh after `FRESH_START_TURNS` (300) turns. Ask: `limits.contextTokens` on `AgentConfig`.
+- **The day's budget has no code of its own.** An agent turn's error code `budget` means the day's AI budget used up
+  and also one turn's own 10-cent limit (`TURN_LIMITS.maxUsd`). Only camel's words tell them apart ("today's AI
+  budget", `DAY_BUDGET` in `converse.ts`). Ask: a separate code (`daily_budget`) on the agent event's `error`, and the
+  same on `ctx.agent().send` and `ctx.decide` errors.
+- **`ctx.decide` has no allowance of its own** (founder decision 14 isn't built), so a safety check shares the budget the
+  agent spends and fails with it. The crisis check falls back to words (`crisis.ts`). Ask: a small separate decide
+  allowance, so the crisis check runs on a day the agent's budget is out.
 - **Send errors have no code**: `converse.ts`'s `sendError` reads camel's words (budget, turns running, refused).
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.

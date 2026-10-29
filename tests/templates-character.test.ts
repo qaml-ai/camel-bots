@@ -518,7 +518,7 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
   } finally { rig.close(); }
 });
 
-test("22-26, 28: the AI allowance used, Replies a day, the person's hour and day, the picture cap, the crisis line, content and pictures", { skip, timeout: 120_000 }, async () => {
+test("22-26, 28: the AI budget used, Replies a day, the person's hour and day, the picture cap, the crisis line, content and pictures", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
     // 22. Out of AI: the rest line (for today, back at the next midnight UTC); then 💤; then nothing within the minute.
@@ -815,7 +815,7 @@ test("critic 2: a message that may be a crisis gets through every limit, never j
     assert.deepEqual(replies(unstarted), [CRISIS_LINE, "I can't think straight right now. Try me again in a few minutes."]);
     rig.refusals.delete("agent.send");
 
-    // Resting (the AI allowance used): only the helpline.
+    // Resting (the AI budget used): only the helpline.
     fresh();
     rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
     const rest = await rig.message("mochi i don't want to be here anymore", { user: alex, channel: TRY, mentionsBot: true });
@@ -922,8 +922,9 @@ test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch,
   assert.ok(INSTRUCTIONS.length < 6000, String(INSTRUCTIONS.length));
   const rig = await TemplateRig.start(["character"], pool);
   try {
-    // 11. ctx.decide failing (its own allowance) answers without the checks, and doesn't rest the character.
-    rig.decide = async () => { throw new Error("This bot's ctx.decide allowance is used up for today"); };
+    // 11. ctx.decide failing (it is billed to the day's AI budget, which may be what ran out) answers without the checks,
+    // and doesn't rest the character: only a failed agent send does.
+    rig.decide = async () => { throw new Error(BUDGET); };
     assert.equal((await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1);
     assert.deepEqual(rig.query("select * from kv where key = 'character:rest'"), []);
 

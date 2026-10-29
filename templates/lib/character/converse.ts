@@ -28,7 +28,7 @@ const MAX_TEXT = 15_000;
 /** The agent's instructions, hashed: a conversation started with others starts over (a persona changed in a release). */
 const PERSONA = hash(INSTRUCTIONS);
 const REST_KEY = "character:rest";
-/** When the AI allowance is used up it rests, quietly trying again this often; its line says it's back at midnight UTC. */
+/** When the day's AI budget is used up it rests, quietly trying again this often; its line says it's back at midnight UTC. */
 const RETRY_MS = HOUR;
 
 export type Kind = "reply" | "batch" | "chime" | "starter" | "say" | "welcome";
@@ -221,8 +221,9 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   await crisisLine(core, guild, crisis, place.tell);
   if (why === "budget") {
     await markRest(ctx, now);
-    // Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there.
-    if (turn.kind === "reply" || turn.kind === "batch") await restLine(ctx, place, now, place.react === true);
+    // Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there. Someone who may
+    // be in crisis got the helpline: that is the whole answer (as while resting), not "I've used up my energy" too.
+    if ((turn.kind === "reply" || turn.kind === "batch") && !crisis.length) await restLine(ctx, place, now, place.react === true);
     return { result: "resting", until: nextMidnight(now) };
   }
   if (chime) return { result: "refused" };

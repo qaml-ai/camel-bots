@@ -1,7 +1,7 @@
 // say(): the character tells a channel something in its own words, streamed there: staff's `chat say`, the starter,
 // and other modules' events through this module's listeners (welcome's welcome:welcomed). It counts as a reply. The
 // answers: "sent"; "queued" (a turn was running there: it goes with the next one); "quiet" (a quiet or quieted
-// channel); "resting" (the day's replies or the AI allowance are used, with `until`); "refused" (camel couldn't post
+// channel); "resting" (the day's replies or the AI budget are used, with `until`); "refused" (camel couldn't post
 // there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";

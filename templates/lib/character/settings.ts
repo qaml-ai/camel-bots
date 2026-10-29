@@ -31,7 +31,7 @@ export const SETTINGS = {
   },
   dailyReplies: {
     kind: "number", label: "Replies a day", default: DAILY_REPLIES, min: 20, max: 20_000, integer: true,
-    help: "The most it answers in this server each day. Then it rests until midnight UTC. This saves the bot's AI allowance.",
+    help: "The most it answers in this server each day. Then it rests until midnight UTC. This saves the bot's AI budget.",
   },
 } as const satisfies Settings;
 

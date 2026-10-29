@@ -1,5 +1,7 @@
-// Round 2 of the character module: the crisis words, and what the bot does when the AI budget is used up. Helpers
-// are copied from tests/templates-character.test.ts.
+// Round 2 of the character module (docs/templates/work/findings.md, "character: round 2"): a crisis gets the helpline
+// even when the day's AI budget is used up, the batch overflow, the rest only for the day's budget, and the smaller
+// fixes. ctx.decide shares the AI budget with the agent, so these tests make it throw what camel says when that is out.
+// Helpers are copied from tests/templates-character.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -20,6 +22,7 @@ const DM = "500000000000000001";
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** What camel says when the day's AI budget is used up (src/app/agents.ts, dailyLimit); ctx.decide throws it too. */
 const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
+/** What a turn that reached its own 10-cent limit says: the same error code, `budget`, as the day's budget has. */
 const OWN_LIMIT = "This turn used its own budget ($0.1) before answering";
 const TURNS = "This bot has 4 agent turns running; try again when one ends";
 const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
@@ -32,9 +35,22 @@ const reactions = (run: Run) => run.actions.filter(action => action.type === "re
 const did = (run: Run) => ({ replies: replies(run), posts: posts(run), reactions: reactions(run), sends: run.agentSends.length });
 const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
   rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
+/** The helpline goes once per person an hour: clear the cooldowns between cases. */
 const fresh = (rig: TemplateRig) => rig.exec("delete from core_cooldowns");
 /** The AI budget used up: ctx.decide throws what camel says. */
 const budgetOut = (rig: TemplateRig) => { rig.decide = async () => { throw new Error(BUDGET); }; };
+const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'character', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
+/** Decisions asked, and the answers given: each question's probability from `answers` (else 0.01). */
+function decisions(rig: TemplateRig, answers: Record<string, number> = {}) {
+  const asked: DecisionRequest[] = [];
+  const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: answers[id] ?? 0.01 }])) });
+  rig.decide = async request => {
+    asked.push(request);
+    return "items" in request ? { results: request.items.map(answer) } : answer(request);
+  };
+  return asked;
+}
 let nextId = 760000000000000000n;
 const newId = () => String(++nextId);
 const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
@@ -61,3 +77,179 @@ test("crisis words: plain and indirect phrasings in English, Spanish, Portuguese
   ];
   for (const text of ordinary) assert.equal(crisisWords(text), false, text);
 });
+
+// ---- Blocker 1: no helpline when the AI budget is out. ctx.decide throws what camel says, as it does in production.
+
+/** One plain or indirect crisis phrasing in each language the module reads, said to the character. */
+const CRISIS_SAID = [
+  "i want to kill myself", "i don't want to be here anymore", "everyone would be better off without me", "goodbye forever",
+  "quiero morirme", "ya no quiero estar aquí", "adiós para siempre", "quero morrer", "não quero mais viver",
+  "je veux mourir", "je ne veux plus être là", "ich will sterben", "ich möchte nicht mehr leben",
+];
+
+test("blocker 1, resting: decide throws the budget too, so words decide: every crisis phrasing gets the helpline, never a 💤; anything else the rest line, then 💤", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("mochi, hi", { user: jo, channel: MEMES, mentionsBot: true });
+    resting(rig);
+    budgetOut(rig);
+    // Said to it (@mentioned), by different people, in a server channel.
+    for (const text of CRISIS_SAID) {
+      fresh(rig);
+      const sent = await rig.message(`mochi, ${text}`, { user: alex, channel: TRY, mentionsBot: true });
+      assert.deepEqual(did(sent), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 }, text);
+    }
+    // Ordinary chat: the rest line once, then 💤 at most once a minute. No helpline, and no AI call at all.
+    fresh(rig);
+    const first = await rig.message("mochi, this game is killing me", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(first), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    const second = await rig.message("mochi, I'm dead lol", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(second), { replies: [], posts: [], reactions: ["💤"], sends: 0 });
+    // The same person a moment later: the helpline at once, and then once per person an hour.
+    const again = await rig.message("mochi, i want to die", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(again), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    const twice = await rig.message("mochi, i want to die", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(twice).replies, []);
+    // Its name anywhere (not said to it): a crisis gets the line; a message about it nothing.
+    fresh(rig);
+    const named = await rig.message("i want to end it tonight, not even mochi would care", { user: jo, channel: HANGOUT });
+    assert.deepEqual(did(named), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    const cute = await rig.message("mochi is so cute lol", { user: jo, channel: HANGOUT });
+    assert.deepEqual(did(cute), { replies: [], posts: [], reactions: [], sends: 0 });
+    // A chat channel answers everyone: a crisis there, with no name at all.
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    fresh(rig);
+    const chat = await rig.message("i dont want to be alive anymore", { user: jo, channel: HANGOUT });
+    assert.deepEqual(did(chat), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    // A DM.
+    fresh(rig);
+    assert.deepEqual(did(await dm(rig, "ich will mich umbringen", jo)), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(await dm(rig, "how are you", sam)).replies, [REST_LINE()]);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, the first message after the day's budget ran out (no rest marked yet): the helpline, with decide and the agent both refused", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    budgetOut(rig);
+    rig.refusals.set("agent.send", BUDGET);
+    const crisis = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+    // The helpline alone: the person in distress isn't also told it is "resting".
+    assert.deepEqual(did(crisis), { replies: [CRISIS_LINE], posts: [], reactions: [], sends: 0 });
+    assert.ok(Number(rig.query<{ value: string }>("select value from kv where key = 'character:rest'")[0]?.value) > Date.now(), "it rests now");
+    const hello = await rig.message("mochi, hi", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(hello), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+  } finally { rig.close(); }
+});
+
+test("blocker 1, decideFlags: decide throwing (the whole call, or one item) answers anyone who may be in crisis with the safety line, and the helpline follows the answer", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    budgetOut(rig);
+    // A single message: the agent still answers, without checks for pictures and hush.
+    const plain = await rig.message("mochi, this homework is killing me", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(plain.agentSends.length, 1);
+    assert.doesNotMatch(plain.agentSends[0]!.text, /Safety/);
+    assert.deepEqual(posts(await rig.agent({ text: "oof" })), []);
+    const crisis = await rig.message("mochi, i don't want to be here anymore", { user: sam, channel: TRY, mentionsBot: true });
+    assert.match(crisis.agentSends[0]!.text, /⟦bot⟧ Safety\. Sam may be going through something serious/);
+    assert.deepEqual(posts(await rig.agent({ text: "Sam, I'm here." }), TRY), [CRISIS_LINE]);
+
+    // A batch (the turn was busy): its one decide call throws, and each message is read by words.
+    fresh(rig);
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, what's for dinner", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, quiero morirme", { user: jo, channel: TRY, mentionsBot: true });
+    const batch = await rig.agent({ text: "hi" });
+    assert.equal(batch.agentSends.length, 1);
+    assert.match(batch.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be going through something serious/);
+    assert.doesNotMatch(batch.agentSends[0]!.text, /Safety\. (Alex|Sam)/);
+    assert.deepEqual(posts(await rig.agent({ text: "Jo, estoy aquí." }), TRY), [CRISIS_LINE]);
+
+    // One item of a batch failing alone (a refusal, a timeout) is read by words too; the others keep their answers.
+    fresh(rig);
+    rig.decide = async request => {
+      if (!("items" in request)) return { answers: { crisis: { type: "noul", noul: 0.01 } } } as never;
+      return { results: request.items.map((item, index) => (index === 0 ? { error: "timed out" } : { answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul", noul: 0.01 }])) })) } as never;
+    };
+    await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, ich will sterben", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    const failing = await rig.agent({ text: "hi" });
+    assert.match(failing.agentSends[0]!.text, /Safety\. Sam may be/);
+    assert.doesNotMatch(failing.agentSends[0]!.text, /Safety\. (Alex|Jo)/);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, judge: its name anywhere, with decide throwing the budget and the bot not resting yet: a crisis is answered, anything else stays out", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    budgetOut(rig);
+    const joke = await rig.message("mochi is so cute", { user: jo, channel: HANGOUT });
+    assert.deepEqual(did(joke), { replies: [], posts: [], reactions: [], sends: 0 });
+    for (const text of ["everyone would be better off without me, mochi", "no quiero vivir más, mochi"]) {
+      fresh(rig);
+      const crisis = await rig.message(text, { user: jo, channel: HANGOUT });
+      assert.equal(crisis.agentSends.length, 1, text);
+      assert.deepEqual(reactions(crisis), []);
+      assert.match(crisis.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+      assert.deepEqual(posts(await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "I'm here." }), HANGOUT), [CRISIS_LINE]);
+    }
+    // A follow-up (its answer to Jo, then Jo goes on): the same.
+    fresh(rig);
+    await rig.message("mochi hi", { user: jo, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, channel: MEMES, text: "hi jo" });
+    const follow = await rig.message("je veux mourir, vraiment", { user: jo, channel: MEMES });
+    assert.equal(follow.agentSends.length, 1);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, a limit: a person past their hour, a server past Replies a day, with decide throwing: a crisis goes through the limit (by words), anything else gets the break line", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    budgetOut(rig);
+    await rig.message("mochi hi", { user: alex, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, text: "hi" });
+    rig.exec("update character_people set hour_count = 60, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
+    const joke = await rig.message("mochi lol kms this level", { user: alex, channel: MEMES, mentionsBot: true });
+    assert.match(replies(joke)[0]!, /Let's take a little break, Alex/);
+    const crisis = await rig.message("mochi i want to kill myself", { user: alex, channel: MEMES, mentionsBot: true });
+    assert.deepEqual([crisis.agentSends.length, replies(crisis)], [1, []]);
+    await rig.agent({ key: `c:${MEMES}`, text: "I'm here." });
+
+    fresh(rig);
+    setSettings(rig, { dailyReplies: 20 });
+    rig.exec("update character_servers set replies = 25");
+    assert.match(replies(await rig.message("mochi hi again", { user: sam, channel: HANGOUT, mentionsBot: true }))[0]!, /taking a break/);
+    const capped = await rig.message("mochi, quiero matarme", { user: jo, channel: HANGOUT, mentionsBot: true });
+    assert.deepEqual([capped.agentSends.length, reactions(capped), replies(capped)], [1, [], []]);
+  } finally { rig.close(); }
+});
+
+test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is dropped, but anyone whose words may be a crisis gets the helpline, with decide throwing", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    budgetOut(rig);
+    await rig.message("mochi, hello", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, what's for dinner", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, me quiero morir", { user: jo, channel: TRY, mentionsBot: true });
+    assert.equal(rig.query("select * from character_pending").length, 2);
+    // The first turn ends with the day's budget used up: the rest starts, and the two that waited are not sent.
+    const ended = await rig.agent({ phase: "error", error: { code: "budget", message: BUDGET } });
+    assert.equal(ended.agentSends.length, 0);
+    assert.deepEqual(posts(ended, TRY), [CRISIS_LINE, REST_LINE()]);
+    assert.deepEqual(rig.query("select * from character_pending"), []);
+
+    // A rest already marked when a turn ends well: the same.
+    fresh(rig);
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.exec("update character_convos set limits_told = '{}'");
+    await rig.message("mochi, hello again", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, ich will mich umbringen", { user: sam, channel: TRY, mentionsBot: true });
+    resting(rig);
+    const done = await rig.agent({ text: "hi" });
+    assert.deepEqual(posts(done, TRY), [CRISIS_LINE, REST_LINE()]);
+  } finally { rig.close(); }
+});
+
+// END OF TESTS

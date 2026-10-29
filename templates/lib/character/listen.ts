@@ -109,7 +109,7 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
 }
 
 /**
- * A message it will answer: the allowance, the server's and the person's limits, then the turn. A message a limit
+ * A message it will answer: the AI budget, the server's and the person's limits, then the turn. A message a limit
  * would stop is asked the crisis check first: one that may be a crisis goes through (resting: it gets the helpline).
  */
 async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, restChecked: boolean): Promise<void> {
