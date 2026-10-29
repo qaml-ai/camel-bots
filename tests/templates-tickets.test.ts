@@ -534,3 +534,454 @@ test("36-38, 40, 41: a second answer, then a person; staff writing stops the AI;
     assert.equal(timerDue(rig, n), Number(ticket(rig, n).opened_at) + 15 * 60_000);
   } finally { rig.close(); }
 });
+
+/** A server with a staff channel and Cy on the staff (roleA): Bo's Support ticket open. */
+async function staffed(rig: TemplateRig, settings: Record<string, unknown> = {}) {
+  const { panelId } = await panel(rig);
+  set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], ...settings });
+  rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+  const opened = await openSupport(rig, panelId);
+  ok(opened);
+  return { panelId, opened, thread: madeIn(opened), staffCard: sentId(opened, STAFF), welcome: sentId(opened, madeIn(opened)) };
+}
+
+test("42-47: Claim (one wins), Take it over, Note, Move, Priority (staff's choice sticks), add and remove members", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { thread, staffCard, welcome } = await staffed(rig);
+    // 42: Cy claims from the staff card.
+    const claimed = await rig.click("tickets:claim:1", { messageId: staffCard, channel: STAFF, user: cy });
+    ok(claimed);
+    assert.equal(ticket(rig).claimed_by, IDS.cy);
+    assert.deepEqual(called(claimed, "addMember").map(call => call.args), [[thread, IDS.cy]]);
+    assert.match(textOf(edits(claimed).find(edit => edit.messageId === welcome)!.message), /🙋 <@300000000000000003> is helping you\./);
+    assert.match(textOf(edits(claimed).find(edit => edit.messageId === staffCard)!.message), /🙋 <@300000000000000003> has it\./);
+    assert.match(sendText(claimed, thread), /🙋 <@300000000000000002>, <@300000000000000003> is helping you now\./);
+    const late = await rig.click("tickets:claim:1", { messageId: staffCard, channel: STAFF, user: ada });
+    assert.match(answer(late), /<@300000000000000003> has this ticket already\./);
+    assert.deepEqual(ids(lastMessage(late)), ["tickets:take:1"]);
+    // 43: Ada takes it over.
+    const taken = await rig.click("tickets:take:1", { channel: STAFF, user: ada });
+    ok(taken);
+    assert.equal(ticket(rig).claimed_by, IDS.ada);
+    assert.match(sendText(taken, thread), /<@300000000000000001> is helping you now/);
+    assert.match(sendText(taken, STAFF), /↪️ <@300000000000000003>, <@300000000000000001> took over Support #1\./);
+    assert.equal(answer(taken), "Done. It's yours now.");
+    // 44: a note: on the staff card only.
+    const noted = await rig.click("tickets:note:1", { messageId: staffCard, channel: STAFF, modal: "tickets-note", fields: { note: "checked logs" }, user: cy });
+    ok(noted);
+    assert.match(String(ticket(rig).notes), /checked logs/);
+    assert.match(textOf(edits(noted).find(edit => edit.messageId === staffCard)!.message), /📝 Notes[\s\S]*Cy: checked logs/);
+    assert.equal(sends(noted, thread).length, 0);
+    // 46: High, by staff; the triage that runs later leaves it.
+    ok(await rig.click("tickets:prio:1", { messageId: staffCard, channel: STAFF, values: ["2"], user: cy }));
+    decides(rig, 0, 0);
+    await drain(rig);
+    assert.deepEqual([ticket(rig).priority, ticket(rig).priority_by], [2, "staff"]);
+    // 45: Move to Report: a private select, then renamed, said, and the Report list pinged.
+    const asked = await rig.click("tickets:move:1", { channel: STAFF, user: cy });
+    assert.deepEqual(components(lastMessage(asked)).map(select => [select.customId, (select.options as Array<{ value: string }>).map(option => option.value)]), [["tickets:move:1", ["report", "appeal"]]]);
+    const moved = await rig.click("tickets:move:1", { channel: STAFF, values: ["report"], user: cy });
+    ok(moved);
+    assert.deepEqual(called(moved, "editThread").map(call => call.args), [[thread, { name: "report-1" }]]);
+    assert.match(sendText(moved, thread), /This ticket was moved to Report a member\. The right team will help\./);
+    assert.match(sendText(moved, STAFF), /↪️ Support #1 was moved to Report a member\. 🔔 <@300000000000000001>/);
+    assert.equal(ticket(rig).type, "report");
+    assert.equal(answer(moved), "Moved to Report a member.");
+    // 47: add-member and remove-member, in the ticket.
+    const guest = "300000000000000009";
+    const added = await rig.command("ticket add-member", { member: guest }, { channel: thread, user: cy });
+    ok(added);
+    assert.deepEqual(called(added, "addMember").map(call => call.args[1]), [guest]);
+    assert.match(answer(added), /➕ <@300000000000000009> was added to this ticket by <@300000000000000003>\./);
+    assert.equal(answer(await rig.command("ticket add-member", { member: guest }, { channel: thread, user: bo })), "Only the staff can do that.");
+    assert.equal(answer(await rig.command("ticket remove-member", { member: IDS.bo }, { channel: thread, user: cy })), "That's who opened this ticket. Close it instead.");
+    assert.equal(answer(await rig.command("ticket add-member", { member: guest }, { channel: IDS.general, user: cy })), "Use this inside an open ticket.");
+  } finally { rig.close(); }
+});
+
+test("48-51: reminders by priority, the close request for a quiet ticket and its close, a member's message cancels it, an opener who left", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { thread, panelId } = await staffed(rig, { maxOpen: 5 });
+    await drain(rig);
+    // 48: an hour without an answer: under the staff card, to the pinged; the next at 4 hours.
+    const opened = Number(ticket(rig).opened_at);
+    assert.equal(timerDue(rig, 1), opened + 3_600_000);
+    const reminded = await fire(rig, 1, opened + 3_600_000);
+    assert.match(sendText(reminded, STAFF), /⏰ Support #1 has waited 1 hour for an answer\. 🔔 <@300000000000000001>/);
+    assert.deepEqual(ids(sends(reminded, STAFF)[0]), ["tickets:join:1", "tickets:claim:1"]);
+    assert.equal(timerDue(rig, 1), opened + 4 * 3_600_000);
+    // 49: Cy answered a day ago: the close request; a day later, closed.
+    const answered = Date.now() - 86_400_000;
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 1", answered);
+    const asked = await fire(rig, 1, answered + 86_400_000);
+    assert.match(sendText(asked, thread), /<@300000000000000002>, this ticket has been quiet for a day\. Is there anything else we can help with\? If not, it closes by itself <t:\d+:R>\./);
+    assert.deepEqual(ids(sends(asked, thread)[0]), ["tickets:done:1", "tickets:keep:1"]);
+    // 50: he writes: the request is off, it waits on staff, and the next is a reminder.
+    ok(await rig.message("one more thing", { channel: thread, user: bo }));
+    assert.deepEqual([ticket(rig).close_asked_at, ticket(rig).last_side], [0, "member"]);
+    assert.equal(timerDue(rig, 1), Number(ticket(rig).last_at) + 3_600_000);
+    // ...and quiet again: asked, then closed after the other half.
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 1", answered);
+    await fire(rig, 1, answered + 86_400_000);
+    const closed = await fire(rig, 1, Number(ticket(rig).close_asked_at) + 86_400_000);
+    assert.equal(ticket(rig).status, "closed");
+    assert.equal(ticket(rig).close_reason, "Closed because nobody wrote for 2 days.");
+    assert.match(sendText(closed, thread), /Closed because nobody wrote for 2 days\./);
+    // 51: the opener left: closed when the timer acts.
+    rig.exec("delete from core_cooldowns");
+    ok(await openSupport(rig, panelId));
+    MEMBERS.set(IDS.bo, null);
+    await fire(rig, 2, Number(ticket(rig, 2).opened_at) + 3_600_000);
+    assert.deepEqual([ticket(rig, 2).status, ticket(rig, 2).close_reason], ["closed", "Closed because <@300000000000000002> left the server."]);
+    // With no staff channel, the reminder is in the ticket.
+    MEMBERS.clear();
+    set(rig, { staffRoles: [IDS.roleA], maxOpen: 5 });
+    rig.exec("delete from core_cooldowns");
+    const third = await openSupport(rig, panelId);
+    const inTicket = await fire(rig, 3, Number(ticket(rig, 3).opened_at) + 3_600_000);
+    assert.match(sendText(inTicket, madeIn(third)), /⏰ <@300000000000000001>, this ticket has waited 1 hour for an answer\./);
+  } finally { rig.close(); }
+});
+
+/** `count` messages in a ticket, oldest first (Bo and Cy in turn), as fetchMessages reads them back. */
+function history(count: number): FetchedMessage[] {
+  return Array.from({ length: count }, (_, n) => ({
+    id: String(700000000000000000n + BigInt(n)), content: `message ${n + 1}`, at: Date.UTC(2026, 9, 28, 12, 0, n % 60),
+    author: { id: n % 2 ? IDS.bo : IDS.cy, name: n % 2 ? "Bo" : "Cy", avatar: "", bot: false },
+  }));
+}
+const fileText = (message: unknown) => Buffer.from((message as { files: Array<{ data: Uint8Array }> }).files[0]!.data).toString("utf8");
+
+test("52-59: closing (the form, the command), rating, reopening, the transcript and its summary, the window's end, Get a copy", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { thread, staffCard, panelId } = await staffed(rig, { transcriptChannel: LOGS, maxOpen: 5 });
+    await rig.click("tickets:note:1", { messageId: staffCard, channel: STAFF, modal: "tickets-note", fields: { note: "secret staff note" }, user: cy });
+    // 52: Bo closes it from the welcome card's form.
+    const closed = await rig.click("tickets:close:1", { channel: thread, modal: "tickets-close", fields: { reason: "" }, user: bo });
+    ok(closed);
+    assert.deepEqual([ticket(rig).status, ticket(rig).closed_by], ["closed", IDS.bo]);
+    assert.deepEqual(called(closed, "editThread").map(call => call.args[1]), [{ locked: true }]);
+    const card = lastMessage({ ...closed, actions: closed.actions.filter(action => action.type === "reply") });
+    assert.match(textOf(card), /🔒 Ticket closed[\s\S]*Closed by <@300000000000000002>\.[\s\S]*How did we do\?/);
+    assert.deepEqual(ids(card), [1, 2, 3, 4, 5].map(n => `tickets:rate:1:${n}`).concat(["tickets:reopen:1", "tickets:copy:1"]));
+    assert.deepEqual(rig.query("select kind from core_queue where module = 'tickets'").map(row => row.kind), ["triage", "transcript"]);
+    const closedCard = replyId(closed);
+    // 54: his rating, thanked; staff see it; Cy can't rate.
+    assert.equal(answer(await rig.click("tickets:rate:1:4", { messageId: closedCard, channel: thread, user: cy })), "Only the person who opened this ticket can rate it.");
+    const rated = await rig.click("tickets:rate:1:4", { messageId: closedCard, channel: thread, user: bo });
+    ok(rated);
+    assert.equal(ticket(rig).rating, 4);
+    const thanked = edits(rated).find(edit => edit.messageId === closedCard)!.message;
+    assert.match(textOf(thanked), /Thanks for rating it ★★★★☆\./);
+    assert.ok(ids(thanked).includes("tickets:rnote:1"));
+    assert.match(textOf(edits(rated).find(edit => edit.messageId === staffCard)!.message), /Rated ★★★★☆ by <@300000000000000002>\./);
+
+    // 56: the transcript: every message, the form, the notes; the summary on the log card.
+    rig.history.set(thread, history(250));
+    rig.ai = async () => ({ text: "Bo needed his role. Cy gave it." });
+    const jobs = await drain(rig);
+    const log = jobs.flatMap(run => sends(run, LOGS))[0]!;
+    const text = fileText(log);
+    assert.equal((log as { files: Array<{ name: string }> }).files[0]!.name, "support-1.txt");
+    assert.match(text, /^Support ticket #1 on Test server\nOpened by Bo \(300000000000000002\) on \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+    assert.match(text, /What they wrote in the form\nWhat do you need help with\?\n {2}I paid but didn't get my role/);
+    assert.match(text, /Staff notes\n\[\d\d:\d\d\] Cy: secret staff note/);
+    assert.match(text, /Messages \(250\)/);
+    assert.equal(text.split("\n").filter(line => /^\[2026-10-28 12:00\] (Bo|Cy)/.test(line)).length, 250);
+    assert.match(textOf(log), /🗂️ Support #1 closed[\s\S]*Summary: Bo needed his role\. Cy gave it\./);
+
+    // 59: Get a copy: without the notes; once a minute.
+    const copy = await rig.click("tickets:copy:1", { channel: thread, user: bo });
+    ok(copy);
+    const reply = copy.actions.find(action => action.type === "reply")!;
+    assert.ok(reply.type === "reply" && reply.message.ephemeral && reply.message.files?.[0]?.name === "support-1.txt");
+    const copied = called(copy, "fetchMessages").length;
+    assert.ok(copied > 0);
+    assert.match(answer(await rig.click("tickets:copy:1", { channel: thread, user: bo })), /You can get another copy <t:\d+:R>\./);
+
+    // 55: Reopen in the window: unlocked and unarchived, open again, the pinged pinged; after MAX_REOPENS, refused.
+    const reopened = await rig.click("tickets:reopen:1", { messageId: closedCard, channel: thread, user: bo });
+    ok(reopened);
+    assert.deepEqual(called(reopened, "editThread").map(call => call.args[1]), [{ archived: false, locked: false }]);
+    assert.equal(ticket(rig).status, "open");
+    assert.match(answer(reopened), /🔓 <@300000000000000002> reopened this ticket\./);
+    assert.match(sendText(reopened, STAFF), /🔓 <@300000000000000001>, Support #1 was reopened by <@300000000000000002>\./);
+    // 53: the command, with a reason.
+    const command = await rig.command("ticket close", { reason: "Refund sent" }, { channel: thread, user: cy });
+    ok(command);
+    assert.match(answer(command), /Closed by <@300000000000000003>\. Reason: Refund sent\./);
+    rig.exec("update tickets_tickets set reopens = 3 where number = 1");
+    assert.equal(answer(await rig.click("tickets:reopen:1", { channel: thread, user: bo })), "This ticket can't be reopened again. Open a new one from the panel.");
+
+    // 58: the window ends: the closed card's buttons go and the thread is archived.
+    const ended = await fire(rig, 1, Date.now() + 86_400_000, "after");
+    assert.deepEqual(called(ended, "editThread").map(call => call.args[1]), [{ archived: true, locked: true }]);
+    const last = edits(ended).find(edit => edit.messageId === String(ticket(rig).closed_message_id))!.message;
+    assert.deepEqual(ids(last), []);
+    assert.match(textOf(last), /Closed <t:\d+:R>\./);
+
+    // 57: 1,500 messages: the newest 1,000, and it says so.
+    rig.exec("delete from core_cooldowns");
+    const big = await openSupport(rig, panelId);
+    const bigThread = madeIn(big);
+    rig.history.set(bigThread, history(1500));
+    ok(await rig.command("ticket close", {}, { channel: bigThread, user: cy }));
+    const bigLog = (await drain(rig)).flatMap(run => sends(run, LOGS))[0]!;
+    assert.match(fileText(bigLog), /Messages \(1000\)\n\(The oldest messages were left out\. This keeps the newest 1,000\.\)/);
+  } finally { rig.close(); }
+
+  // 58: a channel ticket is deleted when its window ends.
+  const channels = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(channels);
+    set(channels, { where: "channel", transcripts: false });
+    const opened = await openSupport(channels, panelId);
+    const channel = madeIn(opened);
+    const closed = await channels.command("ticket close", {}, { channel, user: bo });
+    ok(closed);
+    assert.deepEqual(called(closed, "setPermissions").map(call => call.args.slice(1, 3)), [[{ user: IDS.bo }, { allow: ["view", "history"], deny: ["send"] }]]);
+    const ended = await fire(channels, 1, Date.now() + 2 * 86_400_000, "after");
+    assert.deepEqual(called(ended, "deleteChannel").map(call => call.args[0]), [channel]);
+  } finally { channels.close(); }
+});
+
+// Another module, as the store or moderation would be: it emits tickets' events from a command of its own (`probe
+// emit`), answers the event itself when it asked tickets not to, logs what tickets emits, and owns its buttons.
+const PROBE = `import { defineModule, type EventName } from "../core/index.ts";
+const log = (ctx: any, guild: string, what: unknown) => ctx.sql.exec("insert into probe_log (guild_id, what) values (?, ?)", guild, JSON.stringify(what));
+export default defineModule({
+  id: "probe", title: "Probe",
+  migrations: ["create table if not exists probe_log (guild_id text not null, n integer primary key, what text not null)"],
+  manifest: { commands: [
+    { name: "emit", group: "probe", description: "Emit", options: [{ name: "event", description: "Name", type: "string", required: true }, { name: "data", description: "JSON", type: "string", required: true }] },
+    { name: "read", group: "probe", description: "Read tickets", options: [{ name: "user", description: "Who", type: "string", required: true }] },
+  ] },
+  async command(event, ctx, core) {
+    const guild = event.guild ?? "";
+    if (event.name === "read") {
+      const tickets = core.module("tickets")!;
+      return ctx.reply({ content: JSON.stringify({ staff: await tickets.isTicketStaff(guild, String(event.options.user), "support"), faq: await tickets.faqText(guild), ticket: await tickets.ticketIn(guild, event.channel) }), ephemeral: true });
+    }
+    const data = JSON.parse(String(event.options.data));
+    const answers = await core.emit(String(event.options.event) as EventName, { guild, ...data } as never);
+    await log(ctx, guild, { answers });
+    if (!data.answer) await ctx.reply({ content: "probe: " + JSON.stringify(answers), ephemeral: true });
+  },
+  async interaction(event, ctx) {
+    await log(ctx, event.guild ?? "", { clicked: event.customId });
+    await ctx.reply({ content: "probe got it", ephemeral: true });
+  },
+  on: {
+    "tickets:opened": (data, ctx) => log(ctx, data.guild, { opened: data.ticket }),
+    "tickets:closed": (data, ctx) => log(ctx, data.guild, { closed: data.ticket, by: data.by, reason: data.reason }),
+    "tickets:rated": (data, ctx) => log(ctx, data.guild, { rated: data.stars, comment: data.comment }),
+  },
+});`;
+// The help desk, as tickets reads it: its notes are the FAQ; Ask the staff's hand-off, kept in a table a test fills.
+const HELPDESK = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "helpdesk", title: "Help desk",
+  migrations: ["create table if not exists helpdesk_handoff (guild_id text not null, user_id text not null, question text not null, primary key (guild_id, user_id))"],
+  api: ctx => ({
+    notesFor: async () => "Q: How do I verify? A: Press Verify in #welcome.",
+    noteCount: async () => 3,
+    handoffFor: async (guild, user) => {
+      const [row] = await ctx.sql.query<{ question: string }>("select question from helpdesk_handoff where guild_id = ? and user_id = ?", guild, user);
+      return row ? { question: row.question, answer: "Press Verify in #welcome.", link: "https://discord.com/channels/1/2/3" } : null;
+    },
+  }),
+});`;
+const probeLog = (rig: TemplateRig) => rig.query<{ what: string }>("select what from probe_log order by n").map(row => JSON.parse(row.what) as Record<string, any>);
+/** The probe emits `event`; a ticket it opens skips the minute between one person's tickets. */
+const emit = (rig: TemplateRig, event: string, data: object, user = bo, channel: string = IDS.general) => {
+  rig.exec("delete from core_cooldowns");
+  return rig.command("probe emit", { event, data: JSON.stringify(data) }, { user, channel });
+};
+const ORDER = withTypes(`  { id: "order", name: "Order", emoji: "🛒", description: "An order.", ai: false, rating: false },\n  { id: "appeal2", name: "Appeal", emoji: "⚖️", description: "Moderation's appeal.", ai: false },`);
+
+test("60, 62-65: other modules open, update, ping and close tickets on the bus, with their own lines and buttons; and read them through the registry", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(await bot(ORDER, { probe: PROBE }), pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { maxOpen: 5 });
+    // 60: opened in Bo's event, without a form: the module's heading and answers, Bo answered, the answer given back.
+    const opened = await emit(rig, "tickets:open", { user: bo, type: "support", from: "store", ref: "order:812", heading: "From the store", answers: [{ label: "Items", value: "VIP rank × 1" }, { label: "Pay", value: "Pix" }], answer: true });
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.match(textOf(sends(opened, thread)[0]), /\*\*From the store\*\*\n\*\*Items\*\*\n> VIP rank × 1\n\*\*Pay\*\*\n> Pix/);
+    assert.match(answer(opened), /^Your ticket is open\. Go to <#\d+>\.$/);
+    const log = probeLog(rig);
+    assert.deepEqual(log.find(entry => entry.answers)!.answers, [{ opened: { number: 1, channel: thread } }]);
+    assert.equal(log.find(entry => entry.opened)!.opened.from, "store");
+    assert.equal(ticket(rig).last_side, "member");
+    const bare = await emit(rig, "tickets:open", { user: bo, type: "support", from: "store", ref: "order:813", answer: true });
+    ok(bare);
+    assert.equal(ticket(rig, 2).last_side, "bot", "with no answers it waits on Bo");
+    // 62: a type that's gone, answered by the module itself: nothing replied by tickets, the sentence given back.
+    const gone = await emit(rig, "tickets:open", { user: bo, type: "nope", from: "store", ref: "x", answer: false });
+    assert.deepEqual(probeLog(rig).at(-1)!.answers, [{ refused: "That kind of ticket isn't offered any more. Pick another one from the panel." }]);
+    assert.match(answer(gone), /^probe: /);
+
+    // 63: the module's row: on the staff card (after a claim too), its click goes to the module.
+    set(rig, { maxOpen: 5, logChannel: STAFF, staffRoles: [IDS.roleA] });
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    const rows = [{ type: "row", components: [{ type: "button", customId: "probe:acc:7", label: "Accept", style: "success" }] }];
+    const appeal = await emit(rig, "tickets:open", { user: bo, type: "appeal2", from: "moderation", ref: "case:7", heading: "Their appeal", answers: [{ label: "Why", value: "It was a joke" }], lines: ["Case 7: a warning for spam."], rows, answer: false });
+    ok(appeal);
+    const staffCard = sentId(appeal, STAFF);
+    assert.ok(ids(sends(appeal, STAFF)[0]).includes("probe:acc:7"));
+    assert.match(textOf(sends(appeal, STAFF)[0]), /Case 7: a warning for spam\./);
+    const claimed = await rig.click("tickets:claim:3", { messageId: staffCard, channel: STAFF, user: cy });
+    assert.ok(ids(edits(claimed).find(edit => edit.messageId === staffCard)!.message).includes("probe:acc:7"));
+    ok(await rig.click("probe:acc:7", { messageId: staffCard, channel: STAFF, user: cy }));
+    assert.deepEqual(probeLog(rig).at(-1), { clicked: "probe:acc:7" });
+
+    // 64: update (lines, then the side), ping, close with an outcome; the registry.
+    const updated = await emit(rig, "tickets:update", { number: 3, lines: ["Paid by Pix."] });
+    assert.match(textOf(edits(updated).find(edit => edit.messageId === staffCard)!.message), /Paid by Pix\./);
+    await emit(rig, "tickets:update", { number: 2, side: "member" });
+    assert.equal(ticket(rig, 2).last_side, "member");
+    assert.equal(timerDue(rig, 2), Number(ticket(rig, 2).last_at) + 3_600_000);
+    await emit(rig, "tickets:update", { number: 2, side: "staff" });
+    assert.equal(ticket(rig, 2).last_side, "staff");
+    const pinged = await emit(rig, "tickets:ping", { number: 3, text: "Bo says they've paid." });
+    assert.match(sendText(pinged, STAFF), /🔔 <@300000000000000003>, Bo says they've paid\./);
+    const closed = await emit(rig, "tickets:close", { number: 3, by: IDS.cy, reason: "Looked again", outcome: "Accepted" });
+    ok(closed);
+    assert.match(textOf(edits(closed).find(edit => edit.messageId === staffCard)!.message), /Outcome: Accepted\./);
+    assert.equal(probeLog(rig).find(entry => entry.closed)!.closed.ref, "case:7");
+    const read = await rig.command("probe read", { user: IDS.cy }, { user: ada });
+    assert.equal(JSON.parse(answer(read)).staff, true);
+    assert.equal(JSON.parse(answer(await rig.command("probe read", { user: IDS.bo }, { user: ada }))).staff, false);
+    assert.equal(JSON.parse(answer(await rig.command("probe read", { user: IDS.bo }, { user: ada, channel: thread }))).ticket.number, 1);
+    // A type with rating: false: no star row when it closes.
+    const order = await emit(rig, "tickets:open", { user: bo, type: "order", from: "store", ref: "order:9", answer: false });
+    const orderThread = madeIn(order);
+    const orderClosed = await rig.command("ticket close", {}, { channel: orderThread, user: cy });
+    assert.doesNotMatch(answer(orderClosed), /How did we do/);
+    assert.equal(ids(lastMessage({ ...orderClosed, actions: orderClosed.actions.filter(action => action.type === "reply") })).filter(id => /rate/.test(String(id))).length, 0);
+    // 65: a timed-out opener is told so on the welcome card.
+    MEMBERS.set(IDS.bo, { timedOutUntil: Date.now() + 3_600_000 });
+    const muted = await emit(rig, "tickets:open", { user: bo, type: "appeal2", from: "moderation", ref: "case:8", answer: false });
+    assert.match(textOf(sends(muted, madeIn(muted))[0]), /You can't write here while you're timed out, but you'll see our answer here\./);
+  } finally { rig.close(); }
+
+  // 63: with no staff channel, the module's row is on the welcome card.
+  const small = await TemplateRig.start(await bot(ORDER, { probe: PROBE }), pool);
+  try {
+    await panel(small);
+    const opened = await emit(small, "tickets:open", { user: bo, type: "appeal2", from: "moderation", ref: "case:1", rows: [{ type: "row", components: [{ type: "button", customId: "probe:acc:1", label: "Accept" }] }], answer: false });
+    assert.ok(ids(sends(opened, madeIn(opened))[0]).includes("probe:acc:1"));
+  } finally { small.close(); }
+});
+
+test("61, 71: with the help desk: its hand-off opens a ticket (or goes into the open one), its notes are the FAQ; the bot checks clean", { skip, timeout: 120_000 }, async () => {
+  const files = await bot(config => config.replace('export const FAQ = "";', 'export const FAQ = "Refunds take 3 days.";'), { helpdesk: HELPDESK, probe: PROBE });
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    const { run, panelId } = await panel(rig);
+    // 71: the setup card says the FAQ is the help desk's notes, with no FAQ button.
+    assert.match(answer(run), /Your FAQ is the help desk's notes \(3\)\.[\s\S]*It answers questions from the help desk's notes/);
+    assert.ok(!ids(lastMessage(run)).includes("tickets:setup:faq"));
+    // 61: a hand-off: the ticket opens with it, and the triage asks urgency only.
+    rig.exec("insert into helpdesk_handoff (guild_id, user_id, question) values (?, ?, ?)", IDS.guildA, IDS.bo, "How do I get verified?");
+    const asked = decides(rig, 1, 0.99);
+    const handed = await rig.click("tickets:open:support", { messageId: panelId, user: bo });
+    ok(handed);
+    const thread = madeIn(handed);
+    assert.match(textOf(sends(handed, thread)[0]), /From the help desk[\s\S]*Their question\*\*\n> How do I get verified\?[\s\S]*The help desk said\*\*\n> Press Verify in #welcome\.[\s\S]*https:\/\/discord\.com\/channels\/1\/2\/3/);
+    await drain(rig);
+    assert.deepEqual(asked.map(questions => Object.keys(questions)), [["urgency"]]);
+    // Open already: the hand-off goes into it.
+    const again = await rig.click("tickets:open:support", { messageId: panelId, user: bo });
+    assert.match(answer(again), new RegExp(`so I added your question to it\\. Go to <#${thread}>\\.`));
+    assert.match(sendText(again, thread), /How do I get verified\?/);
+    // No hand-off: the form, and nothing opens.
+    rig.exec("delete from helpdesk_handoff");
+    const none = await rig.click("tickets:open:support", { messageId: panelId, user: cy });
+    assert.match(answer(none), /Fill in the form/);
+    assert.equal(called(none, "createThread").length, 0);
+    // 71: a Support ticket's triage reads the help desk's notes; faqText gives the config FAQ and the typed one.
+    const notes = decides(rig, 1, 0.1);
+    let state = "";
+    const decide = rig.decide;
+    rig.decide = async request => { state = JSON.stringify("state" in request ? request.state : ""); return decide(request); };
+    ok(await openSupport(rig, panelId, cy));
+    await drain(rig);
+    assert.ok(notes.length && /Press Verify in #welcome/.test(state), state);
+    rig.exec("insert into tickets_faq (guild_id, text) values (?, 'Q: Roles? A: Ask in #roles.')", IDS.guildA);
+    assert.equal(JSON.parse(answer(await rig.command("probe read", { user: IDS.bo }))).faq, "Refunds take 3 days.\n\nQ: Roles? A: Ask in #roles.");
+  } finally { rig.close(); }
+});
+
+test("66, 67: the queue (urgent, then the longest waiting) and its stats; members are refused", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await staffed(rig, { maxOpen: 5 });
+    for (const user of [bo, bo]) { rig.exec("delete from core_cooldowns"); ok(await openSupport(rig, panelId, user)); }
+    const now = Date.now();
+    rig.exec("update tickets_tickets set priority = 3 where number = 3");
+    rig.exec("update tickets_tickets set last_side = 'member', last_at = ?, asked_at = ? where number = 1", now - 2 * 3_600_000, now - 2 * 3_600_000);
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 2", now - 600_000);
+    const queue = await rig.command("ticket queue", {}, { user: cy });
+    ok(queue);
+    const lines = answer(queue).split("\n").filter(line => line.includes(" · "));
+    assert.match(lines[0]!, /^🔴 \*\*#3 Support\*\* · Bo · waiting/);
+    assert.match(lines[1]!, /^🟡 \*\*#1 Support\*\* · Bo · waiting 2 hours · <#\d+>$/);
+    assert.match(lines[2]!, /^🟡 \*\*#2 Support\*\* · Bo · answered, waiting for Bo · <#\d+>$/);
+    assert.ok(ids(lastMessage(queue)).includes("tickets:pingme:q"));
+    assert.equal(answer(await rig.command("ticket queue", {}, { user: bo })), "Only the staff can see the ticket queue.");
+    // 67: four closed with first answers after 10 to 40 minutes, three rated.
+    rig.exec("delete from tickets_tickets");
+    [10, 20, 30, 40].forEach((minutes, index) => rig.exec(
+      "insert into tickets_tickets (guild_id, number, type, opener_id, status, opened_at, asked_at, first_reply_at, first_reply_by, closed_at, closed_by, rating, helpers) values (?, ?, 'support', ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?)",
+      IDS.guildA, index + 1, IDS.bo, now - 86_400_000, now - 86_400_000, now - 86_400_000 + minutes * 60_000, IDS.cy, now - 3_600_000, IDS.cy, [5, 4, 5, 0][index]!, JSON.stringify([IDS.cy])));
+    const stats = await rig.click("tickets:q:stats:7", { user: cy });
+    ok(stats);
+    const text = answer(stats);
+    assert.match(text, /Tickets in the last 7 days[\s\S]*\*\*4\*\* opened · \*\*4\*\* closed · \*\*0\*\* open now/);
+    assert.match(text, /Half got a first answer within \*\*20 minutes\*\*, and nine in ten within \*\*40 minutes\*\*\./);
+    assert.match(text, /Rating \*\*4\.7\*\* ★ from 3 ratings\./);
+    assert.match(text, /<@300000000000000003> · helped with 4 · closed 4 · ★ 4\.7/);
+  } finally { rig.close(); }
+});
+
+test("68-70: the retention sweep; a message outside a ticket costs one query and no Discord call; composed with moderation, welcome and leveling", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    // 69: one query, nothing else.
+    await rig.message("warm up");
+    const plain = await rig.message("hello there");
+    ok(plain);
+    assert.deepEqual(plain.sql.filter(sql => /tickets_/.test(sql)).length, 1);
+    assert.deepEqual(plain.calls, []);
+    // 68: 91 days closed: its words wiped, the row kept; 401 days: gone.
+    rig.exec("insert into tickets_tickets (guild_id, number, type, opener_id, status, closed_at, answers, notes, close_reason, rating_note, summary, extra) values (?, 1, 'support', ?, 'closed', ?, '[{\"label\":\"a\",\"value\":\"b\"}]', '[{\"text\":\"n\"}]', 'why', 'nice', 'sum', '{\"lines\":[\"x\"],\"heading\":\"H\"}')",
+      IDS.guildA, IDS.bo, Date.now() - 91 * 86_400_000);
+    ok(await rig.schedule("core:sweep"));
+    assert.deepEqual(rig.query("select answers, notes, close_reason, rating_note, summary, extra from tickets_tickets"), [{ answers: "[]", notes: "[]", close_reason: "", rating_note: "", summary: "", extra: "{\"heading\":\"H\"}" }]);
+    rig.exec("update tickets_tickets set closed_at = ?", Date.now() - 401 * 86_400_000);
+    rig.exec("delete from core_state where name = 'sweep_day'");
+    ok(await rig.schedule("core:sweep"));
+    assert.equal(rig.query("select * from tickets_tickets").length, 0);
+  } finally { rig.close(); }
+
+  // 70: with moderation, welcome and leveling.
+  const { files } = await assembleTemplate(["moderation", "welcome", "leveling", "tickets"]);
+  const checked = await checkBot(files, { pool });
+  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  assert.ok(checked.commands!.characters < 8_000, JSON.stringify(checked.commands));
+  const all = await TemplateRig.start(files, pool);
+  try {
+    const { panelId } = await panel(all);
+    ok(await openSupport(all, panelId));
+    assert.equal(ticket(all).status, "open");
+    ok(await all.message("hello everyone", { user: cy }));
+    assert.ok(all.query<{ xp: number }>("select xp from leveling_members where user_id = ?", IDS.cy)[0]!.xp > 0);
+  } finally { all.close(); }
+});
