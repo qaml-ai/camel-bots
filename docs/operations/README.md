@@ -236,8 +236,11 @@ session that only transcribes (`brain: "listen"`; camelRun before its listen bra
 `speak`). With `speak` too it talks there through camelRun's realtime brain (src/app/voice.ts): its call starts with
 `brain: "realtime"` (`AGENT_VOICE_REALTIME` on camelRun; OpenAI first since Gemini Live failed at setup on
 2026-10-19), its persona the bot's name, description, first agent's
-instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). There is no other voice path
-since 2026-10-19 (no text-to-speech of replies, no `ctx.voice.say`). camelRun holds the call (voice WebSocket, audio,
+instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). Bot code speaks into its call
+through camelRun since 2026-10-29: `ctx.voice.say` (POST …/say: text to speech in the call's voice, on the bot's
+bucket), `ctx.voice.prompt` (POST …/prompt: the model speaks up) and, with the manifest's `playAudio`,
+`ctx.voice.play`/`audio` (POST/GET/PATCH …/audio: MP3, Ogg Opus, WAV by URL or upload; not billed); logs
+`voice_say`, `voice_prompt`, `voice_play`, `voice_played`. camelRun holds the call (voice WebSocket, audio,
 DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the
 speakers' names to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance`
 webhooks into `speech` events (transcripts) for bots with a speech handler. What a call costs (the model's tokens,
@@ -256,8 +259,9 @@ To turn it on, in order:
    OpenAI key to transcribe with).
 2. A webhook endpoint on the camel-bots tenant for the voice events, made once with the tenant's API key:
    `POST /v1/webhooks {"url": "https://bots.camelai.com/webhooks/camelrun", "events": ["voice.utterance",
-   "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended"], "description":
-   "camel-bots voice"}`. Its answer's `secret`
+   "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended", "voice.audio.ended"],
+   "description": "camel-bots voice"}` (`voice.audio.ended` puts a track that couldn't be played in the bot's logs;
+   an endpoint made before it takes it with `PATCH /v1/webhooks/:id {"events": [...]}`). Its answer's `secret`
    (whsec_…, shown once) goes in `infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET`.
 3. `infra/apply.sh inject_camelrun_webhook_secret=true` with `VOICE = "on"` in `app_env`, then roll both services.
    A node with `VOICE=on` and no secret doesn't start.

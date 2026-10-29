@@ -374,6 +374,48 @@ declare module "camel-bots" {
     ignore?: Snowflake[];
   }
 
+  /**
+   * ctx.voice's speaking and playing. `stop()` also drops what waits to be said.
+   *
+   * Speaking from code (needs `speak`), from any event (a command, a schedule, a message), with nobody having spoken:
+   * `say(text, { interrupt?, guild? })` says `text` (4,000 characters at most) word for word in its call's voice;
+   * `prompt(instructions, { interrupt?, guild? })` has the voice model speak up on its own about `instructions`, in
+   * character and its own words. Both wait their turn (behind what it is saying, answers people wait for, and anyone
+   * mid-sentence; `interrupt: true` cuts in now), someone talking over them stops them (as `bargeIn`), and they are
+   * billed to the AI budget as its speech is. `queued` says how many are ahead. 10 may wait.
+   *
+   *     await ctx.voice.say("The raid starts in five minutes!");       // a schedule's announcement
+   *     await ctx.voice.prompt(`Welcome ${event.user.name}, who just joined, in one sentence.`);
+   *
+   * Playing audio (needs `playAudio: true` with `speak`): `play(source, { title?, volume?, next?, guild? })` queues
+   * an https URL of an MP3, Ogg Opus or WAV file or stream (read as it plays; 30 minutes and 50 MB at most), an
+   * attachment (a voice message, an uploaded mp3), or a file the bot has ({ name, data }, ctx.fetch's `file`: 10 MB at
+   * most). Not pages: YouTube, Spotify or SoundCloud links aren't audio files, and nothing gets around DRM; play only
+   * audio the owner has the rights to. It plays after what plays (`next`: first in line; 20 wait at most), holds while
+   * the bot speaks, and people talking don't stop it. `audio.state()`, `pause()`, `resume()`, `skip()`, `stop()`
+   * (the queue too) and `volume(0..1)` (0.5 by default) control it, each taking the server's id last and answering
+   * the state. Playing costs no AI budget. A track that can't be played (a URL that fails, another format) is in the
+   * bot's logs.
+   */
+  export interface VoiceOutput {
+    say(text: string, options?: { interrupt?: boolean; guild?: Snowflake }): Promise<{ queued: number }>;
+    prompt(instructions: string, options?: { interrupt?: boolean; guild?: Snowflake }): Promise<{ queued: number }>;
+    play(source: string | Attachment | BotFile, options?: { title?: string; volume?: number; next?: boolean; guild?: Snowflake }): Promise<{ track: string; position: number }>;
+    audio: {
+      state(guild?: Snowflake): Promise<VoiceAudio>;
+      pause(guild?: Snowflake): Promise<VoiceAudio>;
+      resume(guild?: Snowflake): Promise<VoiceAudio>;
+      skip(guild?: Snowflake): Promise<VoiceAudio>;
+      stop(guild?: Snowflake): Promise<VoiceAudio>;
+      volume(volume: number, guild?: Snowflake): Promise<VoiceAudio>;
+    };
+  }
+  /** What a call plays (ctx.voice.audio): the track playing and where it is, those waiting, the volume, whether paused. */
+  export interface VoiceAudio {
+    playing: { id: string; title: string | null; positionMs: number } | null;
+    queue: Array<{ id: string; title: string | null }>;
+    volume: number; paused: boolean;
+  }
   /** A call the bot is in (ctx.voice.list). */
   export interface VoiceCall { guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }
 
@@ -1008,8 +1050,7 @@ declare module "camel-bots" {
      * with the people there aloud, as the bot's persona: who it is (its name and description), its first agent's
      * instructions, and the join's `style`. For anything beyond talk (facts, its data, actions) the model asks that
      * agent, in one conversation per server's call (key "voice-<server>"), and says its answer in its own words; without
-     * an agent it only talks. The code never writes what it says: there is no ctx.voice.say, and ctx.reply to a speech
-     * event is written in the voice chat, never spoken.
+     * an agent it only talks. ctx.reply to a speech event is written in the voice chat, never spoken.
      *
      * `join(channel)`: the bot joins that voice channel (in one of its servers); camel posts a notice in its chat that it
      * is transcribing (and may speak), always: bots can't turn it off. One voice channel per server; joining another moves
@@ -1060,6 +1101,7 @@ declare module "camel-bots" {
       leave(guild?: Snowflake): Promise<{ left: boolean }>;
       stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
       list(): Promise<VoiceCall[]>;
+      say: VoiceOutput["say"]; prompt: VoiceOutput["prompt"]; play: VoiceOutput["play"]; audio: VoiceOutput["audio"];
       record: {
         start(options?: { guild?: Snowflake; tracks?: "mixed" | "speakers"; maxMinutes?: number }): Promise<{ id: string; guild: Snowflake; channel: Snowflake; tracks: "mixed" | "speakers"; maxMinutes: number }>;
         stop(guild?: Snowflake): Promise<VoiceRecording>;
@@ -1475,7 +1517,8 @@ declare module "camel-bots" {
     listen?: boolean;
     /**
      * With `listen: true`: it talks in the calls it joins, through a realtime voice model as its persona (its first
-     * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks.
+     * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks. Its
+     * code can have it say words (ctx.voice.say) or speak up (ctx.voice.prompt).
      */
     speak?: boolean;
     /**
@@ -1483,6 +1526,8 @@ declare module "camel-bots" {
      * and camel posts in the voice channel's chat as a recording starts and stops, and to people who join meanwhile.
      */
     recordVoice?: boolean;
+    /** With `speak: true`: it plays audio in its calls (ctx.voice.play), which its owner sees when publishing it. */
+    playAudio?: boolean;
     /** Its realtime character voice. A join option overrides this; otherwise the saved Voice setting applies. */
     voiceCharacter?: VoiceCharacter;
     /**

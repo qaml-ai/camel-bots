@@ -57,11 +57,13 @@ async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
   // `listenUnknown`: a camelRun from before its listen brain, which refuses the name (400).
-  const state = { refuse: null as null | { status: number; code: string; error?: string }, listenUnknown: false, recordings: new Map<string, string>() };
+  const state = { refuse: null as null | { status: number; code: string; error?: string }, listenUnknown: false, recordings: new Map<string, string>(), outputUnknown: false };
   const server = createServer(async (req: IncomingMessage, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    const body = text ? JSON.parse(text) : null;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const raw = Buffer.concat(chunks);
+    const json = /json/.test(String(req.headers["content-type"] ?? ""));
+    const body = json && raw.length ? JSON.parse(raw.toString()) : raw.length ? { bytes: raw.length } : null;
     calls.push({ method: req.method!, path: req.url!, body });
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (req.method === "POST" && req.url === "/v1/voice/sessions") {
@@ -94,6 +96,15 @@ async function fakeCamelRun() {
     if (req.method === "GET" && /^\/v1\/voice\/recordings\/[^/]+\/files\//.test(req.url!)) { res.writeHead(200, { "content-type": "audio/ogg", "content-length": "4" }); return res.end("OggS"); }
     if (req.method === "GET" && req.url!.startsWith("/v1/voice/recordings/")) return send(200, recordingView(req.url!.split("/").pop()!, "vs_x", true));
     if (req.method === "DELETE" && req.url!.startsWith("/v1/voice/recordings/")) return send(200, { id: req.url!.split("/").pop(), deleted: true });
+    // What the bot's code says and plays (#440, #548, #441); `audioUnknown`: a camelRun from before them.
+    const output = /^\/v1\/voice\/sessions\/[^/]+\/(say|prompt|audio)(\?.*)?$/.exec(req.url!)?.[1];
+    if (output && state.outputUnknown) return send(404, { error: "Not found" });
+    if (output === "say" || output === "prompt") return send(202, { id: `say_${calls.length}`, queued: 1 });
+    if (output === "audio" && req.method === "POST") {
+      if (body?.url?.endsWith(".flac")) return send(415, { error: "That isn't an audio file camelRun plays: MP3, Ogg Opus or WAV", code: "AUDIO_UNSUPPORTED" });
+      return send(202, { track: { id: `au_${calls.length}`, title: new URL(req.url!, "http://x").searchParams.get("title") ?? body?.title ?? null, source: body ? "url" : "upload", addedAt: 1 }, position: 0 });
+    }
+    if (output === "audio") return send(200, { playing: { id: "au_9", title: "Theme", source: "url", addedAt: 1, positionMs: 1500, paused: body?.action === "pause" }, queue: [], volume: body?.volume ?? 0.5, paused: body?.action === "pause" });
     // A realtime session refuses POST …/speak (409 VOICE_REALTIME): camel-bots never sends one.
     if (req.method === "POST" && req.url!.endsWith("/speak")) return send(409, { error: "realtime", code: "VOICE_REALTIME" });
     if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(200, { stopped: true });
@@ -417,6 +428,106 @@ export default {
     await ctx.reply("**You said** " + event.text + (event.addressed ? " (to me)" : ""));
   },
 };`;
+
+/** A bot that says, speaks up and plays audio in its calls (#440, #548, #441). */
+const DJ = `
+export const manifest = {
+  listen: true,
+  speak: true,
+  playAudio: true,
+  autoJoin: false,
+  commands: [
+    { name: "join", description: "Join", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "announce", description: "Say it", options: [{ name: "text", type: "string", description: "What to say", required: true }] },
+    { name: "hello", description: "Speak up" },
+    { name: "play", description: "Play", options: [{ name: "url", type: "string", description: "An audio URL", required: true }] },
+    { name: "chime", description: "A chime" },
+    { name: "pause", description: "Pause" },
+  ],
+};
+export default {
+  async command(event, ctx) {
+    try {
+      if (event.name === "announce") return ctx.reply("queued " + (await ctx.voice.say(String(event.options.text), { interrupt: true })).queued);
+      if (event.name === "hello") return ctx.reply("queued " + (await ctx.voice.prompt("Greet everyone")).queued);
+      if (event.name === "play") return ctx.reply("track " + (await ctx.voice.play(String(event.options.url), { title: "Theme", volume: 0.4 })).position);
+      if (event.name === "chime") return ctx.reply("track " + (await ctx.voice.play({ name: "chime.wav", data: new Uint8Array(64) }, { title: "Chime" })).position);
+      if (event.name === "pause") { const state = await ctx.voice.audio.pause(); return ctx.reply("paused " + state.paused + " at " + state.playing.positionMs); }
+      await ctx.voice.join(String(event.options.channel));
+      await ctx.reply("listening");
+    } catch (error) { await ctx.reply("no: " + error.message); }
+  },
+};`;
+
+test("a bot's code says words, speaks up and plays audio in its call; refusals and failures are said to it (#440, #548, #441)", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  const { camelRun, a, b } = w;
+  await w.release("dj", DJ);
+  assert.equal(await w.join("dj"), "listening");
+  const session = (await a.db.query("select session from voice_calls where bot = 'dj'")).rows[0].session as string;
+  const to = (path: string) => camelRun.calls.filter(call => call.path.startsWith(`/v1/voice/sessions/${session}/${path}`));
+  assert.equal(await w.command("dj", "announce", [{ name: "text", type: 3, value: "Raid in five" }]), "queued 1");
+  assert.deepEqual(to("say").map(call => [call.method, call.body]), [["POST", { text: "Raid in five", interrupt: true }]]);
+  assert.equal(await w.command("dj", "hello"), "queued 1");
+  assert.deepEqual(to("prompt").map(call => call.body), [{ instructions: "Greet everyone" }]);
+  assert.equal(await w.command("dj", "play", [{ name: "url", type: 3, value: "https://cdn.example.com/theme.mp3" }]), "track 0");
+  assert.deepEqual(to("audio")[0]!.body, { url: "https://cdn.example.com/theme.mp3", title: "Theme", volume: 0.4 });
+  // A file the bot has goes as its bytes.
+  assert.equal(await w.command("dj", "chime"), "track 0");
+  assert.equal(to("audio")[1]!.path, `/v1/voice/sessions/${session}/audio?title=Chime`);
+  assert.deepEqual(to("audio")[1]!.body, { bytes: 64 });
+  assert.equal(await w.command("dj", "pause"), "paused true at 1500");
+  assert.deepEqual(to("audio").at(-1)!.body, { action: "pause" });
+  // camelRun's refusal in its own words.
+  assert.equal(await w.command("dj", "play", [{ name: "url", type: 3, value: "https://cdn.example.com/song.flac" }]), "no: That isn't an audio file camelRun plays: MP3, Ogg Opus or WAV");
+  assert.equal(await w.command("dj", "play", [{ name: "url", type: 3, value: "http://cdn.example.com/song.mp3" }]), "no: source must be an https URL (not http://) of an audio file or stream");
+  // A track that couldn't be played: the bot's logs say so.
+  const failed = { id: "evt_audio_1", type: "voice.audio.ended", created: 1, data: { session, trackId: "au_3", title: "Theme", source: "url", reason: "error", seconds: 0, error: "Could not fetch https://cdn.example.com/theme.mp3 (HTTP 404)", metadata: { botId: "dj" } } };
+  assert.equal((await w.webhook(b, failed)).status, 204);
+  const logs = (await a.db.query("select level, message from bot_logs where bot = 'dj' and event_id = 0 order by id")).rows;
+  assert.deepEqual(logs.at(-1), { level: "warn", message: `camel: couldn't play "Theme" in voice: Could not fetch https://cdn.example.com/theme.mp3 (HTTP 404)` });
+  // A camelRun from before say and play: the bot hears they aren't available.
+  camelRun.state.outputUnknown = true;
+  assert.equal(await w.command("dj", "hello"), "no: Saying and playing in voice aren't available yet, or the call just ended");
+  camelRun.state.outputUnknown = false;
+  // Without playAudio, play is refused (say isn't); a bot that only listens can't say.
+  await w.release("dj", DJ.replace("  playAudio: true,\n", ""));
+  assert.match(await w.command("dj", "play", [{ name: "url", type: 3, value: "https://cdn.example.com/theme.mp3" }]), /^no: ctx\.voice\.play needs `playAudio: true` in the manifest/);
+  await w.release("dj", DJ.replace("  playAudio: true,\n", "").replace("  speak: true,\n", "").replace("export default {", "export default {\n  async speech() {},"));
+  assert.match(await w.command("dj", "announce", [{ name: "text", type: 3, value: "hi" }]), /^no: ctx\.voice\.say, prompt and play need `speak: true`/);
+});
+
+test("a preview describes what a bot would say and play in voice, as live checks it", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  const source = `export const manifest = { listen: true, speak: true, playAudio: true };
+export default {
+  async speech(event, ctx) {
+    await ctx.voice.say("You said " + event.text, { interrupt: true });
+    await ctx.voice.prompt("Cheer them on");
+    await ctx.voice.play("https://cdn.example.com/theme.mp3", { title: "Theme", volume: 0.3 });
+    const state = await ctx.voice.audio.skip();
+    await ctx.reply("queue " + state.queue.length + ", playing " + (state.playing === null));
+  },
+};`;
+  const preview = async (code: string) => {
+    const { script, manifest } = await bundleBot({ "bot.ts": code }, "bot.ts", { pool: w.v8 });
+    const event = { kind: "speech" as const, bot: "dj", guild: GUILD, channel: "100000000000000003", user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "go team", seconds: 1, language: "en", addressed: true };
+    return w.a.dispatcher.preview({ bot: "dj", store: "dj--preview-0", script, manifest, event });
+  };
+  const previewed = await preview(source);
+  assert.ok(previewed.outcome.ok, JSON.stringify(previewed.outcome));
+  assert.deepEqual(previewed.actions.map(action => action.type === "discord" ? action.note : `${action.type}: ${"message" in action ? action.message.content : ""}`), [
+    "Says in voice now, cutting off what it is saying: \"You said go team\"; live, in its voice, once its turn comes (a preview changes nothing in Discord)",
+    "Asks its voice model to speak up: \"Cheer them on\"; live, it says that in its own words (a preview changes nothing in Discord)",
+    "Queues audio in voice: \"Theme\" at volume 0.3; live, it plays after what plays, and nothing plays in a preview (a preview changes nothing in Discord)",
+    "Audio in voice: skip (a preview changes nothing in Discord)",
+    "reply: queue 0, playing true",
+  ]);
+  assert.equal(w.camelRun.calls.filter(call => /\/(say|prompt|audio)/.test(call.path)).length, 0, "nothing reaches camelRun");
+  // As live: play needs playAudio.
+  const refused = await preview(source.replace(" playAudio: true", ""));
+  assert.match(JSON.stringify(refused.outcome), /needs `playAudio: true`/);
+});
 
 /** "Join me": /join without a channel joins the caller's voice channel; its option offers only voice channels. */
 const JOIN_ME = `

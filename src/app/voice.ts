@@ -51,7 +51,7 @@ import {
 } from "../discord/index.ts";
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
-import { CamelRun, CamelRunError, type CamelRunConfig, type CamelRunRecording, type VoiceSessionInput } from "./camelrun.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig, type CamelRunRecording, type VoiceSessionInput, type VoiceTrack } from "./camelrun.ts";
 import { BUILDER_BUCKET, botCredit, creditRefused } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
@@ -129,6 +129,9 @@ interface Call {
   /** Started with a realtime brain: every call since realtime voice became the only voice (calls before it weren't). */
   realtime?: boolean;
 }
+
+/** What ctx.voice.audio tells: the track playing (where it is), those waiting, the volume, whether it is paused. */
+export type VoiceAudio = { playing: { id: string; title: string | null; positionMs: number } | null; queue: Array<{ id: string; title: string | null }>; volume: number; paused: boolean };
 
 /** A call the bot is in, as ctx.voice.list tells it. */
 export type VoiceCallView = { guild: Snowflake; channel: Snowflake; speaks: boolean; since: number };
@@ -569,6 +572,69 @@ export class VoiceCalls {
 
   /** When each recorded channel's people were last told it records (#recordingReminder). */
   readonly #reminded = new Map<Snowflake, number>();
+
+  /**
+   * ctx.voice.say: the bot says `text`, word for word, in its call's voice (camelRun's text to speech, on the bot's
+   * budget as its speech is), after what it is saying (`interrupt`: at once), in `guild` or its only call.
+   */
+  async say(bot: string, guild: Snowflake | null, text: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
+    const call = await this.#talkingCall(bot, guild);
+    const { queued } = await this.#output(() => this.#camelRun.say(call.session!, { text, ...(options.interrupt ? { interrupt: true } : {}) }));
+    log("voice_say", { bot, guild: call.guild, session: call.session, chars: text.length, interrupt: Boolean(options.interrupt) });
+    return { queued };
+  }
+
+  /** ctx.voice.prompt: the call's voice model speaks up on its own about `instructions`, in its own words. */
+  async prompt(bot: string, guild: Snowflake | null, instructions: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
+    const call = await this.#talkingCall(bot, guild);
+    const { queued } = await this.#output(() => this.#camelRun.promptVoice(call.session!, { instructions, ...(options.interrupt ? { interrupt: true } : {}) }));
+    log("voice_prompt", { bot, guild: call.guild, session: call.session, chars: instructions.length });
+    return { queued };
+  }
+
+  /** ctx.voice.play: queue audio in the call, by https URL (camelRun reads it as it plays) or as the file's bytes. */
+  async play(bot: string, guild: Snowflake | null, source: { url: string } | { bytes: Uint8Array }, options: { title?: string; next?: boolean; volume?: number } = {}): Promise<{ track: string; position: number }> {
+    const call = await this.#talkingCall(bot, guild);
+    const queued = await this.#output(() => this.#camelRun.playAudio(call.session!, source, options));
+    log("voice_play", { bot, guild: call.guild, session: call.session, track: queued.track.id, source: queued.track.source });
+    return { track: queued.track.id, position: queued.position };
+  }
+
+  /** ctx.voice.audio: what the call plays and has waiting, after `action` (pause, resume, skip, stop) and `volume`. */
+  async audio(bot: string, guild: Snowflake | null, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudio> {
+    const call = await this.#talkingCall(bot, guild);
+    const state = await this.#output(() => this.#camelRun.audio(call.session!, control));
+    const track = (entry: VoiceTrack) => ({ id: entry.id, title: entry.title });
+    return {
+      playing: state.playing ? { ...track(state.playing), positionMs: state.playing.positionMs } : null,
+      queue: state.queue.map(track), volume: state.volume, paused: state.paused,
+    };
+  }
+
+  /** The bot's live call that talks (its realtime brain says and plays), in `guild` or its only one. */
+  async #talkingCall(bot: string, guild: Snowflake | null): Promise<Call> {
+    const call = await this.#botCall(bot, guild);
+    if (!call.speak || !call.realtime || !call.session) throw new HostError("The bot joined that call to listen only: saying and playing need `speak: true` in the manifest (it joins again when that is released)");
+    return call;
+  }
+
+  /** A say, prompt or audio call to camelRun, its refusals said as the bot's code can act on them. */
+  async #output<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      if (!(error instanceof CamelRunError)) throw error;
+      const { status, code, message } = error;
+      throw new HostError(
+        status === 404 ? "Saying and playing in voice aren't available yet, or the call just ended"
+          : status === 409 ? "The bot's voice call just ended: ctx.voice.join again"
+          : status === 503 ? "The bot's voice call is moving between camel's servers; try again in a moment"
+          : status === 402 ? "This bot has used today's AI budget; it can speak again tomorrow (midnight UTC)"
+          // Its own words: the queue is full, the file too big, the format or URL not one it plays.
+          : status === 400 || status === 413 || status === 415 || status === 422 || status === 429 ? message || `camelRun answered ${status}${code ? ` (${code})` : ""}`
+          : "camel couldn't reach the bot's voice call; try again");
+    }
+  }
 
   // Live voice tests: the owner's browser as the call (camelRun's provider "browser"), from the bot's test channel.
 
@@ -1114,6 +1180,7 @@ export class VoiceCalls {
     else if (event.type === "voice.speech.started") await this.#speechStarted(data, Number(event.created) * 1000 || Date.now());
     else if (event.type === "voice.session.started") log("voice_live", { session: data.session, bot: data.metadata?.botId ?? null });
     else if (event.type === "voice.recording.ended") await this.#recordingWebhook(event.id, data);
+    else if (event.type === "voice.audio.ended") await this.#audioEnded(data);
     return new Response(null, { status: 204 });
   }
 
@@ -1247,6 +1314,15 @@ export class VoiceCalls {
     } else if (typeof data.speechId === "string" && Number.isFinite(latencyMs)) {
       await update("update voice_turns set first_audio_at = asked_at + make_interval(secs => $2 / 1000.0) where id = $1 and first_audio_at is null", [data.speechId, latencyMs]);
     }
+  }
+
+  /** Audio the bot played ended: for ops, and in the bot's logs when it couldn't be played (its URL, its format). */
+  async #audioEnded(data: Record<string, any>): Promise<void> {
+    const bot = data.metadata?.botId === undefined ? null : String(data.metadata.botId);
+    log("voice_played", { bot, session: data.session ?? null, track: data.trackId ?? null, reason: data.reason ?? null, seconds: data.seconds ?? null, source: data.source ?? null });
+    if (!bot || data.reason !== "error") return;
+    const what = typeof data.title === "string" && data.title ? `"${data.title.slice(0, 100)}"` : `track ${String(data.trackId ?? "")}`;
+    await this.#botLog(bot, "warn", `camel: couldn't play ${what} in voice: ${String(data.error ?? "it couldn't be read").slice(0, 300)}`);
   }
 
   /** Who spoke, by their member in the server (name, avatar) and their roles; just the id when Discord doesn't say. */

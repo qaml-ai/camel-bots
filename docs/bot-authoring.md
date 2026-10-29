@@ -80,6 +80,6 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the
   test channel. Never weaken code that's right live to pass a preview: say what it couldn't show.
 - Voice: `listen: true` joins calls muted (`speech` handler: transcripts); `speak: true` talks through a realtime model
-  as its persona (its first agent's instructions); code never writes what it says (no `ctx.voice.say`). Give talking
-  bots `autoJoin: true`. Never recall voice IDs: use `search_voices` IDs; save name, previewUrl, publicOwnerId.
+  as its persona (its first agent's instructions); code may `ctx.voice.say/prompt/play` (`playAudio`). Give
+  talking bots `autoJoin: true`. Never recall voice IDs: use `search_voices` IDs; save name, previewUrl, publicOwnerId.
   Before building or changing a voice bot, `read_guide` voice (`voiceCharacter`: `read_guide` voice-character).

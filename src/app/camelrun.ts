@@ -9,6 +9,11 @@ import type { EndUser, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime 
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
+/** A track of audio a voice session plays (camelRun's POST …/audio), and its queue. */
+export type VoiceTrack = { id: string; title: string | null; source: "url" | "upload"; addedAt: number };
+export type VoiceAudioQueued = { track: VoiceTrack; position: number };
+export type VoiceAudioState = { playing: (VoiceTrack & { positionMs: number; paused: boolean }) | null; queue: VoiceTrack[]; volume: number; paused: boolean };
+
 export class CamelRunError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -127,11 +132,14 @@ export class CamelRun {
   private readonly config: CamelRunConfig;
   constructor(config: CamelRunConfig) { this.config = config; }
 
-  private async call<T>(method: string, path: string, options: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; ok404?: boolean } = {}): Promise<T | null> {
+  private async call<T>(method: string, path: string, options: { body?: unknown; bytes?: Uint8Array; headers?: Record<string, string>; signal?: AbortSignal; ok404?: boolean } = {}): Promise<T | null> {
     const response = await (this.config.fetch ?? fetch)(new URL(path, this.config.url), {
       method,
-      headers: { authorization: `Bearer ${this.config.apiKey}`, ...(options.body !== undefined ? { "content-type": "application/json" } : {}), ...options.headers },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`, ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(options.bytes ? { "content-type": "application/octet-stream" } : {}), ...options.headers,
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : options.bytes ? { body: new Uint8Array(options.bytes) } : {}),
       signal: options.signal ?? AbortSignal.timeout(40_000),
     });
     if (response.status === 404 && options.ok404) return null;
@@ -401,6 +409,33 @@ export class CamelRun {
   /** Stop what the session is saying (DELETE …/speak, which cuts off its realtime brain's answer): whether anything was (a session gone is nothing). */
   async stopSpeaking(id: string): Promise<{ stopped: boolean }> {
     return (await this.call<{ stopped: boolean }>("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true })) ?? { stopped: false };
+  }
+
+  /**
+   * Say `text` in the session's call (POST …/say): word for word, in its voice, once its turn comes (`interrupt`: now).
+   * Its voice.speech.* events have `source: "say"` and the answer's `id`.
+   */
+  async say(id: string, body: { text: string; interrupt?: boolean }): Promise<{ id: string; queued: number }> {
+    return (await this.call<{ id: string; queued: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/say`, { body }))!;
+  }
+
+  /** Have the session's realtime model speak up on its own about `instructions` (POST …/prompt). */
+  async promptVoice(id: string, body: { instructions: string; interrupt?: boolean }): Promise<{ id: string; queued: number }> {
+    return (await this.call<{ id: string; queued: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/prompt`, { body }))!;
+  }
+
+  /** Queue audio in the session's call (POST …/audio): an https URL camelRun reads as it plays, or the file's bytes. */
+  async playAudio(id: string, source: { url: string } | { bytes: Uint8Array }, options: { title?: string; next?: boolean; volume?: number } = {}): Promise<VoiceAudioQueued> {
+    const path = `/v1/voice/sessions/${encodeURIComponent(id)}/audio`;
+    if ("url" in source) return (await this.call<VoiceAudioQueued>("POST", path, { body: { url: source.url, ...options } }))!;
+    const query = new URLSearchParams(Object.entries(options).flatMap(([name, value]) => value === undefined ? [] : [[name, String(value)]]));
+    return (await this.call<VoiceAudioQueued>("POST", `${path}${query.size ? `?${query}` : ""}`, { bytes: source.bytes, signal: AbortSignal.timeout(60_000) }))!;
+  }
+
+  /** What the session plays and has waiting (GET …/audio), or with `control` after pausing, skipping… (PATCH …/audio). */
+  async audio(id: string, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState> {
+    const path = `/v1/voice/sessions/${encodeURIComponent(id)}/audio`;
+    return (await this.call<VoiceAudioState>(control ? "PATCH" : "GET", path, control ? { body: control } : {}))!;
   }
 
   /** End a session (one gone or ended already is fine). */

@@ -117,9 +117,9 @@ lets bots do nearly anything a moderator can, so most gaps are camel-bots', not 
 yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
 
 camel-bots' own limits (Discord allows these):
-- No music or sound files in voice: a bot can't play audio there, nor say set words. It can join a call to listen
-  (`listen`: transcripts, a note taker), talk with people through a realtime voice model as its persona (`speak`: a
-  voice character, a companion, a game host), and transcribe voice messages (`ctx.transcribe`).
+- No YouTube, Spotify or SoundCloud in voice (pages, not audio files; no DRM workarounds). A bot plays MP3, Ogg Opus
+  or WAV files and links the owner has rights to (`playAudio`, `read_guide` voice), says set words, and talks with
+  people as a voice character (`speak`).
 - No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
   `update_app_profile`'s: no rotating status). User installs only on own apps (`userInstall`, answering only), no web
   dashboards. A file's link lasts about a day: keep what matters as text.
@@ -128,8 +128,8 @@ camel-bots' own limits (Discord allows these):
 
 Asked for one of these, answer once, in two lines: camel-bots can't do it yet, and the nearest thing it can, built if
 they want it. Asked again, don't explain again: offer `report_issue` (feedback) so the team counts it.
-- Music or voice: a `/play` that posts the song's link (YouTube, Spotify) with buttons, a queue and now-playing kept in
-  `ctx.sql`; voice time from the `voice` handler; or a voice character that talks in the call (`read_guide` voice).
+- Music from YouTube or Spotify: a `/play` that plays audio files they upload or link (`playAudio`), or posts the
+  song's link with buttons and a queue kept in `ctx.sql`.
 
 Discord's own (say so): 25 options a command and 25 choices an option; 2,000 characters a message; 5 rows of components;
 bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
@@ -235,44 +235,41 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 ## Talking in voice
 
 A bot can join a voice channel: `listen: true` (its servers are asked for Connect). Alone it is muted and transcribes:
-what people say comes to its `speech` handler as text (a note taker, a moderator). With `speak: true` too (Speak) it
-talks with the people there: the call is realtime, a voice model that hears the call and answers aloud itself, as the
-bot's persona. The code brings it in and out of calls and shapes who it is; it never writes what the bot says. It
-plays no music or sound files.
+what people say comes to its `speech` handler as text. With `speak: true` too (Speak) it talks: a realtime voice
+model hears the call and answers aloud itself, as the bot's persona.
 
-- Talking (`speak`), its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the agent's
-  instructions as who it is and how it talks ("You are Mochi, a cheerful cat who loves fish. Short, playful answers.").
-  For anything beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per
-  server's call, key `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
+- Its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the
+  instructions as who it is and how it talks ("You are Mochi, a cheerful cat. Short, playful answers."). For anything
+  beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per server's call, key
+  `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
 - **It joins by itself** with `autoJoin: true` (give it to every bot that talks) or voice channel ids: it joins the
-  voice channel a person enters, and leaves once nobody else is there. Left out, only its code joins. It never moves
-  from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
-- `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
-  is listening and may speak (always). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
-  its calls (one per server); `ctx.voice.channelOf(user, guild?)` which voice
-  channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel there moves it.
-  It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect (or Speak) there, or
-  another camel bot is in voice (camel app: one per server), or from a schedule after an unused call there (stay
-  in voice with `autoJoin`, not schedules): catch it and reply with the message.
-- Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`
-  (how it speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks), `pauseMs` (the
-  pause that ends what someone said), `language`, `vocabulary` (names and words to hear right), `only` (whose speech
-  comes as `speech` events), `ignore` (members never heard).
-- Who it answers (talking): in a group call it answers what is said to it and stays quiet while people talk to each other. With
-  `wakeWords` it answers only turns that name it (its name or a wake word) or come from someone already talking with
-  it: give them when its name is hard to say.
-- A `speech` handler gets transcripts (needed without `speak`, optional with it): `event.text`, `event.user` (`name`
-  "" when Discord didn't say), `event.addressed` (its name or a wake word, or someone talking with it), `event.seconds`,
-  `event.language`, `event.channel` (the voice channel). Use them for notes, a game's score, moderation, in text
-  (`ctx.reply` writes in the voice chat, never spoken). Talking, the model answered already. Other bots' speech never
-  arrives.
-- Gone with realtime voice (check refuses them, saying so): `ctx.voice.say`, `ctx.voice.converse`, a spoken
-  `ctx.reply`, and the manifest's `voiceReplies`, `speechEvents` and `followUpSeconds`.
-  `ctx.voice.stop()` cuts off what it is saying.
-- Previews: kind `speech` (`content`, `as`) runs the speech handler on a transcript. To hear the bot, the person
-  starts a live voice test in the test channel.
-- camel leaves by itself: no one else in the channel for a minute, 30 minutes of silence, 4 hours, the AI budget used
-  up, or someone disconnecting it; the bot's logs and the voice chat say which. Talking is paid from its AI budget.
+  channel a person enters, and leaves once nobody else is there. It never moves, and waits 10 minutes after `/leave`.
+- `ctx.voice.join(channelId?, options?)` joins (without a channel: the event's person's); camel posts in its chat that
+  it listens. `leave(guild?)`, `list()` (one call per server), `channelOf(user, guild?)` (null: none). It throws,
+  saying why: not a voice channel in its servers, no Connect (or Speak), another camel bot in voice there, or a
+  schedule after an unused call (use `autoJoin`): catch it and reply with the message.
+- Join options: `voice` (left out: the bot's Voice setting), `style` ("Warm, slow, a pirate's accent"), `bargeIn:
+  false` (talks on when someone speaks), `pauseMs`, `language`, `vocabulary` (names to hear right), `only` (whose
+  speech comes as events), `ignore` (members never heard).
+- In a group call it answers what is said to it. With `wakeWords` it answers only turns that name it or come from
+  someone already talking with it.
+- A `speech` handler gets transcripts: `event.text`, `event.user`, `event.addressed`, `event.seconds`,
+  `event.language`, `event.channel`. For notes, scores, moderation, in text (`ctx.reply` writes in the voice chat,
+  never spoken). Other bots' speech never arrives.
+- From code, any event (a command, a schedule, a join), nobody having spoken: `ctx.voice.say(text, { interrupt? })`
+  says it word for word in its voice; `ctx.voice.prompt(instructions)` has the model speak up in its own words. They
+  wait their turn (`interrupt: true` cuts in). `ctx.voice.stop()` cuts off what it says and what waits.
+- Audio (`playAudio: true`): `ctx.voice.play(url | attachment | file, { title?, volume? })` queues MP3, Ogg Opus or WAV
+  files and streams; `ctx.voice.audio.pause()`, `resume()`, `skip()`, `stop()`, `volume(0..1)`, `state()`. Music
+  holds while it talks. Not YouTube, Spotify or SoundCloud pages (no DRM workarounds): only audio the owner has rights
+  to, such as files they upload or link.
+- Gone (check refuses them): `ctx.voice.converse`, a spoken `ctx.reply`, `voiceReplies`, `speechEvents`,
+  `followUpSeconds`.
+- Previews: kind `speech` (`content`, `as`) runs the speech handler; say and play are described. To hear the bot, the
+  person starts a live voice test in the test channel.
+- camel leaves by itself: no one else there for a minute, 30 minutes of silence, 4 hours, the AI budget used up, or
+  someone disconnecting it; the bot's logs and the voice chat say which. Talking and saying are paid from its AI budget;
+  playing audio isn't.
 
 - For a character voice or another realtime provider, `read_guide` voice-character.
 

@@ -101,6 +101,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   listen: z.boolean().optional(),
   recordVoice: z.boolean().optional(),
   speak: z.boolean().optional(),
+  playAudio: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
   voiceCharacter: VoiceCharacterSchema.optional(),
   wakeWords: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
@@ -225,6 +226,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
     paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model, or `recordVoice: true`, to record the call)");
   }
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined)");
+  if (manifest.data.playAudio === true && manifest.data.speak !== true) paired.push("manifest.playAudio: true needs `speak: true` (a bot plays audio in a call it talks in)");
   if (manifest.data.autoJoin !== undefined && manifest.data.listen !== true) paired.push("manifest.autoJoin needs `listen: true` (it is about joining voice calls)");
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   if (manifest.data.recordVoice === true && manifest.data.listen !== true) paired.push("manifest.recordVoice: true needs `listen: true` (it records the calls it joins)");

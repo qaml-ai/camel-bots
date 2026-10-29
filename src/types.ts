@@ -696,6 +696,14 @@ export interface BotHost {
     leave(guild: Snowflake | null): Promise<{ left: boolean }>;
     /** Cut off what its voice model is saying: `guild` the event's, or the bot's only call, when null. */
     stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
+    /** Say `text` word for word in its call's voice (camelRun's text to speech), after what it is saying (`interrupt`: now). */
+    say(text: string, options: { guild: Snowflake | null; interrupt?: boolean }): Promise<{ queued: number }>;
+    /** Its voice model speaks up on its own about `instructions`. */
+    prompt(instructions: string, options: { guild: Snowflake | null; interrupt?: boolean }): Promise<{ queued: number }>;
+    /** Play audio in its call (the manifest's `playAudio`): an https URL camelRun reads as it plays, or a file's bytes. */
+    play(source: { url: string } | { bytes: Uint8Array }, options: { guild: Snowflake | null; title?: string; next?: boolean; volume?: number }): Promise<{ track: string; position: number }>;
+    /** What its call plays and has waiting, after `action` and `volume` when given. */
+    audio(options: { guild: Snowflake | null; action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState>;
     /** The calls the bot is in now. */
     list(): Promise<Array<{ guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }>>;
     /**
@@ -958,6 +966,9 @@ export interface BotStorage {
 }
 
 /** A bot version's manifest: what the edge registers and the scheduler runs. */
+/** What ctx.voice.audio tells: the track playing (where it is), those waiting, the volume, whether it is paused. */
+export type VoiceAudioState = { playing: { id: string; title: string | null; positionMs: number } | null; queue: Array<{ id: string; title: string | null }>; volume: number; paused: boolean };
+
 export interface BotManifest {
   commands?: Array<{
     name: string;
@@ -1100,7 +1111,8 @@ export interface BotManifest {
   listen?: boolean;
   /**
    * With `listen`: it talks in its calls through a realtime voice model that hears the call and answers aloud as the
-   * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too.
+   * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too. Its code can
+   * have it say words (ctx.voice.say) or speak up (ctx.voice.prompt).
    */
   speak?: boolean;
   /**
@@ -1109,6 +1121,11 @@ export interface BotManifest {
    * publishing.
    */
   recordVoice?: boolean;
+  /**
+   * With `speak`: its code plays audio in its calls (ctx.voice.play: music, sounds, from URLs or files), which the owner
+   * sees when publishing it (it is noisy, and only audio the owner has the rights to may be played).
+   */
+  playAudio?: boolean;
   /**
    * Removed with realtime voice: refused when a version is saved (src/runtime/voice-removed.ts), ignored in a version
    * released before.

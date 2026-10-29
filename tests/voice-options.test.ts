@@ -69,11 +69,12 @@ test("a call's agent: the bot's first agent with web search added; a bot without
   assert.equal(plain.abilities.length, 4, "web, both tools, memory");
 });
 
-test("the voice APIs realtime voice removed are found in code, each saying what to do instead", () => {
+test("the voice API realtime voice removed is found in code, saying what to do instead; say is back (#440)", () => {
   assert.deepEqual(removedVoiceCalls("await ctx.voice.join(); ctx.reply('hi')"), []);
-  const [say, converse] = removedVoiceCalls("await ctx.voice.say('hi', { interrupt: true }); speech: (e, ctx) => ctx.voice . converse(e)");
-  assert.match(say!, /^ctx\.voice\.say was removed: voice calls are realtime now.*ctx\.discord\.send/);
+  assert.deepEqual(removedVoiceCalls("await ctx.voice.say('hi', { interrupt: true })"), []);
+  const [converse, more] = removedVoiceCalls("await ctx.voice.say('hi', { interrupt: true }); speech: (e, ctx) => ctx.voice . converse(e)");
   assert.match(converse!, /^ctx\.voice\.converse was removed: .*persona/);
+  assert.equal(more, undefined);
 });
 
 test("auto-join: only when the manifest says (true or the channels it names), only with listen", () => {

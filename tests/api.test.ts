@@ -495,6 +495,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     export default { async message(event, ctx) { await ctx.discord.deleteRole(event.message.content); } } satisfies Bot;`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities,
     [{ name: "manageRoles", added: true }, { name: "mentionEveryone", added: true }, { name: "mentionRoles", added: true }, { name: "moveMembers", added: true }]);
+  // Playing audio in its calls: publishing shows it (#441).
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { listen: true, speak: true, playAudio: true } satisfies Manifest;
+    export default { async command(event, ctx) { await ctx.voice.play("https://example.com/theme.mp3"); } } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities,
+    [{ name: "listen", added: true }, { name: "speak", added: true }, { name: "playAudio", added: true }]);
   // A /nuke on any channel: publishing shows what it asks; previews describe it.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { manageChannels: true } satisfies Manifest;

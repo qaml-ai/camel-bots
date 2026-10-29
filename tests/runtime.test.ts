@@ -599,6 +599,10 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
     leave: async guild => (calls.push(["voice_leave", guild]), { left: true }),
     stop: async guild => (calls.push(["voice_stop", guild]), { stopped: true }),
     list: async () => (calls.push(["voice_list"]), []),
+    say: async (text, options) => (calls.push(["voice_say", text, options]), { queued: 0 }),
+    prompt: async (instructions, options) => (calls.push(["voice_prompt", instructions, options]), { queued: 0 }),
+    play: async (source, options) => (calls.push(["voice_play", source, options]), { track: "au_1", position: 0 }),
+    audio: async options => (calls.push(["voice_audio", options]), { playing: null, queue: [], volume: 0.5, paused: false }),
   };
   const outcome = await run(bot, events.speech, { ...host, voice });
   assert.equal(outcome.ok, true, outcome.error);
@@ -608,11 +612,12 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   assert.equal(off.ok, false);
   assert.match(off.error ?? "", /Voice calls are turned off on this camel-bots server \(VOICE isn't on\)/);
   // Released code that still calls what realtime voice removed fails saying what to do instead (bundling refuses it).
-  const old = await version(`export const manifest = { listen: true }; export default { async speech(event, ctx) { await ctx.voice["say"]("hi"); } };`);
-  const said = await run(old, events.speech, { ...fakeHost().host, voice });
-  assert.equal(said.ok, false);
-  assert.match(said.error ?? "", /ctx\.voice\.say was removed: voice calls are realtime now/);
-  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { async speech(e, ctx) { await ctx.voice.say('hi'); } };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.say was removed/.test(error.problems[0]!.message));
+  const old = await version(`export const manifest = { listen: true }; export default { async speech(event, ctx) { await ctx.voice["converse"](event); } };`);
+  const conversed = await run(old, events.speech, { ...fakeHost().host, voice });
+  assert.equal(conversed.ok, false);
+  assert.match(conversed.error ?? "", /ctx\.voice\.converse was removed: voice calls are realtime now/);
+  // ctx.voice.say is back (#440): it bundles.
+  assert.equal((await version("export const manifest = { listen: true, speak: true }; export default { async command(e, ctx) { await ctx.voice.say('hi'); } };")).manifest.speak, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { speech: (e, ctx) => ctx.voice.converse(e) };" }, "bot.ts", { pool }), (error: BundleError) => /ctx\.voice\.converse was removed/.test(error.problems[0]!.message));
   for (const key of ["voiceReplies: \"both\"", "speechEvents: \"addressed\"", "followUpSeconds: 10"]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { listen: true, ${key} }; export default { speech() {} };` }, "bot.ts", { pool }), (error: BundleError) => /was removed: voice calls are realtime now/.test(error.problems[0]!.message), key);
@@ -627,6 +632,7 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   assert.equal((await version("export const manifest = { listen: true, recordVoice: true }; export default { command() {} };")).manifest.recordVoice, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { recordVoice: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.recordVoice: true needs `listen: true`/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true, speak: true }; export default { recording() {} };" }, "bot.ts", { pool }), /the recording handler needs `recordVoice: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true, playAudio: true }; export default { speech() {} };" }, "bot.ts", { pool }), /manifest.playAudio: true needs `speak: true`/);
 });
 
 test("a recording's files are its event's (attach, transcribe), fetched before the handler runs; ctx.voice.record reaches the host", { skip, timeout: 30_000 }, async () => {
@@ -648,6 +654,8 @@ test("a recording's files are its event's (attach, transcribe), fetched before t
   const recording = events.recording.recording;
   const voice: NonNullable<BotHost["voice"]> = {
     join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
+    say: async () => ({ queued: 0 }), prompt: async () => ({ queued: 0 }), play: async () => ({ track: "au_1", position: 0 }),
+    audio: async () => ({ playing: null, queue: [], volume: 0.5, paused: false }),
     record: {
       start: async (guild, options) => (calls.push(["record_start", guild, options]), { id: "vr_2", guild: "g1", channel: "v1", tracks: "speakers", maxMinutes: 5 }),
       stop: async () => recording,
@@ -672,6 +680,56 @@ test("a recording's files are its event's (attach, transcribe), fetched before t
   const off = await run(bot, events.recording, { ...fakeHost().host, voice: without });
   assert.equal(off.ok, false);
   assert.match(off.error ?? "", /the attachment is a recording's file that wasn't fetched: Recording voice calls isn't available here/);
+});
+
+test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs, files as bytes (#440, #548, #441)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { listen: true, speak: true, playAudio: true };
+    export default {
+      async command(event, ctx) {
+        await ctx.voice.say("The raid starts in five minutes.");
+        await ctx.voice.say("Fire drill!", { interrupt: true, guild: "g2" });
+        await ctx.voice.prompt("Welcome everyone who just joined.");
+        await ctx.voice.play("https://example.com/theme.mp3", { title: "Theme", volume: 0.3 });
+        await ctx.voice.play({ name: "chime.wav", data: new Uint8Array([82, 73, 70, 70]) }, { next: true });
+        await ctx.voice.play({ url: "https://cdn.discordapp.com/attachments/1/2/song.mp3", name: "song.mp3" });
+        await ctx.voice.audio.pause();
+        await ctx.voice.audio.volume(0.8, "g2");
+        const state = await ctx.voice.audio.state();
+        for (const bad of [() => ctx.voice.play("http://example.com/a.mp3"), () => ctx.voice.play("not a url"), () => ctx.voice.say(""), () => ctx.voice.say("x".repeat(4001)), () => ctx.voice.audio.volume(2)]) {
+          try { await bad(); throw new Error("not refused"); } catch (error) { if (error.message === "not refused") throw error; await ctx.reply(error.message.slice(0, 60)); }
+        }
+        await ctx.reply("volume " + state.volume);
+      },
+    };`);
+  const { host, calls } = fakeHost();
+  const voice: NonNullable<BotHost["voice"]> = {
+    join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
+    say: async (text, options) => (calls.push(["voice_say", text, options]), { queued: 0 }),
+    prompt: async (instructions, options) => (calls.push(["voice_prompt", instructions, options]), { queued: 1 }),
+    play: async (source, options) => (calls.push(["voice_play", "bytes" in source ? Array.from(source.bytes) : source, options]), { track: "au_1", position: 0 }),
+    audio: async options => (calls.push(["voice_audio", options]), { playing: null, queue: [], volume: 0.8, paused: true }),
+  };
+  const outcome = await run(bot, events.command, { ...host, voice });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.slice(0, 9), [
+    ["voice_say", "The raid starts in five minutes.", { guild: null }],
+    ["voice_say", "Fire drill!", { guild: "g2", interrupt: true }],
+    ["voice_prompt", "Welcome everyone who just joined.", { guild: null }],
+    ["voice_play", { url: "https://example.com/theme.mp3" }, { guild: null, title: "Theme", volume: 0.3 }],
+    ["voice_play", [82, 73, 70, 70], { guild: null, next: true }],
+    ["voice_play", { url: "https://cdn.discordapp.com/attachments/1/2/song.mp3" }, { guild: null }],
+    ["voice_audio", { guild: null, action: "pause" }],
+    ["voice_audio", { guild: "g2", volume: 0.8 }],
+    ["voice_audio", { guild: null }],
+  ]);
+  const replies = calls.slice(9).map(call => call[2]);
+  assert.match(String(replies[0]), /must be an https URL \(not http:/);
+  assert.match(String(replies[1]), /must be an https URL/);
+  assert.match(String(replies[2]), /text must say something/);
+  assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
+  assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
+  assert.equal(replies[5], "volume 0.8");
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {

@@ -312,8 +312,24 @@
         get: id => call("voice_record_get", { id }),
         delete: id => call("voice_record_delete", { id }),
       }),
-      // Removed with realtime voice (the model talks and asks the agent itself): they fail, saying what to do instead.
-      say: () => call("voice_removed", { api: "say" }),
+      // Words said in its voice, word for word; or its voice model speaking up on its own.
+      say: (text, options) => call("voice_say", { text, ...(options === undefined ? {} : { options }) }),
+      prompt: (instructions, options) => call("voice_prompt", { instructions, ...(options === undefined ? {} : { options }) }),
+      // Audio played in its call (`playAudio`): an https URL, an attachment, or a file (its bytes uploaded first).
+      play: (source, options) => {
+        const sent = fileRef(source).then(ref => call("voice_play", { source: ref, ...(options === undefined ? {} : { options }) }));
+        calls.push(sent);
+        return sent;
+      },
+      audio: Object.freeze({
+        state: guild => call("voice_audio", { action: "state", guild: guild ?? null }),
+        pause: guild => call("voice_audio", { action: "pause", guild: guild ?? null }),
+        resume: guild => call("voice_audio", { action: "resume", guild: guild ?? null }),
+        skip: guild => call("voice_audio", { action: "skip", guild: guild ?? null }),
+        stop: guild => call("voice_audio", { action: "stop", guild: guild ?? null }),
+        volume: (volume, guild) => call("voice_audio", { action: "volume", volume, guild: guild ?? null }),
+      }),
+      // Removed with realtime voice (the model asks the agent itself): it fails, saying what to do instead.
       converse: () => call("voice_removed", { api: "converse" }),
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.

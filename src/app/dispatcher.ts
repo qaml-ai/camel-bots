@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
@@ -145,6 +145,10 @@ export interface DispatcherOptions {
     recording(bot: string, id: string): Promise<VoiceRecording>;
     deleteRecording(bot: string, id: string): Promise<{ deleted: boolean }>;
     recordingFile(bot: string, id: string, name: string, maxBytes: number): Promise<Uint8Array>;
+    say(bot: string, guild: string | null, text: string, options?: { interrupt?: boolean }): Promise<{ queued: number }>;
+    prompt(bot: string, guild: string | null, instructions: string, options?: { interrupt?: boolean }): Promise<{ queued: number }>;
+    play(bot: string, guild: string | null, source: { url: string } | { bytes: Uint8Array }, options?: { title?: string; next?: boolean; volume?: number }): Promise<{ track: string; position: number }>;
+    audio(bot: string, guild: string | null, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState>;
   };
 }
 
@@ -166,6 +170,10 @@ const PREVIEW_RECORDING = "vr_000000000000000000000000";
 const PREVIEW_RECORDING_FILE = Buffer.from("T2dnUwACAAAAAAAAAAA7B+W4AAAAAPFOz3ABE09wdXNIZWFkAQEAAIC7AAAAAABPZ2dTAAAAAAAAAAAAADsH5bgBAAAAvrU1mQEeT3B1c1RhZ3MOAAAAY2FtZWxSdW4gdm9pY2UAAAAAT2dnUwAEgLsAAAAAAAA7B+W4AgAAAC6yip0yAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwP4//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//4=", "base64");
 /** ctx.voice.join() without a channel, in an event without a person in a server (a schedule, a DM). */
 const JOIN_WHO = "ctx.voice.join() without a channel joins the voice channel of the person who used the command, and this event has none: pass a voice channel's id";
+/** ctx.voice.say, prompt and play without `speak`: they need a call it talks in. */
+const SPEAK_NEEDED = "ctx.voice.say, prompt and play need `speak: true` in the manifest (a bot talks in the calls it joins)";
+/** ctx.voice.play without `playAudio`. */
+const PLAY_AUDIO_NEEDED = "ctx.voice.play needs `playAudio: true` in the manifest (with `speak: true`): its owner sees that it plays audio when publishing it";
 /** ctx.voice.stop outside a call: as live (src/app/voice.ts). */
 const NOT_IN_CALL = "The bot isn't in a voice channel there: ctx.voice.join first";
 /** "Join me", but they aren't in voice: said to them by the bot's reply, usually. */
@@ -690,6 +698,7 @@ export class Dispatcher {
     const voice = this.options.voice!;
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
+    const talks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
     return {
       join: async (channel, options) => {
         listens();
@@ -741,6 +750,29 @@ export class Dispatcher {
         delete: async id => { records(); return voice.deleteRecording(event.bot, id); },
         file: async (id, name) => { records(); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
       },
+      say: async (text, options) => {
+        talks();
+        const said = await voice.say(event.bot, options.guild ?? event.guild ?? null, text, options.interrupt ? { interrupt: true } : {});
+        acted();
+        return said;
+      },
+      prompt: async (instructions, options) => {
+        talks();
+        const said = await voice.prompt(event.bot, options.guild ?? event.guild ?? null, instructions, options.interrupt ? { interrupt: true } : {});
+        acted();
+        return said;
+      },
+      play: async (source, { guild, ...options }) => {
+        talks();
+        if (manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+        const played = await voice.play(event.bot, guild ?? event.guild ?? null, source, options);
+        acted();
+        return played;
+      },
+      audio: async ({ guild, ...control }) => {
+        talks();
+        return voice.audio(event.bot, guild ?? event.guild ?? null, Object.keys(control).length ? control : undefined);
+      },
     };
   }
 
@@ -787,6 +819,14 @@ export class Dispatcher {
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
     let inVoice: string | null = event.kind === "speech" ? event.channel : await this.previewCall(bot, voiceChannels);
+    // Audio a preview "plays": described, and kept for ctx.voice.audio within the run.
+    const previewTracks: Array<{ id: string; title: string | null }> = [];
+    let previewVolume = 0.5;
+    const previewTalks = () => {
+      if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+      if (request.manifest.speak !== true) throw new HostError(SPEAK_NEEDED);
+      if (!inVoice) throw new HostError(NOT_IN_CALL);
+    };
     // As live, a shared-app bot's DMs (ctx.discord.dm, an ephemeral reply sent as one) start with its name line, which
     // says when it can't read replies: the draft's `dmChat`, else as the live bot.
     const profile = await directory.bot(bot).catch(() => null);
@@ -904,6 +944,34 @@ export class Dispatcher {
             file: async () => { records(); return new Uint8Array(PREVIEW_RECORDING_FILE); },
           } satisfies NonNullable<NonNullable<BotHost["voice"]>["record"]>;
         })(),
+        // What it would say or play is described: a typed preview has no call to hear it in.
+        say: async (text, options) => {
+          previewTalks();
+          discord.voiceNote(`Says in voice${options.interrupt ? " now, cutting off what it is saying" : ""}: "${text.slice(0, 300)}${text.length > 300 ? "…" : ""}"; live, in its voice, once its turn comes`);
+          return { queued: 0 };
+        },
+        prompt: async (instructions, options) => {
+          previewTalks();
+          discord.voiceNote(`Asks its voice model to speak up${options.interrupt ? " now" : ""}: "${instructions.slice(0, 300)}${instructions.length > 300 ? "…" : ""}"; live, it says that in its own words`);
+          return { queued: 0 };
+        },
+        play: async (source, options) => {
+          previewTalks();
+          if (request.manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+          const what = options.title ? `"${options.title.slice(0, 100)}"` : "url" in source ? source.url.slice(0, 200) : `a file of ${Math.ceil(source.bytes.byteLength / 1024)} KB`;
+          discord.voiceNote(`Queues audio in voice: ${what}${options.volume !== undefined ? ` at volume ${options.volume}` : ""}; live, it plays after what plays, and nothing plays in a preview`);
+          previewTracks.push({ id: `preview-${previewTracks.length + 1}`, title: options.title ?? null });
+          return { track: previewTracks.at(-1)!.id, position: previewTracks.length - 1 };
+        },
+        audio: async options => {
+          previewTalks();
+          if (options.action) discord.voiceNote(`Audio in voice: ${options.action}`);
+          if (options.action === "stop") previewTracks.splice(0);
+          if (options.action === "skip") previewTracks.shift();
+          if (options.volume !== undefined) previewVolume = options.volume;
+          const [playing, ...queue] = previewTracks;
+          return { playing: playing ? { ...playing, positionMs: 0 } : null, queue, volume: previewVolume, paused: options.action === "pause" };
+        },
       } } : {}),
       log: () => {},
     };

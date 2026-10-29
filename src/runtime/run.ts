@@ -143,7 +143,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
-  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete"] as const;
+  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -180,6 +180,26 @@ const attachmentUrl = (given: Record<string, unknown>, name: string, own: Readon
   try { const parsed = new URL(url); host = parsed.protocol === "https:" ? parsed.hostname : null; } catch { host = null; }
   if (!host || !DISCORD_CDN.includes(host)) throw new TypeError(`${name} must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)`);
   return url;
+};
+/** What ctx.voice.say and prompt take at most (camelRun's limits). */
+export const VOICE_OUTPUT = Object.freeze({ sayChars: 4_000, promptChars: 2_000, uploadBytes: 10 * 1024 * 1024 });
+/**
+ * What ctx.voice.play plays: an https URL (a string, or an attachment's `url`), which camelRun reads as it plays, or a
+ * file of this event (`handle`: fetched, made, or bytes the bot gave), sent as its bytes.
+ */
+const audioSource = (value: unknown, files: { get(handle: unknown, name: string): { data: Uint8Array } }): { url: string } | { bytes: Uint8Array } => {
+  const https = (url: string, at: string) => {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new TypeError(`${at} must be an https URL of an audio file or stream`); }
+    if (parsed.protocol !== "https:") throw new TypeError(`${at} must be an https URL (not ${parsed.protocol}//) of an audio file or stream`);
+    return { url };
+  };
+  if (typeof value === "string") return https(value, "source");
+  const given = record(value, "source");
+  if (given.handle === undefined) return https(string(given.url, "source.url"), "source.url");
+  const { data } = files.get(given.handle, "source");
+  if (data.byteLength > VOICE_OUTPUT.uploadBytes) throw new TypeError(`source is over ${VOICE_OUTPUT.uploadBytes / 1024 / 1024} MB, the most a file to play may be: give an https URL for a bigger one`);
+  return { bytes: data };
 };
 /** An attachment, as audio to transcribe: its URL (on Discord's CDN, or the event's own), and what it says of itself. */
 const audioInput = (value: unknown, name: string, own: ReadonlySet<string>): AudioInput => {
@@ -625,11 +645,54 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.leave(optional(args.guild, "guild", string) ?? null);
     },
-    // ctx.voice.say and converse, removed with realtime voice (bundle's removedVoiceCalls): a released bot's code that
-    // still calls them is told what to do instead.
-    voice_removed: async args => {
-      const [said] = removedVoiceCalls(`voice.${args.api === "converse" ? "converse" : "say"}(`);
+    // ctx.voice.converse, removed with realtime voice (bundle's removedVoiceCalls): a released bot's code that still
+    // calls it is told what to do instead.
+    voice_removed: async () => {
+      const [said] = removedVoiceCalls("voice.converse(");
       throw new Error(said!);
+    },
+    // Words said and speaking up in its call (the host checks that it talks there).
+    voice_say: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const text = string(args.text, "text");
+      if (!text.trim()) throw new TypeError("text must say something");
+      if (text.length > VOICE_OUTPUT.sayChars) throw new TypeError(`text is ${text.length} characters; ctx.voice.say takes ${VOICE_OUTPUT.sayChars} at most`);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      return host.voice.say(text, { guild: optional(options.guild, "options.guild", string) ?? null, ...(options.interrupt === true ? { interrupt: true } : {}) });
+    },
+    voice_prompt: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const instructions = string(args.instructions, "instructions");
+      if (!instructions.trim()) throw new TypeError("instructions must say something");
+      if (instructions.length > VOICE_OUTPUT.promptChars) throw new TypeError(`instructions are ${instructions.length} characters; ctx.voice.prompt takes ${VOICE_OUTPUT.promptChars} at most`);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      return host.voice.prompt(instructions, { guild: optional(options.guild, "options.guild", string) ?? null, ...(options.interrupt === true ? { interrupt: true } : {}) });
+    },
+    // Audio played in its call: an https URL (a string, or an attachment's), or a file of this event (bytes).
+    voice_play: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const options = optional(args.options, "options", value => record(value, "options")) ?? {};
+      const volume = optional(options.volume, "options.volume", value => {
+        if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new TypeError("options.volume must be a number from 0 to 1");
+        return value;
+      });
+      const title = optional(options.title, "options.title", string)?.slice(0, 200);
+      return host.voice.play(audioSource(args.source, files), {
+        guild: optional(options.guild, "options.guild", string) ?? null, ...(title ? { title } : {}), ...(options.next === true ? { next: true } : {}), ...(volume !== undefined ? { volume } : {}),
+      });
+    },
+    voice_audio: async args => {
+      if (!host.voice) throw new Error(VOICE_OFF);
+      const action = optional(args.action, "action", string);
+      if (action !== undefined && !["pause", "resume", "skip", "stop", "volume", "state"].includes(action)) throw new TypeError("action must be pause, resume, skip, stop or volume");
+      const volume = optional(args.volume, "volume", value => {
+        if (typeof value !== "number" || !(value >= 0 && value <= 1)) throw new TypeError("volume must be a number from 0 to 1");
+        return value;
+      });
+      return host.voice.audio({
+        guild: optional(args.guild, "guild", string) ?? null,
+        ...(action === "pause" || action === "resume" || action === "skip" || action === "stop" ? { action } : {}), ...(volume !== undefined ? { volume } : {}),
+      });
     },
     voice_stop: async args => {
       if (!host.voice) throw new Error(VOICE_OFF);
