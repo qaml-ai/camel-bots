@@ -312,6 +312,8 @@ export const opsMoneyDaySchema = z.object({
   credits_clawed_back: z.number(), credits_unrecovered: z.number(), credits_expired: z.number(), made_with_credits: z.number(),
   paid_credits: z.number().nullable(), builder_paid_credits: z.number().nullable(), paid_cost_usd: z.number().nullable(),
   ai_bill_usd: z.number().nullable(), held_credits: z.number().nullable(), owed_credits: z.number().nullable(), tests: z.number(),
+  /** The team's own purchases (real ones at $0), in no other figure. Optional: an older node's answer. */
+  team: z.number().optional(),
 });
 export type OpsMoneyDay = z.infer<typeof opsMoneyDaySchema>;
 export const opsMoneySchema = z.object({
@@ -331,7 +333,7 @@ export const opsMoneySchema = z.object({
     held: z.object({ credits: z.number(), people: z.number(), cost_usd: z.number(), owed_credits: z.number(), owing_people: z.number(), read_at: z.string() }).nullable(),
     made_with: z.object({ plan_people: z.number(), plan_bots: z.number(), paid_bots: z.number() }),
     funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number() }),
-    tests: z.number(),
+    tests: z.number(), team: z.number().optional(),
     processing: z.object({ events_waiting: z.number(), events_failing: z.number(), unconsumed: z.number(), skus_wrong_at: z.string().nullable() }),
   }),
 });

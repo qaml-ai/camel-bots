@@ -343,7 +343,10 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         </Hint>
       </Card>
 
-      {s && s.tests ? <Hint>{plural(s.tests, "test purchase")} in these days {s.tests === 1 ? "is" : "are"} left out of every figure.</Hint> : null}
+      {/* Test Mode's, and the team's own (Discord gives the app's team its products at $0): never sales. */}
+      {s && s.tests + (s.team ?? 0) ? (
+        <Hint>{plural(s.tests + (s.team ?? 0), "test and team purchase")} in these days {s.tests + (s.team ?? 0) === 1 ? "isn't" : "aren't"} counted.</Hint>
+      ) : null}
     </div>
   );
 }

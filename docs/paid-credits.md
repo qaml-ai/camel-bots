@@ -96,6 +96,9 @@ account still gets the credit; it is there when they sign in.
 
 Application Test Mode purchases (entitlement type 4) are granted like real ones, and recorded as tests. Only the
 app's team can make them.
+A team member's purchase outside Test Mode is a real one (type 8) at $0: Discord gives the app's team its products
+free. It is granted like any, and the ops tools count it apart from sales (`team` in `purchases` and `money`), by the
+team's accounts (OPS_MCP_USERS).
 
 ## Where people buy
 

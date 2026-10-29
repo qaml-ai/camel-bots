@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { KEEP_SHARE, captureCreditDays, moneyReport, type CreditReads } from "../src/ops/money.ts";
+import { purchasesReport } from "../src/app/purchases.ts";
 import { USAGE_KEY } from "../src/ops/spend.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -57,6 +58,34 @@ test("with nothing sold, every day is there with zeros; what hasn't been read ye
   assert.deepEqual(summary.made_with, { plan_people: 0, plan_bots: 0, paid_bots: 0 });
   assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0 });
   assert.equal(summary.keep_share, KEEP_SHARE);
+});
+
+test("a team account's real purchase is no sale: Discord gives the team its products at $0, so it is counted apart", async () => {
+  // The founder's own camelBot Plus and a pack, real ones (type 8, not Test Mode), as the team bought while testing; the
+  // pack refunded, the plan's month expired by hand.
+  await pack("e-team-real-1", TEAM, "pack1000", 0, { refunded: { back: 0, clawed: 1000, owed: 0 } });
+  await plan("e-team-plan", TEAM, "sub-team", [0]);
+  await db.query("insert into credit_spends (key, owner, credits, spent_at) values ('made-with:team-real', $1, 100, now())", [TEAM]);
+  const { rows, summary } = await moneyReport(db, team, 7);
+  const today = rows.at(-1)!;
+  assert.deepEqual({ gross: summary.gross_usd, kept: summary.kept_usd, refunds: summary.refunds, buyers: summary.buyers, first: summary.first_buyers }, { gross: 0, kept: 0, refunds: 0, buyers: 0, first: 0 });
+  assert.equal(summary.first_sale_at, null);
+  assert.deepEqual(summary.sales, { pack500: 0, pack1000: 0, pack2500: 0, plan_new: 0, plan_renewed: 0 });
+  assert.deepEqual(summary.plans, { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 });
+  assert.equal(summary.paid.kept_per_credit_usd, null);
+  assert.equal(summary.paid.made_with_credits, 0);
+  // Counted apart: the pack and the plan's month.
+  assert.deepEqual({ tests: today.tests, team: today.team }, { tests: 0, team: 2 });
+  assert.deepEqual({ tests: summary.tests, team: summary.team }, { tests: 0, team: 2 });
+
+  // The purchases tool agrees.
+  const purchases = await purchasesReport(db, 7, team);
+  assert.deepEqual(
+    { packs: purchases.summary.packs, starts: purchases.summary.plan_starts, gross: purchases.summary.gross_usd, refunds: purchases.summary.refunds, spent: purchases.summary.credits_spent, live: purchases.summary.live_plans, tests: purchases.summary.tests, team: purchases.summary.team },
+    { packs: 0, starts: 0, gross: 0, refunds: 0, spent: 0, live: 0, tests: 0, team: 2 },
+  );
+  // Without the team's list, as before: their purchase reads as a sale.
+  assert.equal((await purchasesReport(db, 7)).summary.gross_usd, 19.98);
 });
 
 test("sales, refunds, plans, buyers, the line's bots and the funnel, from our records; tests and the team apart", async () => {
@@ -113,6 +142,8 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
     { pack500: today.pack500, pack1000: today.pack1000, pack2500: today.pack2500, gross: today.gross_usd, refunds: today.refunds, refunds_usd: today.refunds_usd, kept: today.kept_usd, tests: today.tests },
     { pack500: 0, pack1000: 1, pack2500: 1, gross: 34.98, refunds: 1, refunds_usd: 24.99, kept: 7.89, tests: 1 },
   );
+  // The team's real pack and plan month (the test before), apart from the test pack.
+  assert.equal(today.team, 2);
   assert.equal(today.credits_clawed_back, 2000);
   assert.equal(today.credits_unrecovered, 500);
   assert.equal(today.made_with_credits, 100);
@@ -135,6 +166,7 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
   assert.deepEqual(summary.sales, { pack500: 2, pack1000: 1, pack2500: 1, plan_new: 2, plan_renewed: 1 });
   assert.equal(summary.refunds, 2);
   assert.equal(summary.tests, 1);
+  assert.equal(summary.team, 2);
   // Buyers: Ana, Bo, Cy and Eve (Cy's renewal isn't buying; his pack is); Cy bought before, 35 days ago.
   assert.deepEqual({ buyers: summary.buyers, first: summary.first_buyers, active: summary.active_builders, activeBuyers: summary.active_buyers }, { buyers: 4, first: 3, active: 3, activeBuyers: 2 });
   assert.equal(summary.buyer_share, 2 / 3);
@@ -178,7 +210,7 @@ test("the watcher copies camelRun's balances and paid spend: only balances that 
   };
   const first = await captureCreditDays(db, reads, { team, delayMs: 0 });
   assert.deepEqual(first, { holders: 3, read: 3, failed: 0 });
-  // Each read back to their first purchase (the test before's): Ana's 2 days ago, Bo's plan 3, the team's test pack today.
+  // Each read back to their first purchase (the tests before's): Ana's 2 days ago, Bo's plan 3, the team's today.
   assert.deepEqual(read.sort(), [`${ANA}:${dayOf(2)}`, `${BO}:${dayOf(3)}`, `${TEAM}:${dayOf(0)}`].sort());
   const { rows: [snapshot] } = await db.query("select held, holders, owed, owing from credit_balance_days where day = (now() at time zone 'utc')::date");
   assert.deepEqual({ ...snapshot, held: Number(snapshot.held), owed: Number(snapshot.owed) }, { held: 3_250_000, holders: 1, owed: 5_000_000, owing: 1 });
