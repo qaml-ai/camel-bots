@@ -1092,7 +1092,8 @@ export class BuilderDm {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
       const path = URL.canParse(url) ? new URL(url).pathname : "";
-      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token" : "Open";
+      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
+        : /^\/bots\/[^/]+$/.test(path) && new URL(url).searchParams.has("secret") ? "Add it on its page" : "Open";
       return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];

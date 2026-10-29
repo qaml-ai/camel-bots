@@ -1644,6 +1644,137 @@
         }
       }
     },
+    "/api/bots/{id}/secrets": {
+      "get": {
+        "summary": "The bot's secrets (ctx.secrets): their names and when each was set, never a value",
+        "operationId": "getApiBotsBy_idSecrets",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSecrets"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/secrets/{name}": {
+      "put": {
+        "summary": "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
+        "operationId": "putApiBotsBy_idSecretsBy_name",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBotSecret"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSecret"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a secret",
+        "operationId": "deleteApiBotsBy_idSecretsBy_name",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/files/{path}": {
       "get": {
         "summary": "One file of the saved code (path may contain /)",
@@ -6824,6 +6955,64 @@
           "voice"
         ],
         "description": "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot"
+      },
+      "BotSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "As the bot's code reads it: ctx.secrets.NAME"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "When its value was last set"
+          }
+        },
+        "required": [
+          "name",
+          "updatedAt"
+        ]
+      },
+      "BotSecrets": {
+        "type": "object",
+        "properties": {
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BotSecret"
+            },
+            "description": "Names only: a value is never sent back"
+          },
+          "max": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The most a bot may have"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "false: this server has no vault to keep secrets in"
+          }
+        },
+        "required": [
+          "secrets",
+          "max",
+          "available"
+        ]
+      },
+      "SetBotSecret": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The API key or token; one line, kept encrypted"
+          }
+        },
+        "required": [
+          "value"
+        ]
       },
       "AppClientSecret": {
         "type": "object",

@@ -732,6 +732,14 @@ export interface BotHost {
     reset(name: string | null, key: string): Promise<void>;
   };
   log(level: "info" | "warn" | "error", message: string): void;
+  /**
+   * The bot's secrets (ctx.secrets; src/app/bot-secrets.ts): their names, and the values of those a ctx.fetch carries
+   * (src/runtime/secrets.ts). Absent where secrets are off (no vault): ctx.secrets is empty.
+   */
+  secrets?: {
+    names(): Promise<string[]>;
+    values(names: readonly string[]): Promise<Record<string, string>>;
+  };
 }
 
 /** A thread in one of the bot's channels: private (the default) or public; `message` starts a public one from a message. */

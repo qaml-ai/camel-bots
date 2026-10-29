@@ -17,6 +17,7 @@ import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
+import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
@@ -182,6 +183,8 @@ export interface BotsDeps {
   voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice" | "forgetRecordings">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
+  /** Bots' secrets (ctx.secrets); without them (no vault on this server), a bot can't have any. */
+  secrets?: BotSecrets;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -707,6 +710,38 @@ export class Bots {
     return (await this.list(user, bot))[0];
   }
 
+  /** A bot's secrets for its page: names and when each was set, never a value. */
+  async secrets(user: string, bot: string): Promise<{ secrets: SecretListing[]; max: number; available: boolean }> {
+    await this.owned(user, bot);
+    const { secrets } = this.deps;
+    return { secrets: secrets ? await secrets.list(bot) : [], max: SECRET_LIMITS.count, available: !!secrets };
+  }
+
+  /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
+  async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
+    await this.owned(user, bot);
+    try { return await this.secretsOn().set(bot, name, value); }
+    catch (error) {
+      if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
+      throw error;
+    }
+  }
+
+  async removeSecret(user: string, bot: string, name: string): Promise<void> {
+    await this.owned(user, bot);
+    if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
+  }
+
+  /** A bot's secrets' names (camel-builder's view: never a value), by bot. */
+  secretNames(bots: readonly string[]): Promise<Map<string, string[]>> {
+    return this.deps.secrets ? this.deps.secrets.namesOf(bots) : Promise.resolve(new Map());
+  }
+
+  private secretsOn(): BotSecrets {
+    if (!this.deps.secrets) throw new ApiError(503, "secrets_unavailable", "Secrets are not set up on this camel-bots server");
+    return this.deps.secrets;
+  }
+
   /** Whether a bot chats in DMs now (BotDirectory.dmChats: on the camel app, released with `dmChat`, not paused). */
   dmChats(bot: string): Promise<boolean> {
     return this.deps.admin.directory.dmChats(bot);
@@ -902,6 +937,8 @@ export class Bots {
     // they come from go: a failure here fails the delete, which can be asked again. The next rollup anonymizes them.
     await keepDeletedBot(this.deps.db, bot);
     await deleteBotEventHistory(this.deps.db, bot);
+    // Its secrets (the foreign key would take them with app_bots' row too).
+    await this.deps.db.query("delete from bot_secrets where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);

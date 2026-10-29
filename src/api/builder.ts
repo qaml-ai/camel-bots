@@ -41,6 +41,7 @@ import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
+import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secrets.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 
@@ -1650,6 +1651,43 @@ export class Builder {
     throw new Error("No client secret was added: the person closed the card first");
   }
 
+  /**
+   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it (a url input at that bot's page
+   * for that name) is answered as the owner, so it goes on. Whether one was.
+   */
+  async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
+    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
+    if (!row) return false;
+    const page = secretPageUrl(this.config.publicUrl, bot, name);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    if (!input) return false;
+    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    return true;
+  }
+
+  /**
+   * request_bot_secret: a card (a link in a DM) to the bot's page, where the owner adds the secret: its value goes to
+   * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
+   * call made again says so. One set already is done at once, unless `replace` asks for a new value.
+   */
+  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; replace?: boolean | undefined }, context: ToolContext) {
+    const { bots } = this.config;
+    const problem = secretNameProblem(args.name);
+    if (problem) throw new Error(problem);
+    const found = await this.botFor(caller.owner, args.bot);
+    const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
+    if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
+    const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
+    if (!args.replace && secrets.some(secret => secret.name === args.name)) return { done: true, name: args.name };
+    if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
+      throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
+    }
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name), `Add ${args.name} for @${found.name}`);
+    if (await set()) return { done: true, name: args.name };
+    if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    throw new Error(`${args.name} wasn't added: the person closed the card first`);
+  }
+
   /** An install request's link: Discord's one screen for its bot, which answers the request once the bot is in. */
   private installPage(bot: string, id: string) {
     return new URL(`/bots/${encodeURIComponent(bot)}/add?request=${encodeURIComponent(id)}`, this.config.publicUrl).toString();
@@ -1843,8 +1881,8 @@ export class Builder {
       await mountDraft(this.lockedMounts, agent, volume);
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
-    const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
-    return { bot, ...glance, status: listed.status, ...notAddedOf(listed), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+    const [glance, [listed], secrets] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), this.config.bots.secretNames([bot.id])]);
+    return { bot, ...glance, status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
   }
 
   /**
@@ -2320,17 +2358,19 @@ export class Builder {
         },
       }),
       list_bots: tool({
-        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
+          const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).map(entry => entry.id));
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               ...notAddedOf(entry),
+              ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
               open: typeof open === "object" && entry.id === open.id,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
@@ -2339,7 +2379,7 @@ export class Builder {
         },
       }),
       open_bot: tool({
-        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status and its own Discord app. check, save and preview work on the open bot only.`,
+        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app and its secrets' names. check, save and preview work on the open bot only.`,
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
@@ -2861,6 +2901,16 @@ export class Builder {
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestSecret(await this.caller(context.identity), args, context),
+      }),
+      request_bot_secret: tool({
+        description: `Ask the person to add a secret to a bot (an API key or token for an outside service: STRIPE_KEY, TWITCH_CLIENT_SECRET), in a card in the chat (a link in a DM) that opens the bot's page, where they paste it: the value never reaches the chat, you or the bot's code. The code reads it as ctx.secrets.NAME (undefined until it's added: check and say so), and only ctx.fetch sends it (bot-sdk.d.ts). \`name\`: upper case, digits and _ (${SECRET_LIMITS.count} a bot at most). One already set is done at once; \`replace\` asks for a new value. Never ask for a key in the chat. Returns once they added it: done, or done false.`,
+        input: schema.Object({
+          bot,
+          name: schema.String({ description: "As the code reads it: ctx.secrets.NAME" }),
+          replace: schema.Optional(schema.Boolean({ description: "Ask for a new value of one already set (it was wrong, or reset)" })),
+        }),
+        timeoutMs: 60_000,
+        execute: async (args, context) => this.requestBotSecret(await this.caller(context.identity), args, context),
       }),
       switch_app: tool({
         description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",

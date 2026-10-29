@@ -5,6 +5,7 @@ import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
 import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
+import { EventSecrets, usesSecrets } from "./secrets.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -61,9 +62,11 @@ type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unk
 export async function execute(options: {
   script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
+  /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
+  secrets?: Record<string, string>;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -101,16 +104,19 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const started = performance.now();
   const logs: Log[] = [];
   const transaction = { open: false };
+  // Only a bot whose code names `secrets` has its secrets' names looked up.
+  const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
   // ctx.ai's deadline, from when the event started: a model that hasn't answered by then fails the call, not the event.
-  const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs);
+  const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs, secrets);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
+    const standIns = secrets ? await secrets.load() : undefined;
     let shown = visible(event);
     // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
     if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, bridge: tools,
-      ...(options.pool ? { pool: options.pool } : {}),
+      ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log => {
         logs.push(log);
         try { host.log(log.level, log.message); } catch {}
@@ -346,7 +352,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   const roblox = () => {
     if (!host.roblox) throw new Error("ctx.roblox isn't set up on this server");
@@ -538,10 +544,22 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);
       if (headers && !Object.values(headers).every(value => typeof value === "string")) throw new TypeError("headers must be strings");
-      const method = optional(init.method, "method", string), body = optional(init.body, "body", string);
+      const method = optional(init.method, "method", string), given = optional(init.body, "body", string);
+      // The bot's own URL (its stand-ins, not their values) names a file it fetched.
       const url = string(args.url, "url");
+      const asked = { url, ...(headers ? { headers: headers as Record<string, string> } : {}), ...(given !== undefined ? { body: given } : {}) };
+      // ctx.secrets' stand-ins become their values here, on the way out (src/runtime/secrets.ts).
+      const request = secrets ? await secrets.fill(asked) : asked;
+      const { body } = request;
+      let response: Awaited<ReturnType<BotHost["fetch"]>>;
       // A file it gets is kept as the event's: no bigger than what is left of their room.
-      const response = await host.fetch(url, { ...(method ? { method } : {}), ...(headers ? { headers: headers as Record<string, string> } : {}), ...(body !== undefined ? { body } : {}), maxBytes: files.room });
+      try { response = await host.fetch(request.url, { ...(method ? { method } : {}), ...(request.headers ? { headers: request.headers } : {}), ...(body !== undefined ? { body } : {}), maxBytes: files.room }); }
+      catch (error) {
+        if (!secrets?.opened) throw error;
+        throw new Error(secrets.hide(errorText(error)));
+      }
+      // A value an API echoes back never reaches the bot.
+      if (secrets?.opened) response = { ...response, body: secrets.hide(response.body), headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [key, secrets.hide(value)])) };
       // ctx.files reads an attachment as a file, even text.
       if (!response.bytes && args.file !== true) return { status: response.status, headers: response.headers, body: response.body };
       // A picture or other file stays here, as a file of the event: the bot sends it, or gives it to ctx.ai, by handle.

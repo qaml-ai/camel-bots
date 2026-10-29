@@ -69,7 +69,7 @@ const EVENTS = "How events and your writes fit together";
 
 /** Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts). */
 export const TOPICS = {
-  drafts: { when: "the draft tools in full: open_bot, check, save, preview's kinds and options, preview_data, logs, versions", code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
+  drafts: { when: "the draft tools: open_bot, check, save, preview's kinds, options, preview_data, logs, versions", code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
   conversation: { when: "which bot a message means, ask_user and unanswered cards, DMs and ChatGPT, several bots at once (workers)", code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
   module: { when: "before writing a bot's first code: files, the manifest, commands and options, handlers, event fields, CPU and time", code: true, parts: [B("The bot module"), { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
   messages: { when: "before writing or changing a `message` handler", code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
@@ -90,7 +90,7 @@ export const TOPICS = {
   "own-apps": { when: "the person's own Discord apps: switching, tokens and secrets, Message Content, presence, a broken connection", code: false, parts: [B("Settings", { bullets: ["`switch_app`", "An own-app bot's", "Offer their own Discord app"] }), B("Tokens and other people's text")] },
   pictures: { when: "before drawing a bot's picture or banner", code: false, parts: [B("Settings", { bullets: ["`draw_picture`", "`set_bot_profile`"] })] },
   releases: { when: "before publish_bot, rollback_bot, delete_bot, uninstall or remove_app", code: false, parts: [B("Releases wait for the person's click")] },
-  limits: { when: "before saying something can't be done: camel-bots' limits, Discord's, and what bots can do", code: true, parts: [{ doc: "guides", section: "Limits" }] },
+  limits: { when: "before saying something can't be done: camel-bots' limits, Discord's, what bots can do, API keys", code: true, parts: [{ doc: "guides", section: "Limits" }, { doc: "guides", section: "Outside APIs and their keys" }] },
   problems: { when: "when camel-bots itself (not the bot's code) misbehaves, or the person reports a bug: report_issue", code: false, parts: [B("Problems with camel-bots itself")] },
 } as const satisfies Record<string, Topic>;
 export type GuideTopic = keyof typeof TOPICS;

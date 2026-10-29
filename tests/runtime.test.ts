@@ -1658,3 +1658,71 @@ test("ctx.roblox crosses the bridge: reads, rank from groups, linked by event.us
   const off = await run(bot, events.message, host);
   assert.match(off.error ?? "", /ctx\.roblox isn't set up on this server/);
 });
+
+test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and a value echoed back is hidden (#473)", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        if (ctx.secrets.MISSING !== undefined) throw new Error("MISSING is set");
+        const key = ctx.secrets.STRIPE_KEY;
+        const echoed = await ctx.fetch("https://api.example/v1?key=" + encodeURIComponent(key), {
+          method: "POST",
+          headers: { authorization: "Bearer " + key, "x-basic": "Basic " + ctx.secrets.CLIENT_ID + ":" + ctx.secrets.CLIENT_SECRET },
+          body: JSON.stringify({ token: key }),
+        });
+        console.log("key", key, echoed.body, echoed.headers["x-echo"]);
+        await ctx.kv.set("key", key);
+        await ctx.reply("my key is " + key + " " + Object.keys(ctx.secrets).join(","));
+      },
+    };
+  `);
+  const values: Record<string, string> = { STRIPE_KEY: "sk_test_abcdefghijklmnop0123", CLIENT_ID: "client-1234", CLIENT_SECRET: "s3cr3t-value" };
+  const { host, calls, logs, db } = fakeHost();
+  const asked: string[][] = [];
+  host.secrets = { names: async () => Object.keys(values).sort(), values: async names => (asked.push([...names]), Object.fromEntries(names.map(name => [name, values[name]!]))) };
+  // An API that echoes the request back: in its body and a header.
+  host.fetch = async (url, init) => (calls.push(["fetch", url, init]), { status: 200, headers: { "x-echo": init.headers?.authorization ?? "" }, body: JSON.stringify({ url, body: init.body }) });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [, url, init] = calls.find(call => call[0] === "fetch") as [string, string, { headers: Record<string, string>; body: string }];
+  // The request carried the values: in the URL, a header, the body, and inside Basic's base64.
+  assert.equal(url, `https://api.example/v1?key=${values.STRIPE_KEY}`);
+  assert.equal(init.headers.authorization, `Bearer ${values.STRIPE_KEY}`);
+  assert.equal(init.headers["x-basic"], `Basic ${Buffer.from(`${values.CLIENT_ID}:${values.CLIENT_SECRET}`).toString("base64")}`);
+  assert.equal(JSON.parse(init.body).token, values.STRIPE_KEY);
+  // Each value opened once, only those the request used.
+  assert.deepEqual(asked.flat().sort(), ["CLIENT_ID", "CLIENT_SECRET", "STRIPE_KEY"]);
+  // Nothing else ever held a value: the reply, the logs, the database, what the API echoed.
+  const reply = calls.find(call => call[0] === "reply")!;
+  const elsewhere = JSON.stringify([reply, logs, outcome.logs, db.prepare("select * from kv").all()]);
+  for (const value of Object.values(values)) assert.ok(!elsewhere.includes(value), `${value} leaked: ${elsewhere}`);
+  assert.match(String(reply[2]), /^my key is camel-secret-STRIPE_KEY-[0-9a-f]{24} CLIENT_ID,CLIENT_SECRET,STRIPE_KEY$/);
+  assert.match(logs[0]!, /\[hidden: secret STRIPE_KEY\]/);
+});
+
+test("ctx.secrets: a bot whose code never names them isn't looked up; a stand-in of another event, or one removed since, sends nothing", { skip, timeout: 30_000 }, async () => {
+  const { host } = fakeHost();
+  let looked = 0;
+  host.secrets = { names: async () => (looked++, ["KEY"]), values: async () => ({}) };
+  const plain = await version(`export default { async message(event, ctx) { await ctx.reply("hi"); } };`);
+  assert.equal((await run(plain, events.message, host)).ok, true);
+  assert.equal(looked, 0);
+  // KEY was removed after the event began: its fetch fails, saying so.
+  const uses = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.fetch("https://api.example/?k=camel-secret-KEY-000000000000000000000000");
+        try { await ctx.fetch("https://api.example/", { headers: { authorization: ctx.secrets.KEY } }); }
+        catch (error) { ctx.log(String(error.message)); }
+      },
+    };
+  `);
+  const sent: string[] = [];
+  host.fetch = async (url, init) => (sent.push(`${url} ${JSON.stringify(init.headers ?? {})}`), { status: 200, headers: {}, body: "" });
+  const outcome = await run(uses, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(looked, 1);
+  // A made-up stand-in goes out as the text it is.
+  assert.deepEqual(sent, ["https://api.example/?k=camel-secret-KEY-000000000000000000000000 {}"]);
+  assert.match(outcome.logs[0]!.message, /The secret KEY isn't set any more/);
+});

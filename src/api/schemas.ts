@@ -514,6 +514,16 @@ export const BotReach = z.object({
     grantUrl: z.string().describe("Discord's screen that grants them, for someone who manages the server"),
   })).describe("For a released bot that listens in voice, on either app: its servers where its app can't join or talk in voice channels"),
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
+export const BotSecret = z.object({
+  name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
+  updatedAt: z.string().describe("When its value was last set"),
+}).meta({ id: "BotSecret" });
+export const BotSecrets = z.object({
+  secrets: z.array(BotSecret).describe("Names only: a value is never sent back"),
+  max: z.number().int().describe("The most a bot may have"),
+  available: z.boolean().describe("false: this server has no vault to keep secrets in"),
+}).meta({ id: "BotSecrets" });
+export const SetBotSecret = z.object({ value: z.string().min(1).max(2_000).describe("The API key or token; one line, kept encrypted") }).meta({ id: "SetBotSecret" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({

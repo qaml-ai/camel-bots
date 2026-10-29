@@ -10,6 +10,7 @@ import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
+import type { BotSecrets } from "./bot-secrets.ts";
 import type { Outbound } from "./outbound.ts";
 import type { Roblox } from "./roblox.ts";
 import { robloxHost } from "./roblox-host.ts";
@@ -103,6 +104,8 @@ export interface DispatcherOptions {
   /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
   roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string };
   ai: Ai;
+  /** Bots' secrets (ctx.secrets); without them (no vault), ctx.secrets is empty. */
+  secrets?: BotSecrets;
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
@@ -581,6 +584,7 @@ export class Dispatcher {
       ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
+      ...(this.options.secrets ? { secrets: this.options.secrets.host(event.bot) } : {}),
     };
     // Its bot's events take their turns in the order they came (bot-order.ts): once those before it have queued, so does
     // it, and the next may.
@@ -865,6 +869,8 @@ export class Dispatcher {
       discord,
       sql: database.sql,
       fetch: (url, init) => outbound.fetch(bot, url, init),
+      // The live bot's secrets: a test channel tries the code with what it will run with.
+      ...(this.options.secrets ? { secrets: this.options.secrets.host(bot) } : {}),
       ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
       images: { generate: (request, options) => ai.image(payer, request, options) },

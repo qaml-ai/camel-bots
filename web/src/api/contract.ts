@@ -7,7 +7,7 @@ import type {
   AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -152,6 +152,11 @@ export interface Api {
   serverProfile(id: string): Promise<ServerProfile>;
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
+  /** Its secrets (ctx.secrets): names only. */
+  botSecrets(id: string): Promise<BotSecrets>;
+  /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
+  setBotSecret(id: string, name: string, value: string): Promise<BotSecret>;
+  removeBotSecret(id: string, name: string): Promise<void>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   /** Out of a channel, or (`channelId` "all") out of the server where it hears every channel. */

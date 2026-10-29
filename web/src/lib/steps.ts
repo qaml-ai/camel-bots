@@ -140,6 +140,10 @@ export const STEPS: Record<string, Step> = {
   add_all_channels: asks("Waiting for you to add it everywhere", "Adding it to every channel", "Added it to every channel", "Didn't add it to every channel"),
   request_install: asks("Waiting for you to add it to a server", "Adding it to a server", "Added it to a server", "Didn't add it to a server"),
   post_hello: asks("Waiting for you to post its hello", "Posting its hello", "Offered its hello", "Didn't post its hello"),
+  request_bot_secret: (args) => {
+    const name = typeof args.name === "string" && args.name ? args.name : "a secret";
+    return asks(`Asking you to add ${name}`, `Asking you to add ${name}`, `Got ${name}`, `Didn't get ${name}`);
+  },
   request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
   switch_app: same("Switching its Discord app", "Switched its Discord app"),
   enable_message_content: same("Turning on Message Content", "Turned on Message Content"),

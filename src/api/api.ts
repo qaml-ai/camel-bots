@@ -898,6 +898,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
   route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
 
+  // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
+  route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
+    const owner = signedIn(context).user.id;
+    const saved = await bots.setSecret(owner, params.id, params.name, (await body(request, S.SetBotSecret)).value);
+    // camel-builder waiting on it (request_bot_secret) goes on.
+    await config.builder?.secretAdded(owner, params.id, saved.name).catch(error => console.error(JSON.stringify({ type: "builder_secret_resume_failed", bot: params.id, error: (error as Error).message })));
+    return ok(S.BotSecret, saved);
+  });
+  route("DELETE", "/api/bots/:id/secrets/:name", async (_request, params, context) => {
+    await bots.removeSecret(signedIn(context).user.id, params.id, params.name);
+    return new Response(null, { status: 204 });
+  });
+
   route("PUT", "/api/bots/:id/app", async (request, params, context) =>
     ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
 
@@ -1264,6 +1278,12 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
+  {
+    method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,
+    summary: "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
+  },
+  { method: "DELETE", path: "/api/bots/{id}/secrets/{name}", summary: "Remove a secret", status: 204 },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
   { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest and handlers, or its problems", response: S.CheckResult },
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent", body: S.PreviewRequest, response: S.PreviewRun },

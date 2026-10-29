@@ -55,6 +55,8 @@ export interface HealerOptions {
   ai?: Ai;
   /** The outbound policy's fetch, for a replay's GET and HEAD. */
   fetch?: (bot: string, url: string, init: Parameters<BotHost["fetch"]>[1]) => ReturnType<BotHost["fetch"]>;
+  /** A bot's secrets, for its replays' fetches. */
+  secrets?: (bot: string) => NonNullable<BotHost["secrets"]>;
   pool?: CodeExecutor;
   /** The replays' SQLite worker threads; by default one of the healer's own, started on its first replay. */
   workers?: SqliteWorkers;
@@ -309,6 +311,7 @@ export class Healer {
           decide: (request, options) => this.options.ai!.decide({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),
         } : {}),
         ...(this.options.fetch ? { fetch: (url, init) => this.options.fetch!(bot, url, init) } : {}),
+        ...(this.options.secrets ? { secrets: this.options.secrets(bot) } : {}),
       });
       const old = kept(await replay(live.script, live.manifest)), fixedRuns = kept(await replay(bundled.script, bundled.manifest));
       const failedIds = new Set(events.map(event => event.id)), successIds = new Set(successes.map(event => event.id));

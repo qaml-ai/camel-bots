@@ -42,8 +42,8 @@ const PARAMETERS = "SQL built from values (`${…}` or +): pass them as `?` para
 const MEMORY = (what: string) => `${what} at a module's top level: each event runs in a fresh sandbox, so nothing kept in memory ` +
   "lasts to the next event (a count, a cooldown, a cache all start over). Keep state in ctx.kv or ctx.sql; a constant is fine.";
 const SECRET = (kind: string) => `This looks like ${kind} in the bot's code. Its owner reads the code and every version keeps it: ` +
-  "never put a token, key or password in a bot. Take it out (don't repeat it), tell the person to revoke it, and do without " +
-  "it: ctx.ai and ctx.images need no key, and camel-bots has no secret store for bots.";
+  "never put a token, key or password in a bot. Take it out (don't repeat it), tell the person to revoke it, and ask for a " +
+  "new one as a secret (request_bot_secret: the code reads ctx.secrets.NAME); ctx.ai and ctx.images need no key.";
 const STORED = (name: string) => `The bot stores ${name}: a bot's data is its owner's to read (and shows in previews), so never collect ` +
   "people's passwords, tokens or keys in a bot. If it truly needs one, ask the person first.";
 const FIXED_CHANNEL = "`ctx.discord.send` to a fixed channel id: a bot posts only in channels it is added to, and an id is one " +

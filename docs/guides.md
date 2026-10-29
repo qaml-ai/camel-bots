@@ -213,6 +213,18 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 - Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
   everything. Don't switch between them.
 
+## Outside APIs and their keys
+
+- A key or token for another service (Stripe, Twitch, Gemini) is a secret of the bot's: `request_bot_secret` with
+  its name (`STRIPE_KEY`) shows the person a card to its page, where they paste it. Never in the chat, the code,
+  NOTES.md or the bot's data. 10 a bot.
+- The code reads `ctx.secrets.STRIPE_KEY`: undefined until it's added, so check first and answer with what's
+  missing ("STRIPE_KEY isn't set: its owner adds it on the bot's page"). It is a stand-in that only `ctx.fetch`
+  turns into the key: put it in the URL, a header or the body as it is (`authorization: "Bearer " + key`; Basic auth
+  as `"Basic " + id + ":" + secret`, which ctx.fetch encodes). Logged, replied or stored, it shows the stand-in; it can't be hashed or
+  signed (HMAC). A key the API echoes back is hidden from the bot.
+- Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
+
 ## Forms from selects
 
 - A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing

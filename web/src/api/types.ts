@@ -615,6 +615,11 @@ export const serverIdentitySchema = z.object({
   grantUrl: z.string().nullable().optional(),
 });
 export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+/** A bot's secret (ctx.secrets): its name and when it was set; its value never comes back. */
+export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
+export type BotSecret = z.infer<typeof botSecretSchema>;
+export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
+export type BotSecrets = z.infer<typeof botSecretsSchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
 export type ServerProfile = z.infer<typeof serverProfileSchema>;
 /** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */

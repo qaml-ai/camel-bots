@@ -33,6 +33,7 @@ import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
+import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
 import { PresenceReader } from "./presence.ts";
@@ -401,6 +402,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const threads = new ThreadMap({ rest });
   // Shared-app bots' webhook personas in servers with other camel bots (src/discord/personas.ts): they need the token
   // vault (for the webhooks' tokens) and the public URL (Discord fetches bots' pictures from it).
+  // Bots' secrets (ctx.secrets), sealed by the apps' vault: without one, there are none.
+  const secrets = config.apps ? new BotSecrets({ db, vault: config.apps.vault }) : undefined;
   const personas = directory instanceof PgBotDirectory && config.apps && config.web
     ? new Personas({ db, rest, applicationId: config.discord.applicationId, vault: config.apps.vault, publicUrl: config.web.publicUrl, threads })
     : undefined;
@@ -479,7 +482,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
-    outbound,
+    outbound, ...(secrets ? { secrets } : {}),
     ai,
     ...(roblox ? { roblox } : {}),
     ...(previewFiles ? { previewFiles } : {}),
@@ -646,6 +649,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       },
       drafts,
       ...(voice ? { voice } : {}),
+      ...(secrets ? { secrets } : {}),
       firstUsers: hellos,
     });
     builder = new Builder({
@@ -738,6 +742,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         check: files => bots.checkDraft({ files, problems: [], ignored: [] }),
         exportDatabase: async bot => new Uint8Array(await dispatcher.exportDatabase(bot)),
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
+        ...(secrets ? { secrets: (bot: string) => secrets.host(bot) } : {}),
       });
     }
     robloxLink = roblox && robloxLinkPages({

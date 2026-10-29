@@ -783,6 +783,8 @@ declare module "camel-bots" {
      * (`images: [res.file]`) or read it (ctx.files).
      */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
+    /** The bot's secrets: API keys for ctx.fetch (Secrets). */
+    secrets: Secrets;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
      * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
@@ -1074,6 +1076,16 @@ declare module "camel-bots" {
      */
     moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
   }
+
+  /**
+   * The bot's secrets (API keys and tokens its owner added on its page; camel-builder: request_bot_secret), by name:
+   * `ctx.secrets.STRIPE_KEY`, undefined until it's added (check, and say which is missing). Each is a stand-in that
+   * ctx.fetch alone turns into the value, in the URL, a header or the body: put it there as it is
+   * (`headers: { authorization: "Bearer " + ctx.secrets.KEY }`; Basic auth as `"Basic " + id + ":" + secret`, which
+   * ctx.fetch encodes). Anywhere else (a reply, a log, the database, ctx.ai) it shows the stand-in, and a value an API
+   * sends back is hidden. It can't sign or hash (HMAC).
+   */
+  export interface Secrets { readonly [name: string]: string | undefined }
 
   /**
    * Voice channels (needs `listen: true`). Without `speak` the bot joins muted and transcribes: what people say comes

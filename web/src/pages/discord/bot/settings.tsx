@@ -34,6 +34,7 @@ import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { InviteLink } from "./invite-link";
+import { SecretsRow } from "./secrets";
 
 const PORTAL = "https://discord.com/developers/applications";
 const field =
@@ -69,9 +70,9 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
 
 /**
  * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, its look in Discord (on Camel's
- * app) or More profile options (on its own), and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
+ * app) or More profile options (on its own), its voice and secrets, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
  */
-export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () => void }) {
+export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined }) {
   const app = useApp(bot.app?.id ?? null);
   return (
     <div className="rounded-xl border bg-card">
@@ -82,6 +83,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
       {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
       <VoiceRow bot={bot} />
+      <SecretsRow bot={bot} asked={secret} />
       <SafetyRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
