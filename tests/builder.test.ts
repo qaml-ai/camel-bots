@@ -152,6 +152,12 @@ test("a file's size limit reads as people say it: KB, or MB when it's whole mega
   assert.equal(sizeText(1536 * 1024), "1536 KB");
 });
 
+test("a worker that ended aborted was stopped, which camel-builder doesn't report as a fault (#518)", () => {
+  // The person's Stop on a worker's line (or on camel-builder's reply, which stops its workers) ends it "Request was
+  // aborted" with no reason: camel-builder took that for a platform failure and filed it.
+  assert.match(BUILDER_INSTRUCTIONS, /`aborted`: stopped,\s+no fault to report/);
+});
+
 test("the system prompt fits a definition's 32,000 characters: the SDK's types are a tool's answer", () => {
   // Past it, move more out of the prompt (as the types were).
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
