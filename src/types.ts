@@ -6,6 +6,7 @@
 
 import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
 import type { RobloxLink } from "./app/roblox-links.ts";
+import type { ErlcEntry, ErlcEntryType, ErlcSnapshot } from "./app/erlc.ts";
 
 export type Snowflake = string;
 
@@ -36,7 +37,7 @@ export interface EventBase {
 export interface MessageEvent extends EventBase {
   kind: "message";
   message: {
-    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[];
+    id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[]; stickers?: MessageSticker[];
     /**
      * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
      * wrote it, when one did; `webhook` when it came through one; its chain depth.
@@ -54,6 +55,13 @@ export interface Attachment {
   size: number;
   voice?: { seconds: number };
 }
+
+/**
+ * A sticker on a message (`stickers`): `url` is its image on Discord's CDN, which createSticker can copy; null for a
+ * Lottie (animated vector) sticker, which only Discord's own servers can have.
+ */
+export interface MessageSticker { id: Snowflake; name: string; format: StickerFormat; url: string | null }
+export type StickerFormat = "png" | "apng" | "lottie" | "gif";
 
 /**
  * Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's
@@ -155,6 +163,17 @@ export interface WebhookHost {
   list(): Promise<Array<{ name: string; url: string }>>;
   rotate(name: string): Promise<{ name: string; url: string }>;
   remove(name: string): Promise<void>;
+}
+export interface FeedSubscription { url: string; name?: string }
+export interface FeedItem { id: string; title: string; link: string; published: string | null; author: string | null; summary: string; image?: string }
+export interface Feeds {
+  watch(url: string, name?: string): Promise<void>;
+  unwatch(url: string): Promise<void>;
+  list(): Promise<FeedSubscription[]>;
+  read(url: string): Promise<FeedItem[]>;
+}
+export interface FeedEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "feed"; feed: FeedSubscription; item: FeedItem; guild: null; channel: null; user: null;
 }
 
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
@@ -345,6 +364,20 @@ export interface RecordingFile { name: string; contentType: "audio/ogg"; size: n
  * A recording the bot started ended without its code stopping it (its limits, or the call ended): its files, for the
  * `recording` handler (the manifest's `recordVoice`). One stopped by ctx.voice.record.stop is that call's answer instead.
  */
+/**
+ * New entries in an ER:LC private server's logs (the manifest's `erlc`; src/app/erlc-feed.ts): camel reads each server's
+ * logs once for every bot that hears it and delivers what is new, oldest first, at most ERLC_FEED.entriesPerEvent.
+ */
+export interface ErlcEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "erlc";
+  guild: null;
+  channel: null;
+  user: null;
+  /** The private server: its internal id (its key's part after the dash) and name. */
+  server: { id: string; name: string };
+  entries: ErlcEntry[];
+}
+
 export interface RecordingEvent extends Omit<EventBase, "user" | "guild"> {
   kind: "recording";
   guild: Snowflake;
@@ -456,7 +489,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -466,13 +499,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc", feed: "feed",
 };
 
 /**
@@ -593,6 +626,21 @@ export type AiImage = { url: string; name?: string; contentType?: string; size?:
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
 
+export type GameKind = "minecraft" | "bedrock" | "source" | "fivem";
+/** ctx.games.status's question: a public server, by name or IP; `port` defaults by kind. */
+export interface GameQuery { kind: GameKind; host: string; port?: number }
+/** ctx.games.status's answer (bot-sdk.d.ts GameStatus); `online: false` when the server didn't answer in time or sensibly. */
+export interface GameStatus {
+  online: boolean;
+  name?: string;
+  motd?: string;
+  players: { online: number; max: number; sample?: Array<{ name: string; id?: string }> };
+  version?: string;
+  map?: string;
+  latencyMs: number;
+  raw?: Record<string, unknown>;
+}
+
 /**
  * Everything a running handler can reach, one event at a time. The runtime turns each `ctx.*` call in the sandbox into
  * a call here (the methods take plain JSON-able arguments). Implementations must enforce their own limits and never
@@ -694,6 +742,29 @@ export interface BotHost {
      * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
      */
     moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options: ModerationOptions): Promise<void>;
+    /** Pin or unpin a message in the bot's channels (the manifest's `pins`: Pin Messages); its pins (`pins` or `history`). */
+    pin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void>;
+    unpin(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void>;
+    listPins(channel: Snowflake, options: PinListOptions): Promise<PinnedMessage[]>;
+    /**
+     * A server's emojis and stickers (null: the event's, or the bot's only one), and making and deleting them (the
+     * manifest's `manageExpressions`: Create Expressions and Manage Expressions). Deleting one it didn't make is counted
+     * by the moderation breaker.
+     */
+    listEmojis(guild: Snowflake | null): Promise<ServerEmoji[]>;
+    createEmoji(options: EmojiOptions): Promise<ServerEmoji>;
+    deleteEmoji(emoji: Snowflake, options: ModerationOptions): Promise<void>;
+    listStickers(guild: Snowflake | null): Promise<ServerSticker[]>;
+    createSticker(options: StickerOptions): Promise<ServerSticker>;
+    deleteSticker(sticker: Snowflake, options: ModerationOptions): Promise<void>;
+    /**
+     * A server's scheduled events; making them, and changing and deleting those it made (the manifest's
+     * `scheduledEvents`: Create Events), or anyone's (`manageEvents`: Manage Events, its deletes counted by the breaker).
+     */
+    listScheduledEvents(guild: Snowflake | null): Promise<ScheduledEvent[]>;
+    createScheduledEvent(options: ScheduledEventOptions): Promise<ScheduledEvent>;
+    editScheduledEvent(event: Snowflake, edit: ScheduledEventEdit): Promise<ScheduledEvent>;
+    deleteScheduledEvent(event: Snowflake): Promise<void>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -729,6 +800,9 @@ export interface BotHost {
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.
    */
   decide(request: DecisionRequest, options?: { deadline?: number }): Promise<DecisionResult>;
+  /** Public game servers' status (src/games/status.ts). */
+  games: { status(query: GameQuery): Promise<GameStatus> };
+  feeds?: Feeds;
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
@@ -1026,7 +1100,41 @@ export interface FetchedMessage {
   replyTo?: Snowflake;
   attachments?: Attachment[];
   embeds?: ReceivedEmbed[];
+  stickers?: MessageSticker[];
 }
+
+/** A pinned message (listPins): when it was pinned, epoch ms. */
+export interface PinnedMessage extends FetchedMessage { pinnedAt: number }
+/** listPins' page: `limit` 1-50 (50), pinned before `before` (epoch ms or an ISO time; a page's last `pinnedAt`). */
+export interface PinListOptions { limit?: number; before?: number | string }
+
+/** An image for createEmoji or createSticker, as the bridge read it: its bytes (the host checks their type and size). */
+export interface ExpressionImage { data: Uint8Array; contentType?: string }
+/** createEmoji's options, as the bridge read them: `roles` limits who may use it (none: everyone). */
+export interface EmojiOptions { name: string; image: ExpressionImage; guild?: Snowflake; roles?: Snowflake[] }
+/** createSticker's options: `tags`, the emoji or words it comes up for (Discord's autocomplete). */
+export interface StickerOptions { name: string; tags: string; description?: string; image: ExpressionImage; guild?: Snowflake }
+/** A server's custom emoji: `mention` writes it in a message (`<:name:id>`); `mine`: the bot made it. */
+export interface ServerEmoji { id: Snowflake; name: string; animated: boolean; url: string; mention: string; roles: Snowflake[]; available: boolean; mine: boolean }
+/** A server's sticker: `url` null for a Lottie one. */
+export interface ServerSticker { id: Snowflake; name: string; description: string; tags: string; format: StickerFormat; url: string | null; available: boolean; mine: boolean }
+
+/**
+ * A server's scheduled event (its Events tab): in a voice or stage `channel`, or at a `location` (a place or a link).
+ * Times are epoch ms; `interested`, the people who said they're interested; `mine`: the bot made it.
+ */
+export interface ScheduledEvent {
+  id: Snowflake; guild: Snowflake; name: string; description: string | null; start: number; end: number | null;
+  channel: Snowflake | null; location: string | null; status: "scheduled" | "active" | "completed" | "canceled";
+  creator: Snowflake | null; interested: number; url: string; mine: boolean;
+}
+/** createScheduledEvent's options, as the bridge read them: times as epoch ms or ISO; a `channel` or a `location`. */
+export interface ScheduledEventOptions {
+  name: string; start: number | string; end?: number | string | null; description?: string | null;
+  channel?: Snowflake; location?: string; guild?: Snowflake;
+}
+/** editScheduledEvent's change: its fields, and `status` to start, end or cancel it. */
+export type ScheduledEventEdit = Partial<Omit<ScheduledEventOptions, "guild">> & { status?: "active" | "completed" | "canceled" };
 
 /** `agent.send`'s options, as the bridge checked them. */
 export interface AgentSendOptions {
@@ -1115,6 +1223,8 @@ export interface BotManifest {
    * They are the version's, so a button keeps opening its form while the version that sent it is released.
    */
   modals?: Record<string, BotModal>;
+  /** Shared public RSS/Atom watches. */
+  feeds?: FeedSubscription[];
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
   webhooks?: Array<{ name: string }>;
@@ -1197,6 +1307,27 @@ export interface BotManifest {
    * moderation breaker (src/discord/breaker.ts, kind `ranks`).
    */
   robloxRanks?: boolean;
+  /**
+   * An ER:LC private server's logs as `erlc` events (src/app/erlc-feed.ts): `secret` names the bot's secret holding the
+   * server's key (ERLC_SERVER_KEY by default), `events` the kinds it hears (all by default).
+   */
+  erlc?: { secret?: string; events?: ErlcEntryType[] };
+  /** It runs commands in its ER:LC server (ctx.roblox.erlc().command): the owner sees that when publishing. */
+  erlcCommands?: boolean;
+  /**
+   * It makes and deletes its servers' emojis and stickers (ctx.discord.createEmoji and the rest): its servers are asked
+   * for Create Expressions and Manage Expressions, and the owner sees that when publishing and adding it.
+   */
+  manageExpressions?: boolean;
+  /** It pins and unpins messages in its channels (ctx.discord.pin, unpin): its servers are asked for Pin Messages. */
+  pins?: boolean;
+  /**
+   * It makes scheduled events in its servers (their Events tab), and changes and deletes those it made: its servers are
+   * asked for Create Events.
+   */
+  scheduledEvents?: boolean;
+  /** It changes and deletes anyone's scheduled events in its servers: its servers are asked for Manage Events. */
+  manageEvents?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**
@@ -1371,4 +1502,8 @@ export interface RobloxHost {
   /** camel's link page. */
   linkUrl(): Promise<string>;
   setRank(group: number | string, user: number | string, role: number | string, options: { reason?: string; secret?: string; guild?: Snowflake }): Promise<RankChange>;
+  /** An ER:LC private server's state now, its key in the bot's secret `secret` (ERLC_SERVER_KEY when null). */
+  erlc(secret: string | null): Promise<ErlcSnapshot>;
+  /** Run a command there (the manifest's `erlcCommands`). */
+  erlcCommand(secret: string | null, command: string, options: { reason?: string; guild?: Snowflake }): Promise<{ message: string }>;
 }

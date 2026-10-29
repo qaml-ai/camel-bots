@@ -297,6 +297,27 @@ test("a button round-trip: the bot's id comes back without its namespace; reply 
   assert.equal(fake.requests.length, 2, "a component's silent ack needs no clean-up");
 });
 
+test("a button whose handler fails before answering: the person is told privately; one that answered first isn't (#556)", async () => {
+  const failing = component("b:mochi1:broken");
+  const answered = component("b:mochi1:half");
+  await post(failing);
+  await post(answered);
+  await until(() => dispatched.length === 2);
+  const [first, second] = dispatched as InteractionEvent[];
+  await host(first!).finalize({ ok: false });
+  const h = host(second!);
+  await h.reply(second!, "working on it");
+  await h.finalize({ ok: false });
+  await host(first!).finalize({ ok: true });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`POST /webhooks/${APP}/${failing.token}`, `POST /webhooks/${APP}/${answered.token}`],
+  );
+  assert.match(fake.requests[0]!.body.content, /went wrong/);
+  assert.equal(fake.requests[0]!.body.flags, 64);
+  assert.equal(fake.requests[1]!.body.content, "working on it");
+});
+
 test("a button that removes its own message: delete goes through the interaction, and nothing is left to clean up", async () => {
   const interaction = component("b:mochi1:remove");
   await post(interaction);

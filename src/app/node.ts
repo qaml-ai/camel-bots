@@ -32,7 +32,9 @@ import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
+import { FetchHosts } from "../ops/fetch-hosts.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
+import { Feeds } from "./feeds.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
@@ -75,6 +77,8 @@ import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
 import { Roblox } from "./roblox.ts";
+import { Erlc } from "./erlc.ts";
+import { ERLC_OFF_RELEASE, ErlcFeed } from "./erlc-feed.ts";
 import { RobloxLinks } from "./roblox-links.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
@@ -264,6 +268,11 @@ export interface NodeConfig {
    * bases point Roblox's hosts at fakes (tests).
    */
   roblox?: { oauth?: { clientId: string; clientSecret: string }; apiBase?: string; oauthBase?: string };
+  /**
+   * ER:LC's API for ctx.roblox.erlc and its log feed (src/app/erlc.ts, erlc-feed.ts). `apiKey`: camel's PRC application
+   * key (ERLC_API_KEY), which the feed needs (PRC refuses one address reading many servers without it). `base`: tests.
+   */
+  erlc?: { apiKey?: string; base?: string };
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
@@ -420,6 +429,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const versions = new Versions(db);
   const schedules = new Schedules(db);
   const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
+  const feeds = new Feeds(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? 1;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
@@ -447,10 +457,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
-  const outbound = new Outbound(config.outbound);
+  const fetchHosts = new FetchHosts();
+  const outbound = new Outbound({ ...config.outbound, fetchHosts });
   // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
   const roblox = config.web
-    ? { client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl }
+    ? {
+      client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl,
+      erlc: new Erlc({ ...(config.erlc?.apiKey ? { apiKey: config.erlc.apiKey } : {}), ...(config.erlc?.base ? { base: config.erlc.base } : {}) }),
+    }
     : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
   const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
@@ -497,8 +511,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     callbackUrl: new URL(TWITCH_WEBHOOK_PATH, config.web.publicUrl).toString(), dispatch: (key, events): Promise<boolean> => inbox.accept(key, events),
     ...(config.twitch.intervalMs ? { intervalMs: config.twitch.intervalMs } : {}),
   }) : undefined;
+  // ER:LC's logs as events (src/app/erlc-feed.ts): with camel's PRC application key and bots' secrets (their server keys).
+  const erlcFeed = roblox?.erlc.authenticated && secrets ? new ErlcFeed({
+    db, erlc: roblox.erlc, secret: async (bot, name) => (await secrets.values(bot, [name]))[name], deliver: (key, events) => inbox.accept(key, events),
+  }) : undefined;
   const dispatcher = new Dispatcher({
-    node: config.node, db, store, versions, schedules, webhooks, internalSecret: config.internalSecret, pool, dms, dmChat,
+    node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
@@ -544,6 +562,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
     const prepared = await agents.prepare(bot, profile.name, stored.manifest);
     if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
+    if (stored.handlers?.includes("erlc") && !erlcFeed) throw new Error(ERLC_OFF_RELEASE);
     await transaction(db, async sql => {
       await versions.release(bot, version, sql, healBase);
       await schedules.sync(bot, stored.manifest, sql);
@@ -551,8 +570,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
       await webhooks.sync(bot, stored.manifest, sql);
+      await feeds.sync(bot, stored.manifest, sql);
     });
     twitch?.kick();
+    void erlcFeed?.sync().catch(error => console.error(JSON.stringify({ type: "erlc_sync_failed", error: (error as Error).message })));
     await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
     // Its calls follow the new manifest (one that stops listening leaves): in the background, as the release is done.
@@ -1108,9 +1129,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
+  feeds.start();
+  started.push(() => { void feeds.stop(); });
   serverProfiles?.start();
   inbox.start();
   twitch?.start();
+  erlcFeed?.start();
   turns.start();
   builderDm?.start();
   asks?.start();
@@ -1179,6 +1203,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const flushStats = () => {
     void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
     void oauthCounts.flush();
+    void fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
   };
   const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
@@ -1220,9 +1245,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (journeyTimer) clearInterval(journeyTimer);
     flushStats();
     scheduler.stop();
+    void feeds.stop();
     serverProfiles?.stop();
     inbox.stop();
     twitch?.stop();
+    erlcFeed?.stop();
     asks?.stop();
   };
   return {
@@ -1231,6 +1258,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       clearTimeout(smokeTimer);
       const started = Date.now();
       stopTaking();
+      await feeds.stop();
       const phase = (phase: string) => console.log(JSON.stringify({ type: "drain_phase", node: config.node, phase, ms: Date.now() - started }));
       phase("started");
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
@@ -1267,6 +1295,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       phase("work_finished");
       // And whatever an interaction answered just before the server closed submitted.
       await Promise.allSettled([...inbox.running, ...dispatcher.running]);
+      await fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();
@@ -1282,6 +1311,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     async crash() {
       clearTimeout(smokeTimer);
       stopTaking();
+      await feeds.stop();
       // The OAuth steps' hour so far: logged at once, its event written if the database still takes it.
       void oauthCounts.close();
       turns!.crash();

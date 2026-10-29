@@ -12,19 +12,23 @@ import { SAFETY_DEFAULTS, type SafetyLimits } from "../shared/safety-limits.ts";
  *   members: each member banned or kicked;
  *   channels: each channel deleted that the bot didn't make;
  *   roles: each role deleted that the bot didn't make (deleteRole with `manageRoles`);
+ *   expressions: each emoji or sticker deleted that the bot didn't make (`manageExpressions`);
+ *   events: each scheduled event deleted that the bot didn't make (`manageEvents`);
  *   messages: each of other people's messages deleted (a bulk delete counts every message);
  *   joins: each person added to a server (addToServer): not destructive, but pulling people into servers en masse is
  *     the abuse the feature invites, so it trips the same way;
  *   voice: each member moved to another voice channel or disconnected (moveMember with `moveMembers`): emptying calls
  *     over and over is that feature's abuse;
- *   ranks: each Roblox group rank changed (ctx.roblox.setRank with `robloxRanks`): demoting a whole group is its abuse.
+ *   ranks: each Roblox group rank changed (ctx.roblox.setRank with `robloxRanks`): demoting a whole group is its abuse;
+ *   erlc: each ER:LC ban, kick or unban command run (ctx.roblox.erlc().command with `erlcCommands`): emptying a
+ *     roleplay server is its abuse.
  * An action counts once its name is in DESTRUCTIVE.
  *
  * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
- * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _MESSAGES, _JOINS, _VOICE, _RANKS and _COOLOFF_MIN. A bot's
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES, _EXPRESSIONS, _EVENTS, _MESSAGES, _JOINS, _VOICE, _RANKS, _ERLC and _COOLOFF_MIN. A bot's
  * owner can raise a kind's limit for that bot (src/shared/safety-limits.ts; `withOwnerLimits`).
  */
-export type DestructiveKind = "members" | "channels" | "roles" | "messages" | "joins" | "voice" | "ranks";
+export type DestructiveKind = "members" | "channels" | "roles" | "expressions" | "events" | "messages" | "joins" | "voice" | "ranks" | "erlc";
 
 /** The ledger's actions that destroy something, and what kind. */
 export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
@@ -34,10 +38,14 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   deleteMessages: "messages",
   deleteChannel: "channels",
   deleteServerRole: "roles",
+  deleteServerEmoji: "expressions",
+  deleteServerSticker: "expressions",
+  deleteServerEvent: "events",
   addToServer: "joins",
   moveMember: "voice",
   disconnectMember: "voice",
   robloxRank: "ranks",
+  erlcBan: "erlc",
 });
 
 export interface BreakerLimits {
@@ -69,10 +77,13 @@ export function breakerLimits(env: Record<string, string | undefined> = {}): Bre
       members: over("MODERATION_BREAKER_MEMBERS", max.members),
       channels: over("MODERATION_BREAKER_CHANNELS", max.channels),
       roles: over("MODERATION_BREAKER_ROLES", max.roles),
+      expressions: over("MODERATION_BREAKER_EXPRESSIONS", max.expressions),
+      events: over("MODERATION_BREAKER_EVENTS", max.events),
       messages: over("MODERATION_BREAKER_MESSAGES", max.messages),
       joins: over("MODERATION_BREAKER_JOINS", max.joins),
       voice: over("MODERATION_BREAKER_VOICE", max.voice),
       ranks: over("MODERATION_BREAKER_RANKS", max.ranks),
+      erlc: over("MODERATION_BREAKER_ERLC", max.erlc),
     },
   };
 }
@@ -104,8 +115,8 @@ export interface BreakerTrip {
 /** The ledger's actions of one kind. */
 export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
 
-const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice", ranks: "Roblox rank changes" };
-const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice", ranks: "Roblox ranks changed" };
+const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", expressions: "deletes of emojis and stickers", events: "deletes of scheduled events", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice", ranks: "Roblox rank changes", erlc: "ER:LC bans, kicks and unbans" };
+const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", expressions: "emojis and stickers deleted", events: "scheduled events deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice", ranks: "Roblox ranks changed", erlc: "ER:LC bans, kicks and unbans run" };
 
 /** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
 export function stoppedActions(): string {

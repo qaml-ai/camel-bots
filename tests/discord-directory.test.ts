@@ -380,8 +380,14 @@ for (const [label, make, skipped] of implementations) {
     await d.finishCreate(a, "k3", "900000000000000003");
     assert.equal((await d.createdChannel(a, "900000000000000003"))!.kind, "role");
     assert.deepEqual(await d.createdIn(a, guild, "role"), ["900000000000000003"]);
-    // Whose channels and threads (live, never a role): a message there is its maker's to hear.
-    assert.deepEqual([...await d.madeBy(["900000000000000001", "900000000000000002", "900000000000000003", "900000000000000099"])], [["900000000000000001", a]]);
+    // So are emojis, stickers and scheduled events.
+    for (const [n, kind] of [[4, "emoji"], [5, "sticker"], [6, "event"]] as const) {
+      await d.startCreate(a, `k${n}`, { guild, parent: null, kind, name: `made-${kind}` });
+      await d.finishCreate(a, `k${n}`, `90000000000000000${n}`);
+      assert.deepEqual(await d.createdIn(a, guild, kind), [`90000000000000000${n}`]);
+    }
+    // Whose channels and threads (live, never a role or the rest): a message there is its maker's to hear.
+    assert.deepEqual([...await d.madeBy(["900000000000000001", "900000000000000002", "900000000000000003", "900000000000000004", "900000000000000006", "900000000000000099"])], [["900000000000000001", a]]);
     assert.deepEqual([...await d.madeBy([])], []);
   });
 

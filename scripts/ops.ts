@@ -371,7 +371,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const body = await get(`triage?since=${encodeURIComponent(since || "24h")}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
     kv({
-      mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": ago(body.state.tickedAt), "spend day": body.state.spendDay?.slice(0, 10),
+      mode: body.mode === "on" ? "ON (writes to GitHub)" : body.mode, repo: body.repo, digest: body.digest, "last tick": `${ago(body.state.tickedAt)}${body.state.tickFailure ? `: ${body.state.tickFailure} (since ${ago(body.state.tickFailedAt)})` : ""}`, "spend day": body.state.spendDay?.slice(0, 10),
       breaker: body.state.breakerUntil ? `OPEN until ${body.state.breakerUntil} (${body.state.githubFailures} GitHub failures)` : "closed", issues: `${body.state.openIssues} open of ${body.state.issues}`,
       ...(body.state.pending ? { "waiting for an issue": `${body.state.pending} (filed as the caps allow: a few a run, by later ticks)` } : {}),
       ...(body.state.dryRunOpen ? { "dry run's open": `${body.state.dryRunOpen} would-be issues with no real one (the dry run's record; any still warranted is among those waiting)` } : {}),

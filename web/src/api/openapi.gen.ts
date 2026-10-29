@@ -1570,6 +1570,10 @@ export interface components {
                 channels: number;
                 /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
                 roles: number;
+                /** @description The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50 */
+                expressions: number;
+                /** @description The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25 */
+                events: number;
                 /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
                 messages: number;
                 /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
@@ -1578,6 +1582,8 @@ export interface components {
                 voice: number;
                 /** @description The moderation breaker's limit: Roblox group ranks changed in 10 minutes: 60 (the default) to 300 */
                 ranks: number;
+                /** @description The moderation breaker's limit: ER:LC bans, kicks and unbans in 10 minutes: 20 (the default) to 100 */
+                erlc: number;
             };
         };
         BotSafetyLimits: {
@@ -1592,6 +1598,10 @@ export interface components {
                 channels: number;
                 /** @description The moderation breaker's limit: roles deleted in 10 minutes: 5 (the default) to 25 */
                 roles: number;
+                /** @description The moderation breaker's limit: emojis and stickers deleted in 10 minutes: 10 (the default) to 50 */
+                expressions: number;
+                /** @description The moderation breaker's limit: scheduled events deleted in 10 minutes: 5 (the default) to 25 */
+                events: number;
                 /** @description The moderation breaker's limit: other people's messages deleted in 10 minutes: 500 (the default) to 2500 */
                 messages: number;
                 /** @description The moderation breaker's limit: people added to servers in 10 minutes: 50 (the default) to 250 */
@@ -1600,6 +1610,8 @@ export interface components {
                 voice: number;
                 /** @description The moderation breaker's limit: Roblox group ranks changed in 10 minutes: 60 (the default) to 300 */
                 ranks: number;
+                /** @description The moderation breaker's limit: ER:LC bans, kicks and unbans in 10 minutes: 20 (the default) to 100 */
+                erlc: number;
             };
             /** @description The user who set them (the bot's owner) */
             setBy: string;
@@ -1740,6 +1752,10 @@ export interface components {
             webhooks?: {
                 name: string;
             }[];
+            feeds?: {
+                url: string;
+                name?: string;
+            }[];
             schedules?: {
                 name: string;
                 every: string | number;
@@ -1751,14 +1767,14 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "recording" | "twitch" | "webhook" | "erlc" | "feed")[];
             problems: components["schemas"]["Problem"][];
             /** @description What it accepts but ignores (a model the bot names: camel chooses the model), a message handler that would answer what is said to another camel bot in its channel, and userInstall or dms on the camel app (own apps only). Never fails it */
             warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
@@ -1774,9 +1790,11 @@ export interface components {
             headers?: {
                 [key: string]: string;
             };
+            /** @description feed: public HTTPS URL; fires its latest item as a fake event */
+            feed?: string;
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default) */
+            /** @description message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default); erlc: a command run in the ER:LC server (":h hi"; else action join or leave) */
             content?: string;
             /** @description command: the command's name, or its group and name ("giveaway create"); a command's form: customId so */
             command?: string;
@@ -1887,7 +1905,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -1949,6 +1967,8 @@ export interface components {
                 /** @description Where, when not the test channel's own */
                 channel?: string;
                 webhook?: string;
+                /** @description feed: the feed whose latest item ran */
+                feed?: string;
                 /** @description schedule: which fired */
                 schedule?: string;
                 /** @description schedule: an alarm */
@@ -2300,10 +2320,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets), manageExpressions (makes and deletes its servers' emojis and stickers; Create Expressions and Manage Expressions), pins (pins and unpins messages in its channels; Pin Messages), scheduledEvents (makes scheduled events in its servers, and changes and deletes its own; Create Events), manageEvents (changes and deletes anyone's scheduled events in its servers; Manage Events) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "reactions" | "members" | "presence" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak" | "playAudio" | "recordVoice" | "joinServers" | "mentionEveryone" | "mentionRoles" | "moveMembers" | "robloxRanks";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "reactions" | "members" | "presence" | "edits" | "voice" | "boosts" | "audit" | "invites" | "listen" | "speak" | "playAudio" | "recordVoice" | "joinServers" | "mentionEveryone" | "mentionRoles" | "moveMembers" | "robloxRanks" | "erlcCommands" | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

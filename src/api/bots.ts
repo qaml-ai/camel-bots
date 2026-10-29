@@ -11,6 +11,7 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
+import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
@@ -51,7 +52,7 @@ import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.t
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -75,7 +76,7 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
@@ -106,6 +107,8 @@ export interface PreviewInput {
   /** webhook: the hook name and optional signature headers for an isolated test. */
   webhook?: string;
   headers?: Record<string, string>;
+  /** feed: the public HTTPS feed whose latest item to run as a fake event. */
+  feed?: string;
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
@@ -1515,6 +1518,17 @@ export class Bots {
       }));
       request = { kind: "webhook", webhook: name };
       event = () => fake;
+    } else if (input.kind === "feed") {
+      if (!input.feed) throw badRequest("feed: provide a public HTTPS feed URL to preview its latest item");
+      const items = await new Feeds(this.deps.db).read(bot, input.feed, true).catch(error => {
+        if (error instanceof HostError) throw badRequest(`Feed preview: ${error.message}`);
+        throw error;
+      });
+      const item = items[0];
+      if (!item) throw badRequest("The feed has no items to preview");
+      request = { kind: "feed", feed: input.feed };
+      event = bundled => ({ kind: "feed", bot, at: Date.now(), guild: null, channel: null, user: null,
+        feed: bundled.manifest.feeds?.find(f => f.url === input.feed) ?? { url: input.feed! }, item });
     } else if (input.kind === "schedule") {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");
@@ -1619,6 +1633,20 @@ export class Bots {
         const offline = { status: "offline" as const, customStatus: null, activities: [] };
         const [before, after] = action === "leave" ? [custom(status), offline] : status ? [custom(null), custom(status)] : [offline, custom(null)];
         return { kind: "presence", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
+      };
+    } else if (input.kind === "erlc") {
+      // A new entry in the bot's ER:LC server's logs: the person (or `as`) ran `content` there (a command, ":h hi"), or
+      // joined (the default) or left it (action leave), as the log feed would deliver it.
+      const command = input.content?.trim().startsWith(":") ? input.content.trim().slice(0, 500) : null;
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join (the default) or leave the ER:LC server");
+      request = { kind: "erlc", ...(command ? { content: command } : { action }), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.erlc) throw badRequest("The bot hears no ER:LC server: its manifest needs `erlc: {}` (and an erlc handler)");
+        const player = { name: (person?.name ?? "you").replace(/[^A-Za-z0-9_]/g, "") || "Player", id: 1 };
+        const at = Date.now();
+        return { kind: "erlc", bot, guild: null, channel: null, user: null, at, server: { id: "PreviewServer", name: "Test server" },
+          entries: [command ? { type: "command", at, player, command } : { type: action, at, player }] };
       };
     } else if (input.kind === "boost") {
       const messageId = id();

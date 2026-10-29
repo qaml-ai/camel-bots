@@ -253,7 +253,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const generations = new Map<string, number>();
   const volumes = new Map<string, FakeVolume>();
   /** Requests to refuse instead of answering (tests of failures): each refuses the first request it matches. */
-  const faults: Array<{ method: string; path: RegExp; status: number }> = [];
+  const faults: Array<{ method: string; path: RegExp; status: number; code?: string }> = [];
   /**
    * The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made): read by id like any
    * volume, and their files (an attachment, an image it drew) set by tests (`workspace`).
@@ -368,7 +368,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // Every call camel-bots makes is an operator's, with the API key.
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
-    if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
+    if (fault >= 0) { const { status, code } = faults.splice(fault, 1)[0]!; refuse(status, code ?? "injected", `fake camelRun refuses ${method} ${path}`); }
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
     if (path === "/v1/end-user-settings" && method === "PUT") {
@@ -837,7 +837,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   return {
     url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
-    fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
+    fail: (method: string, path: RegExp, status = 500, code?: string) => { faults.push({ method, path, status, ...(code ? { code } : {}) }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */
     down: (method: string, path: RegExp, status = 503) => { for (let attempt = 0; attempt < 100; attempt++) faults.push({ method, path, status }); },
     /** Refuse nothing any more. */
