@@ -127,6 +127,11 @@ export interface DiscordHostOptions {
   /** The node's cap on a bot's @everyone and @here pings, per channel (MANAGE_LIMITS.everyonePingsPerHour). */
   pingLimiter?: SendLimiter;
   /**
+   * Takes the bot out of one of its servers (ctx.discord.leaveServer; admin.ts leaveGuild): its own app leaves it, or on
+   * the shared app the bot alone is removed. Without it, leaveServer says it isn't available.
+   */
+  leave?: (bot: string, guild: Snowflake) => Promise<void>;
+  /**
    * People's authorizations of own apps (authorizations.ts): the link to Discord's screen, and the token that adds
    * someone to a server, which never leaves the host. Without them (or on the shared app), authorizeLink and
    * addToServer are refused.
@@ -267,6 +272,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #dmLimiter: SendLimiter;
   readonly #joinLimiter: SendLimiter;
   readonly #pingLimiter: SendLimiter;
+  readonly #leave: ((bot: string, guild: Snowflake) => Promise<void>) | null;
   readonly #authorizations: Pick<BotAuthorizations, "link" | "accessToken" | "forget"> | null;
   readonly #breaker: BreakerLimits;
   readonly #log: (message: string, level?: "info" | "warn") => void;
@@ -311,6 +317,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#dmLimiter = options.dmLimiter ?? dmLimiter();
     this.#joinLimiter = options.joinLimiter ?? joinLimiter();
     this.#pingLimiter = options.pingLimiter ?? pingLimiter();
+    this.#leave = options.leave ?? null;
     this.#authorizations = options.authorizations ?? null;
     this.#breaker = options.breaker ?? BREAKER_DEFAULTS;
     this.#log = options.log ?? (() => {});
@@ -1807,6 +1814,22 @@ export class DiscordBotHost implements DiscordHost {
       if (error instanceof AuthorizationError) throw new HostError(`authorizeLink: ${error.message}`);
       throw error;
     }
+  }
+
+  /**
+   * Leave one of the bot's servers: its own app leaves it; on the shared app, the bot alone is removed from it (the camel
+   * app stays for the others). `left` false when it wasn't in it (a retried event's second try, say). In its logs.
+   */
+  async leaveServer(guild: Snowflake): Promise<{ left: boolean }> {
+    const where = snowflake(guild, "guild");
+    if (!(await this.#directory.botGuilds(this.#bot)).includes(where)) return { left: false };
+    if (!this.#leave) throw new HostError("ctx.discord.leaveServer isn't available on this node");
+    this.#take();
+    await this.#leave(this.#bot, where);
+    console.log(JSON.stringify({ type: "metric", name: "bot_left_server", bot: this.#bot, guild: where, ownApp: this.#ownApp }));
+    this.#acted = true;
+    this.#log(this.#ownApp ? `left server ${where} (its app left it)` : `left server ${where} (removed from it; the camel app stays for the server's other bots)`);
+    return { left: true };
   }
 
   async addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions = {}): Promise<{ added: boolean }> {

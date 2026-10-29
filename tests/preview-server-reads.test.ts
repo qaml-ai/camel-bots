@@ -49,3 +49,14 @@ test("a preview's roles say their permissions; memberPermissions: all for the pe
   await assert.rejects(host.memberPermissions(GUILD, ALEX, "100000000000000099"), refused(/isn't a channel of the test server/));
   await assert.rejects(new RecordingDiscordHost(event, { labels }).memberPermissions(GUILD, ALEX, null), refused(/memberPermissions needs `roles: true` or `moderation: true`/));
 });
+
+test("a preview's leaveServer is described, never done: the bot's app leaves live, or on the camel app the bot alone goes", async () => {
+  const shared = new RecordingDiscordHost(event, { labels });
+  assert.deepEqual(await shared.leaveServer(GUILD), { left: true });
+  const own = new RecordingDiscordHost(event, { labels, ownApp: true });
+  await own.leaveServer(GUILD);
+  assert.deepEqual([...shared.actions, ...own.actions].map(a => a.type === "discord" && a.note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Left the server (live, this bot is removed from it; the camel app stays for the server's other bots)",
+    "Left the server (live, the bot's app leaves it)",
+  ]);
+});

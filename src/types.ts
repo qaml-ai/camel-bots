@@ -554,6 +554,11 @@ export interface BotHost {
      * `roles` too). `added` false: they were in it already.
      */
     addToServer(guild: Snowflake, user: Snowflake, options: AddToServerOptions): Promise<{ added: boolean }>;
+    /**
+     * Leave one of the bot's servers: its own app leaves it; on the shared app only this bot is removed from it (the
+     * camel app never leaves). `left` false when it wasn't in it.
+     */
+    leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the

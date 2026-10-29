@@ -197,6 +197,7 @@
       fetchAuditLog: (guild, options) => call("discord_fetch_audit_log", { guild, options }),
       authorizeLink: options => call("discord_authorize_link", { options }),
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
+      leaveServer: guild => call("discord_leave_server", { guild }),
     }),
     sql,
     kv,

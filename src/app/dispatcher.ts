@@ -115,6 +115,8 @@ export interface DispatcherOptions {
     breaker?: BreakerLimits; threads?: ThreadMap; apps?: DiscordApps;
     /** Webhook personas for shared-app bots in servers with other camel bots (src/discord/personas.ts). */
     personas?: Personas;
+    /** Takes a bot out of a server (ctx.discord.leaveServer; src/discord/admin.ts leaveGuild). */
+    leave?: DiscordHostOptions["leave"];
   };
   internalSecret: string;
   /**

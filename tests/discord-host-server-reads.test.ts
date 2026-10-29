@@ -6,7 +6,8 @@ import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { CHANNEL_OBFUSCATED, Permissions } from "../src/discord/api.ts";
-import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from "../src/discord/host.ts";
+import { leaveGuild } from "../src/discord/admin.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
 
@@ -85,8 +86,8 @@ const messageEvent = (): MessageEvent => ({
   kind: "message", bot: "guard1", guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(),
   message: { id: snowflake(), content: "!check", mentionsBot: true },
 });
-const host = (capabilities: Record<string, boolean>, event: BotEvent = messageEvent()) => new DiscordBotHost({
-  rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, capabilities,
+const host = (capabilities: Record<string, boolean>, event: BotEvent = messageEvent(), options: Partial<DiscordHostOptions> = {}) => new DiscordBotHost({
+  rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, capabilities, ...options,
 });
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
 
@@ -127,4 +128,40 @@ test("memberPermissions: from the member's roles, in a channel with its overwrit
   assert.deepEqual(await h.memberPermissions(GUILD, APP_USER, THREAD), []);
   await assert.rejects(h.memberPermissions(GUILD, ANA, "200000000000000099"), refused(/takes a channel of that server/));
   await assert.rejects(h.memberPermissions(OTHER_GUILD, ANA, null), refused(/only in servers it is added to/));
+});
+
+test("leaveServer: one of the bot's servers, through the node's leave (its app leaves, or the bot alone is removed); left false where it isn't", async () => {
+  const left: string[][] = [];
+  const logs: string[] = [];
+  const h = host({}, messageEvent(), { leave: async (bot, guild) => { left.push([bot, guild]); }, log: message => logs.push(message) });
+  assert.deepEqual(await h.leaveServer(GUILD), { left: true });
+  assert.deepEqual(await h.leaveServer(OTHER_GUILD), { left: false }, "not its server: nothing asked");
+  assert.deepEqual(left, [["guard1", GUILD]]);
+  assert.match(logs[0]!, /left server 100000000000000001 \(removed from it; the camel app stays/);
+  await assert.rejects(host({}).leaveServer(GUILD), refused(/isn't available/));
+  await assert.rejects(h.leaveServer("nope"), refused(/guild must be a Discord id/));
+});
+
+test("leaveGuild: an own app leaves the server on Discord; on the shared app only the bot is unbound and its commands there synced", async () => {
+  const d = new MemoryBotDirectory();
+  await d.upsertBot({ id: "own1", name: "own" });
+  await d.setApp("own1", APP);
+  await d.upsertBot({ id: "shared1", name: "shared" });
+  for (const bot of ["own1", "shared1"]) await d.bind(bot, GUILD, [BOUND]);
+  const synced: string[][] = [];
+  const admin = {
+    directory: d,
+    registrar: { syncGuild: async (guild: string, bot: string) => { synced.push([guild, bot]); return { created: [], updated: [], deleted: [], errors: [] }; } } as never,
+    apps: { client: async () => ({ rest }) } as never,
+  };
+  await leaveGuild(admin, "own1", GUILD);
+  assert.deepEqual(fake.requests.map(r => [r.method, r.path]), [["DELETE", `/users/@me/guilds/${GUILD}`]]);
+  assert.deepEqual(await d.botGuilds("own1"), []);
+  // Gone already is as good.
+  fake.handler = () => ({ status: 404, body: { code: 10004, message: "Unknown Guild" } });
+  await leaveGuild(admin, "own1", GUILD);
+  fake.requests.length = 0;
+  await leaveGuild(admin, "shared1", GUILD);
+  assert.deepEqual(fake.requests, [], "camelBot never leaves");
+  assert.deepEqual([await d.botGuilds("shared1"), synced], [[], [[GUILD, "shared1"]]]);
 });

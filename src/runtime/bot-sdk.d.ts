@@ -827,6 +827,12 @@ declare module "camel-bots" {
        * removed it since (send a new link), or the server is one the bot isn't in.
        */
       addToServer(guild: Snowflake, user: Snowflake, options?: { roles?: Snowflake[]; reason?: string }): Promise<{ added: boolean }>;
+      /**
+       * Leave one of the bot's servers (an owner's `/leave` command: gate it with `requires`): under its own app, the
+       * app leaves it; on the camel app, only this bot is removed from it (camelBot stays for the server's other bots).
+       * Its events from there stop, and adding it back takes its install link. `left` false when it wasn't in it.
+       */
+      leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
     };
     /** The bot's own SQLite database. */
     sql: Sql;

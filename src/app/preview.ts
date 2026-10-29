@@ -755,6 +755,13 @@ export class RecordingDiscordHost implements DiscordHost {
     return [{ code: "testinv", inviter: this.people[0]?.id ?? null, channel: this.event.channel ?? null, uses: 2, maxUses: 0, expiresAt: null, createdAt: now - 7 * 86_400_000 }];
   }
 
+  /** Described, never done: live, its own app leaves the server, or on the camel app this bot alone is removed from it. */
+  async leaveServer(guild: Snowflake): Promise<{ left: boolean }> {
+    snowflake(guild, "guild");
+    this.note(this.ownApp ? "Left the server (live, the bot's app leaves it)" : "Left the server (live, this bot is removed from it; the camel app stays for the server's other bots)");
+    return { left: true };
+  }
+
   /**
    * A link that looks like the live one (Discord's screen for the bot's own app), but goes nowhere: a preview of the
    * `authorized` event (preview kind "authorized") is how to try what follows. Live it needs the bot's own app.
