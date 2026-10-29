@@ -99,7 +99,10 @@ export interface DiscordHostOptions {
   modals?: string[];
   /** The node's cap on the threads, channels and roles a bot makes (MANAGE_LIMITS.createsPerWindow by default). */
   createLimiter?: SendLimiter;
-  /** When the event's handler is stopped (epoch ms): a create waits for room until a few seconds before it. */
+  /**
+   * When the event's handler is stopped (epoch ms): a create waits for room, and a Discord call on its rate limits,
+   * until a few seconds before it.
+   */
   deadline?: number;
   /**
    * How long a Discord call may wait now, on Discord's rate limits or the bot's create rate (ms; Infinity: as long as
@@ -197,6 +200,9 @@ const CREATE_SKEW_MS = 5_000;
 
 type DiscordHost = BotHost["discord"];
 
+/** What a Discord call's waits on rate limits leave of the event's time, for its handler to answer (as ctx.ai's). */
+const WAIT_ROOM_MS = 5_000;
+
 /** A request's files, when its message has any. */
 const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { files } : {});
 
@@ -249,7 +255,11 @@ export class DiscordBotHost implements DiscordHost {
   #acted = false;
 
   constructor(options: DiscordHostOptions) {
-    this.#rest = options.rateWaitMs ? options.rest.patient(options.rateWaitMs) : options.rest;
+    // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
+    const waitBy = options.deadline === undefined ? undefined : options.deadline - WAIT_ROOM_MS;
+    this.#rest = options.rateWaitMs || waitBy !== undefined
+      ? options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy !== undefined ? { waitBy } : {}) })
+      : options.rest;
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -1731,12 +1741,13 @@ export class DiscordBotHost implements DiscordHost {
     if (!this.#deferredMessage || this.#originalUsed) return;
     this.#originalUsed = true;
     const original = `${this.#hook()}/messages/@original`;
-    if (outcome.ok) await this.#viaHook("finalize", () => this.#rest.delete(original, { auth: false }));
+    // After the handler, so not bound by its time.
+    if (outcome.ok) await this.#viaHook("finalize", () => this.#rest.delete(original, { auth: false, waitBy: undefined }));
     else {
       // Said for the bot, so in a DM it starts with the bot's name line too.
       const line = await this.#lineIn(this.#event.channel!);
       const failed = "Something went wrong running this command.";
-      await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, body: { content: line ? `${line}\n${failed}` : failed, allowed_mentions: { parse: [] } } }));
+      await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, allowed_mentions: { parse: [] } } }));
     }
   }
 }
