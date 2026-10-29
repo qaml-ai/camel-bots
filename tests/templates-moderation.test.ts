@@ -975,3 +975,21 @@ test("decision 2's other way (MINORS_DELETE_AT_ONCE false): timed out at once, t
     assert.equal(deletedIds(later).length, 1, "deleted 10 minutes later");
   } finally { rig.close(); }
 });
+
+test("camel's safety limits: a timeout refused by the rate is queued and the card says so with where to raise it; deletes refused by the breaker become an Unsure card that says why", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    rig.refusals.set("timeout", "slow down: a bot can make 30 moderation and role actions per 60 s (its owner can raise this for the bot, or have actions wait for room instead, in its settings: Safety limits)");
+    const rate = await message(rig, "free nitro https://dlscord-gift.com/claim");
+    assert.equal(jobs(rig, "timeout").length, 1, "tried again from the queue");
+    assert.match(field(cards(rate)[0], "Done"), /Too many moderation actions this minute, so the bot will try again in a moment\. The owner can raise this on the bot's page at bots\.camelai\.com \(Settings, Safety limits\)\./);
+    rig.refusals.clear();
+    const until = new Date(Date.now() + 25 * 60_000).toISOString();
+    rig.refusals.set("deleteMessage", `camel bots stopped this bot's bans and kicks, deletes of other people's messages for 25 more min (until ${until}): more than 500 messages deleted in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)`);
+    const stopped = await message(rig, "what a r3tard", { user: CY, channel: A });
+    const card = cards(stopped)[0]!;
+    assert.equal(card.embeds?.[0]?.title, "Unsure · No blocked words");
+    assert.match(field(card, "Done"), /camel paused this bot's deletes, bans and kicks until <t:\d+:t>, after more than 500 messages deleted in 10 minutes\. Until then the bot leaves messages up and asks you here\. The owner can raise this/);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.strikes), [0], "no strike for a message left up");
+  } finally { rig.close(); }
+});

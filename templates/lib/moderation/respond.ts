@@ -9,7 +9,7 @@ import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE
 import { CARD, DM, DONE, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
 import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./server.ts";
 import type { Found } from "./checks.ts";
-import { accountMadeAt, youngerThan } from "./checks.ts";
+import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
@@ -103,7 +103,9 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     if (refusal.why === "permission") await core.problem(guild, "delete", `Couldn't delete a message in ${channelMention(message.channel)}. The bot needs Manage Messages there.`);
     Object.assign(plan, { delete: false, strikes: 0, timeoutMs: 0, warned: false, card: "unsure", unsure: true });
   } else if (refusal) {
+    // camel's rate (or a backlog): it is tried again from the queue, and the card says so (the rate, with where to raise it).
     await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule) }], "delete");
+    if (refusal.why === "rate") done.push(refusal.text);
   }
   const caseId = await newCase(ctx, guild, {
     user_id: message.user.id, user_name: message.user.name, user_avatar: message.user.avatar ?? "", kind: plan.card === "safety" ? "safety" : plan.unsure ? "unsure" : rule.id === "minors" ? "urgent" : "remove",
@@ -130,7 +132,10 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     if (longer < Date.now() + plan.timeoutMs) {
       const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule), null, caseId));
       if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }
-      else if (refused.why === "rate" || refused.why === "busy") await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule) }], "moderation");
+      else if (refused.why === "rate" || refused.why === "busy") {
+        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule) }], "moderation");
+        if (refused.why === "rate") done.push(refused.text);
+      }
       else {
         done.push(refused.why === "role" ? DONE.noTimeout : refused.text);
         await core.problem(guild, "timeout", "Couldn't time someone out. Drag the bot's role above your members' roles (Server Settings > Roles).");

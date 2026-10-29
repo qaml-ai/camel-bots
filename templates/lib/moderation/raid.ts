@@ -10,7 +10,7 @@ import { BREAKER, LOCKDOWN, RAID } from "./config.ts";
 import { RAID_TEXT, CARD } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { accountMadeAt, youngerThan } from "./checks.ts";
-import { auditReason, byChannel, deleteMessages, deletesNow, removeMember } from "./act.ts";
+import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
 import { alertsChannel, pingLine, nameOf } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import type { Caught } from "./respond.ts";
