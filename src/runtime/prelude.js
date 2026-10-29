@@ -394,6 +394,25 @@
       linked: user => call("roblox_linked", { user: user && typeof user === "object" ? user.id : user }),
       linkUrl: () => call("roblox_link_url", {}),
       setRank: (group, user, role, options) => call("roblox_set_rank", { group, user, role, options: options ?? {} }),
+      // An ER:LC private server, its key in the bot's secret `secret` (the manifest's erlc.secret, else ERLC_SERVER_KEY).
+      erlc: secret => {
+        const part = name => call("roblox_erlc", { secret: secret ?? null, part: name });
+        const logs = type => part("logs").then(entries => entries.filter(entry => entry.type === type || (type === "join" && entry.type === "leave")));
+        return Object.freeze({
+          server: () => part("server"),
+          players: () => part("players"),
+          queue: () => part("queue"),
+          staff: () => part("staff"),
+          vehicles: () => part("vehicles"),
+          logs: () => part("logs"),
+          joinLogs: () => logs("join"),
+          killLogs: () => logs("kill"),
+          commandLogs: () => logs("command"),
+          modCalls: () => logs("modcall"),
+          emergencyCalls: () => logs("emergency"),
+          command: (command, options) => call("roblox_erlc_command", { secret: secret ?? null, command, options: options ?? {} }),
+        });
+      },
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({

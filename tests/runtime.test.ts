@@ -57,6 +57,7 @@ const events = {
     streamer: { id: "141981764", login: "twitchdev", name: "TwitchDev", url: "https://www.twitch.tv/twitchdev" },
     stream: { id: "9001", type: "live", startedAt: 5, thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_twitchdev-1280x720.jpg?t=0", title: "Building", game: "Software and Game Development" },
   },
+  erlc: { bot: "b1", at: 0, kind: "erlc", guild: null, channel: null, user: null, server: { id: "srv1", name: "Tampa RP" }, entries: [{ type: "join", at: 5000, player: { name: "Ana", id: 10 } }] },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -1654,6 +1655,8 @@ test("ctx.roblox crosses the bridge: reads, rank from groups, linked by event.us
     linked: async user => (calls.push(["linked", user]), { id: 156, name: "builderman", displayName: "B", via: "oauth", linkedAt: "" }),
     linkUrl: async () => "https://bots.example/roblox/link",
     setRank: async (group, user, role, options) => (calls.push(["setRank", group, user, role, options]), { group: 7, user: 156, from: { id: 10, name: "Cadet", rank: 5 }, to: { id: 20, name: "Officer", rank: 100 }, changed: true }),
+    erlc: async () => { throw new Error("unused"); },
+    erlcCommand: async () => { throw new Error("unused"); },
   };
   const outcome = await run(bot, events.message, { ...host, roblox });
   assert.equal(outcome.ok, true, outcome.error);
@@ -1833,4 +1836,40 @@ test("ctx.crypto.hmac keys with a secret's stand-in: the host opens the value, t
   assert.equal(third, createHmac("sha256", "k").update(standIn).digest("hex"));
   assert.deepEqual(asked, ["STRIPE_WEBHOOK_SECRET"]);
   assert.ok(!JSON.stringify(outcome).includes(secret));
+});
+
+test("ctx.roblox.erlc crosses the bridge one part at a time; joinLogs keeps joins and leaves; an erlc event runs its handler", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { erlc: { secret: "TAMPA_KEY", events: ["join", "leave"] }, erlcCommands: true };
+    export default {
+      async message(event, ctx) {
+        const server = ctx.roblox.erlc();
+        const [info, players, joins, kills] = await Promise.all([server.server(), server.players(), server.joinLogs(), server.killLogs()]);
+        const answer = await ctx.roblox.erlc("OTHER_KEY").command(":h hello", { reason: "shift" });
+        await ctx.reply([info.name, players.length, joins.map(entry => entry.type).join("+"), kills.length, answer.message].join(" "));
+      },
+      async erlc(event, ctx) {
+        await ctx.discord.send("c1", event.server.name + ": " + event.entries.map(entry => entry.type + " " + entry.player.name).join(", "));
+      },
+    };
+  `);
+  assert.deepEqual(bot.manifest.erlc, { secret: "TAMPA_KEY", events: ["join", "leave"] });
+  const { host, calls } = fakeHost();
+  const snapshot = {
+    id: "srv1", server: { name: "Tampa RP", ownerId: 1, coOwnerIds: [], players: 1, maxPlayers: 40, joinKey: "t", accountVerification: "Disabled", teamBalance: false },
+    players: [{ name: "Ana", id: 10, team: "Police", permission: "Normal", callsign: null, wantedStars: 0, location: null }], queue: [], staff: { admins: [], mods: [], helpers: [] }, vehicles: [],
+    logs: [{ type: "join" as const, at: 1, player: { name: "Ana", id: 10 } }, { type: "kill" as const, at: 2, killer: { name: "Ana", id: 10 }, killed: { name: "Ben", id: 11 } }, { type: "leave" as const, at: 3, player: { name: "Ben", id: 11 } }],
+  };
+  const roblox = {
+    erlc: async (secret: string | null) => (calls.push(["erlc", secret]), snapshot),
+    erlcCommand: async (secret: string | null, command: string, options: unknown) => (calls.push(["erlcCommand", secret, command, options]), { message: "Success" }),
+  } as unknown as BotHost["roblox"];
+  const outcome = await run(bot, events.message, { ...host, roblox });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.find(call => call[0] === "reply"), ["reply", "message", "Tampa RP 1 join+leave 1 Success"]);
+  assert.deepEqual(calls.filter(call => call[0] === "erlcCommand"), [["erlcCommand", "OTHER_KEY", ":h hello", { reason: "shift" }]]);
+  assert.ok(calls.filter(call => call[0] === "erlc").every(call => call[1] === null));
+  const heard = await run(bot, events.erlc, host);
+  assert.equal(heard.ok, true, heard.error);
+  assert.deepEqual(calls.at(-1), ["send", "c1", "Tampa RP: join Ana"]);
 });

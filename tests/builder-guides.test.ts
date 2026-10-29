@@ -249,6 +249,7 @@ test("check warns of Roblox's API called by hand (or through roproxy), not of a 
   assert.match(one(bot("    const res = await ctx.fetch(`https://users.roblox.com/v1/users/${id}`);"), /Roblox's API by hand/), /ctx\.roblox/);
   assert.match(one(bot('    await ctx.fetch("https://groups.roproxy.com/v2/users/1/groups/roles");'), /Roblox's API by hand/), /roproxy\.com/);
   assert.deepEqual(warned(bot('    await ctx.reply("https://www.roblox.com/users/1/profile");'), ["command"]), []);
+  assert.match(one(bot('    await ctx.fetch("https://api.policeroleplay.community/v1/server/players", { headers: { "server-key": k } });'), /ER:LC's API by hand/), /`erlc` handler/);
 });
 
 test("check warns of moderation nothing checks the user of, and is quiet once a command requires a permission or the code reads roles", () => {

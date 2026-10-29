@@ -191,6 +191,8 @@ const node = await createNode({
   moderationBreaker: breakerLimits(env),
   // camel's Roblox OAuth app for the link page (src/api/roblox-link.ts): both or neither. Without it the page links by
   // a code in the person's Roblox profile only (docs/operations/roblox.md).
+  // camel's PRC application key (ER:LC): ctx.roblox.erlc sends it, and the ER:LC log feed runs only with it.
+  ...(env.ERLC_API_KEY ? { erlc: { apiKey: env.ERLC_API_KEY } } : {}),
   ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET ? { roblox: { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } } } : {}),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),

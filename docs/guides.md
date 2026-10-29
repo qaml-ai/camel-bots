@@ -204,7 +204,16 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
   can't give rank 0 or 255, or roles above the key owner's. 30 a minute; past 60 in 10 minutes camel stops it for 30
   minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
-- Roleplay APIs that aren't Roblox's (ER:LC's, Melonly's) stay on `ctx.fetch` with the person's key in a secret.
+- ER:LC (PRC's private server API): `const server = ctx.roblox.erlc()`, the key in the bot's secret ERLC_SERVER_KEY
+  (`request_bot_secret`; they copy it from the private server's settings, ER:LC API). `server()`, `players()`,
+  `queue()`, `staff()`, `vehicles()`, `logs()`, `joinLogs()`, `killLogs()`, `commandLogs()`, `modCalls()`. Never
+  `ctx.fetch` to api.policeroleplay.community or api.erlc.gg.
+- New log entries (joins, kills, commands, mod calls, 911 calls): `erlc: { events: ["join", "leave"] }` and an `erlc`
+  handler (`event.entries`), not a schedule that polls and dedupes. Preview: kind `erlc` (`content` ":h hi" a command,
+  else `action` join or leave).
+- `server.command(":h Shift starting", { reason })` needs `erlcCommands: true`: 1 per 5 s per server; kicks and bans
+  count toward camel's runaway limit. Only on a staff command (`requires`) or a rule they asked for.
+- Other roleplay APIs (Melonly's) stay on `ctx.fetch` with the person's key in a secret.
 
 ## Twitch alerts
 

@@ -154,7 +154,7 @@ export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_del
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
-  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal"] as const;
+  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -688,6 +688,21 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     roblox_game: async args => roblox().game(args.game as never, record(args.options ?? {}, "options")),
     roblox_linked: async args => roblox().linked(string(args.user, "user")),
     roblox_link_url: async () => roblox().linkUrl(),
+    // One part of an ER:LC server's state (the whole is one read, kept 5 s), so the bridge carries only what was asked.
+    roblox_erlc: async args => {
+      const parts = { server: "server", players: "players", queue: "queue", staff: "staff", vehicles: "vehicles", logs: "logs" } as const;
+      const part = parts[args.part as keyof typeof parts];
+      if (!part) throw new TypeError("part must be server, players, queue, staff, vehicles or logs");
+      const snapshot = await roblox().erlc(optional(args.secret, "secret", string) ?? null);
+      return part === "server" ? { id: snapshot.id, ...snapshot.server } : snapshot[part];
+    },
+    roblox_erlc_command: async args => {
+      const options = record(args.options ?? {}, "options");
+      return roblox().erlcCommand(optional(args.secret, "secret", string) ?? null, string(args.command, "command"), {
+        ...(options.reason !== undefined ? { reason: options.reason as string } : {}),
+        ...(options.guild !== undefined && options.guild !== null ? { guild: string(options.guild, "guild") } : {}),
+      });
+    },
     roblox_set_rank: async args => {
       const options = record(args.options ?? {}, "options");
       return roblox().setRank(args.group as never, args.user as never, args.role as never, {

@@ -364,6 +364,30 @@ declare module "camel-bots" {
     recording: VoiceRecording;
   }
 
+  /**
+   * New entries in the bot's ER:LC private server's logs (the manifest's `erlc` and an `erlc` handler): camel reads the
+   * server every 10 s for every bot that hears it and delivers what is new, oldest first, 50 at most an event. No
+   * `ctx.reply`: post with ctx.discord.send. Never poll the logs yourself.
+   */
+  export interface ErlcEvent {
+    kind: "erlc";
+    bot: string;
+    at: number;
+    guild: null;
+    channel: null;
+    user: null;
+    server: { id: string; name: string };
+    entries: ErlcEntry[];
+  }
+  /** One ER:LC log entry (`at` epoch ms); players as `{ name, id }` (their Roblox id). */
+  type ErlcEntry =
+    | { type: "join" | "leave"; at: number; player: ErlcPlayerRef }
+    | { type: "kill"; at: number; killer: ErlcPlayerRef; killed: ErlcPlayerRef }
+    | { type: "command"; at: number; player: ErlcPlayerRef; command: string }
+    | { type: "modcall"; at: number; caller: ErlcPlayerRef; moderator: ErlcPlayerRef | null }
+    | { type: "emergency"; at: number; team: string; caller: number; number: number; description: string; place: string; players: number[] };
+  interface ErlcPlayerRef { name: string; id: number }
+
   /** A native realtime provider voice, with optional library display metadata. */
   export interface VoiceCharacter {
     /** OpenAI when absent. ElevenLabs takes a library voice_id; Grok takes an xAI voice name. */
@@ -562,7 +586,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent;
 
   export interface Embed {
     title?: string;
@@ -1217,6 +1241,12 @@ declare module "camel-bots" {
    *   `robloxRanks: true` and the group's Open Cloud API key (group:write) in the bot's secret ROBLOX_API_KEY (or
    *   `secret`). 30 a minute; past 60 in 10 minutes camel stops it for 30 minutes. `changed` false: they had it.
    *   `guild`: the server it's for, when the event has none.
+   * - `erlc(secret?)`: an ER:LC private server (PRC's API), its key in the bot's secret ERLC_SERVER_KEY (or `secret`, or
+   *   the manifest's `erlc.secret`): `server()` (name, players, maxPlayers, joinKey), `players()` (team, permission,
+   *   callsign, location), `queue()`, `staff()`, `vehicles()`, `logs()` and `joinLogs()`, `killLogs()`, `commandLogs()`,
+   *   `modCalls()`, `emergencyCalls()`. One read every 5 s per server, shared. `command(":h hi", { reason, guild })`
+   *   needs `erlcCommands: true`; 1 per 5 s per server (PRC's), and past 20 bans, kicks and unbans in 10 minutes camel
+   *   stops them for 30 minutes. To act on new log entries, use the `erlc` handler, not a schedule that polls.
    */
   export interface Roblox {
     user(idOrName: number | string): Promise<RobloxUser | null>;
@@ -1229,6 +1259,23 @@ declare module "camel-bots" {
     linked(user: Snowflake | { id: Snowflake }): Promise<RobloxLink | null>;
     linkUrl(): Promise<string>;
     setRank(group: number, user: number, role: number | string, options?: { reason?: string; guild?: Snowflake; secret?: string }): Promise<RankChange>;
+    erlc(secret?: string): ErlcServer;
+  }
+  interface ErlcServer {
+    server(): Promise<{ id: string; name: string; ownerId: number; coOwnerIds: number[]; players: number; maxPlayers: number; joinKey: string; accountVerification: string; teamBalance: boolean }>;
+    players(): Promise<Array<ErlcPlayerRef & { team: string; permission: string; callsign: string | null; wantedStars: number; location: { x: number; z: number; postal: string; street: string; building: string } | null }>>;
+    /** Roblox ids waiting to join, first in line first. */
+    queue(): Promise<number[]>;
+    staff(): Promise<{ admins: ErlcPlayerRef[]; mods: ErlcPlayerRef[]; helpers: ErlcPlayerRef[] }>;
+    vehicles(): Promise<Array<{ name: string; owner: string; plate: string; texture: string; color: string }>>;
+    /** The server's recent logs, every kind, oldest first; the others filter them (joinLogs: joins and leaves). */
+    logs(): Promise<ErlcEntry[]>;
+    joinLogs(): Promise<ErlcEntry[]>;
+    killLogs(): Promise<ErlcEntry[]>;
+    commandLogs(): Promise<ErlcEntry[]>;
+    modCalls(): Promise<ErlcEntry[]>;
+    emergencyCalls(): Promise<ErlcEntry[]>;
+    command(command: string, options?: { reason?: string; guild?: Snowflake }): Promise<{ message: string }>;
   }
 
   interface RobloxUser { id: number; name: string; displayName: string; verified: boolean; description?: string; created?: string; banned?: boolean }
@@ -1458,6 +1505,8 @@ declare module "camel-bots" {
     speech?: Handler<SpeechEvent>;
     /** A recording that ended by itself (its limit, or the call ended), with its files (needs `recordVoice: true`). */
     recording?: Handler<RecordingEvent>;
+    /** New ER:LC log entries (the manifest's `erlc`). */
+    erlc?: Handler<ErlcEvent>;
     /** Someone authorized it to add them to servers (with `joinServers: true`). */
     authorized?: Handler<AuthorizedEvent>;
     /** Members' custom statuses changing, and their coming online or going offline (with `presence: true`). */
@@ -1729,6 +1778,13 @@ declare module "camel-bots" {
      * owner sees that when publishing it.
      */
     robloxRanks?: boolean;
+    /**
+     * Its ER:LC private server's logs as `erlc` events: `secret` the bot's secret holding the server's key
+     * (ERLC_SERVER_KEY by default), `events` the kinds it hears (all by default).
+     */
+    erlc?: { secret?: string; events?: Array<"join" | "leave" | "kill" | "command" | "modcall" | "emergency"> };
+    /** It runs commands in its ER:LC server (ctx.roblox.erlc().command); its owner sees that when publishing it. */
+    erlcCommands?: boolean;
   }
 }
 

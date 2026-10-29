@@ -10,7 +10,7 @@
  */
 
 /** The moderation breaker's kinds (breaker.ts DestructiveKind), in the order they are shown. */
-export const SAFETY_KINDS = ["members", "channels", "roles", "messages", "joins", "voice", "ranks"] as const;
+export const SAFETY_KINDS = ["members", "channels", "roles", "messages", "joins", "voice", "ranks", "erlc"] as const;
 export type SafetyKind = (typeof SAFETY_KINDS)[number];
 
 export interface SafetyLimits {
@@ -26,7 +26,7 @@ export interface SafetyLimits {
 export const SAFETY_DEFAULTS: SafetyLimits = Object.freeze({
   moderationPerMinute: 30,
   queue: false,
-  breaker: Object.freeze({ members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 60 }),
+  breaker: Object.freeze({ members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 60, ranks: 60, erlc: 20 }),
 });
 
 /** The most an owner can raise a limit to: this many times its default. */
@@ -42,6 +42,7 @@ export const SAFETY_LABELS: Record<SafetyKind | "moderationPerMinute", string> =
   joins: "people added to servers in 10 minutes",
   voice: "members moved or disconnected in voice in 10 minutes",
   ranks: "Roblox group ranks changed in 10 minutes",
+  erlc: "ER:LC bans, kicks and unbans in 10 minutes",
 };
 
 /** The values an owner can pick for a limit: its default and each multiple of it up to the ceiling. */

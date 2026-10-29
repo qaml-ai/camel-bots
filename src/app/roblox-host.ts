@@ -2,6 +2,7 @@ import { HostError } from "../discord/index.ts";
 import { LINK_PATH } from "../api/roblox-link.ts";
 import type { BotManifest, RobloxHost, Snowflake } from "../types.ts";
 import type { Roblox, RankChange } from "./roblox.ts";
+import { serverIdOf, type Erlc } from "./erlc.ts";
 import type { RobloxLink, RobloxLinks } from "./roblox-links.ts";
 
 /**
@@ -14,12 +15,19 @@ import type { RobloxLink, RobloxLinks } from "./roblox-links.ts";
  *   the bot's secrets (ROBLOX_API_KEY, or the name passed as `secret`), opened here and never in the sandbox. Each
  *   change is a ledgered action for one of the bot's servers (DiscordBotHost.actOutside): rate-limited, in the bot's
  *   logs, and counted by the moderation breaker (kind `ranks`).
- * - A preview reads Roblox for real; everyone in it is linked to a sample account (Roblox's own, id 1), and a rank
- *   change is described in its logs, never made.
+ * - `erlc(secret)` reads an ER:LC private server through PRC's API (src/app/erlc.ts), its key in the bot's secret
+ *   (the manifest's `erlc.secret`, else ERLC_SERVER_KEY). `erlcCommand` runs a command there: the manifest's
+ *   `erlcCommands`, a ledgered action, and bans, kicks and unbans count toward the breaker's `erlc` kind.
+ * - A preview reads Roblox and ER:LC for real; everyone in it is linked to a sample account (Roblox's own, id 1), and a
+ *   rank change or ER:LC command is described in its logs, never made.
  */
 
 export const DEFAULT_KEY_SECRET = "ROBLOX_API_KEY";
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+export const DEFAULT_ERLC_SECRET = "ERLC_SERVER_KEY";
+export const ERLC_COMMANDS_NEEDED = "ctx.roblox.erlc().command needs `erlcCommands: true` in the bot's manifest (publish it again after adding it)";
+/** ER:LC commands that remove people or let them back: the breaker counts them. */
+const ERLC_BANS = /^:(ban|pban|tban|kick|unban)\b/i;
 export const ROBLOXRANKS_NEEDED = "ctx.roblox.setRank needs `robloxRanks: true` in the bot's manifest (publish it again after adding it)";
 /** Everyone's link in a preview. */
 export const PREVIEW_LINK: RobloxLink = Object.freeze({ id: 1, name: "Roblox", displayName: "Roblox", via: "oauth", linkedAt: "2026-01-01T00:00:00.000Z" });
@@ -28,7 +36,9 @@ export interface RobloxHostOptions {
   roblox: Roblox;
   links: RobloxLinks;
   publicUrl: string;
-  manifest: Pick<BotManifest, "robloxRanks">;
+  manifest: Pick<BotManifest, "robloxRanks" | "erlc" | "erlcCommands">;
+  /** PRC's API (ctx.roblox.erlc); absent where it isn't set up. */
+  erlc?: Erlc;
   /** Whether a Discord user is the event's person or shares one of the bot's servers (DiscordBotHost.sharesServer). */
   sharesServer(user: Snowflake): Promise<boolean>;
   /** A secret's value, or undefined when the bot has none by that name; absent where bots have no secrets. */
@@ -47,6 +57,16 @@ const reasonOf = (options: { reason?: unknown }) => {
 
 export function robloxHost(options: RobloxHostOptions): RobloxHost {
   const { roblox } = options;
+  /** The ER:LC client and a server's key, from the bot's secret `secret` (the manifest's, else ERLC_SERVER_KEY). */
+  const erlcKey = async (secret: string | null) => {
+    if (!options.erlc) throw new HostError("ctx.roblox.erlc isn't set up on this server");
+    const name = secret ?? options.manifest.erlc?.secret ?? DEFAULT_ERLC_SECRET;
+    if (typeof name !== "string" || !SECRET_NAME.test(name)) throw new HostError("ctx.roblox.erlc takes the name of one of the bot's secrets, like ERLC_SERVER_KEY");
+    if (!options.secret) throw new HostError("ctx.roblox.erlc needs the bot's secrets (its server key), which this server doesn't have yet");
+    const key = await options.secret(name);
+    if (!key) throw new HostError(`ctx.roblox.erlc needs the private server's key in the bot's secret ${name}: its owner copies it from the server's settings in ER:LC (ER:LC API, API Key) and adds it on the bot's page`);
+    return { erlc: options.erlc, name, key };
+  };
   return {
     user: idOrName => roblox.user(idOrName),
     users: ids => roblox.users(ids),
@@ -82,6 +102,24 @@ export function robloxHost(options: RobloxHostOptions): RobloxHost {
       });
       // Done in an earlier run of this event (its retry): what it was asked for.
       return change ?? { group: Number(group), user: Number(user), from: { id: 0, name: "", rank: -1 }, to: await roblox.role(Number(group), role), changed: false };
+    },
+    async erlc(secret) {
+      const { erlc, name, key } = await erlcKey(secret);
+      return erlc.snapshot(key, name);
+    },
+    async erlcCommand(secret, command, given) {
+      if (options.manifest.erlcCommands !== true) throw new HostError(ERLC_COMMANDS_NEEDED);
+      if (typeof command !== "string" || !command.trim().startsWith(":") || command.length > 500) throw new HostError("an ER:LC command is text starting with \":\" (\":h Hello\"), 500 characters at most");
+      const reason = reasonOf(given);
+      const { erlc, name, key } = await erlcKey(secret);
+      if (options.preview) {
+        options.preview.log(`would run ${JSON.stringify(command.trim())} in the ER:LC server; a preview never runs commands`);
+        return { message: "Success (a preview: not run)" };
+      }
+      let answer = { message: "" };
+      await options.act("ctx.roblox.erlc().command", ERLC_BANS.test(command.trim()) ? "erlcBan" : "erlcCommand", given.guild ?? null, `${serverIdOf(key)}:${command.trim().slice(0, 100)}`,
+        reason, `ran ${JSON.stringify(command.trim().slice(0, 100))} in ER:LC server ${serverIdOf(key)}`, async () => { answer = await erlc.command(key, name, command); });
+      return answer.message ? answer : { message: "Success" };
     },
   };
 }

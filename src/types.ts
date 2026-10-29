@@ -6,6 +6,7 @@
 
 import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
 import type { RobloxLink } from "./app/roblox-links.ts";
+import type { ErlcEntry, ErlcEntryType, ErlcSnapshot } from "./app/erlc.ts";
 
 export type Snowflake = string;
 
@@ -345,6 +346,20 @@ export interface RecordingFile { name: string; contentType: "audio/ogg"; size: n
  * A recording the bot started ended without its code stopping it (its limits, or the call ended): its files, for the
  * `recording` handler (the manifest's `recordVoice`). One stopped by ctx.voice.record.stop is that call's answer instead.
  */
+/**
+ * New entries in an ER:LC private server's logs (the manifest's `erlc`; src/app/erlc-feed.ts): camel reads each server's
+ * logs once for every bot that hears it and delivers what is new, oldest first, at most ERLC_FEED.entriesPerEvent.
+ */
+export interface ErlcEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "erlc";
+  guild: null;
+  channel: null;
+  user: null;
+  /** The private server: its internal id (its key's part after the dash) and name. */
+  server: { id: string; name: string };
+  entries: ErlcEntry[];
+}
+
 export interface RecordingEvent extends Omit<EventBase, "user" | "guild"> {
   kind: "recording";
   guild: Snowflake;
@@ -456,7 +471,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -466,13 +481,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc",
 };
 
 /**
@@ -1193,6 +1208,13 @@ export interface BotManifest {
    * moderation breaker (src/discord/breaker.ts, kind `ranks`).
    */
   robloxRanks?: boolean;
+  /**
+   * An ER:LC private server's logs as `erlc` events (src/app/erlc-feed.ts): `secret` names the bot's secret holding the
+   * server's key (ERLC_SERVER_KEY by default), `events` the kinds it hears (all by default).
+   */
+  erlc?: { secret?: string; events?: ErlcEntryType[] };
+  /** It runs commands in its ER:LC server (ctx.roblox.erlc().command): the owner sees that when publishing. */
+  erlcCommands?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**
@@ -1367,4 +1389,8 @@ export interface RobloxHost {
   /** camel's link page. */
   linkUrl(): Promise<string>;
   setRank(group: number | string, user: number | string, role: number | string, options: { reason?: string; secret?: string; guild?: Snowflake }): Promise<RankChange>;
+  /** An ER:LC private server's state now, its key in the bot's secret `secret` (ERLC_SERVER_KEY when null). */
+  erlc(secret: string | null): Promise<ErlcSnapshot>;
+  /** Run a command there (the manifest's `erlcCommands`). */
+  erlcCommand(secret: string | null, command: string, options: { reason?: string; guild?: Snowflake }): Promise<{ message: string }>;
 }

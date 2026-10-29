@@ -82,7 +82,7 @@ export const TOPICS = {
   channels: { when: "before making threads or channels (tickets) or reading history", code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
   moderation: { when: "before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites, audit log", code: true, parts: [A("Moderation, roles, reactions and members"), { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
   twitch: { when: "before a Twitch bot: go-live alerts, reads", code: true, parts: [B("ctx", { bullets: ["Twitch:"] }), { doc: "guides", section: "Twitch alerts" }] },
-  roblox: { when: "Roblox verification, ranks, groups, users, games", code: true, parts: [B("ctx", { bullets: ["Roblox"] }), { doc: "guides", section: "Roblox" }] },
+  roblox: { when: "Roblox verification, ranks, groups, games, ER:LC", code: true, parts: [B("ctx", { bullets: ["Roblox"] }), { doc: "guides", section: "Roblox" }] },
   "join-servers": { when: "before a bot adds people who allow it to its servers (authorize link, join button, verification gate): own apps only", code: true, parts: [{ doc: "guides", section: "Adding people to servers" }] },
   "voice-character": { when: "before picking a realtime provider or character voice: voice IDs, previews, library ownership", code: true, parts: [{ doc: "guides", section: "Voice characters" }] },
   voice: { when: "before a bot talks in voice: listen, ctx.voice, its realtime model and persona, speech transcripts", code: true, parts: [{ doc: "guides", section: "Talking in voice" }] },

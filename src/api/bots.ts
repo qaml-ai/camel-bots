@@ -51,7 +51,7 @@ import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.t
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -75,7 +75,7 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
@@ -1619,6 +1619,20 @@ export class Bots {
         const offline = { status: "offline" as const, customStatus: null, activities: [] };
         const [before, after] = action === "leave" ? [custom(status), offline] : status ? [custom(null), custom(status)] : [offline, custom(null)];
         return { kind: "presence", bot, guild: PREVIEW_GUILD, channel: null, user: { id: base.user.id, name: "" }, at: Date.now(), presence: after, before };
+      };
+    } else if (input.kind === "erlc") {
+      // A new entry in the bot's ER:LC server's logs: the person (or `as`) ran `content` there (a command, ":h hi"), or
+      // joined (the default) or left it (action leave), as the log feed would deliver it.
+      const command = input.content?.trim().startsWith(":") ? input.content.trim().slice(0, 500) : null;
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join (the default) or leave the ER:LC server");
+      request = { kind: "erlc", ...(command ? { content: command } : { action }), ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.erlc) throw badRequest("The bot hears no ER:LC server: its manifest needs `erlc: {}` (and an erlc handler)");
+        const player = { name: (person?.name ?? "you").replace(/[^A-Za-z0-9_]/g, "") || "Player", id: 1 };
+        const at = Date.now();
+        return { kind: "erlc", bot, guild: null, channel: null, user: null, at, server: { id: "PreviewServer", name: "Test server" },
+          entries: [command ? { type: "command", at, player, command } : { type: action, at, player }] };
       };
     } else if (input.kind === "boost") {
       const messageId = id();

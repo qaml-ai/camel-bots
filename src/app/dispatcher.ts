@@ -13,6 +13,7 @@ import type { BotAgents, StreamHost } from "./agents.ts";
 import type { BotSecrets } from "./bot-secrets.ts";
 import type { Outbound } from "./outbound.ts";
 import type { Roblox } from "./roblox.ts";
+import type { Erlc } from "./erlc.ts";
 import { robloxHost } from "./roblox-host.ts";
 import type { RobloxLinks } from "./roblox-links.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
@@ -105,7 +106,7 @@ export interface DispatcherOptions {
   webhooks?: Webhooks;
   outbound: Outbound;
   /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
-  roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string };
+  roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string; erlc?: Erlc };
   ai: Ai;
   /** Bots' secrets (ctx.secrets); without them (no vault), ctx.secrets is empty. */
   secrets?: BotSecrets;
@@ -471,12 +472,21 @@ export class Dispatcher {
     return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}) }), shared: false };
   }
 
+  /**
+   * One of a bot's secrets' values, for the host's own use (ctx.roblox's keys), opened only when a call needs it;
+   * never given to the bot's code. Nothing where bots have no secrets.
+   */
+  private secretOf(bot: string): { secret?: (name: string) => Promise<string | undefined> } {
+    const secrets = this.options.secrets;
+    return secrets ? { secret: async name => (await secrets.values(bot, [name]))[name] } : {};
+  }
+
   /** A live event's ctx.roblox: each call that answers counts as work done (bot_events.worked), as ctx.fetch does. */
   private liveRoblox(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, working: <T>(call: Promise<T>) => Promise<T>): RobloxHost {
-    const { client, links, publicUrl } = this.options.roblox!;
+    const { client, links, publicUrl, erlc } = this.options.roblox!;
     const host = robloxHost({
-      roblox: client, links, publicUrl, manifest,
-      sharesServer: user => discord.sharesServer(user),
+      roblox: client, links, publicUrl, manifest, ...(erlc ? { erlc } : {}),
+      sharesServer: user => discord.sharesServer(user), ...this.secretOf(event.bot),
       act: (call, action, guild, target, reason, said, act) => discord.actOutside(call, action, guild, target, reason, said, act),
     });
     return Object.fromEntries(Object.entries(host).map(([name, method]) => [name, (...args: unknown[]) => working((method as (...args: unknown[]) => Promise<unknown>)(...args))])) as unknown as RobloxHost;
@@ -901,7 +911,8 @@ export class Dispatcher {
       // Roblox's data for real; links and rank changes as samples (src/app/roblox-host.ts).
       ...(this.options.roblox ? { roblox: robloxHost({
         roblox: this.options.roblox.client, links: this.options.roblox.links, publicUrl: this.options.roblox.publicUrl, manifest: request.manifest,
-        sharesServer: async () => true,
+        ...(this.options.roblox.erlc ? { erlc: this.options.roblox.erlc } : {}),
+        sharesServer: async () => true, ...this.secretOf(bot),
         act: async () => { throw new HostError("previews never change ranks"); },
         preview: { log: message => { previewLogs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); } },
       }) } : {}),
@@ -1106,7 +1117,9 @@ export class Dispatcher {
           : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
           // A presence event's: "offline", "online", or "status" (its custom status changed).
           : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online")
-          : event.kind === "twitch" ? `${event.action} ${event.streamer.login}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
+          : event.kind === "twitch" ? `${event.action} ${event.streamer.login}`
+          // An ER:LC event's: how many log entries it brought.
+          : event.kind === "erlc" ? `${event.entries.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
         JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;

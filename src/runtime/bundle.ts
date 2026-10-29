@@ -90,6 +90,11 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   mentionRoles: z.boolean().optional(),
   moveMembers: z.boolean().optional(),
   robloxRanks: z.boolean().optional(),
+  erlc: z.object({
+    secret: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/, "a secret's name, like ERLC_SERVER_KEY").optional(),
+    events: z.array(z.enum(["join", "leave", "kill", "command", "modcall", "emergency"])).min(1).optional(),
+  }).strict().optional(),
+  erlcCommands: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
   presence: z.boolean().optional(),
@@ -218,6 +223,8 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"], ["presence", "presence"], ["recording", "recordVoice"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
   }
+  // An ER:LC log feed needs to know whose server: `erlc` names its key's secret (`erlc: {}` for ERLC_SERVER_KEY).
+  if (handlers.includes("erlc") && !manifest.data.erlc) paired.push("the erlc handler needs `erlc: {}` in the manifest (with `secret`, the bot's secret holding the server key, when it isn't ERLC_SERVER_KEY)");
   // Twitch channels going live reach the twitch handler: `twitch` with it, or neither.
   if (handlers.includes("twitch") !== (manifest.data.twitch !== undefined)) {
     paired.push(handlers.includes("twitch") ? "the twitch handler needs `twitch` in the manifest (`twitch: { channels: [\"shroud\"], events: [\"online\"] }`)" : "manifest.twitch needs a twitch handler");

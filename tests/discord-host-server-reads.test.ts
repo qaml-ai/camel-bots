@@ -196,11 +196,11 @@ test("moves and disconnects count toward the moderation breaker (its voice kind)
   await directory.upsertBot({ id: "mover1", name: "mover" });
   await directory.bind("mover1", GUILD, [BOUND]);
   const event = { ...messageEvent(), bot: "mover1" };
-  const breaker = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 2, ranks: 60 } };
+  const breaker = { windowMin: 10, cooloffMin: 30, max: { members: 20, channels: 5, roles: 5, messages: 500, joins: 50, voice: 2, ranks: 60, erlc: 20 } };
   const h = () => host({ moveMembers: true, moderation: true }, { ...event, message: { ...event.message, id: snowflake() } }, { breaker });
   await h().moveMember(GUILD, ANA, VOICE, {});
   await h().moveMember(GUILD, ANA, null, {});
-  const stopped = refused(/stopped this bot's .*moving and disconnecting members in voice and Roblox rank changes for 30 more min .*: more than 2 members moved or disconnected in voice in 10 minutes/);
+  const stopped = refused(/stopped this bot's .*moving and disconnecting members in voice, Roblox rank changes and ER:LC bans, kicks and unbans for 30 more min .*: more than 2 members moved or disconnected in voice in 10 minutes/);
   await assert.rejects(h().moveMember(GUILD, BO, null, {}), stopped);
   await assert.rejects(h().ban(GUILD, BO, {}), stopped);
   assert.equal(fake.requests.filter(r => r.method === "PATCH" || r.method === "PUT").length, 2);

@@ -75,6 +75,8 @@ import { Triage, type TriageWrites } from "../ops/triage.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_BUCKET, TRIAGE_DAILY_USD, TRIAGE_PATH, triageKey } from "../ops/triage-agent.ts";
 import { GitHubApp } from "../ops/triage-github.ts";
 import { Roblox } from "./roblox.ts";
+import { Erlc } from "./erlc.ts";
+import { ERLC_OFF_RELEASE, ErlcFeed } from "./erlc-feed.ts";
 import { RobloxLinks } from "./roblox-links.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
@@ -262,6 +264,11 @@ export interface NodeConfig {
    * bases point Roblox's hosts at fakes (tests).
    */
   roblox?: { oauth?: { clientId: string; clientSecret: string }; apiBase?: string; oauthBase?: string };
+  /**
+   * ER:LC's API for ctx.roblox.erlc and its log feed (src/app/erlc.ts, erlc-feed.ts). `apiKey`: camel's PRC application
+   * key (ERLC_API_KEY), which the feed needs (PRC refuses one address reading many servers without it). `base`: tests.
+   */
+  erlc?: { apiKey?: string; base?: string };
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
@@ -448,7 +455,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const outbound = new Outbound(config.outbound);
   // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
   const roblox = config.web
-    ? { client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl }
+    ? {
+      client: new Roblox(config.roblox?.apiBase ? { base: config.roblox.apiBase } : {}), links: new RobloxLinks(db), publicUrl: config.web.publicUrl,
+      erlc: new Erlc({ ...(config.erlc?.apiKey ? { apiKey: config.erlc.apiKey } : {}), ...(config.erlc?.base ? { base: config.erlc.base } : {}) }),
+    }
     : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
   const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
@@ -494,6 +504,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     db, node: config.node, api: new TwitchApi(config.twitch), eventsubSecret: config.twitch.eventsubSecret,
     callbackUrl: new URL(TWITCH_WEBHOOK_PATH, config.web.publicUrl).toString(), dispatch: (key, events): Promise<boolean> => inbox.accept(key, events),
     ...(config.twitch.intervalMs ? { intervalMs: config.twitch.intervalMs } : {}),
+  }) : undefined;
+  // ER:LC's logs as events (src/app/erlc-feed.ts): with camel's PRC application key and bots' secrets (their server keys).
+  const erlcFeed = roblox?.erlc.authenticated && secrets ? new ErlcFeed({
+    db, erlc: roblox.erlc, secret: async (bot, name) => (await secrets.values(bot, [name]))[name], deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, webhooks, internalSecret: config.internalSecret, pool, dms, dmChat,
@@ -542,6 +556,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
     const prepared = await agents.prepare(bot, profile.name, stored.manifest);
     if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
+    if (stored.handlers?.includes("erlc") && !erlcFeed) throw new Error(ERLC_OFF_RELEASE);
     await transaction(db, async sql => {
       await versions.release(bot, version, sql, healBase);
       await schedules.sync(bot, stored.manifest, sql);
@@ -551,6 +566,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await webhooks.sync(bot, stored.manifest, sql);
     });
     twitch?.kick();
+    void erlcFeed?.sync().catch(error => console.error(JSON.stringify({ type: "erlc_sync_failed", error: (error as Error).message })));
     await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
     // Its calls follow the new manifest (one that stops listening leaves): in the background, as the release is done.
@@ -1108,6 +1124,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   serverProfiles?.start();
   inbox.start();
   twitch?.start();
+  erlcFeed?.start();
   turns.start();
   builderDm?.start();
   asks?.start();
@@ -1220,6 +1237,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     serverProfiles?.stop();
     inbox.stop();
     twitch?.stop();
+    erlcFeed?.stop();
     asks?.stop();
   };
   return {
