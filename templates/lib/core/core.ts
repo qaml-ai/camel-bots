@@ -36,6 +36,7 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     },
     emit: (name, data) => emit(scope, id, name, data) as Promise<never[]>,
     module: (other: string) => api(scope, other) as never,
+    has: other => scope.modules.some(found => found.id === other) && !scope.broken.has(other),
     raid: {
       get: guild => getRaid(scope, guild),
       start: (guild, options) => startRaid(scope, id, guild, options),
