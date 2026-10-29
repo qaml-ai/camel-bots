@@ -22,6 +22,8 @@ export interface Giveaway {
   seed: string; round: number; step: Step; tries: number; redraws: number; round_by: string;
 }
 export type Step = "" | "draw" | "post" | "commit" | "announce" | "log";
+/** Which giveaway: its server and number. */
+export type Ref = Pick<Giveaway, "guild_id" | "number">;
 /** The columns updateGiveaway changes. */
 type Changes = Partial<Pick<Giveaway, "status" | "ends_at" | "ended_at" | "ended_by" | "late_ms" | "shown_entries" | "shown_at" | "round" | "step" | "tries" | "redraws" | "round_by">>;
 
@@ -65,25 +67,25 @@ export async function insertGiveaway(ctx: Ctx, g: Giveaway): Promise<void> {
 }
 
 /** Change some of a giveaway's columns (one statement: those left out keep their values). */
-export async function updateGiveaway(ctx: Ctx, guild: string, number: number, c: Changes): Promise<void> {
+export async function updateGiveaway(ctx: Ctx, g: Ref, c: Changes): Promise<void> {
   await ctx.sql.exec("update giveaways_giveaways set status = coalesce(?, status), ends_at = coalesce(?, ends_at), ended_at = coalesce(?, ended_at), ended_by = coalesce(?, ended_by), late_ms = coalesce(?, late_ms), shown_entries = coalesce(?, shown_entries), shown_at = coalesce(?, shown_at), round = coalesce(?, round), step = coalesce(?, step), tries = coalesce(?, tries), redraws = coalesce(?, redraws), round_by = coalesce(?, round_by) where guild_id = ? and number = ?",
-    c.status ?? null, c.ends_at ?? null, c.ended_at ?? null, c.ended_by ?? null, c.late_ms ?? null, c.shown_entries ?? null, c.shown_at ?? null, c.round ?? null, c.step ?? null, c.tries ?? null, c.redraws ?? null, c.round_by ?? null, guild, number);
+    c.status ?? null, c.ends_at ?? null, c.ended_at ?? null, c.ended_by ?? null, c.late_ms ?? null, c.shown_entries ?? null, c.shown_at ?? null, c.round ?? null, c.step ?? null, c.tries ?? null, c.redraws ?? null, c.round_by ?? null, g.guild_id, g.number);
 }
 
 /** Enter someone: false when they were in already (nothing written). */
-export async function addEntry(ctx: Ctx, guild: string, number: number, user: string, name: string, tickets: number, at: number): Promise<boolean> {
-  return (await ctx.sql.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, ?, ?, ?, ?, ?) on conflict do nothing", guild, number, user, name, tickets, at)).changes > 0;
+export async function addEntry(ctx: Ctx, g: Ref, user: string, name: string, tickets: number, at: number): Promise<boolean> {
+  return (await ctx.sql.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, ?, ?, ?, ?, ?) on conflict do nothing", g.guild_id, g.number, user, name, tickets, at)).changes > 0;
 }
 
 /** Take someone's entry out: the tickets it had, or 0 when they weren't in. */
-export async function removeEntry(ctx: Ctx, guild: string, number: number, user: string): Promise<number> {
-  const [row] = await ctx.sql.query<{ tickets: number }>("delete from giveaways_entries where guild_id = ? and number = ? and user_id = ? returning tickets", guild, number, user);
+export async function removeEntry(ctx: Ctx, g: Ref, user: string): Promise<number> {
+  const [row] = await ctx.sql.query<{ tickets: number }>("delete from giveaways_entries where guild_id = ? and number = ? and user_id = ? returning tickets", g.guild_id, g.number, user);
   return row?.tickets ?? 0;
 }
 
 /** Move the counters by an entry added (+) or taken out (-): the counts after it, and what the post shows. */
-export async function moveCounts(ctx: Ctx, guild: string, number: number, people: number, tickets: number): Promise<Pick<Giveaway, "entries" | "tickets" | "shown_entries" | "shown_at">> {
-  const [row] = await ctx.sql.query<Pick<Giveaway, "entries" | "tickets" | "shown_entries" | "shown_at">>("update giveaways_giveaways set entries = entries + ?, tickets = tickets + ? where guild_id = ? and number = ? returning entries, tickets, shown_entries, shown_at", people, tickets, guild, number);
+export async function moveCounts(ctx: Ctx, g: Ref, people: number, tickets: number): Promise<Pick<Giveaway, "entries" | "tickets" | "shown_entries" | "shown_at">> {
+  const [row] = await ctx.sql.query<Pick<Giveaway, "entries" | "tickets" | "shown_entries" | "shown_at">>("update giveaways_giveaways set entries = entries + ?, tickets = tickets + ? where guild_id = ? and number = ? returning entries, tickets, shown_entries, shown_at", people, tickets, g.guild_id, g.number);
   return row!;
 }
 
@@ -103,8 +105,8 @@ export async function pickEntry(ctx: Ctx, g: Giveaway, x: number): Promise<{ use
 }
 
 /** Everyone drawn in a giveaway, in the order they were drawn. */
-export async function winnersOf(ctx: Ctx, guild: string, number: number): Promise<Winner[]> {
-  return ctx.sql.query<Winner>("select * from giveaways_winners where guild_id = ? and number = ? order by round, drawn_at, user_id", guild, number);
+export async function winnersOf(ctx: Ctx, g: Ref): Promise<Winner[]> {
+  return ctx.sql.query<Winner>("select * from giveaways_winners where guild_id = ? and number = ? order by round, drawn_at, user_id", g.guild_id, g.number);
 }
 
 export async function saveDrawn(ctx: Ctx, g: Giveaway, person: { user_id: string; name: string }, o: { status: string; reason: string; joined_at: number | null }, replaces: string | null): Promise<void> {
@@ -112,29 +114,29 @@ export async function saveDrawn(ctx: Ctx, g: Giveaway, person: { user_id: string
 }
 
 /** Take winners out for round `round`: a reroll's `replaced`, an unclaimed prize's `expired`. */
-export async function replaceWinner(ctx: Ctx, guild: string, number: number, user: string, status: "replaced" | "expired", round: number): Promise<void> {
-  await ctx.sql.exec("update giveaways_winners set status = ?, out_round = ? where guild_id = ? and number = ? and user_id = ?", status, round, guild, number, user);
+export async function replaceWinner(ctx: Ctx, g: Ref, user: string, status: "replaced" | "expired", round: number): Promise<void> {
+  await ctx.sql.exec("update giveaways_winners set status = ?, out_round = ? where guild_id = ? and number = ? and user_id = ?", status, round, g.guild_id, g.number, user);
 }
 
 /** Give the round's new winners their time to claim. */
-export async function setClaimBy(ctx: Ctx, guild: string, number: number, round: number, by: number): Promise<void> {
-  await ctx.sql.exec("update giveaways_winners set claim_by = ? where guild_id = ? and number = ? and round = ? and status = 'won'", by, guild, number, round);
+export async function setClaimBy(ctx: Ctx, g: Ref, round: number, by: number): Promise<void> {
+  await ctx.sql.exec("update giveaways_winners set claim_by = ? where guild_id = ? and number = ? and round = ? and status = 'won'", by, g.guild_id, g.number, round);
 }
 
 /** A claim: false when they weren't a winner who could claim any more (nothing written). */
-export async function markClaimed(ctx: Ctx, guild: string, number: number, user: string, at: number): Promise<boolean> {
-  return (await ctx.sql.exec("update giveaways_winners set status = 'claimed', claimed_at = ? where guild_id = ? and number = ? and user_id = ? and status = 'won' and coalesce(claim_by, ?) >= ?", at, guild, number, user, at, at)).changes > 0;
+export async function markClaimed(ctx: Ctx, g: Ref, user: string, at: number): Promise<boolean> {
+  return (await ctx.sql.exec("update giveaways_winners set status = 'claimed', claimed_at = ? where guild_id = ? and number = ? and user_id = ? and status = 'won' and coalesce(claim_by, ?) >= ?", at, g.guild_id, g.number, user, at, at)).changes > 0;
 }
 
 /** The entries file's rows, the first `limit`, oldest first. */
-export async function entryRows(ctx: Ctx, guild: string, number: number, limit: number): Promise<Array<{ user_id: string; name: string; tickets: number; entered_at: number }>> {
-  return ctx.sql.query("select user_id, name, tickets, entered_at from giveaways_entries where guild_id = ? and number = ? order by entered_at, user_id limit ?", guild, number, limit);
+export async function entryRows(ctx: Ctx, g: Ref, limit: number): Promise<Array<{ user_id: string; name: string; tickets: number; entered_at: number }>> {
+  return ctx.sql.query("select user_id, name, tickets, entered_at from giveaways_entries where guild_id = ? and number = ? order by entered_at, user_id limit ?", g.guild_id, g.number, limit);
 }
 
 /** A cancelled giveaway's entries and draws go at once. */
-export async function dropEntriesAndDraws(ctx: Ctx, guild: string, number: number): Promise<void> {
-  await ctx.sql.exec("delete from giveaways_entries where guild_id = ? and number = ?", guild, number);
-  await ctx.sql.exec("delete from giveaways_winners where guild_id = ? and number = ?", guild, number);
+export async function dropEntriesAndDraws(ctx: Ctx, g: Ref): Promise<void> {
+  await ctx.sql.exec("delete from giveaways_entries where guild_id = ? and number = ?", g.guild_id, g.number);
+  await ctx.sql.exec("delete from giveaways_winners where guild_id = ? and number = ?", g.guild_id, g.number);
 }
 
 /**

@@ -68,7 +68,7 @@ export function roundLines(g: Giveaway, s: GiveawaySettings, winners: readonly W
 
 /** `giveaway-12-entries.csv`: user id, name, entries, when they entered; the first CSV_ROWS of them. */
 export async function entriesFile(ctx: Ctx, g: Giveaway): Promise<File> {
-  const rows = await entryRows(ctx, g.guild_id, g.number, CSV_ROWS);
+  const rows = await entryRows(ctx, g, CSV_ROWS);
   const cell = (text: string) => (/[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
   const lines = ["user id,name,entries,entered at", ...rows.map(row => [row.user_id, cell(row.name), row.tickets, new Date(row.entered_at).toISOString()].join(","))];
   return { name: `giveaway-${g.number}-entries.csv`, data: utf8(`${lines.join("\n")}\n`), contentType: "text/csv" };

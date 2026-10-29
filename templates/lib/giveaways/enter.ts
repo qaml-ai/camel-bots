@@ -42,8 +42,8 @@ export async function joinClick(event: InteractionEvent, ctx: Ctx, core: Giveawa
   const s = await core.settings(guild);
   const check = await checkJoin(core, g, s, event.user.id, now);
   if ("refused" in check) return answer(event, ctx, g, check.refused, null);
-  if (!(await addEntry(ctx, guild, number, event.user.id, event.user.name, check.tickets, now))) return answer(event, ctx, g, TEXT.already, "leave");
-  const counts = await moveCounts(ctx, guild, number, 1, check.tickets);
+  if (!(await addEntry(ctx, g, event.user.id, event.user.name, check.tickets, now))) return answer(event, ctx, g, TEXT.already, "leave");
+  const counts = await moveCounts(ctx, g, 1, check.tickets);
   await answer(event, ctx, g, check.tickets > 1 ? `${TEXT.joined}\n${TEXT.joinedExtra(check.tickets)}` : TEXT.joined, "leave");
   await showCount(ctx, core, { ...g, ...counts }, s, now);
 }
@@ -54,8 +54,8 @@ export async function leaveClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
   const shut = closed(g, now);
   // After the end time Leave changes nothing.
   if (!g || shut) return answer(event, ctx, g, shut === TEXT.drawing ? TEXT.ended : shut ?? TEXT.notRunning, null);
-  const tickets = await removeEntry(ctx, guild, number, event.user.id);
-  const counts = tickets ? await moveCounts(ctx, guild, number, -1, -tickets) : null;
+  const tickets = await removeEntry(ctx, g, event.user.id);
+  const counts = tickets ? await moveCounts(ctx, g, -1, -tickets) : null;
   await answer(event, ctx, g, TEXT.left(escapeMarkdown(g.prize)), "join");
   if (counts) await showCount(ctx, core, { ...g, ...counts }, await core.settings(guild), now);
 }
@@ -74,7 +74,7 @@ async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Giveaway
 
 async function editRunning(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
   const edited = await editPost(ctx, core, g, runningPost(g, s));
-  if (edited === "ok") await updateGiveaway(ctx, g.guild_id, g.number, { shown_entries: g.entries, shown_at: now });
+  if (edited === "ok") await updateGiveaway(ctx, g, { shown_entries: g.entries, shown_at: now });
   // Its post was deleted: that cancels it.
   if (edited === "gone") await cancelGiveaway(ctx, core, g, s, null);
 }
@@ -92,7 +92,7 @@ export async function resultsClick(event: InteractionEvent, ctx: Ctx, guild: str
   const g = await getWithEntry(ctx, guild, number, event.user.id);
   if (!g || g.status === "cancelled") await ctx.reply(privately(g ? TEXT.cancelled : TEXT.notRunning));
   else if (g.status !== "ended" || g.step !== "") await ctx.reply(privately(TEXT.stillDrawing));
-  else await ctx.reply(resultsCard(g, await winnersOf(ctx, guild, number), g.mine, Date.now()));
+  else await ctx.reply(resultsCard(g, await winnersOf(ctx, g), g.mine, Date.now()));
 }
 
 /** `list`, for anyone: running ones soonest first, then those that ended in the last week. */

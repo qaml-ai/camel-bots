@@ -67,12 +67,13 @@ can't enter, Roles with extra entries and how many (1), Time to claim a prize (0
 
 ## Typed times
 
-`start`'s `duration` is read by `readWhen` in `when.ts`: a stand-in that reads lengths of time ("30m", "2h", "3d",
-"1 hour", "in 2 days") and "2026-12-01 18:00" in the server's time zone. Core's typed-time parser
-(`lib/core/when.ts`, events.md §8.2) has the same shape. **To switch** once it exists, make `when.ts` re-export it
-as `readWhen` (`export { <its name> as readWhen } from "../core/when.ts";`, or a one-line wrapper if its arguments
-come in another order). `readEnd` in `start.ts` uses only `at`, refuses a repeat, and shows its own sentences, so
-nothing else changes.
+`start`'s `duration` is read by `readWhen` in `when.ts`: a stand-in that reads lengths of time only ("30m", "2h",
+"3d", "1h 30m", "1 hour", "in 2 days"). Core's typed-time parser (`lib/core/when.ts`, events.md §8.2) has the same
+shape and adds dates and times in the server's zone ("2026-12-01 18:00"). **To switch** once it exists, make
+`when.ts` re-export it as `readWhen` (`export { <its name> as readWhen } from "../core/when.ts";`, or a one-line
+wrapper if its arguments come in another order). `readEnd` in `start.ts` uses only `at`, refuses a repeat, and shows
+its own sentences, so nothing else changes. The date test in tests/templates-giveaways.test.ts runs once core's
+`when.ts` is there.
 
 ## For other modules
 

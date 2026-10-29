@@ -5,19 +5,11 @@
 // (or a one-line wrapper if its arguments come in another order). start.ts reads only `at`, refuses a `repeat`, and
 // shows its own sentence for an error, so nothing else changes.
 //
-// Until then it reads lengths of time ("30m", "2h", "3d", "1h 30m", "1 hour", "in 2 days", through core's
-// parseDuration) and a date and time in the server's zone ("2026-12-01 18:00").
-import { parseDuration, zonedTime, type When } from "../core/index.ts";
+// Until then it reads lengths of time only ("30m", "2h", "3d", "1h 30m", "1 hour", "in 2 days"), through core's
+// parseDuration; dates and times ("2026-12-01 18:00", in the server's zone) come with core's parser.
+import { parseDuration, type When } from "../core/index.ts";
 
 export function readWhen(text: string, now: number, zone: string): When | { error: string } {
-  const typed = text.trim().toLowerCase().replace(/^in\s+/, "");
-  const date = /^(\d{4})-(\d{1,2})-(\d{1,2})[ t](\d{1,2}):(\d{2})$/.exec(typed);
-  if (date) {
-    const [year, month, day, hour, minute] = date.slice(1).map(Number) as [number, number, number, number, number];
-    const real = new Date(Date.UTC(year, month - 1, day));
-    if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== day || hour > 23 || minute > 59) return { error: "no such date" };
-    return { at: zonedTime({ year, month, day, hour, minute }, zone), zone };
-  }
-  const ms = parseDuration(typed);
-  return ms !== null && ms > 0 ? { at: now + ms, zone } : { error: "not a time" };
+  const ms = parseDuration(text.trim().replace(/^in\s+/i, ""));
+  return ms !== null && ms > 0 ? { at: now + ms, zone } : { error: "not a length of time" };
 }

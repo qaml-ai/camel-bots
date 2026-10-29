@@ -43,7 +43,7 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
     }
     if (g.step === "post") {
       if (timeIsShort(core)) return later(core, g);
-      const edited = await editPost(ctx, core, g, endedPost(g, await winnersOf(ctx, guild, number)));
+      const edited = await editPost(ctx, core, g, endedPost(g, await winnersOf(ctx, g)));
       // A deleted post before round 1 commits cancels the giveaway (deleting it is how many people cancel one).
       if (edited === "gone" && g.round === 1) {
         await cancelGiveaway(ctx, core, g, s, null);
@@ -58,11 +58,11 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
       g = await setStep(ctx, g, "log");
     }
     if (timeIsShort(core)) return later(core, g);
-    const winners = await winnersOf(ctx, guild, number);
+    const winners = await winnersOf(ctx, g);
     const file = g.round === 1 && s.logChannel ? await entriesFile(ctx, g) : undefined;
     const logged = await staffLog(core, guild, s, roundLines(g, s, winners, Date.now()), file);
     if (logged && !logged.ok && logged.problem === "busy") return "later";
-    await updateGiveaway(ctx, guild, number, { step: "", tries: 0 });
+    await updateGiveaway(ctx, g, { step: "", tries: 0 });
     await core.timers.cancel(endTimer(g));
     await core.problem(guild, `draw-${number}`, null);
     return "done";
@@ -75,13 +75,13 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
 async function beginEnd(ctx: Ctx, core: GiveawaysCore, g: Giveaway): Promise<Giveaway> {
   const now = Date.now();
   const changes = { round: 1, step: "draw" as const, ends_at: Math.min(g.ends_at, now), late_ms: Math.max(0, Math.floor((now - g.ends_at) / 60_000) * 60_000) };
-  await updateGiveaway(ctx, g.guild_id, g.number, changes);
+  await updateGiveaway(ctx, g, changes);
   await core.timers.cancel({ guild: g.guild_id, kind: "refresh", key: String(g.number) });
   return { ...g, ...changes };
 }
 
 async function setStep(ctx: Ctx, g: Giveaway, step: Step): Promise<Giveaway> {
-  await updateGiveaway(ctx, g.guild_id, g.number, { step });
+  await updateGiveaway(ctx, g, { step });
   return { ...g, step };
 }
 
@@ -95,7 +95,7 @@ async function later(core: GiveawaysCore, g: Giveaway): Promise<RoundEnd> {
 async function failed(ctx: Ctx, core: GiveawaysCore, g: Giveaway, error: unknown): Promise<RoundEnd> {
   const tries = g.tries + 1;
   core.log(`giveaway #${g.number}'s round ${g.round} failed at its ${g.step} step (run ${tries} of ${MAX_TRIES}): ${errorText(error)}`);
-  await updateGiveaway(ctx, g.guild_id, g.number, { tries });
+  await updateGiveaway(ctx, g, { tries });
   if (tries < MAX_TRIES) return "later";
   await core.timers.cancel(endTimer(g));
   await core.problem(g.guild_id, `draw-${g.number}`, TEXT.problemStuck(g.number));
@@ -104,7 +104,7 @@ async function failed(ctx: Ctx, core: GiveawaysCore, g: Giveaway, error: unknown
 
 /** Draw people one by one, checking each, each outcome saved as it's found. False when it stopped short of time. */
 async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<boolean> {
-  const winners = await winnersOf(ctx, g.guild_id, g.number);
+  const winners = await winnersOf(ctx, g);
   const drawn = winners.filter(w => w.round === g.round);
   const olds = winners.filter(w => w.out_round === g.round);
   // Whom the next winners replace, in order (a redraw): those no winner of this round replaced yet.
@@ -127,14 +127,14 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
  */
 async function commitStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<Giveaway> {
   const at = Date.now();
-  const next = { ...g, step: "announce" as const, ...(g.round === 1 ? { status: "ended" as const, ended_at: at } : {}) };
+  const next: Giveaway = g.round === 1 ? { ...g, step: "announce", status: "ended", ended_at: at } : { ...g, step: "announce" };
   await ctx.sql.transaction(async () => {
-    await updateGiveaway(ctx, g.guild_id, g.number, { step: next.step, status: next.status, ended_at: next.ended_at });
+    await updateGiveaway(ctx, g, { step: next.step, status: next.status, ended_at: next.ended_at });
     if (g.round === 1) await core.timers.set({ guild: g.guild_id, kind: "purge", key: String(g.number), when: new Date(g.ends_at + ENTRIES_KEPT_MS) });
-    const news = (await winnersOf(ctx, g.guild_id, g.number)).filter(w => w.round === g.round && w.status === "won");
+    const news = (await winnersOf(ctx, g)).filter(w => w.round === g.round && w.status === "won");
     if (!news.length) return;
     if (s.claimTime > 0) {
-      await setClaimBy(ctx, g.guild_id, g.number, g.round, at + s.claimTime);
+      await setClaimBy(ctx, g, g.round, at + s.claimTime);
       await core.timers.set({ guild: g.guild_id, kind: "claim", key: `${g.number}:${g.round}`, when: new Date(at + s.claimTime) });
     }
     if (GIVEAWAYS_DM) await core.queue.add(g.guild_id, "dm", news.map(w => ({ number: g.number, user: w.user_id, name: w.name })), "dm");
@@ -151,7 +151,7 @@ async function commitStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Giveawa
 
 /** The new message that pings the round's winners. "busy" leaves the step for the retry. */
 async function announceStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<"ok" | "busy"> {
-  const winners = await winnersOf(ctx, g.guild_id, g.number);
+  const winners = await winnersOf(ctx, g);
   const news = winners.filter(w => w.round === g.round && w.status !== "skipped");
   const olds = winners.filter(w => w.out_round === g.round);
   // A redraw with nobody new to draw announces nothing: the staff log says so.
@@ -176,8 +176,8 @@ export async function editPost(ctx: Ctx, core: GiveawaysCore, g: Giveaway, messa
 
 /** Cancel: nobody wins, entries and draws go at once, the timers too. `by` null: its post was deleted. */
 export async function cancelGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, by: string | null): Promise<void> {
-  await updateGiveaway(ctx, g.guild_id, g.number, { status: "cancelled", step: "", ended_at: Date.now() });
-  await dropEntriesAndDraws(ctx, g.guild_id, g.number);
+  await updateGiveaway(ctx, g, { status: "cancelled", step: "", ended_at: Date.now() });
+  await dropEntriesAndDraws(ctx, g);
   for (const kind of ["end", "refresh"]) await core.timers.cancel({ guild: g.guild_id, kind, key: String(g.number) });
   await core.problem(g.guild_id, `draw-${g.number}`, null);
   if (by !== null) await editPost(ctx, core, g, cancelledPost(g));
@@ -189,31 +189,33 @@ export async function healIfStuck(core: GiveawaysCore, g: Giveaway, now: number)
   if (g.status === "running" && now > g.ends_at + 60_000 && g.tries < MAX_TRIES) await core.timers.set({ ...endTimer(g), when: 1_000, sooner: true });
 }
 
-/** The giveaway a staff command names (`giveaway` option), or the newest with `status`. */
-async function chosen(event: CommandEvent, ctx: Ctx, guild: string, status: Giveaway["status"]): Promise<{ g: Giveaway } | { text: string }> {
-  const asked = typeof event.options.giveaway === "number" ? event.options.giveaway : null;
-  const number = asked ?? (await newest(ctx, guild, status));
-  if (number === null) return { text: status === "running" ? TEXT.noRunning : TEXT.noEnded };
+/** A private answer to a staff command. */
+async function say(ctx: Ctx, text: string): Promise<void> {
+  await ctx.reply(privately(text));
+}
+
+/** The giveaway a staff command names (`giveaway`, else the newest with `status`), or why there is none to act on. */
+async function named(event: CommandEvent, ctx: Ctx, guild: string, status: Giveaway["status"]): Promise<Giveaway | string> {
+  const number = typeof event.options.giveaway === "number" ? event.options.giveaway : await newest(ctx, guild, status);
+  if (number === null) return status === "running" ? TEXT.noRunning : TEXT.noEnded;
   const g = await getGiveaway(ctx, guild, number);
-  return g ? { g } : { text: TEXT.noSuch(number) };
+  if (!g) return TEXT.noSuch(number);
+  return g.status === "cancelled" ? TEXT.wasCancelled(g.number) : g;
 }
 
 /** `end [giveaway]`: end it now (the clock moves to now), or finish one whose end got stuck. */
 export async function endCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysCore, guild: string): Promise<void> {
-  const say = async (text: string) => { await ctx.reply(privately(text)); };
-  const found = await chosen(event, ctx, guild, "running");
-  if ("text" in found) return say(found.text);
-  const { g } = found;
-  if (g.status === "cancelled") return say(TEXT.wasCancelled(g.number));
-  if (g.status === "ended" && g.step === "") return say(TEXT.endedAlready(g.number));
+  const g = await named(event, ctx, guild, "running");
+  if (typeof g === "string") return say(ctx, g);
+  if (g.status === "ended" && g.step === "") return say(ctx, TEXT.endedAlready(g.number));
   const early = g.status === "running" && g.step === "" && Date.now() < g.ends_at;
-  await updateGiveaway(ctx, guild, g.number, { tries: 0, ...(early ? { ended_by: event.user.name } : {}) });
+  await updateGiveaway(ctx, g, { tries: 0, ...(early ? { ended_by: event.user.name } : {}) });
   const ran = await runRound(ctx, core, guild, g.number);
   const after = (await getGiveaway(ctx, guild, g.number))!;
-  if (after.status === "cancelled") return say(TEXT.wasCancelled(g.number));
-  if (ran !== "done") return say(TEXT.ending(g.number));
-  const won = current(await winnersOf(ctx, guild, g.number)).map(w => userMention(w.user_id));
-  await say(won.length ? TEXT.endedWon(g.number, won) : after.entries ? TEXT.endedNobodyCould(g.number) : TEXT.endedNobody(g.number));
+  if (after.status === "cancelled") return say(ctx, TEXT.wasCancelled(g.number));
+  if (ran !== "done") return say(ctx, TEXT.ending(g.number));
+  const won = current(await winnersOf(ctx, g)).map(w => userMention(w.user_id));
+  await say(ctx, won.length ? TEXT.endedWon(g.number, won) : after.entries ? TEXT.endedNobodyCould(g.number) : TEXT.endedNobody(g.number));
 }
 
 /**
@@ -222,57 +224,50 @@ export async function endCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysC
  */
 export async function startRedraw(ctx: Ctx, core: GiveawaysCore, g: Giveaway, olds: readonly string[], why: "replaced" | "expired", by: string): Promise<RoundEnd> {
   const round = g.round + 1;
-  for (const old of olds) await replaceWinner(ctx, g.guild_id, g.number, old, why, round);
-  await updateGiveaway(ctx, g.guild_id, g.number, { round, step: "draw", tries: 0, round_by: by, ...(why === "expired" ? { redraws: g.redraws + 1 } : {}) });
+  for (const old of olds) await replaceWinner(ctx, g, old, why, round);
+  await updateGiveaway(ctx, g, { round, step: "draw", tries: 0, round_by: by, ...(why === "expired" ? { redraws: g.redraws + 1 } : {}) });
   return runRound(ctx, core, g.guild_id, g.number);
 }
 
 /** `reroll [giveaway] [member]`: one new winner, drawn at random, in place of one. */
 export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysCore, guild: string): Promise<void> {
-  const say = async (text: string) => { await ctx.reply(privately(text)); };
-  const found = await chosen(event, ctx, guild, "ended");
-  if ("text" in found) return say(found.text);
-  const { g } = found;
-  if (g.status === "cancelled") return say(TEXT.wasCancelled(g.number));
-  if (g.step !== "") return say(TEXT.stillBeing(g.number));
-  if (g.status === "running") return say(TEXT.notEnded(g.number));
-  if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return say(TEXT.cleared(g.number, lengthWords(ENTRIES_KEPT_MS)));
-  const winners = current(await winnersOf(ctx, guild, g.number));
+  const g = await named(event, ctx, guild, "ended");
+  if (typeof g === "string") return say(ctx, g);
+  if (g.step !== "") return say(ctx, TEXT.stillBeing(g.number));
+  if (g.status === "running") return say(ctx, TEXT.notEnded(g.number));
+  if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return say(ctx, TEXT.cleared(g.number, lengthWords(ENTRIES_KEPT_MS)));
+  const winners = current(await winnersOf(ctx, g));
   const member = typeof event.options.member === "string" ? event.options.member : null;
   const old = member ? winners.find(w => w.user_id === member) : winners.length === 1 ? winners[0] : undefined;
-  if (member && !old) return say(TEXT.didntWin(escapeMarkdown(event.resolved?.users?.[member]?.name ?? "That member"), g.number));
-  if (!old) return say(winners.length ? TEXT.pickOne(g.number, winners.length) : TEXT.noWinnerToReplace(g.number));
-  if (!(await poolTickets(ctx, g))) return say(TEXT.nobodyNew);
-  const ran = await startRedraw(ctx, core, g, [old.user_id], "replaced", event.user.name);
-  if (ran !== "done") return say(TEXT.drawingNew(g.number));
-  const fresh = (await winnersOf(ctx, guild, g.number)).find(w => w.replaces === old.user_id);
-  await say(fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner);
+  if (member && !old) return say(ctx, TEXT.didntWin(escapeMarkdown(event.resolved?.users?.[member]?.name ?? "That member"), g.number));
+  if (!old) return say(ctx, winners.length ? TEXT.pickOne(g.number, winners.length) : TEXT.noWinnerToReplace(g.number));
+  if (!(await poolTickets(ctx, g))) return say(ctx, TEXT.nobodyNew);
+  if ((await startRedraw(ctx, core, g, [old.user_id], "replaced", event.user.name)) !== "done") return say(ctx, TEXT.drawingNew(g.number));
+  const fresh = (await winnersOf(ctx, g)).find(w => w.replaces === old.user_id);
+  await say(ctx, fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner);
 }
 
-/** `cancel [giveaway]` and the start reply's Cancel it: the confirm card (only that staff member sees it). */
-export async function askCancel(ctx: Ctx, guild: string, number: number | null): Promise<void> {
-  const g = number === null ? null : await getGiveaway(ctx, guild, number);
-  const refused = cancelRefusal(g, number);
-  await ctx.reply(refused ? privately(refused) : confirmCard(g!));
+/** The cancel confirm card (only the staff member who asked sees it), or why it can't be cancelled. */
+function cancelCard(g: Giveaway | string) {
+  if (typeof g === "string") return privately(g);
+  if (g.status === "cancelled") return privately(TEXT.wasCancelled(g.number));
+  return g.status === "ended" ? privately(TEXT.cancelEnded(g.number)) : confirmCard(g);
 }
 
-function cancelRefusal(g: Giveaway | null, number: number | null): string | null {
-  if (number === null) return TEXT.noRunning;
-  if (!g) return TEXT.noSuch(number);
-  if (g.status === "cancelled") return TEXT.wasCancelled(g.number);
-  return g.status === "ended" ? TEXT.cancelEnded(g.number) : null;
-}
-
+/** `cancel [giveaway]`, and the start reply's Cancel it (`giveaways:ask-cancel:<n>`). */
 export async function cancelCommand(event: CommandEvent, ctx: Ctx, guild: string): Promise<void> {
-  const asked = typeof event.options.giveaway === "number" ? event.options.giveaway : null;
-  await askCancel(ctx, guild, asked ?? (await newest(ctx, guild, "running")));
+  await ctx.reply(cancelCard(await named(event, ctx, guild, "running")));
+}
+
+export async function askCancel(ctx: Ctx, guild: string, number: number): Promise<void> {
+  await ctx.reply(cancelCard((await getGiveaway(ctx, guild, number)) ?? TEXT.noSuch(number)));
 }
 
 /** The confirm card's Cancel giveaway, pressed (allowed during an unfinished round 1: its retry then stops). */
 export async function confirmCancel(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const g = await getGiveaway(ctx, guild, number);
-  const refused = cancelRefusal(g, number);
-  if (!refused) await cancelGiveaway(ctx, core, g!, await core.settings(guild), event.user.name);
+  const refused = !g ? TEXT.noSuch(number) : g.status === "cancelled" ? TEXT.wasCancelled(number) : g.status === "ended" ? TEXT.cancelEnded(number) : null;
+  if (g && !refused) await cancelGiveaway(ctx, core, g, await core.settings(guild), event.user.name);
   const done = card({ text: refused ?? TEXT.isCancelled(number) });
   if (event.message) await ctx.discord.edit(event.message.id, done);
   else await ctx.reply({ ...done, ephemeral: true });

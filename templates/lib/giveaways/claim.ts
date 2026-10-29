@@ -14,13 +14,13 @@ import { postLink, prizeLine } from "./views.ts";
 export async function claimClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const say = async (text: string) => { await ctx.reply(privately(text)); };
   const g = await getGiveaway(ctx, guild, number);
-  const w = g?.status === "ended" ? (await winnersOf(ctx, guild, number)).find(found => found.user_id === event.user.id) : undefined;
+  const w = g?.status === "ended" ? (await winnersOf(ctx, g)).find(found => found.user_id === event.user.id) : undefined;
   // A winner of a round still being drawn has no button yet: only committed winners can claim.
   const committed = w && g && !(w.round === g.round && ["draw", "post", "commit"].includes(g.step));
   if (!g || !w || w.status === "skipped" || !committed) return say(TEXT.notWinner);
   if (w.status === "claimed") return say(TEXT.claimedAlready);
   const now = Date.now();
-  if (!(await markClaimed(ctx, guild, number, w.user_id, now))) return say(TEXT.claimOver);
+  if (!(await markClaimed(ctx, g, w.user_id, now))) return say(TEXT.claimOver);
 
   // Saved: now the prize ticket (when tickets is in the bot), and the host told.
   const host = escapeMarkdown(g.host_name);
@@ -60,7 +60,7 @@ export async function claimTimer(ctx: Ctx, core: GiveawaysCore, guild: string, n
   }
   // Judged by the timer's time: in a preview an alarm fired by hand runs it early.
   const at = Math.max(Date.now(), due);
-  const expired = (await winnersOf(ctx, guild, number)).filter(w => w.round === round && w.status === "won" && w.claim_by !== null && w.claim_by <= at);
+  const expired = (await winnersOf(ctx, g)).filter(w => w.round === round && w.status === "won" && w.claim_by !== null && w.claim_by <= at);
   if (!expired.length) return;
   const s = await core.settings(guild);
   const names = expired.map(w => escapeMarkdown(w.name));

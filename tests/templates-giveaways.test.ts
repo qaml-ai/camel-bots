@@ -172,7 +172,26 @@ test("start posts one giveaway with one timer, at its end as a date; Join, Join 
   } finally { rig.close(); }
 });
 
-test("times, options and limits: bad times, a date in the server's zone, staff only, 25 at once, a channel that refuses", { skip, timeout: 120_000 }, async () => {
+// Dates and times come with core's typed-time parser (lib/core/when.ts): giveaways' when.ts reads lengths of time
+// until it switches to it (its README says how).
+const coreParser = existsSync(new URL("../templates/lib/core/when.ts", import.meta.url));
+test("a date and time: in UTC with no zone set, in New York's once the server picks it; one that has passed", { skip: skip || (!coreParser && "core's when.ts isn't in this branch yet"), timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    // 2 and 3.
+    const passed = await rig.command("giveaway start", { prize: "Nitro", duration: "2020-01-01 10:00" });
+    assert.match(said(passed), /^That time has passed\.$/);
+    const day = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10);
+    await start(rig, { duration: `${day} 18:00` });
+    assert.equal(giveaway(rig, 1).ends_at, Date.parse(`${day}T18:00:00Z`));
+    setGeneral(rig, { timezone: "America/New_York" });
+    await start(rig, { duration: `${day} 18:00` });
+    const offset = Date.parse(`${day}T18:00:00Z`) - Number(giveaway(rig, 2).ends_at);
+    assert.ok(offset === -4 * 3_600_000 || offset === -5 * 3_600_000, String(offset));
+  } finally { rig.close(); }
+});
+
+test("times, options and limits: bad times, lengths of time, staff only, 25 at once, a channel that refuses", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   try {
     // 2. Each refused with nothing sent, no row and no timer.
@@ -181,7 +200,6 @@ test("times, options and limits: bad times, a date in the server's zone, staff o
       [{ duration: "banana" }, /^I can't read "banana" as a time\. Try 30m, 2h, 3d, or a date and time like 2026-12-01 18:00\.$/],
       [{ duration: "30s" }, /^A giveaway runs 1 minute at least\.$/],
       [{ duration: "90d" }, /^A giveaway runs 60 days at most\.$/],
-      [{ duration: "2020-01-01 10:00" }, /^That time has passed\.$/],
       [{ winners: 0 }, /^Winners must be a whole number from 1 to 20\.$/],
       [{ winners: 21 }, /^Winners must be a whole number from 1 to 20\.$/],
       [{ prize: "x".repeat(201) }, /^Keep the prize under 200 characters\.$/],
@@ -196,14 +214,11 @@ test("times, options and limits: bad times, a date in the server's zone, staff o
     assert.deepEqual(rig.query("select * from giveaways_giveaways"), []);
     assert.deepEqual(timers(rig), []);
 
-    // 3. A date and time: UTC with no zone set, New York's once the server picks it.
-    const day = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10);
-    await start(rig, { duration: `${day} 18:00` });
-    assert.equal(giveaway(rig, 1).ends_at, Date.parse(`${day}T18:00:00Z`));
-    setGeneral(rig, { timezone: "America/New_York" });
-    await start(rig, { duration: `${day} 18:00` });
-    const offset = Date.parse(`${day}T18:00:00Z`) - Number(giveaway(rig, 2).ends_at);
-    assert.ok(offset === -4 * 3_600_000 || offset === -5 * 3_600_000, String(offset));
+    // Lengths of time as people write them (dates: the next test, with core's parser).
+    await start(rig, { duration: "1h 30m" });
+    assert.ok(Math.abs(Number(giveaway(rig, 1).ends_at) - (Date.now() + 90 * 60_000)) < 5_000);
+    await start(rig, { duration: "in 2 days" });
+    assert.ok(Math.abs(Number(giveaway(rig, 2).ends_at) - (Date.now() + 2 * DAY)) < 5_000);
 
     // 4. Only staff: Bo is refused until his role is a staff role; Ada, the owner, needs none.
     const refused = await rig.command("giveaway start", { prize: "Nitro", duration: "1h" }, { user: bo });
