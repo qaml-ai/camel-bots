@@ -87,6 +87,7 @@ async function shopper(h: Here, user: string, items: readonly Item[]): Promise<S
 
 /** Why `item` can't be bought now ("" when it can). */
 function whyNot(h: Here, item: Item, p: Shopper): string {
+  if (p.w.frozen) return "Staff froze your coins, so you can't buy.";
   if (item.role_id && p.gone.has(item.role_id)) return "Its role is gone. Staff have been told.";
   if (item.stock !== null && item.stock <= 0) return "Sold out.";
   if (item.needs_role && !p.roles.includes(item.needs_role)) return `Only for <@&${item.needs_role}>.`;
@@ -126,7 +127,7 @@ export async function buyClick(h: Here, user: string, itemId: number): Promise<L
   const item = await getItem(h.ctx, h.guild, itemId);
   if (!item || item.deleted || item.hidden) return shopCard(h, user, 0, "That item isn't in the shop any more.");
   const p = await shopper(h, user, [item]);
-  const why = p.w.frozen ? "Staff froze your coins, so you can't buy." : whyNot(h, item, p);
+  const why = whyNot(h, item, p);
   if (why) return shopCard(h, user, 0, why);
   const id = await addPending(h.ctx, h.guild, user, "buy", { item: item.id, price: item.price });
   const had = item.duration_ms ? p.shop.find(row => row.role_id === item.role_id && row.expires_at) : undefined;
@@ -146,7 +147,7 @@ export async function buyConfirmed(h: Here, event: InteractionEvent, seen: { ite
   if (!item || item.deleted || item.hidden) return shopCard(h, user, 0, "That item isn't in the shop any more.");
   if (item.price !== seen.price) return shopCard(h, user, 0, `The price changed to ${money(h, item.price)}. Press Buy again to pay that.`);
   const p = await shopper(h, user, [item]);
-  const why = p.w.frozen ? "Staff froze your coins, so you can't buy." : whyNot(h, item, p);
+  const why = whyNot(h, item, p);
   const said = why === "Sold out." ? "Someone bought the last one." : why.startsWith("You need") ? `You have ${money(h, p.w.balance)} now, which isn't enough.` : why;
   if (said) return shopCard(h, user, 0, said);
   let given: { until: number | null; onItsWay: boolean };

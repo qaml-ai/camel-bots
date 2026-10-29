@@ -46,6 +46,11 @@ const whole = (text: string, min: number, max: number) => {
 };
 /** A form's text field, trimmed. */
 const typed = (event: InteractionEvent, id: string) => (event.fields?.[id] ?? "").trim();
+/** A field that keeps `was` when left empty and clears with "none": `undefined` when what was typed doesn't fit. */
+function kept<T>(event: InteractionEvent, id: string, was: T | null, read: (text: string) => T | null): T | null | undefined {
+  const text = typed(event, id);
+  return !text ? was : text.toLowerCase() === "none" ? null : read(text) ?? undefined;
+}
 /** A form's role pick, with its name (shop roles and role pay are named in words, so they never ping). */
 const picked = (event: InteractionEvent, id: string) => {
   const roleId = event.selected?.[id]?.[0];
@@ -136,11 +141,13 @@ async function itemForm(h: Here, event: InteractionEvent, old: Item | null): Pro
   if (!name || (!priceText && !old)) return itemsPage(h, "Give the item a name and a price.");
   const price = priceText ? whole(priceText, 1, 1_000_000_000) : old!.price;
   if (price === null) return itemsPage(h, "The price is a whole number from 1 to 1,000,000,000.");
-  const durationText = typed(event, "duration").toLowerCase(), stockText = typed(event, "stock").toLowerCase();
-  const duration = !durationText ? old?.duration_ms ?? null : durationText === "none" ? null : parseDuration(durationText);
-  if (duration !== null && (duration < 60_000 || duration > 365 * DAY)) return itemsPage(h, "How long the role lasts is a time like 7d or 12h, up to a year.");
-  const stock = !stockText ? old?.stock ?? null : stockText === "none" ? null : whole(stockText, 0, 1_000_000_000);
-  if (stockText && stockText !== "none" && stock === null) return itemsPage(h, "Stock is a whole number, or none for no limit.");
+  const duration = kept(event, "duration", old?.duration_ms ?? null, text => {
+    const ms = parseDuration(text);
+    return ms !== null && ms >= 60_000 && ms <= 365 * DAY ? ms : null;
+  });
+  if (duration === undefined) return itemsPage(h, "How long the role lasts is a time like 7d or 12h, up to a year.");
+  const stock = kept(event, "stock", old?.stock ?? null, text => whole(text, 0, 1_000_000_000));
+  if (stock === undefined) return itemsPage(h, "Stock is a whole number, or none for no limit.");
   const why = (given && given.id !== old?.role_id ? await roleProblem(h, given.id) : "") || (name !== old?.name ? await moneyProblem(h, event.user.name, name, old?.description ?? "") : "");
   if (why) return itemsPage(h, why);
   const roleId = given?.id ?? old?.role_id ?? null, roleNamed = given?.name ?? old?.role_name ?? "";
@@ -154,11 +161,10 @@ async function itemForm(h: Here, event: InteractionEvent, old: Item | null): Pro
 
 /** Details and limits. */
 async function moreForm(h: Here, event: InteractionEvent, item: Item): Promise<LayoutMessage> {
-  const kept = (text: string, was: string) => (!text ? was : text.toLowerCase() === "none" ? "" : text);
-  const description = fitText(kept(typed(event, "description"), item.description), 200), reply = fitText(kept(typed(event, "reply"), item.reply), 300);
-  const limitText = typed(event, "limit").toLowerCase();
-  const limit = !limitText ? item.per_member : limitText === "none" ? null : whole(limitText, 1, 1_000_000);
-  if (limitText && limitText !== "none" && limit === null) return itemCard(h, item, "Each member can buy a whole number, or none for no limit.");
+  const words = (id: string, was: string, max: number) => fitText(kept(event, id, was, text => text) ?? "", max);
+  const description = words("description", item.description, 200), reply = words("reply", item.reply, 300);
+  const limit = kept(event, "limit", item.per_member, text => whole(text, 1, 1_000_000));
+  if (limit === undefined) return itemCard(h, item, "Each member can buy a whole number, or none for no limit.");
   const tell = event.checked?.tell === true;
   if (tell && !h.s.requestChannel && !h.s.logChannel && !(REQUEST_TICKET_TYPE && h.core.module("tickets"))) return itemCard(h, item, "Pick a request or log channel in /settings first, so I can tell staff.");
   const why = description !== item.description ? await moneyProblem(h, event.user.name, item.name, description) : "";
@@ -171,7 +177,7 @@ async function moreForm(h: Here, event: InteractionEvent, item: Item): Promise<L
 async function jobsPage(h: Here, said = ""): Promise<LayoutMessage> {
   const jobs = await listJobs(h.ctx, h.guild);
   return box([
-    lines(notice(said), "## Jobs", `Members work the best job they can: of the jobs whose role they have, the one with the highest top pay. Others do Odd jobs (${money(h, h.s.workMin)} to ${money(h, h.s.workMax)}).`,
+    lines(notice(said), "## Jobs", `Members work the best-paid job whose role they have, or Odd jobs (${money(h, h.s.workMin)} to ${money(h, h.s.workMax)}).`,
       ...jobs.map(job => `**${safe(job.name)}** · ${money(h, job.pay_min)} to ${money(h, job.pay_max)}${job.role_id ? ` · needs <@&${job.role_id}>` : ""} · ${plural(job.lines ? job.lines.split("\n").length : 1, "line")}`)),
     jobs.length > 0 && select("mj:pick", "Pick a job to change", jobs.map(job => ({ label: fitText(job.name, 100), value: String(job.id) })), "economy-job"),
     buttons(jobs.length < MAX_JOBS && button("mj:new", "Add a job", "primary", { modal: "economy-job" }), BACK),
