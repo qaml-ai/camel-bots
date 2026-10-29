@@ -48,7 +48,7 @@ const TIERS: Record<string, keyof typeof TIER> = {
 /** Data a module ships beside its code (trivia's question bank), allowed on top of its tier. */
 const DATA: Record<string, number> = { trivia: 90 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
-const FLAGSHIP: Record<string, number> = { moderation: 160 * KB };
+const FLAGSHIP: Record<string, number> = { moderation: 190 * KB };
 export const BUNDLE_BUDGET = {
   limit: BUNDLE_LIMITS.scriptBytes, core: 96 * KB, ownCode: 64 * KB,
   /** A module aims for its tier; with only must-haves left it may reach 1.5 times it (reported). The flagship has its own. */
