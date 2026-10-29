@@ -1,0 +1,88 @@
+// Claim and Get your prize (one button, `giveaways:claim:<n>`, and `giveaways:claim:<n>:<guild>` in a DM, which has
+// no server), the claim timer that redraws an unclaimed prize, and the DM to winners (GIVEAWAYS_DM). A claim is saved
+// before anything else; with tickets in the bot it then opens a prize ticket through tickets' own seam (`tickets:open`,
+// tickets.md 5.9), never its files. Every claim tells the host, in the staff log or else the giveaway's channel.
+import type { Ctx, InteractionEvent } from "camel-bots";
+import { channelMention, errorText, escapeMarkdown, privately, userMention, type Job } from "../core/index.ts";
+import { AUTO_REDRAWS, LOG, PRIZE_TYPE, RETRY_MS, TEXT } from "./config.ts";
+import type { GiveawaysCore } from "./settings.ts";
+import { getGiveaway, markClaimed, poolTickets, winnersOf, type Giveaway, type Winner } from "./store.ts";
+import { startRedraw } from "./finish.ts";
+import { staffLog } from "./log.ts";
+import { postLink, prizeLine } from "./views.ts";
+
+export async function claimClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
+  const say = async (text: string) => { await ctx.reply(privately(text)); };
+  const g = await getGiveaway(ctx, guild, number);
+  const w = g?.status === "ended" ? (await winnersOf(ctx, guild, number)).find(found => found.user_id === event.user.id) : undefined;
+  // A winner of a round still being drawn has no button yet: only committed winners can claim.
+  const committed = w && g && !(w.round === g.round && ["draw", "post", "commit"].includes(g.step));
+  if (!g || !w || w.status === "skipped" || !committed) return say(TEXT.notWinner);
+  if (w.status === "claimed") return say(TEXT.claimedAlready);
+  const now = Date.now();
+  if (!(await markClaimed(ctx, guild, number, w.user_id, now))) return say(TEXT.claimOver);
+
+  // Saved: now the prize ticket (when tickets is in the bot), and the host told.
+  const host = escapeMarkdown(g.host_name);
+  const prize = escapeMarkdown(g.prize);
+  const ticket = core.module("tickets") ? await openTicket(core, g, w, event.user.name) : null;
+  const s = await core.settings(guild);
+  const notice = TEXT.claimNotice(escapeMarkdown(event.user.name), prize, number, userMention(g.host_id));
+  const opened = ticket && "opened" in ticket ? channelMention(ticket.opened.channel) : null;
+  await core.post({ guild, channel: s.logChannel ?? g.channel_id, purpose: "claims" }, opened ? `${notice} ${TEXT.noticeTicket(opened)}` : notice);
+  if (opened) return say(TEXT.claimedTicket(prize, opened));
+  await say(ticket && "refused" in ticket ? TEXT.claimedRefused(prize, ticket.refused, host) : TEXT.claimed(prize, host));
+}
+
+/** A prize ticket, through tickets' seam: what tickets answered (opened, or a refusal), or null when nobody did. */
+async function openTicket(core: GiveawaysCore, g: Giveaway, w: Winner, name: string) {
+  const [answer] = await core.emit("tickets:open", {
+    guild: g.guild_id, user: { id: w.user_id, name }, type: PRIZE_TYPE, from: "giveaways", ref: `giveaway:${g.number}`,
+    heading: TEXT.ticketHeading,
+    answers: [{ label: TEXT.ticketPrize, value: g.prize }, { label: TEXT.ticketGiveaway, value: TEXT.ticketWon(g.number, w.drawn_at) }],
+    lines: [TEXT.ticketHost(escapeMarkdown(g.host_name))],
+    // Where its thread goes when no panel offers the type. Giveaways answers the click itself.
+    channel: g.channel_id, answer: false,
+  });
+  return answer ?? null;
+}
+
+/**
+ * The claim timer of round `round`: its winners still unclaimed past their time are replaced by a new draw (a round
+ * of their own), up to AUTO_REDRAWS times. It acts only on that round's winners, and waits for an unfinished round.
+ */
+export async function claimTimer(ctx: Ctx, core: GiveawaysCore, guild: string, number: number, round: number, due: number): Promise<void> {
+  const g = await getGiveaway(ctx, guild, number);
+  if (!g || g.status !== "ended") return;
+  if (g.step !== "") {
+    await core.timers.set({ guild, kind: "claim", key: `${number}:${round}`, when: RETRY_MS });
+    return;
+  }
+  // Judged by the timer's time: in a preview an alarm fired by hand runs it early.
+  const at = Math.max(Date.now(), due);
+  const expired = (await winnersOf(ctx, guild, number)).filter(w => w.round === round && w.status === "won" && w.claim_by !== null && w.claim_by <= at);
+  if (!expired.length) return;
+  const s = await core.settings(guild);
+  const names = expired.map(w => escapeMarkdown(w.name));
+  // No more redraws, or nobody left to draw: they keep the win on record, but can't claim it any more.
+  if (g.redraws >= AUTO_REDRAWS) await staffLog(core, guild, s, [LOG.nobodyClaimed(number, AUTO_REDRAWS)]);
+  else if (!(await poolTickets(ctx, g))) await staffLog(core, guild, s, [LOG.nobodyLeft(names, number)]);
+  else await startRedraw(ctx, core, g, expired.map(w => w.user_id), "expired", "");
+}
+
+/** The queued DM to a winner (GIVEAWAYS_DM): their prize, the way to it, and a link to the giveaway. */
+export async function dmJob(job: Job, ctx: Ctx, core: GiveawaysCore): Promise<void> {
+  const { number, user, name } = job.data as { number: number; user: string; name: string };
+  const g = await getGiveaway(ctx, job.guild, number);
+  if (!g) return;
+  const s = await core.settings(job.guild);
+  const how = prizeLine(g, s, core.module("tickets") !== null, true);
+  const server = (await ctx.discord.getServer(job.guild)).name;
+  try {
+    await ctx.discord.dm(user, { content: [TEXT.dmWon(escapeMarkdown(g.prize), escapeMarkdown(server)), how.text, TEXT.dmLink(postLink(g))].join("\n"), components: how.row ? [how.row] : [] });
+  } catch (error) {
+    // A cap reached: the queue tries again. Closed DMs: the staff log says so (the announcement pinged them anyway).
+    if (/slow down|rate.?limit/i.test(errorText(error))) throw error;
+    await staffLog(core, job.guild, s, [LOG.dmClosed(escapeMarkdown(name))]);
+  }
+}

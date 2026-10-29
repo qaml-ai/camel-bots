@@ -1,0 +1,235 @@
+// What camel-builder changes in code: limits, switches and every sentence giveaways says. Settings servers change
+// themselves are in settings.ts. A text that takes values is a small function; the values come in already formatted
+// (names escaped, times as Discord timestamps, lengths as words).
+import { joinList, plural, timestamp } from "../core/index.ts";
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+
+/** The level rule (`start`'s `level` option). Turn it on only when the bot has leveling. */
+export const LEVEL_RULE: boolean = false;
+/** A DM to each winner. On adds `messages: true`, so servers are asked for Manage Messages. */
+export const GIVEAWAYS_DM: boolean = false;
+
+/** The post's entry count is edited at most this often in a rush (at once while it's quiet). */
+export const REFRESH_MS = 10_000;
+/** Giveaways running at once in a server. */
+export const MAX_RUNNING = 25;
+export const MAX_WINNERS = 20;
+export const MIN_DURATION = MINUTE;
+export const MAX_DURATION = 60 * DAY;
+export const MAX_PRIZE = 200;
+export const MAX_ABOUT = 1_000;
+export const MAX_LEVEL = 1_000;
+/** A draw this late (the bot couldn't run) says so on the post. */
+export const LATE_NOTE_MS = 5 * MINUTE;
+/** Automatic redraws for prizes nobody claimed in time. */
+export const AUTO_REDRAWS = 3;
+/** Runs of an unfinished draw before it stops and says so in /settings. */
+export const MAX_TRIES = 5;
+/** When an unfinished draw runs again: after a failure, and after a run that ran short of time. */
+export const RETRY_MS = 2 * MINUTE;
+export const SHORT_RETRY_MS = 2_000;
+/** A draw stops and goes on later when the event has less than this left. */
+export const SHORT_RUN_MS = 10_000;
+/** Entries are deleted this long after the end, which ends rerolls; giveaways and winners after RECORDS_KEPT_MS. */
+export const ENTRIES_KEPT_MS = 30 * DAY;
+export const RECORDS_KEPT_MS = 365 * DAY;
+/** The staff log warns about winners with accounts or memberships newer than these. */
+export const NEW_ACCOUNT_WARN_MS = 30 * DAY;
+export const NEW_MEMBER_WARN_MS = DAY;
+/** The tickets type a prize ticket opens (camel-builder adds it to tickets' TICKET_TYPES). */
+export const PRIZE_TYPE = "prize";
+/** Rows in the staff log's entries file. */
+export const CSV_ROWS = 10_000;
+/** What `list` shows: running ones, then ones that ended in the last week. */
+export const LIST_RUNNING = 10;
+export const LIST_ENDED = 5;
+export const LIST_ENDED_MS = 7 * DAY;
+
+export const BUTTONS = {
+  join: { label: "Join", emoji: "🎉" },
+  leave: { label: "Leave" },
+  joinAgain: { label: "Join again" },
+  results: { label: "Results", emoji: "📋" },
+  claim: { label: "Claim", emoji: "🎁" },
+  getPrize: { label: "Get your prize", emoji: "🎁" },
+  cancelIt: { label: "Cancel it" },
+  cancel: { label: "Cancel giveaway" },
+} as const;
+
+const R = (at: number) => timestamp(at, "R");
+const F = (at: number) => timestamp(at, "f");
+const entries = (n: number) => plural(n, "entry", "entries");
+
+export const TEXT = {
+  serverOnly: "Giveaways are per server. Use this in one.",
+  notStaff: "Only staff can run giveaways. The server's owner can add staff roles in /settings, on the General page.",
+
+  // start
+  posted: (n: number, channel: string, ends: number) => `Posted giveaway #${n} in ${channel}. It ends ${R(ends)} (${F(ends)}).`,
+  wrongTime: "Wrong time or prize? Cancel it and start again.",
+  pingTip: "To ping a role when a giveaway starts, pick it in /settings, on the Giveaways page.",
+  bareNumber: "Add a unit to the time, like 30m, 2h or 3d.",
+  unreadable: (typed: string) => `I can't read "${typed}" as a time. Try 30m, 2h, 3d, or a date and time like 2026-12-01 18:00.`,
+  tooShort: (least: string) => `A giveaway runs ${least} at least.`,
+  tooLong: (most: string) => `A giveaway runs ${most} at most.`,
+  passed: "That time has passed.",
+  winnersRange: (most: number) => `Winners must be a whole number from 1 to ${most}.`,
+  prizeLong: (most: number) => `Keep the prize under ${most} characters.`,
+  aboutLong: (most: string) => `Keep the about text under ${most} characters.`,
+  everyone: "Everyone has @everyone. To let everyone enter, leave out the role.",
+  noLeveling: "This bot has no levels, so it can't check them. Leave out level, or ask the bot's owner to add leveling.",
+  levelRange: (most: string) => `Level must be a whole number from 1 to ${most}.`,
+  tooMany: (most: number) => `This server has ${most} giveaways running, the most at once. End or cancel one first.`,
+  postFailed: (problem: string) => `I couldn't post the giveaway. ${problem}`,
+
+  // the post
+  ends: (at: number) => `Ends ${R(at)} (${F(at)}).`,
+  winnersHost: (winners: number, host: string) => `**${winners}** ${winners === 1 ? "winner" : "winners"}. Hosted by ${host}.`,
+  noEntries: "No one has entered yet.",
+  entered: (people: number, tickets: number) => `**${people}** entered${tickets !== people ? `, with ${entries(tickets)}` : ""}.`,
+  whoCanEnter: "**Who can enter**",
+  ruleRole: (role: string) => `• Members with ${role}`,
+  ruleLevel: (level: number) => `• Level ${level} or higher`,
+  ruleAccount: (age: string) => `• Discord accounts at least ${age} old`,
+  ruleMember: (age: string) => `• Members of this server for ${age} or more`,
+  ruleBlocked: (roles: string[]) => `• Not members with ${joinList(roles, "or")}`,
+  extraEntries: (roles: string[], extra: number) => `**Extra entries**\n• ${roles.join(", ")} +${extra}`,
+  footer: (n: number) => `Giveaway #${n}`,
+
+  // Join and Leave
+  joined: "You're in! Good luck.",
+  joinedExtra: (tickets: number) => `You have ${entries(tickets)}, thanks to your roles.`,
+  already: "You're already in. Good luck!",
+  drawing: "This giveaway has ended. The winners will be drawn in a moment.",
+  ended: "This giveaway has ended.",
+  cancelled: "This giveaway was cancelled.",
+  notRunning: "This giveaway isn't running.",
+  needRole: (role: string) => `You need the ${role} role to enter.`,
+  needLevel: (level: number, theirs: number) => `You need level ${level} to enter. You're level ${theirs}.`,
+  accountNew: (from: number) => `Your Discord account is too new to enter. You can enter ${R(from)}.`,
+  accountNewThis: (age: string) => `Your Discord account is too new to enter this one. Accounts must be at least ${age} old.`,
+  memberNew: (from: number) => `You joined this server too recently to enter. You can enter ${R(from)}.`,
+  memberNewThis: (age: string) => `You joined this server too recently to enter this one. Members must be here for ${age} first.`,
+  blocked: "You can't enter giveaways in this server.",
+  unread: "I couldn't check your roles just now. Try again in a minute.",
+  left: (prize: string) => `You left the giveaway for **${prize}**.`,
+
+  // the ended and cancelled post
+  endedAt: (at: number, people: number) => `Ended ${R(at)}. **${people}** entered.`,
+  endedEarly: (by: string, at: number, people: number) => `Ended early by ${by} ${R(at)}. **${people}** entered.`,
+  wonBy: (mentions: string[]) => `🏆 Won by ${joinList(mentions)}.`,
+  nobodyEntered: "Nobody entered, so nobody won.",
+  nobodyCould: "Nobody who entered could win. Press Results to see why.",
+  lateNote: (late: string) => `-# The bot couldn't run when this was due, so the draw was ${late} late. Entries closed on time.`,
+  cancelledPost: "This giveaway was cancelled. Nobody won.",
+
+  // the announcement
+  fewer: (could: number, asked: number) => `Only ${could} could win, so there ${could === 1 ? "is 1 winner" : `are ${could} winners`} instead of ${asked}.`,
+  claimWithin: (time: string) => `Press **Claim** within ${time} to get your prize, or a new winner is drawn.`,
+  pressForTicket: "Press **Get your prize** to open a ticket with the staff.",
+  inTouch: (host: string) => `${host} will be in touch about your prize.`,
+  sorry: "-# Sorry for the wait. The bot couldn't run when this was due.",
+  announceFooter: (n: number, link: string, people: number) => `[Giveaway #${n}](<${link}>) · ${people} entered`,
+  noWinnerEntered: (prize: string) => `Nobody entered the giveaway for **${prize}**, so there's no winner.`,
+  noWinnerCould: (prize: string) => `Nobody who entered the giveaway for **${prize}** could win, so there's no winner.`,
+  redrawn: (mentions: string[], prize: string, olds: string[]) => `🎉 Congratulations ${joinList(mentions)}! You won **${prize}** in place of ${joinList(olds)}.`,
+  staffDrew: "Staff drew a new winner.",
+  didntClaim: (olds: string[]) => `${joinList(olds)} didn't claim it in time.`,
+
+  // the DM to winners (GIVEAWAYS_DM)
+  dmWon: (prize: string, server: string) => `🎉 You won **${prize}** in **${server}**!`,
+  dmLink: (link: string) => `[Go to the giveaway](<${link}>)`,
+  dmInTouch: (host: string) => `${host} will be in touch.`,
+
+  // Claim and Get your prize
+  notWinner: "Only this giveaway's winners can claim it.",
+  claimedAlready: "You've claimed it already.",
+  claimOver: "The time to claim this ran out.",
+  claimed: (prize: string, host: string) => `You claimed **${prize}**. ${host} will be in touch.`,
+  claimedTicket: (prize: string, thread: string) => `You claimed **${prize}**. Your prize ticket is ${thread}. The staff will help you there.`,
+  claimedRefused: (prize: string, refusal: string, host: string) => `You claimed **${prize}**. ${refusal} ${host} will be in touch.`,
+  claimNotice: (name: string, prize: string, n: number, host: string) => `🎁 ${name} claimed **${prize}** (giveaway #${n}). ${host}, please hand it over.`,
+  noticeTicket: (thread: string) => `Their ticket is ${thread}.`,
+  ticketHeading: "Giveaway prize",
+  ticketPrize: "Prize",
+  ticketGiveaway: "Giveaway",
+  ticketWon: (n: number, at: number) => `#${n}, won ${F(at)}`,
+  ticketHost: (host: string) => `Hosted by ${host}.`,
+
+  // Results
+  resultsTitle: (n: number) => `Giveaway #${n}`,
+  resultsSummary: (prize: string, people: number, tickets: number) => `**${prize}**. ${plural(people, "person", "people")} entered${tickets !== people ? `, with ${entries(tickets)}` : ""}.`,
+  youWereIn: (tickets: number) => (tickets === 1 ? "You were in." : `You were in with ${entries(tickets)}.`),
+  youWerent: "You didn't enter this one.",
+  claimedIt: (mention: string) => `${mention} claimed it.`,
+  redrawClaim: (mention: string, old: string) => `🔁 ${mention} was drawn in place of ${old}, who didn't claim in time.`,
+  redrawStaff: (mention: string, old: string) => `🔁 Staff drew ${mention} in place of ${old}.`,
+  skippedCount: (count: number) => `${plural(count, "person", "people")} drawn ${count === 1 ? "was" : "were"} skipped. They had left the server or no longer met the rules.`,
+  drawnAt: (at: number) => `-# Drawn ${F(at)}. Every draw and redraw shows here.`,
+  stillDrawing: "The winners are still being drawn. Try again in a minute.",
+
+  // end, reroll, cancel
+  endedWon: (n: number, mentions: string[]) => `Giveaway #${n} ended. Won by ${joinList(mentions)}.`,
+  endedNobody: (n: number) => `Giveaway #${n} ended. Nobody entered.`,
+  endedNobodyCould: (n: number) => `Giveaway #${n} ended. Nobody who entered could win.`,
+  ending: (n: number) => `Giveaway #${n} is ending. The winners will be announced in a minute.`,
+  noRunning: "There's no running giveaway.",
+  noEnded: "No giveaway has ended yet.",
+  noSuch: (n: number) => `There's no giveaway #${n}.`,
+  endedAlready: (n: number) => `Giveaway #${n} has ended already.`,
+  wasCancelled: (n: number) => `Giveaway #${n} was cancelled.`,
+  drew: (mention: string, old: string) => `Drew ${mention} in place of ${old}.`,
+  drawingNew: (n: number) => `Drawing a new winner for giveaway #${n}. They'll be announced in a minute.`,
+  noNewWinner: "Nobody else who entered could win, so there's no new winner.",
+  notEnded: (n: number) => `Giveaway #${n} hasn't ended yet. End it first with giveaway end.`,
+  stillBeing: (n: number) => `Giveaway #${n} is still being drawn. Try again in a minute.`,
+  didntWin: (name: string, n: number) => `${name} didn't win giveaway #${n}.`,
+  pickOne: (n: number, winners: number) => `Giveaway #${n} has ${winners} winners. Pick which one to replace.`,
+  noWinnerToReplace: (n: number) => `Giveaway #${n} has no winner to replace.`,
+  nobodyNew: "Everyone who entered has been drawn already, so there's nobody new to draw.",
+  cleared: (n: number, kept: string) => `Giveaway #${n}'s entries were cleared ${kept} after it ended, so it can't be redrawn.`,
+  confirmTitle: (n: number) => `Cancel giveaway #${n}?`,
+  confirmText: (prize: string, people: number) => `**${prize}** gets no winner, and its ${entries(people)} ${people === 1 ? "is" : "are"} dropped. This can't be undone.`,
+  isCancelled: (n: number) => `Giveaway #${n} is cancelled.`,
+  cancelEnded: (n: number) => `Giveaway #${n} has ended already. To change a winner, use giveaway reroll.`,
+
+  // list
+  listTitle: "Giveaways",
+  listRunning: (n: number, prize: string, channel: string, ends: number, people: number, link: string) => `**#${n} · ${prize}** in ${channel}. Ends ${R(ends)}. ${people} entered. [Go to it](<${link}>)`,
+  listEndedHeading: "**Ended recently**",
+  listEnded: (n: number, prize: string, names: string[], link: string) => `**#${n} · ${prize}**. ${names.length ? `Won by ${joinList(names)}.` : "Nobody won."} [Go to it](<${link}>)`,
+  listEmpty: "No giveaways are running. Staff start one with giveaway start.",
+
+  // /settings
+  runningNow: (count: number) => (count ? `${plural(count, "giveaway is", "giveaways are")} running now.` : "No giveaways are running."),
+  whoRuns: "The owner and the staff roles on the General page can run giveaways.",
+  pingNotMentionable: (role: string) => `${role} can't be pinged yet. In Discord, open Server Settings, then Roles, and pick the role. Turn on "Allow anyone to @mention this role".`,
+  pingUnknown: (role: string) => `Discord pings ${role} only if anyone may mention it. To check, open Server Settings, then Roles, and pick the role. "Allow anyone to @mention this role" must be on.`,
+  problemStuck: (n: number) => `Giveaway #${n} couldn't finish. The bot's logs say why. Run giveaway end ${n} to try again.`,
+} as const;
+
+/** The staff log's lines (log.ts posts them). Names, not mentions, so winners aren't pinged twice. */
+export const LOG = {
+  started: (staff: string, n: number, channel: string, prize: string, winners: number, ends: number) => `🎁 ${staff} started giveaway #${n} in ${channel}. **${prize}**, ${plural(winners, "winner")}, ending ${F(ends)}.`,
+  ended: (n: number, people: number, names: string[]) => `🏁 Giveaway #${n} ended. ${people} entered. ${names.length ? `Won by ${joinList(names)}.` : "Nobody won."}`,
+  firstOf: (rows: number, people: number) => `-# The first ${rows.toLocaleString("en-US")} of ${people.toLocaleString("en-US")} entries.`,
+  late: (n: number, late: string) => `⏰ Giveaway #${n} ended ${late} late because the bot couldn't run. Entries closed on time.`,
+  skippedLeft: (name: string) => `Skipped ${name}, who had left the server.`,
+  skippedRole: (name: string, role: string) => `Skipped ${name}, who no longer had ${role}.`,
+  skippedBlocked: (name: string) => `Skipped ${name}, who has a role that can't enter.`,
+  skippedLevel: (name: string, level: number) => `Skipped ${name}, who is below level ${level}.`,
+  skippedNew: (name: string) => `Skipped ${name}, who joined the server too recently.`,
+  unchecked: (name: string) => `Couldn't check ${name}'s roles, so they were kept.`,
+  roleGone: (role: string) => `Check that ${role} still exists.`,
+  newWinner: (name: string, n: number, account: string | null, joined: string | null) =>
+    `⚠️ ${name} won giveaway #${n}.${account ? ` Their Discord account is ${account} old.` : ""}${joined ? ` They joined the server ${joined} ago.` : ""} Check before handing out the prize.`,
+  redrew: (staff: string, n: number, news: string[], olds: string[]) => `🔁 ${staff} redrew giveaway #${n}. ${news.length ? `${joinList(news)} replaces ${joinList(olds)}.` : "Nobody else who entered could win."}`,
+  unclaimed: (olds: string[], n: number, time: string, news: string[]) => `⏰ ${joinList(olds)} didn't claim giveaway #${n} in ${time}. ${joinList(news)} ${news.length === 1 ? "was" : "were"} drawn instead.`,
+  nobodyClaimed: (n: number, draws: number) => `Nobody claimed giveaway #${n} after ${draws} draws.`,
+  nobodyLeft: (olds: string[], n: number) => `${joinList(olds)} didn't claim giveaway #${n} in time, and there's nobody left to draw.`,
+  cancelled: (staff: string, n: number) => `🛑 ${staff} cancelled giveaway #${n}. Nobody won.`,
+  deleted: (n: number) => `🗑️ Giveaway #${n}'s post was deleted, so it was cancelled.`,
+  dmClosed: (name: string) => `Couldn't DM ${name}. Their DMs are closed.`,
+} as const;
