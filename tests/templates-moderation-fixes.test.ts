@@ -7,7 +7,7 @@ import type { BotHost, DecisionItem } from "../src/types.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount,
-  notes, ok, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
+  notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent,
 } from "./templates-moderation-rig.ts";
 
 const timeouts = (run: Run) => calls(run, "timeout").map(call => call.args.slice(1, 3));
@@ -134,6 +134,107 @@ test("B4: a button left from a merged case undoes the whole card, and once a car
     assert.match(redrawn.embeds?.[0]?.title ?? "", /^Undone · /);
     assert.deepEqual(components(redrawn).map(found => found.label), ["History"], "only History: no live Undo on an undone card");
   } finally { rig.close(); }
+});
+
+const dms = (run: Run) => calls(run, "dm").map(call => (call.args[1] as Sent).embeds?.[0]);
+const BOT_BELOW = "Discord won't let the bot ban that member: its app's highest role must be above the member's";
+
+/** Bo has two strikes already; the next blocked word is the third, and a ban step (`steps`) is queued. */
+async function thirdStrike(settings: Record<string, unknown> = {}) {
+  const rig = await rigWith(["moderation"], { steps: "3 = ban", ...settings });
+  decideWith(rig, {});
+  pastStrike(rig, IDS.bo, 2, 1);
+  pastStrike(rig, IDS.bo, 1, 2);
+  await message(rig, "what a r3tard");
+  const strike = cases(rig, IDS.bo).at(-1)!;
+  assert.equal(strike.case_id, 3);
+  assert.equal(jobs(rig, "remove").length, 1, "the ban job is queued");
+  return { rig, strike };
+}
+
+test("B5: a ban step is not carried out when its strike was undone while it waited, and the member isn't told", { skip, timeout: 60_000 }, async () => {
+  const { rig, strike } = await thirdStrike();
+  try {
+    ok(await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: ADA }));
+    const done = all(await fireTimers(rig));
+    assert.deepEqual(calls(done, "ban"), [], "no ban");
+    assert.ok(dms(done).every(embed => !/banned/.test(embed?.title ?? "")), "and no 'you were banned' DM");
+    assert.deepEqual(cases(rig, IDS.bo).filter(c => c.kind === "ban"), []);
+    assert.equal(jobs(rig, "remove").length, 0, "the job is finished");
+  } finally { rig.close(); }
+});
+
+test("B5: a ban step makes a ban case of its own (by the bot): told once even when camel's rate makes it wait, Appeal on it, no appeals for bans refuses it, Accept unbans", { skip, timeout: 60_000 }, async () => {
+  const { rig, strike } = await thirdStrike({ appeals: "on" });
+  try {
+    rig.refusals.set("ban", "slow down: camel allows 30 moderation actions a minute");
+    const waits = all(await fireTimers(rig));
+    assert.equal(dms(waits).filter(embed => /banned/.test(embed?.title ?? "")).length, 1, "told before the first try");
+    assert.equal(cases(rig, IDS.bo).filter(c => c.kind === "ban").length, 1);
+    assert.equal(cases(rig, IDS.bo).filter(c => c.kind === "ban").length, 1, "its case is kept while it waits");
+    assert.equal(jobs(rig, "remove").length, 0, "the job ended without a throw (a throw would undo its case); a timer brings it back");
+    rig.refusals.delete("ban");
+    const done = all([...(await fireTimers(rig, "step")), ...(await fireTimers(rig, "queue"))]);
+    assert.equal(calls(done, "ban").length, 1);
+    assert.equal(dms(done).filter(embed => /banned/.test(embed?.title ?? "")).length, 0, "not told again on the retry");
+    const [ban] = cases(rig, IDS.bo).filter(c => c.kind === "ban");
+    assert.deepEqual([ban!.by_id, ban!.status, cases(rig, IDS.bo).length], ["", "right", 4]);
+    assert.deepEqual(calls(done, "ban")[0]!.args.slice(1), [IDS.bo, { reason: "3 strikes. The last one was for breaking the rule No blocked words. [case 4]", deleteMessageSeconds: 0 }]);
+
+    // The appeal: Accept unbans.
+    const appeal = await rig.click(`moderation:appeal:${IDS.guildA}:${ban!.case_id}`, { user: BO, modal: "moderation-appeal", fields: { what: "I was joking", why: "sorry" } });
+    ok(appeal);
+    const accepted = await rig.click(`moderation:acc:${ban!.case_id}`, { user: ADA, modal: "moderation-answer", fields: { note: "welcome back" } });
+    ok(accepted);
+    assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [IDS.bo]);
+    assert.equal(cases(rig, IDS.bo).find(c => c.kind === "ban")!.status, "accepted");
+  } finally { rig.close(); }
+
+  const nobans = await thirdStrike({ appeals: "nobans" });
+  try {
+    all(await fireTimers(nobans.rig));
+    const ban = cases(nobans.rig, IDS.bo).find(c => c.kind === "ban")!;
+    for (const caseId of [ban.case_id, nobans.strike.case_id]) {
+      const refused = await nobans.rig.click(`moderation:appeal:${IDS.guildA}:${caseId}`, { user: BO, modal: "moderation-appeal", fields: { what: "x" } });
+      assert.match(replyText(refused), /doesn't take appeals for bans/, `case ${caseId}`);
+    }
+  } finally { nobans.rig.close(); }
+});
+
+test("B6: a ban Discord refuses after the member was told leaves no case, and they are told it didn't happen; a refused kick or timeout likewise", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, { respect: 0.97 });
+    await message(rig, "you are so dumb nobody likes you", { user: CY });
+    const removal = cases(rig, IDS.cy)[0]!;
+    const before = cases(rig).length;
+    rig.refusals.set("ban", BOT_BELOW);
+    const run = await rig.click(`moderation:ban:${IDS.cy}:${removal.case_id}`, { modal: "moderation-ban", fields: { reason: "spam", delete: "86400", length: "0" }, user: ADA });
+    assert.match(replyText(run), /Discord won't let the bot ban Cy\./);
+    assert.deepEqual(dms(run).map(embed => embed?.title ?? embed?.description), ["You were banned from Test server.", "Sorry. I told you that you were banned from **Test server**, but it didn't happen. You're still in the server."]);
+    assert.equal(cases(rig).length, before, "no ban case");
+    assert.deepEqual(cards(run), [], "and no staff card");
+    rig.refusals.delete("ban");
+
+    rig.refusals.set("kick", BOT_BELOW.replace("ban", "kick"));
+    const kick = await rig.click(`moderation:kick:${IDS.cy}:${removal.case_id}`, { modal: "moderation-kick", fields: { reason: "spam" }, user: ADA });
+    assert.deepEqual(dms(kick).map(embed => embed?.title ?? embed?.description), ["You were removed from Test server.", "Sorry. I told you that you were removed from **Test server**, but it didn't happen. You're still in the server."]);
+    rig.refusals.delete("kick");
+
+    rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
+    const timeout = await rig.click(`moderation:to:${IDS.cy}:${removal.case_id}`, { modal: "moderation-timeout", fields: { reason: "x", length: "3600000" }, user: ADA });
+    assert.match(replyText(timeout), /Discord won't let the bot/);
+    assert.equal(cases(rig).length, before, "no timeout case either");
+  } finally { rig.close(); }
+
+  // camel's cap on bans is known before anyone is told.
+  const capped = await rigWith();
+  try {
+    setRow(capped, "", "removals", { [String(Math.floor(Date.now() / 60_000))]: 20 });
+    const run = await capped.click(`moderation:ban:${IDS.cy}:0`, { modal: "moderation-ban", fields: { reason: "spam", delete: "0", length: "0" }, user: ADA });
+    assert.match(replyText(run), /camel lets a bot ban 20 people in 10 minutes/);
+    assert.deepEqual([dms(run), cases(capped)], [[], []]);
+  } finally { capped.close(); }
 });
 
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";

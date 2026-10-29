@@ -5,7 +5,7 @@
 // here too.
 import type { Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, userMention, type Job, type Raid } from "../core/index.ts";
-import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID } from "./config.ts";
+import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID, STEP_RETRY_MS } from "./config.ts";
 import { CARD, DM, DONE, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
 import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./server.ts";
 import type { Found } from "./checks.ts";
@@ -13,7 +13,7 @@ import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setDmOk, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
@@ -215,6 +215,61 @@ async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKi
   return { embed, kind, done, ...(removed ? {} : { link }) };
 }
 
+// ── Kicks and bans: the DM, and what is kept ──
+
+/** The DM for a kick or a ban, sent before it (once they're out they share no server with the bot). `by`: staff's words, or the bot's strike step. */
+export function removalDm(server: string, action: "kick" | "ban", options: { reason: string; by: "staff" | "bot"; length?: string | null; appeal?: Row | null }): { embeds: Embed[]; components?: Row[] } {
+  const ban = action === "ban";
+  const why = options.by === "bot" ? [options.reason] : options.reason ? [DM.staffReason, quoted(options.reason)] : [DM.noReason];
+  const description = [ban ? "" : DM.kickAgain, ...why, options.appeal ? DM.banAppeal : ""].filter(Boolean).join("\n");
+  return { embeds: [{ title: ban ? DM.banTitle(server, options.length || null) : DM.kickTitle(server), description, color: COLORS.bad }], ...(options.appeal ? { components: [options.appeal] } : {}) };
+}
+
+/**
+ * A kick or ban that Discord refused after the member was told: its case goes (History never lists one that didn't
+ * happen) and they get a follow-up saying it didn't. `told`: whether the first DM went.
+ */
+export async function takeBackRemoval(ctx: Ctx, server: Server, caseId: number, user: string, ban: boolean, told: boolean): Promise<void> {
+  await dropCase(ctx, server.guild, caseId);
+  if (told) await tell(ctx, user, { embeds: [{ description: DM.notRemoved((await serverFacts(ctx, server)).name, ban), color: COLORS.muted }] });
+}
+
+interface StepJob { user: string; name: string; action: "kick" | "ban"; case: number; reason: string; own?: number }
+
+/**
+ * A strike step's kick or ban, queued when the strike was given. Not done if the strike was undone (or its appeal
+ * accepted) while it waited. It is a case of its own (kind kick or ban, by the bot), so appeals, "no appeals for
+ * bans" and Accept act on the ban itself. The member is told once, before. When camel's rate says wait after that, the
+ * job isn't thrown (that would undo its case, and the DM would go again): a timer queues it again with its case in
+ * `own`. If Discord refuses for good, the case goes and they're told it didn't happen.
+ */
+async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJob): Promise<void> {
+  const guild = server.guild, ban = data.action === "ban";
+  const strike = await getCase(ctx, guild, data.case);
+  if (strike && (strike.status === "undone" || strike.status === "accepted")) {
+    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    return;
+  }
+  if (!data.own && removalsNow(server) >= BREAKER.queuedRemovals) throw new Error("slow down: the bot keeps its kicks and bans under camel's 20 in 10 minutes");
+  let own = data.own ?? 0;
+  if (!own) {
+    own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" });
+    const appeal = ban && (await core.settings(guild)).appeals === "on" ? appealRow(guild, own) : null;
+    await tell(ctx, data.user, removalDm((await serverFacts(ctx, server)).name, data.action, { reason: data.reason, by: "bot", appeal }));
+  }
+  const refused = await removeMember(ctx, server, data.action, { id: data.user, name: data.name }, auditReason(data.reason, null, own), { limit: BREAKER.queuedRemovals });
+  if (refused?.why === "rate" || refused?.why === "busy" || refused?.why === "held") {
+    await core.timers.set({ guild, kind: "step", key: String(data.case), when: STEP_RETRY_MS, data: { ...data, own } });
+    return;
+  }
+  if (!refused) return;
+  await takeBackRemoval(ctx, server, own, data.user, ban, true);
+  if (strike) await noteOnCard(ctx, guild, strike.case_id, refused.text);
+}
+
+/** The timer that queues a step's kick or ban again, after camel's rate said wait. */
+export const queueStepAgain = (core: ModCore, guild: string, data: unknown) => core.queue.add(guild, "remove", [data], "moderation");
+
 // ── Queued jobs ──
 
 /** A queued job of the response's: a DM, a step's kick or ban, a delete or timeout Discord said wait to. */
@@ -229,15 +284,7 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
       if (!ok) await noteOnCard(ctx, guild, Number(data.case), CARD.noDm);
     }
   } else if (job.kind === "remove") {
-    if (removalsNow(server) >= BREAKER.queuedRemovals) throw new Error("slow down: the bot keeps its kicks and bans under camel's 20 in 10 minutes");
-    const c = await getCase(ctx, guild, Number(data.case));
-    const { name } = await serverFacts(ctx, server);
-    const ban = data.action === "ban";
-    const settings = await core.settings(guild);
-    await tell(ctx, String(data.user), { embeds: [{ title: ban ? DM.banTitle(name, null) : DM.kickTitle(name), description: [ban ? "" : DM.kickAgain, DM.staffReason, quoted(String(data.reason)), ban && settings.appeals === "on" ? DM.banAppeal : ""].filter(Boolean).join("\n"), color: COLORS.bad }], ...(ban && settings.appeals === "on" && c ? { components: [appealRow(guild, c.case_id)] } : {}) });
-    const refused = await removeMember(ctx, server, ban ? "ban" : "kick", { id: String(data.user), name: String(data.name) }, auditReason(String(data.reason), null, Number(data.case)), { limit: BREAKER.queuedRemovals });
-    if (refused?.why === "rate" || refused?.why === "busy" || refused?.why === "held") throw new Error(`slow down: ${refused.text}`);
-    if (refused && c) await noteOnCard(ctx, guild, c.case_id, refused.text);
+    await stepRemoval(ctx, core, server, data as StepJob);
   } else if (job.kind === "delete") {
     const { refusal } = await deleteMessages(ctx, server, new Map([[String(data.channel), data.ids as string[]]]), String(data.reason));
     if (refusal?.why === "rate" || refusal?.why === "busy") throw new Error(`slow down: ${refusal.text}`);

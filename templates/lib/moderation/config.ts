@@ -77,6 +77,8 @@ export const APPEAL_DAYS = 30;
 export const CACHE_ROWS = 150_000;
 /** "First time forgiven" looks back this far. */
 export const FORGIVE_MS = 30 * 86_400_000;
+/** A strike step's kick or ban that camel's rate held back is tried again after this long. */
+export const STEP_RETRY_MS = 60_000;
 /** A DM that waited longer in the queue is dropped. */
 export const DM_STALE_MS = 10 * 60_000;
 /** Discord permissions that make someone staff to the rules, whatever their roles. */

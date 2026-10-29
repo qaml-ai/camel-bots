@@ -30,9 +30,11 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   const { name } = await serverFacts(ctx, server);
   const c = await getCase(ctx, guild, caseId);
   const blocked = await ctx.sql.query<{ n: number }>("select no_appeals as n from moderation_members where guild_id = ? and user_id = ?", guild, event.user.id);
+  // With "no appeals for bans", a ban a strike step made counts too, whichever DM they press Appeal on.
+  const banned = c && settings.appeals === "nobans" && (c.kind === "ban" || (await bannedSince(ctx, c)));
   const refusal = !c || c.user_id !== event.user.id ? "That isn't your case."
     : settings.appeals === "off" ? APPEAL.off(name)
-      : settings.appeals === "nobans" && c.kind === "ban" ? APPEAL.noBans(name)
+      : banned ? APPEAL.noBans(name)
         : c.status === "undone" || c.status === "accepted" ? APPEAL.undone
           : c.appeal ? APPEAL.already
             : c.at < Date.now() - APPEAL_DAYS * 86_400_000 ? APPEAL.tooOld
@@ -49,7 +51,13 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   await ctx.reply(privately(APPEAL.sent(name)));
 }
 
-const checkRow = (guild: string, caseId: number): Row => ({ type: "row", components: [{ type: "button", customId: `moderation:check:${guild}:${caseId}`, label: APPEAL.check, style: "secondary" }] });
+/** Whether the member was banned after this case (a strike step's ban) and it wasn't undone. */
+async function bannedSince(ctx: Ctx, c: Case): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and user_id = ? and kind = 'ban' and case_id > ? and status = 'right'", c.guild_id, c.user_id, c.case_id);
+  return (row?.n ?? 0) > 0;
+}
+
+const checkRow =(guild: string, caseId: number): Row => ({ type: "row", components: [{ type: "button", customId: `moderation:check:${guild}:${caseId}`, label: APPEAL.check, style: "secondary" }] });
 const answerRow = (c: Case): Row => ({ type: "row", components: [
   { type: "button", customId: `moderation:acc:${c.case_id}`, label: "Accept", style: "success", modal: "moderation-answer" },
   { type: "button", customId: `moderation:keep:${c.case_id}`, label: "Keep it", style: "danger", modal: "moderation-answer" },
@@ -57,6 +65,7 @@ const answerRow = (c: Case): Row => ({ type: "row", components: [
 
 /** What happened, in one line: "Removed for Be respectful. Strike 2. Decided by the bot." */
 function whatHappened(c: Case): string {
+  if (!c.by_id && goneKinds.includes(c.kind)) return `${c.kind === "ban" ? "Banned" : "Kicked"} by the bot. ${c.reason}`.trim();
   if (!c.by_id) return `Removed for ${ruleNameOf(c)}.${c.strikes ? ` ${c.strikes === 2 ? "2 strikes" : "A strike"}.` : ""}`;
   const words: Record<string, string> = { warn: "A strike from staff.", timeout: "Timed out by staff.", kick: "Kicked by staff.", ban: "Banned by staff." };
   return `${words[c.kind] ?? "A staff action."}${c.reason ? ` They said '${fitText(c.reason, 200)}'.` : ""}`;

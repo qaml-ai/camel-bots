@@ -82,6 +82,8 @@ export const DM = {
   kickAgain: "You can join again with an invite.",
   banTitle: (server: string, length: string | null) => (length ? `You were banned from ${server} for ${length}.` : `You were banned from ${server}.`),
   banAppeal: "If you think this was a mistake, press **Appeal**. You'll see the answer on this message.",
+  /** The follow-up when a ban or kick the member was told of didn't go through. */
+  notRemoved: (server: string, ban: boolean) => `Sorry. I told you that you were ${ban ? "banned from" : "removed from"} **${server}**, but it didn't happen. You're still in the server.`,
   strikeRemoved: (server: string, n: number) => `A strike in **${server}** was removed. You have ${n} now.`,
   undoBack: (server: string) => `Sorry about that. Your message in **${server}** was removed by mistake. Staff put it back, and the strike is gone.`,
   undoGone: (server: string) => `Sorry about that. Your message in **${server}** was removed by mistake. The strike is gone. You can post it again.`,

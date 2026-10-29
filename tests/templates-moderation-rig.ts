@@ -149,3 +149,7 @@ export async function fireTimers(rig: TemplateRig, kind?: string): Promise<Run[]
 }
 export const all = (runs: Run[]) => ({ ...runs[0]!, calls: runs.flatMap(run => run.calls), actions: runs.flatMap(run => run.actions), logs: runs.flatMap(run => run.logs) }) as Run;
 export const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
+
+/** A strike case of `days` ago, as the bot would have given it. */
+export const pastStrike = (rig: TemplateRig, user: string, days: number, n: number) =>
+  rig.exec("insert into moderation_cases (guild_id, case_id, user_id, user_name, kind, rule_id, strikes, status, at) values (?, ?, ?, 'Bo', 'remove', 'words', 1, 'open', ?)", IDS.guildA, n, user, Date.now() - days * DAY);

@@ -8,7 +8,7 @@ import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import {
   A, ADA, ALERTS, all, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, MEMBER, message, MODERATOR, newAccount,
-  NSFW, notes, ok, pool, replyText, RULES_CHANNEL, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
+  NSFW, notes, ok, pastStrike, pool, replyText, RULES_CHANNEL, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
 
 // ── The catalog entry ──
@@ -539,10 +539,6 @@ test("27b, 28: a timeout Discord refuses is said on the card and shown in /setti
 });
 
 // ── Strikes, history and appeals ──
-
-/** A strike case of `days` ago, as the bot would have given it. */
-const pastStrike = (rig: TemplateRig, user: string, days: number, n: number) =>
-  rig.exec("insert into moderation_cases (guild_id, case_id, user_id, user_name, kind, rule_id, strikes, status, at) values (?, ?, ?, 'Bo', 'remove', 'words', 1, 'open', ?)", IDS.guildA, n, user, Date.now() - days * DAY);
 
 test("29, 30: strikes climb the steps (3 strikes, an hour), old ones don't count; a ban step is queued, DMs first, and waits near camel's limit", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();

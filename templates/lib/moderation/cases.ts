@@ -50,6 +50,11 @@ export async function handle(ctx: Ctx, guild: string, ids: readonly number[], fr
   return changes;
 }
 
+/** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */
+export async function dropCase(ctx: Ctx, guild: string, id: number): Promise<void> {
+  await ctx.sql.exec("delete from moderation_cases where guild_id = ? and case_id = ?", guild, id);
+}
+
 export async function setCaseNotes(ctx: Ctx, guild: string, id: number, notes: CardNotes): Promise<void> {
   await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, id);
 }
