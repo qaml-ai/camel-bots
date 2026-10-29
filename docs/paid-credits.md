@@ -184,17 +184,18 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    1556800379226951682, so the value to set is
    `CREDIT_SKUS=pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`.
 2. Merge and deploy. With `CREDIT_SKUS` unset nothing changes for anyone.
-3. Test with Application Test Mode (the team buys each pack and the plan; check grants, consumes, the balance).
-   Nothing is granted while `CREDIT_SKUS` is unset; once it is, the reconciler grants and consumes test packs of the
-   last 31 days and test plans still live.
-4. One Terraform apply (`infra/apply.sh`) sets `CREDIT_SKUS`, `BUILDER_DAILY_USD=1` and `AI_DAILY_USD=1` together:
-   the free amounts drop the moment people can buy.
-5. Publish the SKUs right after the apply. In the minutes between, Discord refuses the buy buttons of an unpublished
-   SKU: those messages go again without them, with the store's link, and the reconciler grants anything bought
-   meanwhile.
-6. Right after publishing, add the four SKUs to the store on the Developer Portal's Manage Store page
-   (`/developers/applications/<app>/storefront/`): it takes published SKUs only ("Publish SKUs to add to store").
-   Their store images: 680x240 for the packs, 250x250 for camelBot Plus.
+3. **Credits on** (decided 2026-10-29: before the free amounts drop, so the team buys for real first): `CREDIT_SKUS`
+   in `var.app_env`'s default (infra/terraform/variables.tf), merged, then `infra/apply.sh`. The free amounts stay as
+   they were ($50 of camel-builder, $5 a bot), so hardly anyone needs credits yet.
+4. Publish the four SKUs, then add them to the store on the Developer Portal's Manage Store page
+   (`/developers/applications/<app>/storefront/`): it takes published SKUs only ("Publish SKUs to add to store"). Their
+   store images: 680x240 for the packs, 250x250 for camelBot Plus. Discord shows no unpublished SKU anywhere a buyer
+   can reach, Application Test Mode included, so testing waits for this.
+5. Test with Application Test Mode (Discord's settings, Developer): the team buys each pack (free in test mode) and
+   camelBot Plus (free to the app's team: a live subscription that renews until cancelled). Check grants, consumes,
+   the balance and plan in the account menu, Plus's 3 bots in a bot's Settings, and the `purchases` ops tool.
+6. **Free amounts down**: `BUILDER_DAILY_USD = "1"` and `AI_DAILY_USD = "1"` in `var.app_env`'s default, merged, then
+   `infra/apply.sh`. From then, people past the free amounts meet the buy buttons.
 
 Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
 
