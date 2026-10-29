@@ -1,0 +1,13 @@
+## notes in the channel: ["<@300000000000000003>, I removed your message and timed you out for 1 day. It breaks the rule **Protect minors**."]
+## undo DM: ["Sorry about that. Your message in **Test server** was removed by mistake. The strike is gone. You can post it again."]
+✔ C17 Protect minors: what the channel sees, and Undo's apology (161.988417ms)
+## respect question now: {"type":"noul","instructions":"The message breaks this rule of the server. Be respectful. No insults or put-downs aimed at a member, and no swearing at people.","criteria":{"false":"Quoting or discussing the rule itself; jokes clearly not meant; game, story or roleplay talk."}}
+✔ C18 Change the words of Be respectful: what question the AI gets now (100.380208ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 745.337375
