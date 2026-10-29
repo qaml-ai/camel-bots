@@ -66,11 +66,15 @@ const CORE_MIGRATIONS = [
 ];
 
 /** The handlers every event of their kind goes to, in each module that has one. */
-const FAN_OUT = ["reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized"] as const;
-type HandlerName = "message" | "command" | "interaction" | "schedule" | "timer" | "job" | "agent" | (typeof FAN_OUT)[number];
+const FAN_OUT = ["reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "recording", "presence", "twitch"] as const;
+type HandlerName = "message" | "command" | "interaction" | "schedule" | "webhook" | "timer" | "job" | "agent" | (typeof FAN_OUT)[number];
 /** Handlers camel-bots runs only with their manifest flag (and refuses one without the other). */
 const PAIRED: ReadonlyArray<[HandlerName, keyof Manifest]> = [["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"], ["messageEdited", "edits"], ["messageDeleted", "edits"]];
-const FLAGS = ["channels", "history", "moderation", "messages", "edits", "dmChat", "roles", "manageChannels", "reactions", "members", "voice", "boosts", "listen", "speak", "audit", "invites", "joinServers"] as const;
+const FLAGS = [
+  "channels", "history", "moderation", "messages", "edits", "dmChat", "roles", "manageChannels", "manageRoles", "mentionEveryone", "mentionRoles",
+  "reactions", "members", "presence", "voice", "boosts", "listen", "speak", "recordVoice", "playAudio", "audit", "invites", "joinServers", "moveMembers",
+  "robloxRanks",
+] as const;
 
 /** A command as the bot registers it, and the module and declaration it routes to. */
 type Route = { module: AnyModule; declared: Command; registered: Command };
@@ -160,6 +164,17 @@ function mergeManifests(all: readonly AnyModule[], routes: Map<string, Route>): 
       claim("modal", name, module.id);
       (merged.modals ??= {})[name] = modal;
     }
+    for (const hook of manifest.webhooks ?? []) {
+      if (webhookOwner(all, hook.name) !== module) throw new Error(`${module.id}'s webhook "${hook.name}": a module's webhooks are named "${module.id}" or "${module.id}-…", so compose knows whose a POST is`);
+      claim("webhook", hook.name, module.id);
+      (merged.webhooks ??= []).push(hook);
+    }
+    // Twitch channels heard: every module's, each told by `event.action` whether it went live or offline.
+    if (manifest.twitch) {
+      const channels = [...new Set([...(merged.twitch?.channels ?? []), ...(manifest.twitch.channels ?? [])])];
+      const events = [...new Set([...(merged.twitch?.events ?? []), ...(manifest.twitch.events ?? ["online" as const])])];
+      merged.twitch = { ...(channels.length ? { channels } : {}), events };
+    }
     for (const flag of FLAGS) if (manifest[flag]) merged[flag] = true;
     if (manifest.hearBots) merged.hearBots = merged.hearBots === true || manifest.hearBots === true ? true : "camel";
     if (manifest.autoJoin) {
@@ -174,11 +189,18 @@ function mergeManifests(all: readonly AnyModule[], routes: Map<string, Route>): 
     (merged.schedules ??= []).push(SWEEP);
   }
   for (const [handler, flag] of PAIRED) if (all.some(module => typeof module[handler] === "function")) (merged as Record<string, unknown>)[flag] = true;
+  // A twitch handler hears the channels its code follows (ctx.twitch.follow) with no list of its own.
+  if (!merged.twitch && all.some(module => typeof module.twitch === "function")) merged.twitch = {};
   // Only messages addressed to the bot when every module that reads messages asks for only those; otherwise all come,
   // and compose skips the modules that asked (handlersFor).
   const reading = all.filter(module => typeof module.message === "function");
   if (reading.length && reading.every(module => module.manifest?.messageEvents === "addressed")) merged.messageEvents = "addressed";
   return merged;
+}
+
+/** Whose webhook a name is: the module named so, or the longest id it starts with followed by "-" (`streams-youtube`). */
+function webhookOwner(all: readonly AnyModule[], name: string): AnyModule | undefined {
+  return all.filter(module => name === module.id || name.startsWith(`${module.id}-`)).sort((a, b) => b.id.length - a.id.length)[0];
 }
 
 /** Start an event: its scope, and every module's tables brought up to date. */
@@ -286,6 +308,18 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     }
     await isolated(scope, module, `schedule ${event.name}`, null, () => call(module, "schedule", event, ctx, coreFor(scope, module)));
   };
+
+  if (all.some(module => typeof module.webhook === "function")) {
+    handlers.webhook = async (event, ctx) => {
+      const scope = await begin(all, ctx);
+      const module = webhookOwner(all, event.name);
+      if (!module?.webhook || scope.broken.has(module.id)) {
+        console.warn(`[core] no module takes the webhook ${event.name}`);
+        return;
+      }
+      await isolated(scope, module, `webhook ${event.name}`, null, () => call(module, "webhook", event, ctx, coreFor(scope, module)));
+    };
+  }
 
   const listening = having("message");
   if (listening.length) {

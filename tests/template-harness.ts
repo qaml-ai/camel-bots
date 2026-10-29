@@ -310,6 +310,27 @@ export class TemplateRig {
     return this.run({ kind: "schedule", bot: BOT, name, at: now, guild: null, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
   }
 
+  /** A POST to one of the bot's webhooks (its `webhook` handler), with a text body. */
+  webhook(name: string, body: string, options: { headers?: Record<string, string>; query?: Record<string, string[]>; contentType?: string } = {}): Promise<Run> {
+    const now = Date.now();
+    return this.run({
+      kind: "webhook", bot: BOT, name, method: "POST", headers: options.headers ?? {}, query: options.query ?? {},
+      // As the host sends it (src/app/webhooks.ts): the bytes as base64, which the sandbox turns into body and rawBody.
+      contentType: options.contentType ?? "application/json", rawBody: Buffer.from(body, "utf8").toString("base64"), receivedAt: now, at: now,
+      guild: null, channel: null, user: null,
+    } as BotEvent);
+  }
+
+  /** A Twitch channel the bot hears going live (with a made-up stream) or offline (its `twitch` handler). */
+  twitch(action: "online" | "offline", login: string, stream: { title?: string; game?: string; type?: string } = {}): Promise<Run> {
+    const now = Date.now();
+    return this.run({
+      kind: "twitch", bot: BOT, at: now, guild: null, channel: null, user: null, action,
+      streamer: { id: `tw-${login}`, login, name: login, url: `https://www.twitch.tv/${login}` },
+      ...(action === "online" ? { stream: { id: `st-${login}-${now}`, type: stream.type ?? "live", startedAt: now, thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg`, ...(stream.title ? { title: stream.title } : {}), ...(stream.game ? { game: stream.game } : {}) } } : {}),
+    } as BotEvent);
+  }
+
   /** A message in a channel's history, as fetchMessages reads it back (oldest first), with a Discord-like id. */
   addHistory(channel: string, content: string, options: { user?: Person & { bot?: boolean }; at?: number } = {}): FetchedMessage {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };

@@ -512,3 +512,44 @@ test("core's version is in NOTES.md, and adding modules says which core the bot 
   assert.match(planned.writes["NOTES.md"]!, /lib\/core is version 1 /);
   assert.deepEqual((await addModules({ "bot.ts": "" }, ["tickets"])).core, { bot: null, templates: version });
 });
+
+const HOOKS = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "hooks", title: "Hooks",
+  migrations: ["create table if not exists hooks_log (n integer primary key, what text not null)"],
+  manifest: { mentionRoles: true, webhooks: [{ name: "hooks-game" }], twitch: { channels: ["somechan"] } },
+  async webhook(event, ctx) { await ctx.sql.exec("insert into hooks_log (what) values (?)", "hook " + event.name + " " + event.body); },
+  async twitch(event, ctx) { await ctx.sql.exec("insert into hooks_log (what) values (?)", "hooks " + event.action + " " + event.streamer.login); },
+});
+`;
+const WATCH = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "watch", title: "Watch",
+  migrations: ["create table if not exists watch_log (n integer primary key, what text not null)"],
+  manifest: { twitch: { events: ["offline"] } },
+  async twitch(event, ctx) { await ctx.sql.exec("insert into watch_log (what) values (?)", "watch " + event.action); },
+});
+`;
+
+test("the platform's newer parts compose: flags like mentionRoles kept, webhooks routed by name, Twitch heard by every module that listens", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { hooks: HOOKS, watch: WATCH }), pool);
+  try {
+    const manifest = rig.version.manifest;
+    assert.equal(manifest.mentionRoles, true);
+    assert.deepEqual(manifest.webhooks, [{ name: "hooks-game" }]);
+    assert.deepEqual(manifest.twitch, { channels: ["somechan"], events: ["online", "offline"] });
+    const hooked = await rig.webhook("hooks-game", "{\"kills\":3}");
+    ok(hooked);
+    assert.deepEqual(logged(hooked, /failed/), []);
+    ok(await rig.twitch("online", "somechan", { title: "Ranked" }));
+    ok(await rig.twitch("offline", "somechan"));
+    assert.deepEqual(rig.query("select what from hooks_log order by n").map(row => row.what), ["hook hooks-game {\"kills\":3}", "hooks online somechan", "hooks offline somechan"]);
+    assert.deepEqual(rig.query("select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline"]);
+  } finally { rig.close(); }
+
+  // A module's webhooks carry its id, so a POST finds its module; a twitch handler alone still hears what its code follows.
+  const misnamed = HOOKS.replace(`webhooks: [{ name: "hooks-game" }]`, `webhooks: [{ name: "game" }]`);
+  await assert.rejects(TemplateRig.start(await withProbes([], { hooks: misnamed }), pool), /webhooks are named "hooks" or "hooks-…"/);
+  const following = await TemplateRig.start(await withProbes([], { hooks: HOOKS.replace(`, twitch: { channels: ["somechan"] }`, "") }), pool);
+  try { assert.deepEqual(following.version.manifest.twitch, {}); } finally { following.close(); }
+});

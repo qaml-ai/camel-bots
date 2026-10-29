@@ -2,8 +2,8 @@
 // handlers get as their third argument) and Setting (what /settings shows). compose.ts puts modules together.
 import type {
   AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, GuildMember, InteractionEvent, Json, Manifest,
-  MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReactionEvent, ScheduleEvent, SpeechEvent,
-  ToolCall, VoiceEvent,
+  MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, PresenceEvent, ReactionEvent, RecordingEvent, ScheduleEvent,
+  SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent,
 } from "camel-bots";
 import type { AnswerOf, ApiOf, Apis, EventName, Events } from "./events.ts";
 
@@ -219,6 +219,8 @@ export interface Module<S extends Settings = Settings> {
   interaction?(event: InteractionEvent, ctx: Ctx, core: Core<S>): Result;
   /** Its manifest schedules, and alarms it named `<id>:…`. Prefer timers and `sweep`: they cost no alarm or schedule. */
   schedule?(event: ScheduleEvent, ctx: Ctx, core: Core<S>): Result;
+  /** POSTs to its webhooks, named `<id>` or `<id>-…` (manifest `webhooks`, or ctx.webhooks.create). Check signatures first. */
+  webhook?(event: WebhookEvent, ctx: Ctx, core: Core<S>): Result;
   /** Its timers coming due (core.timers.set). */
   timer?(timer: Timer, ctx: Ctx, core: Core<S>): Result;
   /** Its queued jobs (core.queue.add): throw to try again later (3 tries). */
@@ -234,6 +236,12 @@ export interface Module<S extends Settings = Settings> {
   audit?(event: AuditEvent, ctx: Ctx, core: Core<S>): Result;
   speech?(event: SpeechEvent, ctx: Ctx, core: Core<S>): Result;
   authorized?(event: AuthorizedEvent, ctx: Ctx, core: Core<S>): Result;
+  /** A recording that ended by itself (`recordVoice: true`): every module that has one hears each. */
+  recording?(event: RecordingEvent, ctx: Ctx, core: Core<S>): Result;
+  /** Members' statuses (`presence: true`, own apps only). */
+  presence?(event: PresenceEvent, ctx: Ctx, core: Core<S>): Result;
+  /** A Twitch channel the bot hears going live or offline (`twitch` in its manifest, or channels its code follows): not a server's, so look up which servers want it. */
+  twitch?(event: TwitchEvent, ctx: Ctx, core: Core<S>): Result;
   tools?: Readonly<Record<string, ModuleTool<S>>>;
 }
 
