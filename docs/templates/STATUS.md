@@ -1,6 +1,6 @@
 # Templates: where the work stands
 
-Paused on 2026-10-29 for the usage limit. Nothing is pushed. `docs/templates/work/` holds what's needed to resume:
+Paused on 2026-10-29 for the usage limit, and resumed at 23:23 UTC by a fresh lead session. Nothing is pushed. `docs/templates/work/` holds what's needed to resume:
 - the four briefs (builder, code critic, spec critic, researcher);
 - the agent log;
 - the platform asks;
@@ -71,9 +71,9 @@ as a commit starting "WIP (<module>)", which may not build.
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. Fixes **not started** (only merged the templates branch) | Fix r1 (`work/critic/moderation/`), then critic r2 |
-| tickets | a3fb922212ee316df | 118 KB | 18 | Critic r1: 4 blockers. Fixes **not started** | Fix r1, then critic r2 |
-| character | aa745ef6f24026dc7 | 81 KB | 19 | r1 fixed; critic r2: 3 blockers. **Fix r2 partly done (WIP)** | Finish fix r2 (crisis fallback words), then critic r3 |
+| moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
+| tickets | a3fb922212ee316df | 118 KB | 18 | Critic r1: 4 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
+| character | aa745ef6f24026dc7 | 81 KB | 19 | r1 fixed; critic r2: 3 blockers. **Fix r2 running** (Sonnet, from the WIP, 23:23 UTC) | Then critic r3 (Opus) |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a2c125bb371661b22 | 68 KB | 23 | r1 fixed (5b7c4559). Critic r2 was stopped | Critic r2 |
