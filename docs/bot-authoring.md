@@ -22,6 +22,7 @@ Values go in `?` parameters, never in the text. Await each call before the next:
   throws. Write first, then reply when the reply announces a write. A failed event isn't run again.
 
 ## Schedules and alarms
+<!-- index: schedules: later, repeating: schedules, alarms -->
 
 - Schedules (the manifest's or `ctx.schedule.every`: cron in UTC, or ms, 60000 at least) and alarms
   (`ctx.schedule.at`) run the `schedule` handler; their names share one namespace per bot. An alarm fires once, not once

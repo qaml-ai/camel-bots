@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { Agents, InputRequired, endUserCredit, publishTool, schema, tool, type AgentInput, type CreditReason, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
@@ -21,7 +20,7 @@ import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
-import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, readGuide, type PromptMode } from "./guides.ts";
+import { LEAN_BUILDER_INSTRUCTIONS, TOPICS, guideDoc, readGuide, type PromptMode } from "./guides.ts";
 import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
@@ -54,8 +53,8 @@ import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
  * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
 export const BUILDER_INSTRUCTIONS = [
-  readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
-  readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  guideDoc("builder.md"),
+  guideDoc("bot-authoring.md"),
   // The SDK's version (src/api/sdk-version.ts): a new one is a new revision, applied to live builders.
   `${SDK_LINE}\n`,
 ].join("\n");
