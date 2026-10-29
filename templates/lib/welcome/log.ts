@@ -1,7 +1,7 @@
 // The join log (off until staff pick a Join log channel): lines are kept as they happen and posted together at most
 // once a minute (a `log` timer, set by the first unposted line and never moved), 10 a post and one line for the rest,
 // so a raid of 300 is a few messages. The most useful lines go first (raids and waves, hidden names, roles it couldn't
-// give). With moderation's server log showing every join and leave (its joinLog is "all"), the plain joined and left
+// give). With the logs module's server log showing every join and leave (its joinLog is "all"), the plain joined and left
 // lines are left out here and welcome's own notes stay. To log something new, call logLine with a kind of your own.
 import type { Ctx, InteractionEvent } from "camel-bots";
 import { formatNumber, plural, privately } from "../core/index.ts";
@@ -16,7 +16,7 @@ const MINUTE = 60_000;
 const SHOWN = 10;
 /** Kinds in the order a post shows them. "new" is the joined line of an account under a week old. */
 const ORDER = ["raid", "wave", "hidden", "role", "back", "new", "joined", "left"];
-/** The plain lines moderation's server log takes over when it shows every join and leave. */
+/** The plain lines the logs module's server log takes over when it shows every join and leave. */
 const PLAIN = ["joined", "new", "left"];
 
 /** "2 hours", "3 days", "4 years": how long, in its largest unit. */
@@ -36,7 +36,7 @@ export function joinedLine(user: string, number: number | null): { kind: string;
 /** Keep a line for the log's next post (nothing without a Join log channel). `user` "" for a line about many. */
 export async function logLine(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, kind: string, user: string, line: string): Promise<void> {
   if (!settings.logChannel) return;
-  if (PLAIN.includes(kind) && (await core.module("moderation")?.joinLog(guild)) === "all") return;
+  if (PLAIN.includes(kind) && (await core.module("logs")?.joinLog(guild)) === "all") return;
   const now = Date.now();
   await addLogLine(ctx, guild, { at: now, user_id: user, kind, line });
   const state = await getState(ctx, guild);

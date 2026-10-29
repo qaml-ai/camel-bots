@@ -148,6 +148,10 @@ export interface Apis {
     /** The rules list, in order (empty when none are written). */
     rules(guild: string): Promise<string[]>;
   };
+  logs: {
+    /** Which joins and leaves the server log shows: "off" with no log channel. Welcome leaves out its plain lines on "all". */
+    joinLog(guild: string): Promise<"all" | "new" | "off">;
+  };
   leveling: {
     /** Their level and XP here, or null when they have none. */
     levelOf(guild: string, user: string): Promise<{ level: number; xp: number } | null>;

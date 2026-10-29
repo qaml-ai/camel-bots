@@ -144,9 +144,9 @@ export default defineModule({
   },
   api: () => ({ verifiedRole: async () => "${VERIFIED}" }),
 });`;
-/** Moderation's server log showing every join and leave. */
-const MOD_LOG = `import { defineModule } from "../core/index.ts";
-export default defineModule({ id: "moderation", title: "Moderation", api: () => ({ joinLog: async () => "all" as const }) });`;
+/** The logs module (the server log) showing every join and leave. */
+const SERVER_LOG = `import { defineModule } from "../core/index.ts";
+export default defineModule({ id: "logs", title: "Logs", api: () => ({ joinLog: async () => "all" as const }) });`;
 /** Raid mode from a command, as moderation or verification would start and end it. */
 const RAIDER = `import { defineModule } from "../core/index.ts";
 export default defineModule({
@@ -522,7 +522,7 @@ test("verification in the bot: its verified newcomers are welcomed (22), the rul
   } finally { alone.close(); }
 });
 
-test("role checks against the other modules: a level reward (24), a staff role (25); moderation's log takes the plain lines (26)", { skip, timeout: 60_000 }, async () => {
+test("role checks against the other modules: a level reward (24), a staff role (25); the server log (logs) takes the plain lines (26)", { skip, timeout: 60_000 }, async () => {
   const LEVEL10 = "400000000000000010", MODS = "400000000000000011";
   const rig = await open(["welcome", "leveling"]);
   try {
@@ -540,7 +540,7 @@ test("role checks against the other modules: a level reward (24), a staff role (
     assert.match(reply(staff), new RegExp(`<@&${MODS}> is one of this server's staff roles, so I left it out\\.`));
   } finally { rig.close(); }
 
-  const moderated = await open(await withProbes(["welcome"], { moderation: MOD_LOG }));
+  const moderated = await open(await withProbes(["welcome"], { logs: SERVER_LOG }));
   let answer = 0.01;
   moderated.decide = async request => {
     const result = () => ({ answers: { unfit: { type: "noul" as const, noul: answer } } });

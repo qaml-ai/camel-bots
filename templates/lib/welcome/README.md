@@ -27,7 +27,7 @@ welcome bot "does nothing".
   Someone back within a week gets their roles but no second card. Goodbyes (off by default) skip both.
 - **Say hi** (`hi.ts`) adds names to the card's foot by editing it; presses within 5 s share one edit.
 - **The join log** (`log.ts`, off until a Join log channel is picked) posts at most once a minute, 10 lines and a
-  summary. With moderation's server log showing every join and leave, its plain joined and left lines step aside.
+  summary. With the logs module's server log showing every join and leave, its plain joined and left lines step aside.
 - **Rules** (`rules.ts`): welcome keeps their words (📜 Rules, `welcome:rules`). Agreeing belongs to whatever lets
   people in: with verification in the bot its check is the agreement (no I agree, no agreeing role); without it, I
   agree can give a role, and welcomes newcomers when Welcome them waits for the rules or joins don't reach the bot.
@@ -73,7 +73,7 @@ role, goodbyes (on/off, channel, message), join log channel, Also point to (Disc
 8. **Another language**: `COPY`, `WELCOME_TEXT` and the other texts, `COMMON_RULES`, `PRESETS` and `GUIDE_NOTES` in
    `config.ts`; settings' labels in `settings.ts`. `{nth}` is English, so translated words use `{count}`.
 9. **Goodbyes, a log of who joins and leaves**: turn on Goodbye messages or pick a Join log channel in /settings (with
-   moderation in the bot, its server log's joins and leaves). Their words: `GOODBYE_TEXT`; what is logged: `log.ts`.
+   the logs module in the bot, its server log's joins and leaves). Their words: `GOODBYE_TEXT`; what is logged: `log.ts`.
 10. **Verify people before welcoming them, a captcha**: add the verification template. Nothing changes here: Welcome
     them is Automatic, so welcome waits for `verification:verified` and hides its own I agree. Put verification's
     button on the Start here card: `EXTRA_BUTTONS = [{ customId: "verification:go", label: "Verify", emoji: "✅" }]`.
@@ -100,7 +100,7 @@ staff member's own.
 - It emits `welcome:welcomed` `{ guild, channel, people }` after a single or group card (never a wave card).
 - It listens to `verification:verified` (a card for `newHere` people when Welcome them waits for verification) and
   `raid:ended` (the join roles it held go out). It reads `core.raid`, `verification.verifiedRole`,
-  `moderation.joinLog` and `leveling.rewardRoles`.
+  `logs.joinLog` and `leveling.rewardRoles`.
 
 ## Tables (`store.ts`)
 
