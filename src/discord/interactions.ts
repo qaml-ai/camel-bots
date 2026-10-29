@@ -292,7 +292,15 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const manifest = read && (await directory.manifest(bot.id));
     const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
-    if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
+    if (!read || !manifest || !command) {
+      // A command Discord still shows that the release doesn't have: a guild command is never camel's (an own app's are
+      // global), so one there was registered by other code with the app's token, and stays beside camel's.
+      console.log(JSON.stringify({
+        type: "app_command_unknown", bot: bot.id, command: interaction.data?.name ?? null, group: read?.group ?? null, released: !!manifest,
+        registered: interaction.data?.guild_id ? "guild" : "global",
+      }));
+      return { ok: false, message: NOT_AVAILABLE };
+    }
     // Through someone's own install only a command that says so (`userInstall`), and in a DM only one that says so
     // (`dms`, or `userInstall`, which is in DMs too), whatever Discord still has registered.
     if (base.context === "user" && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };

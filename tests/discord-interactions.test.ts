@@ -9,7 +9,7 @@ import { DM_PREFIX, DmChat, dmButtonRow, dmsClosed, withoutButton } from "../src
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
-import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
+import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler, routeApp } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
@@ -814,4 +814,25 @@ test("Talk to and Back work on a bot's DM message the ledger no longer names (ov
   assert.deepEqual([stale.type, stale.data.content], [4, "This button is out of date."]);
   await chat.settled();
   assert.equal((await directory.dmTalk(USER.id))?.to, "@builder");
+});
+
+test("an own app's command its release doesn't have is refused and logged, saying whether Discord holds it as a guild command (#378, #514)", async () => {
+  const d = new MemoryBotDirectory();
+  await d.upsertBot({ id: "own1", name: "pebble", app: "600000000000000001" });
+  await d.setManifest("own1", { commands: [{ name: "ticketpanel", description: "Open the panel" }] });
+  const bot = (await d.bot("own1"))!;
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void lines.push(line);
+  try {
+    const command = (name: string, guildScoped: boolean) => routeApp(d, bot, {
+      id: snowflake(), application_id: "600000000000000001", type: 2, token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER, roles: [] } as never,
+      data: { id: snowflake(), name, type: 1, ...(guildScoped ? { guild_id: GUILD } : {}) },
+    });
+    assert.equal((await command("ticketpanel", false)).ok, true);
+    assert.deepEqual(await command("oldpanel", true), { ok: false, message: NOT_AVAILABLE });
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(lines.map(line => JSON.parse(line)), [{ type: "app_command_unknown", bot: "own1", command: "oldpanel", group: null, released: true, registered: "guild" }]);
 });

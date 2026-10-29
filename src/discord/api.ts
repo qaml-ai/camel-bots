@@ -281,6 +281,8 @@ export interface RawInteraction {
     id?: Snowflake;
     name?: string;
     type?: number;
+    /** A command's: the server it is registered in (a guild command), absent for a global command. */
+    guild_id?: Snowflake;
     options?: RawCommandOption[];
     custom_id?: string;
     component_type?: number;

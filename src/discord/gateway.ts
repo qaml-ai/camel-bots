@@ -563,6 +563,9 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * Manage Webhooks or Administrator), the app's own member update and GUILD_CREATE tell the directory its roles may have
  * changed (`rolesChanged`: a name or a persona's webhook Discord refused is tried again).
  */
+/** How recent a GUILD_CREATE's `joined_at` is when the app has just joined the server (`gatewayHandler`'s `joined`). */
+export const JOINED_MS = 10 * 60_000;
+
 export function gatewayHandler(options: {
   directory: BotDirectory;
   dispatch(event: BotEvent): void | Promise<void>;
@@ -602,6 +605,12 @@ export function gatewayHandler(options: {
    * can't read DMs messaged them, is taken there and goes no further here; DM edits and deletes change what it holds.
    */
   asks?: Pick<DmAsks, "typed" | "changed">;
+  /**
+   * The app just joined a server (a GUILD_CREATE whose `joined_at` is under `JOINED_MS` old, not a new session's):
+   * its bots bound there before it was in get their commands now. Each one's release or binding tried, and Discord
+   * refused them (Missing Access) while the app wasn't there, and nothing else would try again.
+   */
+  joined?: (guild: Snowflake) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -704,8 +713,11 @@ export function gatewayHandler(options: {
       }
       if (!guild) return Promise.resolve();
       const { id, name, details, visibility } = guild;
+      const fresh = type === "GUILD_CREATE" && details.joinedAt !== undefined && Date.now() - details.joinedAt.getTime() < JOINED_MS;
       // A new session's GUILD_CREATE: role changes made while it was away may never come.
-      return installed(id, name, details).then(() => seen(visibility)).catch(onError).then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined));
+      return installed(id, name, details).then(() => seen(visibility)).catch(onError)
+        .then(() => (type === "GUILD_CREATE" ? rolesChanged(id, null) : undefined))
+        .then(() => (fresh && options.joined ? Promise.resolve(options.joined(id)).catch(onError) : undefined));
     }
     const run = async () => {
       switch (type) {

@@ -856,6 +856,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       claim: key => gatewayState.claim(`shared:${key}`),
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), bots: botMessages, dms, dmChat,
       ...(builderDm ? { builder: (message: RawMessage, via: BuilderVia) => builderDm!.receive(message, via) } : {}), ...(asks ? { asks } : {}),
+      // Bots bound to a server before camel was in it (their sync was skipped: Missing Access) get their commands now.
+      joined: async guild => {
+        const { created, updated, deleted, errors } = await registrar.syncGuild(guild);
+        console.log(JSON.stringify({ type: "guild_joined_sync", guild, created, updated, deleted, errors: errors.length }));
+      },
     });
     // Voice calls on the shared app go out on its shard for the server; the app's user is the same on every shard.
     let sharedUser: Promise<string> | undefined;

@@ -9,6 +9,7 @@ import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../sr
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
+import { JOINED_MS, gatewayHandler } from "../src/discord/gateway.ts";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -416,4 +417,31 @@ test("admin: bind, release, rename, rollback, unbind and remove keep Discord's c
   assert.deepEqual((await removeBot(admin, "mochi1")).map((r) => r.deleted), [["mochiko"]]);
   assert.deepEqual(names(), []);
   await assert.rejects(releaseBot(admin, "mochi1", roll), /unknown bot/);
+});
+
+test("a bot bound before camel joined its server gets its commands when camel joins (#514), not at every new session", async () => {
+  const d = new MemoryBotDirectory();
+  await d.upsertBot({ id: "mochi1", name: "mochi" });
+  await d.setManifest("mochi1", roll);
+  const registrar = new CommandRegistrar({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }), applicationId: APP, directory: d });
+  // camel isn't in the server yet: Discord refuses its guild commands there.
+  const answer = fake.handler;
+  let inGuild = false;
+  fake.handler = (r) => inGuild ? answer(r) : { status: 403, body: { code: 50001, message: "Missing Access" } };
+  const bound = await bindBot({ directory: d, registrar }, "mochi1", GUILD, []);
+  assert.ok(bound?.skipped);
+  assert.equal(registered.size, 0);
+  fake.requests.length = 0;
+
+  // Wired as the node wires it.
+  const handle = gatewayHandler({ directory: d, dispatch: () => {}, joined: guild => registrar.syncGuild(guild).then(() => {}) });
+  const guildCreate = (joinedAt: number) => handle("GUILD_CREATE", { id: GUILD, name: "Tavern", joined_at: new Date(joinedAt).toISOString() });
+  inGuild = true;
+  // A new session's GUILD_CREATE for a server camel joined long ago syncs nothing.
+  await guildCreate(Date.now() - 2 * JOINED_MS);
+  assert.equal(registered.size, 0);
+  assert.equal(fake.requests.filter(r => r.method === "GET").length, 0);
+  // camel was just added: the bot bound there before gets its command.
+  await guildCreate(Date.now() - 1000);
+  assert.deepEqual([...registered.values()].map(c => c.name), ["mochi"]);
 });
