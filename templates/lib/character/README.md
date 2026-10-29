@@ -1,0 +1,140 @@
+# AI character
+
+A character that lives in a server: it has a personality and a voice, talks with groups and with one person in DMs,
+remembers the people it talks with (and they can see and clear it), makes pictures when asked, keeps its chat channel
+going, and knows when to stay quiet. Who it is lives in one file, `persona.ts`; the rules around it (groups, memory,
+safety) are in `instructions.ts` and stay the same whoever it is. The spec is docs/templates/ai-character.md.
+
+## Who it answers (`listen.ts`, in this order)
+
+1. Other bots: never, unless `HEAR_BOTS` (then camel bots that talk to it). A message for another camel bot: never.
+2. **Quiet channels** (a setting): never, even when talked to.
+3. **Talked to**: its name or prefix first, an @mention, a reply to it, any DM. Answered, streamed as a reply.
+4. **Chat channels** (a setting): every message, except a reply to someone else or one mentioning another person.
+5. **Its name anywhere** (`NAME_ANYWHERE`): one `ctx.decide` says whether it's said *to* it (0.4). Talked about
+   instead ("mochi is so cute"): it reacts with `CHARACTER.emoji`, at most once per channel in 10 minutes.
+6. **Follow-ups** (`FOLLOW_UPS`): the person it answered in the last 3 minutes keeps talking (0.7).
+7. **Joining in** (`chime.ts`): rarely, by itself, in a lively conversation (below).
+
+Most messages stop after one query of its own (the conversation's row notes the line): three queries with core's two,
+no AI, no Discord call. An answered message costs about ten statements, one `ctx.decide` and one agent send.
+
+While a turn runs in a conversation, what comes for it waits (`character_pending`) and goes in one turn when that turn
+ends, answered together by name. When all 4 of the bot's turns are busy, a channel's message waits too (a 15-second
+`drain` timer and the next turn's end try again; after 2 minutes: "Sorry, I lost track…"); a DM is asked to send again.
+
+Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
+A crisis turn tells the character to step out of character, and the helpline line follows the answer (once per person
+an hour, where they wrote). "mochi, stop butting in" hushes the channel for a day: no join-ins or starters there.
+
+**Joining in** happens only with Joining in on, outside chat channels, where someone talked to it in the last day, at
+most once per channel per gap (60 minutes for Rarely, doubled after each one nobody answered, up to 8 hours), 6 a day
+per server (Rarely), in a lively conversation, on one roll in three, and when `ctx.decide` says it would be welcome and
+it isn't a sad moment or an argument. Its turn doesn't stream: the answer is posted unless it said `(skip)` or came
+more than 45 seconds (or 3 lines) late. Never during a raid.
+
+**Starting conversations** (`starter.ts`): every 3 hours a timer looks at the first chat channel. Quiet for 6 hours,
+10:00 to 21:00 in the server's time zone, people around (someone wrote in its channels in the last hour, or 5 online),
+and its last starter got an answer and none went out today: it says something there.
+
+**say()** (`say.ts`): the character tells a channel something in its own words, streamed, counted as a reply. Staff's
+`chat say`, the starter and welcome's seam use it. It answers sent, queued, quiet, resting or refused.
+
+## Commands
+
+- `memories` (anyone, also in an own app's DMs): their memories card. Forget one, Forget everything (asks first), Stop
+  remembering me / Remember me again, and in DMs Start our chat over. Every button acts on the clicker's own notes.
+- `chat restart`, `chat quiet for:`, `chat say what:`, `chat intro` (Manage Messages): start the channel's conversation
+  over (notes stay), keep it out of the channel's conversations for a while, have it say something, post its intro card
+  (Chat in DMs, What do you remember about me?).
+
+A bot of this module alone has them without the group (`/mochi restart`); with other modules, `/mochi chat restart`.
+
+## Settings (/settings → Character)
+
+Chat channels, Quiet channels, Joining in (Never, Rarely, Sometimes), Starts conversations, Content (Kid-friendly,
+Teen), Pictures, Memory, What it should know (server facts anyone may hear), Replies a day (800). The page also says
+how many times it answered today, how many people talked with it this week (and came back), and how many it keeps
+notes about. Turning Memory off stops saving and using notes at once; the notes go 30 days later.
+
+## Where to change what
+
+| They ask | Change |
+|---|---|
+| "Make it a pirate / my OC / a grumpy wizard" | `persona.ts` only: name, names, oneLine, personality, speech, 3-5 example lines, emoji, appearance, spoken. Tell them `chat restart` in busy channels for a clean start. |
+| "Answer every message in #chat" | Nothing in code: they pick it under /settings → Chat channels. |
+| "Talk in voice too" | Add the voice-character template (it re-exports `CHARACTER` and includes `SHARED_RULES`). |
+| "Only answer when @mentioned" | `config.ts`: `NAME_ANYWHERE = false`, `FOLLOW_UPS = false`, `JOIN_IN_DEFAULT = "off"`. A name that is a common word ("Sam") should have `NAME_ANYWHERE` off. |
+| "More (or less) chatty" | `config.ts`: `JOIN_IN_DEFAULT`, `JOIN_IN` (gaps, a day's cap, thresholds), `STARTER`; `settings.ts` for the starter's default. |
+| "Welcome new members as Mochi" | Compose welcome and set `WELCOMES = true`. |
+| "Several characters" | One bot per character (its own name and picture), with `HEAR_BOTS = true`. |
+| "Remember more" | `NOTE_LIMITS` (25 is the card's most). Days talked are already in its About line. |
+| "Post good morning every day" | The starter does this in its chat channel; or a daily `core.timers` timer in `index.ts` calling `say()`. |
+| "Speak only Spanish" | `persona.ts`: `language: "Spanish"`. |
+| "Know our rules and FAQ" | A few lines: What it should know. A lot: the help desk, with its tools in `EXTRA_TOOLS` and its line in `EXTRA_INSTRUCTIONS`. |
+| "NSFW / 18+" or "be my girlfriend" | Refuse, in two lines: it keeps content suitable for teens and doesn't romance the people it talks with. Offer a warmer persona. |
+
+Other places: the words it says, `copy.ts`; who answers and when, `listen.ts`; the turn's text, `turn.ts`; the limits
+(`PER_PERSON`, `PICTURE_CAPS`, `DAILY_REPLIES`, `TURN_LIMITS`, `FRESH_DAYS`), `config.ts`; `PICTURES`, `WEB`, `DM_CHAT`
+switch those off in code; the memories and intro cards, `cards.ts`; the decisions' thresholds, `DECIDE`.
+
+## Founder decisions (docs/templates/decisions.md), in `config.ts`
+
+- **#4, joining in**: `JOIN_IN_DEFAULT = "rarely"`, at most 6 a day per server (`JOIN_IN.rarely.perDay`).
+- **#11, franchise characters**: only when the owner asks for one by name. Set `FAN_MADE` to where it's from: it calls
+  itself fan-made and draws that world only as emoji art. Never make the character a real private person, and never a
+  picture of one (its instructions say so).
+- **Adult content**: out entirely. `CONTENT_LEVELS` has Kid-friendly and Teen, and nothing more.
+- **Reply cap**: `DAILY_REPLIES = 800` a day per server.
+- **The memories card** says "The bot's owner can see what the bot keeps." (`MEMORIES_OWNER_LINE`).
+
+## Tables (`store.ts`; `guild_id` "" for DMs)
+
+`character_convos` (a conversation: `c:<channel>` or `d:<user>`, its agent's state, last lines, follow-ups, join-ins,
+quiet and hush), `character_pending` (what waits for a turn), `character_people` (a person per place: days talked,
+memory off, today's counts), `character_notes`, `character_servers` (a server's day: replies, pictures, join-ins; the
+starter; Memory turned off), `character_turns` (who spoke in a turn, for the tools). Add a column with a new migration
+at the end of `MIGRATIONS`.
+
+**What it keeps, and for how long** (the hourly and daily sweep): a channel's last 6 lines for 15 minutes; waiting
+messages an hour; its last answer and who spoke in a turn a day; notes until the person clears them (or 30 days after
+the server turned Memory off, or a year after they last talked there). camelRun keeps a conversation's history until
+its fresh start after 30 days, a restart, or 30 days idle. The bot's owner can read the bot's database.
+
+## For other modules
+
+- `core.module("character")`: `notesAbout(guild, user)`, `serverNotes(guild)`, `memoryOn(guild, user)`, `persona`.
+- Bus requests it answers: `character:remember` `{ guild, user, name, text, from }` → `{ saved }`, and
+  `character:forget` `{ guild, user, contains?, from }` → how many. Same rules as its own tools.
+- `welcome:welcomed`, with `WELCOMES`: one line in its voice under welcome's card (not during a raid).
+- With the help desk: set its `CHAT_MODULE = true`; the help desk STOPs the help-channel questions it judged, before
+  the character (order 80) sees them. Its tools go in `EXTRA_TOOLS`.
+- voice-character's `persona.ts` is `export { CHARACTER } from "../character/persona.ts";` and its instructions
+  include `SHARED_RULES` from `instructions.ts`.
+
+It reads every message (`messageEvents` stays "all"): chat channels, its name anywhere, follow-ups, join-ins and
+"people are around" need them. It asks servers for nothing beyond reading and sending messages, reactions and commands.
+
+## Platform gaps
+
+- **Context size.** An agent can't set camelRun's `runLimits.contextTokens` yet (`CONTEXT_TOKENS` waits for it), so a
+  conversation also starts fresh after `FRESH_START_TURNS` (300) turns. Ask: `limits.contextTokens` on `AgentConfig`.
+- **Send errors have no code**: `converse.ts`'s `sendError` reads camel's words (budget, turns running, refused).
+- **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
+- **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
+- **`stream: true` into a camel-app DM from the DM's own agent event** is untested live (scenario 31).
+- **No help channels in the help desk's api**: a channel picked as both a help channel and a chat channel is answered
+  as a chat channel for what the help desk doesn't STOP. The Chat channels help says to keep them apart.
+- **The bot's own avatar isn't known to code**: the intro card is text only.
+
+## Notes
+
+- **Companion-chatbot laws (California SB 243): an open legal question, for counsel before a companion template is
+  pushed** (founder decision #13). Built here: it says it's an AI on its intro card, in its DM greeting and whenever
+  sincerely asked; a crisis check on every answered message steps it out of character and adds the 988 /
+  findahelpline.com line; no romance with or flirting with people, nothing sexual; it never nudges people to come back
+  (no proactive DMs); notes never hold ages, schools, addresses or full names; each crisis line is logged without its
+  content ("crisis line sent") so the platform can count them. Not settled: who the "operator" is (the bot's owner or
+  camelBots), where the crisis protocol is published, the yearly counts from July 2027, and the "may not suit minors"
+  notice. Those are the platform's, not this module's.
+- Teen allows romance only between story characters (founder question 6 in the spec's review, still open).
