@@ -5,7 +5,7 @@ import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutComponent, Layo
 import { channelMention, escapeMarkdown, fillTemplate, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
 import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
 import type { WelcomeSettings } from "./settings.ts";
-import { getState, listMenus } from "./store.ts";
+import { getState, listMenus, type State } from "./store.ts";
 import { shownName } from "./names.ts";
 
 export type Part = Exclude<LayoutComponent, LayoutContainer>;
@@ -55,8 +55,9 @@ export type Face = { id: string; name: string; avatar: string | null; hidden: bo
 /** A card, and its foot line without the greeters (Say hi adds them). */
 export type Drawn = { message: LayoutMessage; foot: string };
 
-export async function cardBase(ctx: Ctx, guild: string, settings: WelcomeSettings, server: ServerInfo): Promise<CardBase> {
-  const state = await getState(ctx, guild);
+/** `state`: the server's, when this event read it already. */
+export async function cardBase(ctx: Ctx, guild: string, settings: WelcomeSettings, server: ServerInfo, state?: State): Promise<CardBase> {
+  state ??= await getState(ctx, guild);
   const menus = (await listMenus(ctx, guild)).filter(menu => menu.roles.length).length;
   return { settings, server: { name: server.name, icon: server.icon }, notes: state.notes, rules: state.rules.length, menus };
 }

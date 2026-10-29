@@ -21,8 +21,6 @@ export const WELCOME_DM: boolean = false;
  * whole bot ping the roles its posts mention when the server lets anyone mention them. false: no setting, no flag.
  */
 export const PING_ROLE: boolean = true;
-/** Invite tracking ("invited by"): later scope. It would ask servers for Manage Server. */
-export const INVITES: boolean = false;
 /** In a raid (core.raid): one wave card a batch, naming and pinging nobody (true), or no card at all (false). */
 export const RAID_WAVE_CARDS: boolean = true;
 /** In a raid: join roles wait until it ends (true), so moderation's raid timeouts go first in the shared queue. */

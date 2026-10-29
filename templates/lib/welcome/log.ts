@@ -88,6 +88,6 @@ export async function welcomeByName(event: InteractionEvent, ctx: Ctx, core: Wel
     : !join ? "That was too long ago to change now."
     : join.left_at !== null ? "They left, so there's nobody to welcome now."
     : join.state !== "hidden" ? "They've been welcomed by name already." : "";
-  if (!refused && join) await welcome(ctx, core, guild, { id: user, name: join.name, avatar: join.avatar }, join.joined_at, true);
+  if (!refused && join) await welcome(ctx, core, guild, { id: user, name: join.name, avatar: join.avatar }, join.joined_at, { named: true });
   await ctx.reply(privately(refused || "Done. I welcomed them by name."));
 }

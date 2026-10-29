@@ -6,7 +6,7 @@ import type { Ctx, MemberEvent } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, formatNumber, timestamp, userMention, type Job } from "../core/index.ts";
 import { QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
-import { getJoin, getState, markLeft, saveJoin, setRoles, setState, takeHeldRoles, type Person } from "./store.ts";
+import { getJoin, getState, markLeft, saveJoin, setRoles, takeHeldRoles, writeState, type Person } from "./store.ts";
 import { takeOffCard, welcome, welcomeChannel } from "./batch.ts";
 import { BUSY, giveRoles } from "./roles.ts";
 import { howLong, joinedLine, logLine } from "./log.ts";
@@ -31,7 +31,7 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
   const back = before?.welcomed_at != null && now - before.welcomed_at < REJOIN_MS;
   const state = await getState(ctx, guild);
   // A join proves joins arrive: setup needn't ask Discord.
-  if (state.joins !== "yes") await setState(ctx, guild, { joins: "yes" });
+  if (state.joins !== "yes") await writeState(ctx, guild, state, { joins: "yes" });
   const when = welcomeWhen(settings.when, core.module("verification") !== null);
   await saveJoin(ctx, guild, person, now, back || when !== "join" ? "quiet" : "new");
   await joinRoles(ctx, core, guild, settings, person.id, state.batchDue !== null);
@@ -40,7 +40,7 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
     await logLine(ctx, core, guild, settings, "back", person.id, `📥 ${userMention(person.id)} came back.${left} No second welcome.`);
     return;
   }
-  const number = when === "join" ? await welcome(ctx, core, guild, person, now) : null;
+  const number = when === "join" ? await welcome(ctx, core, guild, person, now, { join: before }) : null;
   if (WELCOME_DM && settings.dm) await welcomeDm(ctx, core, guild, settings, person);
   const { kind, line } = joinedLine(person.id, number);
   await logLine(ctx, core, guild, settings, kind, person.id, line);
@@ -85,8 +85,10 @@ export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore
   if (quick && join?.card_id) await takeOffCard(ctx, core, guild, user, join.card_id);
   const settings = await core.settings(guild);
   const state = await getState(ctx, guild);
-  const count = Math.max(0, state.count - 1);
-  if (state.count) await setState(ctx, guild, { count });
+  // The steady count goes down for someone it counted (on a card, or here from before), not for someone still waiting.
+  const counted = join === null || (join.state !== "waiting" && join.state !== "quiet");
+  const count = Math.max(0, state.count - (counted ? 1 : 0));
+  if (count !== state.count) await writeState(ctx, guild, state, { count });
   const name = shownName(event.user.name);
   const quiet = state.waveUntil > now || (await core.raid.get(guild)) !== null;
   if (settings.goodbye && !quick && !quiet && join?.state !== "hidden") {

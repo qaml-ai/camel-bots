@@ -129,8 +129,12 @@ export async function getState(ctx: Ctx, guild: string): Promise<State & { waiti
 
 /** Change some of the server's state (read, changed, written whole): the state after. */
 export async function setState(ctx: Ctx, guild: string, change: Partial<State>): Promise<State> {
-  const { waiting: _, ...state } = await getState(ctx, guild);
-  const next = { ...state, ...change };
+  return writeState(ctx, guild, await getState(ctx, guild), change);
+}
+
+/** Write the server's state as this event read it (`state`), with `change`: the state after. */
+export async function writeState(ctx: Ctx, guild: string, state: State & { waiting?: number }, change: Partial<State> = {}): Promise<State> {
+  const { waiting: _, ...next } = { ...state, ...change };
   await ctx.sql.exec("insert into welcome_state (guild_id, data) values (?, ?) on conflict (guild_id) do update set data = excluded.data", guild, JSON.stringify(next));
   return next;
 }

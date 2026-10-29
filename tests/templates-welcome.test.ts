@@ -229,6 +229,7 @@ test("a join: the card in the system channel (1), apps get their roles only (2),
     assert.match(text, /-# You're member #301\./);
     assert.deepEqual(roleCalls(first), [], "no role");
     assert.equal(called(first, "dm").length, 0, "no DM");
+    console.log(JSON.stringify({ queriesPerJoin: { quietSpell: first.sql.length, discordCalls: first.calls.map(call => call.method) } }));
 
     // 2: an app joining gets the roles for bots, and no card.
     setWelcome(rig, { botRoles: [IDS.roleC] });
@@ -317,8 +318,9 @@ test("the batch: never pushed back (6), group cards (7), wave cards (8, 9), one 
     assert.deepEqual(sent(waits, WELCOME), []);
     const due = timerDue(rig, "flush")!;
     assert.ok(Math.abs(due - (Date.now() + 40_000)) < 3_000, String(due - Date.now()));
-    await join(rig, eve);
+    const second = await join(rig, eve);
     assert.equal(timerDue(rig, "flush"), due);
+    console.log(JSON.stringify({ queriesPerJoin: { whileABatchWaits: second.sql.length } }));
     const pair = sent(await fire(rig, "flush"), WELCOME);
     assert.equal(pair.length, 1);
     assert.match(textOf(pair[0]), /## Welcome, everyone!\nHi <@300000000000000104> and <@300000000000000105>, make yourself at home/);

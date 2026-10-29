@@ -2,8 +2,8 @@
 // Agreeing belongs to whatever lets people in: verification when it's in the bot (its check is the agreement, and its
 // card carries this Rules button), else welcome's I agree, which can give a role and, when Welcome them waits for the
 // rules or joins don't reach the bot, welcomes anyone who joined in the last week (never a regular).
-import type { Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
-import { fillTemplate, fitText, privately, roleMention } from "../core/index.ts";
+import type { Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
+import { escapeMarkdown, fillTemplate, fitText, privately, roleMention } from "../core/index.ts";
 import { COMMON_RULES, COPY, MAX_RULES, REJOIN_MS, RULE_MAX } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
 import { getJoin, getState, listMenus, setState } from "./store.ts";
@@ -36,7 +36,7 @@ export async function showRules(event: InteractionEvent, ctx: Ctx, core: Welcome
   const foot = core.module("verification") ? COPY.agreeVerify : !agree ? ""
     : settings.agreeRole ? fillTemplate(COPY.agreeGives, { role: roleMention(settings.agreeRole) }) : COPY.agreeRead;
   await ctx.reply(box([
-    text(`## ${fillTemplate(COPY.rulesTitle, { server: server.name })}\n${numbered(rules)}`),
+    text(`## ${fillTemplate(COPY.rulesTitle, { server: escapeMarkdown(server.name) })}\n${numbered(rules)}`),
     agree && row(button("welcome:agree", COPY.agree, { emoji: "✅", style: "success" })), foot ? text(`-# ${foot}`) : null,
   ], true));
 }
@@ -74,8 +74,13 @@ async function giveAgreeRole(ctx: Ctx, core: WelcomeCore, guild: string, user: s
     await core.queue.add(guild, "role", [{ user, role }], "moderation");
     return COPY.agreedQueued;
   }
-  await core.problem(guild, "rules", outcome === "gone" ? `The role for agreeing to the rules was deleted. Pick another with /${core.command("setup")}.`
-    : `I couldn't give ${roleMention(role)} to someone who agreed to the rules. Make sure I have Manage Roles, and move my role above it in Server Settings > Roles.`);
+  if (outcome === "gone") {
+    // A deleted role is cleared, so the next people aren't told they'll get it.
+    await core.setSetting(guild, "agreeRole", null);
+    await core.problem(guild, "rules", `The role for agreeing to the rules was deleted. Pick another with /${core.command("setup")}.`);
+  } else {
+    await core.problem(guild, "rules", `I couldn't give ${roleMention(role)} to someone who agreed to the rules. Make sure I have Manage Roles, and move my role above it in Server Settings > Roles.`);
+  }
   return fillTemplate(COPY.agreedRefused, { role: roleMention(role) });
 }
 

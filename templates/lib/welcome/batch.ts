@@ -7,7 +7,7 @@ import type { Ctx, ServerInfo } from "camel-bots";
 import { fillTemplate, formatNumber, userMention } from "../core/index.ts";
 import { BATCH_BY_SIZE, GATHER_MS, RAID_WAVE_CARDS, REJOIN_MS, WAVE_LINE, WAVE_QUIET_MS } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
-import { cardPeople, getCard, getJoin, getState, markWelcomed, saveCard, setCardOf, setState, setWaiting, waitingPeople, type Join, type Person } from "./store.ts";
+import { cardPeople, getCard, getJoin, getState, markWelcomed, saveCard, setCardOf, setWaiting, waitingPeople, writeState, type Join, type Person, type State } from "./store.ts";
 import { cardBase, footText, groupCard, singleCard, waveCard, withFoot, type Face } from "./cards.ts";
 import { hiddenNames } from "./names.ts";
 import { logLine } from "./log.ts";
@@ -18,33 +18,39 @@ export const batchMs = (count: number) => (BATCH_BY_SIZE.find(([below]) => count
 /** Where welcome cards go: the setting, else the server's system channel (where Discord posts joins). */
 export const welcomeChannel = (settings: WelcomeSettings, server: ServerInfo) => settings.channel ?? server.systemChannel;
 
+/** What a caller of welcome may have read already in this event, so it isn't read twice. */
+export type Known = { named?: boolean; join?: Join | null; state?: State & { waiting: number } };
+
 /**
  * Welcome someone: now in a quiet spell, else in the batch. Nothing for someone welcomed in the last week, unless
  * `named` (staff's Welcome them by name: their name isn't checked again). The member number their card shows, as
  * near as is known (null before any card).
  */
-export async function welcome(ctx: Ctx, core: WelcomeCore, guild: string, person: Person, joinedAt: number, named = false): Promise<number | null> {
+export async function welcome(ctx: Ctx, core: WelcomeCore, guild: string, person: Person, joinedAt: number, known: Known = {}): Promise<number | null> {
   const now = Date.now();
-  const join = await getJoin(ctx, guild, person.id);
-  if (!named && join?.welcomed_at && now - join.welcomed_at < REJOIN_MS) return null;
-  const { waiting, ...state } = await getState(ctx, guild);
-  await setWaiting(ctx, guild, person, join?.joined_at ?? joinedAt, named);
+  const join = known.join !== undefined ? known.join : await getJoin(ctx, guild, person.id);
+  if (!known.named && join?.welcomed_at && now - join.welcomed_at < REJOIN_MS) return null;
+  const state = known.state ?? (await getState(ctx, guild));
+  await setWaiting(ctx, guild, person, join?.joined_at ?? joinedAt, known.named === true);
   if (state.batchDue === null && now - state.lastCard >= batchMs(state.count) && state.waveUntil <= now && !(await core.raid.get(guild))) {
-    return flush(ctx, core, guild);
+    return flush(ctx, core, guild, { ...state, waiting: state.waiting + 1 });
   }
   if (state.batchDue === null) {
     const due = Math.max(state.lastCard + batchMs(state.count), now + GATHER_MS);
-    await setState(ctx, guild, { batchDue: due });
+    await writeState(ctx, guild, state, { batchDue: due });
     await core.timers.set({ guild, kind: "flush", key: guild, when: new Date(due) });
   }
-  return state.count ? state.count + waiting + 1 : null;
+  return state.count ? state.count + state.waiting + 1 : null;
 }
 
-/** The batch is due (its `flush` timer, or a quiet spell's join): one card for everyone waiting. Safe to run twice. */
-export async function flush(ctx: Ctx, core: WelcomeCore, guild: string): Promise<number | null> {
-  const { waiting: n, ...state } = await getState(ctx, guild);
+/**
+ * The batch is due (its `flush` timer, or a quiet spell's join, which passes the state it read): one card for everyone
+ * waiting. Safe to run twice.
+ */
+export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: State & { waiting: number }): Promise<number | null> {
+  const { waiting: n, ...state } = read ?? (await getState(ctx, guild));
   if (!n) {
-    if (state.batchDue !== null) await setState(ctx, guild, { batchDue: null });
+    if (state.batchDue !== null) await writeState(ctx, guild, state, { batchDue: null });
     return null;
   }
   const settings = await core.settings(guild);
@@ -57,11 +63,11 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string): Promise
   const count = Math.max(server.members, state.count) + n;
   if (!channel || (raid && !RAID_WAVE_CARDS)) {
     await markWelcomed(ctx, guild, now, []);
-    await setState(ctx, guild, { batchDue: null });
+    await writeState(ctx, guild, state, { batchDue: null });
     if (!channel) await core.problem(guild, "welcome", `There's no welcome channel. Pick one with /${core.command("setup")}.`);
     return null;
   }
-  const base = await cardBase(ctx, guild, settings, server);
+  const base = await cardBase(ctx, guild, settings, server, state);
   const people = wave ? [] : await waitingPeople(ctx, guild, WAVE_LINE);
   const hidden = settings.checkNames ? await hiddenNames(ctx, people.map(join => ({ name: join.name, named: join.named === 1 }))) : [];
   const faces = people.map((join, index): Face => ({ ...faceOf(join), hidden: hidden[index] === true }));
@@ -75,11 +81,11 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string): Promise
     // so nobody gets a late card, and the next join tries at once (and post() stops after 3 refusals).
     const busy = posted.problem === "busy";
     if (busy) await setCardOf(ctx, guild, now, null);
-    await setState(ctx, guild, busy ? { batchDue: now + 30_000 } : { batchDue: null, postProblem: posted.text });
+    await writeState(ctx, guild, state, busy ? { batchDue: now + 30_000 } : { batchDue: null, postProblem: posted.text });
     if (busy) await core.timers.set({ guild, kind: "flush", key: guild, when: 30_000 });
     return null;
   }
-  await setState(ctx, guild, {
+  await writeState(ctx, guild, state, {
     count, lastCard: now, batchDue: null, postProblem: null,
     ...(n >= WAVE_LINE ? { waveUntil: now + WAVE_QUIET_MS } : {}), ...(wave ? { lastWave: { at: now, n } } : {}),
   });
