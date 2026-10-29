@@ -958,3 +958,20 @@ test("46b: Ping me for urgent cards: staff join the list (the owner is on it to 
     assert.equal(replyText(await rig.click("moderation:pingstop", { user: ADA })), "You won't be pinged for urgent cards anymore.");
   } finally { rig.close(); }
 });
+
+test("decision 2's other way (MINORS_DELETE_AT_ONCE false): timed out at once, the message left up 10 minutes for staff to report, then deleted", { skip, timeout: 60_000 }, async () => {
+  const { files } = await assembleTemplate(["moderation"]);
+  const config = files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;");
+  const rig = await rigWith({ ...files, "lib/moderation/config.ts": config });
+  try {
+    decideWith(rig, { minors: 0.97 });
+    const run = await message(rig, "something about a kid that's really wrong", { user: CY });
+    assert.deepEqual(deletedIds(run), [], "left up for staff to report");
+    assert.deepEqual(calls(run, "timeout").map(call => call.args[2]), [86_400]);
+    const card = cards(run)[0]!;
+    assert.match(card.embeds?.[0]?.description ?? "", /The message stays up for 10 minutes so you can report it/);
+    assert.ok(components(card).some(found => found.label === "Delete it"));
+    const later = all(await fireTimers(rig, "minors"));
+    assert.equal(deletedIds(later).length, 1, "deleted 10 minutes later");
+  } finally { rig.close(); }
+});

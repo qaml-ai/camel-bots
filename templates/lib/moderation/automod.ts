@@ -175,7 +175,7 @@ const judging = (message: Caught, rules: Rule[]): Judging => ({ id: message.id, 
 async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, items: Judging[]): Promise<Awaited<ReturnType<typeof judge>> | null> {
   try {
     const judged = await judge(ctx, server, items);
-    await aiAnswered(ctx, server);
+    if (await aiAnswered(ctx, server)) await core.problem(server.guild, "ai-trouble", null);
     return judged;
   } catch (error) {
     const why = await aiFailed(ctx, core, server, error);

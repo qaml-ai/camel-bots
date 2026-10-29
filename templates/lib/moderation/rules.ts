@@ -77,6 +77,7 @@ async function rulePage(ctx: Ctx, server: Server, rule: Rule, notice?: string): 
   rows.push({ type: "row", components: [{ type: "roleSelect", customId: id("skiproles", rule.id), placeholder: "Roles this rule skips", min: 0, max: 10, defaults: rule.skipRoles }] });
   rows.push({ type: "row", components: [{ type: "channelSelect", customId: id("skipch", rule.id), placeholder: "Channels this rule skips", min: 0, max: 10, defaults: rule.skipChannels, channelTypes: ["text", "announcement", "forum", "voice"] }] });
   rows.push({ type: "row", components: [{ type: "channelSelect", customId: id("only", rule.id), placeholder: "Only in some channels (empty: everywhere)", min: 0, max: 10, defaults: rule.onlyChannels, channelTypes: ["text", "announcement", "forum", "voice"] }] });
+  if (rule.examples.length) rows.push({ type: "row", components: [{ type: "select", customId: id("forgetone", rule.id), placeholder: "Forget an example…", options: rule.examples.map((example, index) => ({ label: fitText(example.text || "…", 100), value: String(index), description: fitText(`From ${example.byName}'s undo`, 100) })) }] });
   rows.push({ type: "row", components: [
     button(id("free", rule.id), `First time forgiven: ${rule.firstFree ? "on" : "off"}`),
     ...(rule.examples.length || rule.nudge ? [button(id("forget", rule.id), "Forget what it learned")] : []),
@@ -142,6 +143,7 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   else if (what === "only") await saveRule(ctx, server, rule.id, { onlyChannels: value.slice(0, 10) });
   else if (what === "free") await saveRule(ctx, server, rule.id, { firstFree: !rule.firstFree });
   else if (what === "forget") await saveRule(ctx, server, rule.id, { nudge: 0, examples: [] });
+  else if (what === "forgetone") await saveRule(ctx, server, rule.id, { examples: rule.examples.filter((_, index) => String(index) !== value[0]) });
   else if (what === "words") {
     const name = (event.fields?.name ?? "").trim(), meaning = (event.fields?.meaning ?? "").trim();
     const response = event.selected?.response?.[0] as Response | undefined;

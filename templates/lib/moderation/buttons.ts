@@ -130,7 +130,7 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
     const done = await undo(ctx, core, server, settings, c, by, { learns: true, merged: action === "undo" });
     if (!done) return already;
     await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(by.id), Date.now(), done.back, done.learned));
-    const text = [CARD.undoneBy("you", Date.now(), done.back, done.learned), ...done.lost].join("\n");
+    const text = [CARD.undoneBy("you", Date.now(), done.back, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");
     const allow = c.rule_id === "words" ? "Allow this word" : c.rule_id === "links" || c.rule_id === "invites" ? "Allow this site" : null;
     return { ...privately(text), ...(allow ? { components: [{ type: "row" as const, components: [{ type: "button" as const, customId: `moderation:allow:${c.case_id}`, label: allow, style: "secondary" as const }] }] } : {}) };
   }
@@ -147,6 +147,14 @@ async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, serv
   const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
   await markCard(ctx, c, CARD.handled.removed, `${handled} ${done.done.join(" ")}`);
   return privately(done.done.join(" ") || "Removed.");
+}
+
+/** A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless staff did. */
+export async function deleteHeld(ctx: Ctx, server: Server, caseId: number): Promise<void> {
+  const c = await getCase(ctx, server.guild, caseId);
+  if (!c || c.status !== "open") return;
+  await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Protect minors", null, c.case_id), "scam");
+  await markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
 }
 
 /** Send them support (a safety card): one kind DM, never naming who asked; a second press says who did. */

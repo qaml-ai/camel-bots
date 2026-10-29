@@ -120,21 +120,24 @@ export async function aiFailed(ctx: Ctx, core: ModCore, server: Server, error: u
     await saveRow(ctx, "", "ai_paused_until", nextMidnight());
     return "budget";
   }
-  const failures = rowOf<number>(server.bot, "ai_failures", 0) + 1;
+  const failures = Math.max(0, rowOf<number>(server.bot, "ai_failures", 0)) + 1;
   server.bot.set("ai_failures", failures);
   await saveRow(ctx, "", "ai_failures", failures);
   if (failures < AI_TROUBLE.failures) return "failed";
   server.bot.set("ai_paused_until", Date.now() + AI_TROUBLE.pauseMs);
   await saveRow(ctx, "", "ai_paused_until", Date.now() + AI_TROUBLE.pauseMs);
-  await saveRow(ctx, "", "ai_failures", 0);
+  // -1: no failures since, and the trouble's problem still shown (it goes with the next answer).
+  await saveRow(ctx, "", "ai_failures", -1);
   return "trouble";
 }
 
-/** A call answered: the failures in a row start over (a write only when there were some). */
-export async function aiAnswered(ctx: Ctx, server: Server): Promise<void> {
-  if (rowOf<number>(server.bot, "ai_failures", 0) === 0) return;
+/** A call answered: the failures in a row start over (a write only when there were some). True after a rest for trouble. */
+export async function aiAnswered(ctx: Ctx, server: Server): Promise<boolean> {
+  const failures = rowOf<number>(server.bot, "ai_failures", 0);
+  if (failures === 0) return false;
   server.bot.set("ai_failures", 0);
   await saveRow(ctx, "", "ai_failures", 0);
+  return failures < 0;
 }
 
 /** The hourly sweep: today's estimated spend, from the cache rows since the last tally; a server past its own cap pauses. */
