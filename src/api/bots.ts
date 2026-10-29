@@ -48,7 +48,7 @@ import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -179,7 +179,7 @@ export interface BotsDeps {
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
   /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
-  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice">;
+  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice" | "forgetRecordings">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
 }
@@ -889,6 +889,8 @@ export class Bots {
     await this.deps.dispatcher.destroy(bot);
     await this.deps.dispatcher.destroy(previewStore(bot, previewGeneration));
     await this.deps.previewFiles?.drop(bot);
+    // Its voice recordings, at camelRun (their audio) and here.
+    await this.deps.voice?.forgetRecordings(bot);
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
     // What its events held (src/ops/heal.ts), kept 3 days for a fix: there's nothing to fix now.
     await this.deps.db.query("delete from bot_event_payloads where bot = $1", [bot]);

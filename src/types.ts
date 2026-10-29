@@ -52,9 +52,13 @@ export interface Attachment {
   voice?: { seconds: number };
 }
 
-/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's own). */
+/**
+ * Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's
+ * own), or an event's file's bytes (`data`: a voice recording's).
+ */
 export interface AudioInput {
-  url: string;
+  url?: string;
+  data?: Uint8Array;
   name?: string;
   contentType?: string;
   /** Its length when Discord gave one (a voice message's): the cost is checked against the budget first. */
@@ -288,6 +292,39 @@ export interface SpeechEvent extends Omit<EventBase, "guild"> {
   startedAt?: number;
 }
 
+/**
+ * A recording of a voice call (ctx.voice.record, the manifest's `recordVoice`; src/app/voice.ts): its Ogg Opus files,
+ * kept by camelRun until `expiresAt` (RECORDING.retentionDays), each the event's file (its `handle`) where the code got it.
+ */
+export interface VoiceRecording {
+  id: string;
+  guild: Snowflake;
+  /** The voice channel recorded. */
+  channel: Snowflake;
+  /** mixed: one file, everyone mixed; speakers: a file each, the bot's own speech among them. */
+  tracks: "mixed" | "speakers";
+  seconds: number;
+  /** stopped: ctx.voice.record.stop (or a new version without recordVoice); maxMinutes, maxSize: its limits; callEnded: the bot left the call. */
+  endedBy: "stopped" | "maxMinutes" | "maxSize" | "callEnded";
+  startedAt: number;
+  /** When camelRun deletes its files (epoch ms). */
+  expiresAt: number;
+  files: RecordingFile[];
+}
+/** One of a recording's files: Ogg Opus. `speaker`: whose track (tracks speakers; the bot's own id for its speech). */
+export interface RecordingFile { name: string; contentType: "audio/ogg"; size: number; seconds: number; speaker?: Snowflake; handle?: string; error?: string }
+
+/**
+ * A recording the bot started ended without its code stopping it (its limits, or the call ended): its files, for the
+ * `recording` handler (the manifest's `recordVoice`). One stopped by ctx.voice.record.stop is that call's answer instead.
+ */
+export interface RecordingEvent extends Omit<EventBase, "user" | "guild"> {
+  kind: "recording";
+  guild: Snowflake;
+  user: null;
+  recording: VoiceRecording;
+}
+
 /** What an audit log entry did, by Discord's action type (AUDIT_ACTIONS); "other" for the rest (its `type` says which). */
 export type AuditAction =
   | "serverUpdate" | "channelCreate" | "channelUpdate" | "channelDelete" | "permissionCreate" | "permissionUpdate" | "permissionDelete"
@@ -372,7 +409,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -382,13 +419,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence",
+  authorized: "authorized", presence: "presence", recording: "recording",
 };
 
 /**
@@ -661,6 +698,17 @@ export interface BotHost {
     stop(guild: Snowflake | null): Promise<{ stopped: boolean }>;
     /** The calls the bot is in now. */
     list(): Promise<Array<{ guild: Snowflake; channel: Snowflake; speaks: boolean; since: number }>>;
+    /**
+     * Recording its call (the manifest's `recordVoice`): `guild` the event's, or the bot's only call, when null. The
+     * files' bytes are fetched by name (`file`), into the event's files. Absent where recording is off.
+     */
+    record?: {
+      start(guild: Snowflake | null, options?: unknown): Promise<{ id: string; guild: Snowflake; channel: Snowflake; tracks: "mixed" | "speakers"; maxMinutes: number }>;
+      stop(guild: Snowflake | null): Promise<VoiceRecording>;
+      get(id: string): Promise<VoiceRecording>;
+      delete(id: string): Promise<{ deleted: boolean }>;
+      file(id: string, name: string): Promise<Uint8Array>;
+    };
   };
   agent: {
     send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
@@ -1055,6 +1103,12 @@ export interface BotManifest {
    * bot's persona, asking its first agent for anything beyond talk. Its servers are asked for Speak too.
    */
   speak?: boolean;
+  /**
+   * With `listen`: it records the calls it is in when its code asks (ctx.voice.record): camel posts in the voice
+   * channel's chat when a recording starts and stops, and to people who join while it records. The owner sees it when
+   * publishing.
+   */
+  recordVoice?: boolean;
   /**
    * Removed with realtime voice: refused when a version is saved (src/runtime/voice-removed.ts), ignored in a version
    * released before.

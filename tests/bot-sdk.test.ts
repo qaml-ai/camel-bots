@@ -37,6 +37,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"voice">, Sdk.VoiceEvent>,
       Same<Visible<"boost">, Sdk.BoostEvent>,
       Same<Visible<"audit">, Sdk.AuditEvent>,
+      Same<Visible<"recording">, Sdk.RecordingEvent>,
+      Same<Host.VoiceRecording, Awaited<ReturnType<Sdk.Ctx["voice"]["record"]["stop"]>>>,
       Same<Host.AuditEntry, Sdk.AuditEntry>,
       Same<Host.ServerInfo, Awaited<ReturnType<Sdk.Ctx["discord"]["getServer"]>>>,
       Same<Host.Invite[], Awaited<ReturnType<Sdk.Ctx["discord"]["listInvites"]>>>,
@@ -74,7 +76,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
@@ -90,6 +92,23 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
   const problems = ts.getPreEmitDiagnostics(program).filter(diagnostic => diagnostic.file?.fileName === probe)
     .map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
   assert.deepEqual(problems, []);
+});
+
+test("a recorder bot typechecks: its recording's files attach, transcribe and go to ctx.ai as they are", async () => {
+  const source = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { listen: true, recordVoice: true, commands: [{ name: "stop", description: "Stop recording" }] } satisfies Manifest;
+    export default {
+      async command(event, ctx) {
+        await ctx.voice.record.start({ tracks: "speakers", maxMinutes: 30 });
+        const rec = await ctx.voice.record.stop();
+        const { text } = await ctx.transcribe(rec.files[0]!);
+        await ctx.ai({ prompt: "Summarize", audio: rec.files });
+        await ctx.reply({ content: text, files: rec.files });
+      },
+      async recording(event, ctx) { await ctx.reply({ content: event.recording.endedBy, files: event.recording.files }); },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
 });
 
 test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", async () => {

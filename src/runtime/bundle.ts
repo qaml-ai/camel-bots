@@ -99,6 +99,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   voice: z.boolean().optional(),
   boosts: z.boolean().optional(),
   listen: z.boolean().optional(),
+  recordVoice: z.boolean().optional(),
   speak: z.boolean().optional(),
   voiceReplies: z.enum(["both", "speak", "text"]).optional(),
   voiceCharacter: VoiceCharacterSchema.optional(),
@@ -206,7 +207,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   // calls, where a voice model does the talking): one alone is fine.
   // And `authorized` (ctx.discord.addToServer can run from a command too, so `joinServers` alone is fine), and
   // `presence` (getPresence reads without it).
-  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"], ["presence", "presence"]] as const) {
+  for (const [handler, flag] of [["member", "members"], ["audit", "audit"], ["speech", "listen"], ["authorized", "joinServers"], ["presence", "presence"], ["recording", "recordVoice"]] as const) {
     if (handlers.includes(handler) && manifest.data[flag] !== true) paired.push(`the ${handler} handler needs \`${flag}: true\` in the manifest`);
   }
   // Edits and deletes likewise: `edits` with either handler, or neither.
@@ -219,11 +220,14 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   for (const key of ["voiceReplies", "speechEvents", "followUpSeconds"] as const) {
     if (manifest.data[key] !== undefined) paired.push(`manifest.${key} was removed: ${REALTIME_ONLY}. Delete \`${key}\``);
   }
-  // Listening only, what is heard goes nowhere but its speech handler; talking, the voice model answers.
-  if (manifest.data.listen === true && manifest.data.speak !== true && !handlers.includes("speech")) paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model)");
+  // Listening only, what is heard goes nowhere but its speech handler (or its recordings); talking, the voice model answers.
+  if (manifest.data.listen === true && manifest.data.speak !== true && manifest.data.recordVoice !== true && !handlers.includes("speech")) {
+    paired.push("manifest.listen: true needs a speech handler (or `speak: true`, to talk through its voice model, or `recordVoice: true`, to record the call)");
+  }
   if (manifest.data.speak === true && manifest.data.listen !== true) paired.push("manifest.speak: true needs `listen: true` (a bot talks in a call it joined)");
   if (manifest.data.autoJoin !== undefined && manifest.data.listen !== true) paired.push("manifest.autoJoin needs `listen: true` (it is about joining voice calls)");
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
+  if (manifest.data.recordVoice === true && manifest.data.listen !== true) paired.push("manifest.recordVoice: true needs `listen: true` (it records the calls it joins)");
   // Bots' messages reach only the message handler.
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
   // So do people's DMs with the shared app.

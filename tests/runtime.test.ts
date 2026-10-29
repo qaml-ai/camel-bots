@@ -47,6 +47,10 @@ const events = {
     presence: { status: "online", customStatus: "gg", activities: [{ type: "custom", name: "Custom Status", state: "gg" }] }, before: { status: "offline", customStatus: null, activities: [] },
   },
   authorized: { bot: "b1", at: 0, kind: "authorized", guild: null, channel: null, user: { id: "u2", name: "bo" }, scopes: ["identify", "guilds.join"], data: "g1" },
+  recording: {
+    bot: "b1", at: 0, kind: "recording", guild: "g1", channel: "v1", user: null,
+    recording: { id: "vr_1", guild: "g1", channel: "v1", tracks: "mixed", seconds: 60, endedBy: "callEnded", startedAt: 0, expiresAt: 1, files: [{ name: "recording.ogg", contentType: "audio/ogg", size: 3, seconds: 60 }] },
+  },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -619,6 +623,55 @@ test("a speech event (a transcript) reaches the speech handler; ctx.voice joins,
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.listen: true needs a speech handler \(or `speak: true`/);
   assert.equal((await version("export const manifest = { listen: true, speak: true }; export default { command() {} };")).manifest.speak, true);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { speak: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.speak: true needs `listen: true`/);
+  // Recording: recordVoice needs listen, and is reason enough to listen; the recording handler needs recordVoice.
+  assert.equal((await version("export const manifest = { listen: true, recordVoice: true }; export default { command() {} };")).manifest.recordVoice, true);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { recordVoice: true }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.recordVoice: true needs `listen: true`/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { listen: true, speak: true }; export default { recording() {} };" }, "bot.ts", { pool }), /the recording handler needs `recordVoice: true` in the manifest/);
+});
+
+test("a recording's files are its event's (attach, transcribe), fetched before the handler runs; ctx.voice.record reaches the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { listen: true, recordVoice: true };
+    export default {
+      async recording(event, ctx) {
+        const [file] = event.recording.files;
+        const heard = await ctx.transcribe(file, { language: "en" });
+        await ctx.reply({ content: heard.text, files: event.recording.files });
+        const started = await ctx.voice.record.start({ tracks: "speakers", maxMinutes: 5 });
+        const again = await ctx.voice.record.get(event.recording.id);
+        await ctx.discord.send("c1", { content: started.id + " " + again.files.map(f => f.handle ? "attached" : f.error).join(","), files: again.files });
+        await ctx.voice.record.delete(event.recording.id);
+      },
+    };`);
+  const { host, calls } = fakeHost();
+  const bytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53]);
+  const recording = events.recording.recording;
+  const voice: NonNullable<BotHost["voice"]> = {
+    join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
+    record: {
+      start: async (guild, options) => (calls.push(["record_start", guild, options]), { id: "vr_2", guild: "g1", channel: "v1", tracks: "speakers", maxMinutes: 5 }),
+      stop: async () => recording,
+      get: async id => (calls.push(["record_get", id]), recording),
+      delete: async id => (calls.push(["record_delete", id]), { deleted: true }),
+      file: async (id, name) => (calls.push(["record_file", id, name]), bytes),
+    },
+  };
+  const outcome = await run(bot, events.recording, { ...host, voice, transcribe: async (audio, options) => (calls.push(["transcribe", audio, options]), { text: "hello there", language: "en", seconds: 60 }) });
+  assert.equal(outcome.ok, true, outcome.error);
+  const reply = calls.find(call => call[0] === "reply") as [string, string, { content: string; files: Array<{ name: string; data: Uint8Array }> }];
+  assert.equal(reply[2].content, "hello there");
+  assert.deepEqual(reply[2].files.map(file => [file.name, [...file.data]]), [["recording.ogg", [...bytes]]]);
+  const transcribed = calls.find(call => call[0] === "transcribe")!;
+  assert.deepEqual(transcribed[1], { data: bytes, name: "recording.ogg", contentType: "audio/ogg", seconds: 60 }, "the file's bytes, not a URL");
+  assert.deepEqual(calls.filter(call => String(call[0]).startsWith("record_")).map(call => call.slice(0, 2)), [["record_file", "vr_1"], ["record_start", null], ["record_get", "vr_1"], ["record_file", "vr_1"], ["record_delete", "vr_1"]]);
+  assert.deepEqual(calls.find(call => call[0] === "record_start")![2], { tracks: "speakers", maxMinutes: 5 });
+  const sent = calls.find(call => call[0] === "send") as [string, string, { content: string }];
+  assert.equal(sent[2].content, "vr_2 attached");
+  // Where recording is off, ctx.voice.record says so.
+  const { record: _record, ...without } = voice;
+  const off = await run(bot, events.recording, { ...fakeHost().host, voice: without });
+  assert.equal(off.ok, false);
+  assert.match(off.error ?? "", /the attachment is a recording's file that wasn't fetched: Recording voice calls isn't available here/);
 });
 
 test("any channel's settings, edits, locks, copies and deletes reach the host (manageChannels)", { skip, timeout: 30_000 }, async () => {

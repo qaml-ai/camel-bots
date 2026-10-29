@@ -59,6 +59,7 @@ const CAPABILITY = {
   invites: "read its servers' invites and how often they were used (its servers are asked for Manage Server)",
   listen: "join voice calls with its /join and hear what people say there, as text (camel posts in the channel that it is transcribing; its servers are asked for Connect)",
   speak: "talk in the voice channels it joins, in a synthetic voice (camel posts there that it may speak; its servers are asked for Speak)",
+  recordVoice: "record the voice calls it is in, as audio, when its code asks (camel posts in the channel when it starts and stops, and to people who join; asking the people recorded for consent is yours to do)",
   joinServers: "ask people to authorize its own app, and add those who did to its servers (its servers are asked for Create Invite)",
   mentionEveryone: "ping @everyone and @here in its messages, 3 per channel an hour at most (its servers are asked for Mention Everyone)",
   mentionRoles: "ping the roles its messages mention",

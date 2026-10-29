@@ -349,6 +349,45 @@ export class CamelRun {
     return { audio: response.body as ReadableStream<Uint8Array>, contentType: response.headers.get("content-type") ?? "audio/wav" };
   }
 
+  /**
+   * Record a session's call (POST …/recording, qaml-ai/run#503): its audio kept as Ogg Opus until it stops, then made
+   * into files camelRun keeps `retentionHours`. camelRun before recordings answers 404.
+   */
+  async startRecording(session: string, body: { tracks: "mixed" | "speakers"; maxMinutes: number; maxBytes: number; retentionHours: number; metadata: Record<string, unknown> }): Promise<CamelRunRecording> {
+    return (await this.call<CamelRunRecording>("POST", `/v1/voice/sessions/${encodeURIComponent(session)}/recording`, { body, signal: AbortSignal.timeout(15_000) }))!;
+  }
+
+  /** Stop it: the recording with its files once made (20 s at most, else `stopping`). */
+  async stopRecording(session: string): Promise<CamelRunRecording> {
+    return (await this.call<CamelRunRecording>("DELETE", `/v1/voice/sessions/${encodeURIComponent(session)}/recording`, { signal: AbortSignal.timeout(30_000) }))!;
+  }
+
+  async recording(id: string): Promise<CamelRunRecording | null> {
+    return this.call<CamelRunRecording>("GET", `/v1/voice/recordings/${encodeURIComponent(id)}`, { ok404: true, signal: AbortSignal.timeout(15_000) });
+  }
+
+  /** One of its files' bytes, `maxBytes` at most. */
+  async recordingFile(id: string, name: string, maxBytes: number): Promise<Uint8Array> {
+    const response = await (this.config.fetch ?? fetch)(new URL(`/v1/voice/recordings/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`, this.config.url), {
+      headers: { authorization: `Bearer ${this.config.apiKey}` }, signal: AbortSignal.timeout(60_000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new CamelRunError(response.status, response.status === 410 || response.status === 404 ? "The recording's files are no longer kept" : `camelRun answered ${response.status}`);
+    }
+    if (Number(response.headers.get("content-length")) > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new RangeError(`the file is over ${Math.round(maxBytes / 1024 / 1024)} MiB`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new RangeError(`the file is over ${Math.round(maxBytes / 1024 / 1024)} MiB`);
+    return bytes;
+  }
+
+  async deleteRecording(id: string): Promise<void> {
+    await this.call("DELETE", `/v1/voice/recordings/${encodeURIComponent(id)}`, { ok404: true, signal: AbortSignal.timeout(15_000) });
+  }
+
   /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
   async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
     return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
@@ -376,6 +415,15 @@ export class CamelRun {
   async createBrowserVoiceSession(body: BrowserVoiceSessionInput): Promise<BrowserVoiceSession> {
     return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, signal: AbortSignal.timeout(15_000) }))!;
   }
+}
+
+/** A voice recording as camelRun answers it (qaml-ai/run's VoiceRecording). */
+export interface CamelRunRecording {
+  id: string; session: string; state: "recording" | "stopping" | "ready" | "failed"; tracks: "mixed" | "speakers";
+  maxMinutes: number; startedAt: number; endedAt: number | null;
+  endReason: "stopped" | "max_duration" | "max_size" | "session_ended" | "error" | null;
+  seconds: number | null; files: Array<{ name: string; contentType: "audio/ogg"; bytes: number; seconds: number; speakerId?: string }>;
+  error?: string; expiresAt: number | null; metadata: Record<string, unknown>;
 }
 
 /**

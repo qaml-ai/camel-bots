@@ -682,7 +682,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -931,7 +931,7 @@ export const botChangesSchema = z.object({
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
   /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
   capabilities: z
-    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"]), added: z.boolean() }))
+    .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
   /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */

@@ -287,8 +287,8 @@ declare module "camel-bots" {
    * what they said until they paused, transcribed. The call's voice model heard it and answered aloud (or chose not to)
    * already: this is the transcript, for the code to keep or act on in text (notes, a game's score, moderation).
    * `channel` is the voice channel: `ctx.reply` posts in its own text chat, and is never spoken. Other bots' speech never
-   * arrives, nor silence. `seconds`: how long they spoke; `language` what was heard (null: not said). Audio is never
-   * stored; the text is the bot's to keep or not.
+   * arrives, nor silence. `seconds`: how long they spoke; `language` what was heard (null: not said). Audio is not
+   * stored unless the bot records the call (ctx.voice.record); the text is the bot's to keep or not.
    */
   export interface SpeechEvent extends EventBase {
     kind: "speech";
@@ -300,6 +300,43 @@ declare module "camel-bots" {
     addressed: boolean;
     /** When they started speaking (ms); `at` is when they stopped. */
     startedAt?: number;
+  }
+
+  /**
+   * A recording of a voice call (ctx.voice.record): Ogg Opus files, this event's files to attach (`files: rec.files`),
+   * transcribe (ctx.transcribe(rec.files[0]), 30 minutes at most) or give ctx.ai or an agent as `audio`. camel keeps
+   * them until `expiresAt` (30 days; ctx.voice.record.get(id) fetches them again, delete(id) deletes them sooner).
+   */
+  export interface VoiceRecording {
+    id: string;
+    guild: Snowflake;
+    /** The voice channel recorded. */
+    channel: Snowflake;
+    tracks: "mixed" | "speakers";
+    seconds: number;
+    /** stopped: record.stop; maxMinutes: its limit; maxSize: 24 MiB of audio; callEnded: the bot left the call. */
+    endedBy: "stopped" | "maxMinutes" | "maxSize" | "callEnded";
+    startedAt: number;
+    expiresAt: number;
+    /** One `recording.ogg` (mixed), or `<user id>.ogg` each speaker (`speaker`; the bot's own id for its speech). */
+    files: RecordingFile[];
+  }
+  /** One of a recording's files. A file too large for the event's 48 MiB of files has no `handle`, and `error` says so. */
+  export interface RecordingFile { handle?: string; name: string; contentType: "audio/ogg"; size: number; seconds: number; speaker?: Snowflake; error?: string }
+
+  /**
+   * A recording ended without the code stopping it: its `maxMinutes`, its size, or the call ended (the bot left, or
+   * camel left an empty call). Needs `recordVoice: true` and a `recording` handler. `ctx.reply` posts in the voice
+   * channel's chat.
+   */
+  export interface RecordingEvent {
+    kind: "recording";
+    bot: string;
+    at: number;
+    guild: Snowflake;
+    channel: Snowflake;
+    user: null;
+    recording: VoiceRecording;
   }
 
   /** A native realtime provider voice, with optional library display metadata. */
@@ -440,7 +477,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent;
 
   export interface Embed {
     title?: string;
@@ -575,7 +612,7 @@ declare module "camel-bots" {
   export type Message = string | OutgoingMessage;
 
   /** A file to attach: its bytes (a Uint8Array, or base64), an image the bot made, or a file it fetched. */
-  export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image | FetchedFile;
+  export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image | FetchedFile | RecordingFile;
 
   /**
    * A picture or other file ctx.fetch got (`response.file`): attach it, pass it to ctx.ai's `images`, or read it
@@ -658,8 +695,8 @@ declare module "camel-bots" {
     model?: string;
     /** Ask for a JSON object: it comes back as `json` (one the model wrote as its text counts). */
     json?: boolean;
-    /** Audio attachments (5 at most), transcribed first: the model reads their transcripts before the prompt. */
-    audio?: Attachment[];
+    /** Audio attachments or recording files (5 at most), transcribed first: the model reads their transcripts before the prompt. */
+    audio?: Array<Attachment | RecordingFile>;
     /**
      * Images the model sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
      * attachments, or files. A prompt, messages or audio says what to do with them.
@@ -691,8 +728,210 @@ declare module "camel-bots" {
   export interface Ctx {
     /** Answer the event: a reply to a message, or the response to a command or component. */
     reply(message: Message): Promise<{ id: Snowflake | null }>;
-    /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
-    discord: Discord;
+    discord: {
+      /** Post in one of the bot's channels (or the event's). */
+      send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+      /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
+      edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
+      /**
+       * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,
+       * such as a message event's, throws "a bot can only delete its own messages", live and in previews alike.
+       */
+      delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
+      /** React to a message: the event's, by default. */
+      react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
+      // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
+      // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
+      // another camel bot's message. A message already gone counts as deleted. Past 500 messages deleted in 10 minutes
+      // a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
+      /** Delete anyone's message in the bot's channels: the event's channel by default. */
+      deleteMessage(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
+      deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+      /**
+       * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
+       * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
+       * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
+       * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
+       * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
+       */
+      dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+      // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's
+      // channels" are those it is added to, the channels and threads it made, and threads in either.
+      /**
+       * A thread in one of the bot's channels: private by default (only its members, and moderators, see it). Its
+       * members get added (10 at most). The same create in a retried event returns the first one's thread. Given one of
+       * the bot's threads (a button pressed in a ticket), it is made in that thread's channel, as Discord has no thread
+       * in a thread (and not from `message`, which is in the thread); a warning in the logs says so. In a forum or
+       * media channel it is a post, with `post` its first message.
+       */
+      createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
+      /**
+       * A channel in one of the bot's servers (the event's, by default): text, or a category or voice channel (`type`).
+       * Private by default, so only the bot, `members` and `roles` see it, and `permissions` sets anyone's own. With
+       * `roles: true` too, addMember, removeMember and setPermissions change who is in it later. 200 the bot made per
+       * server at most (deleted ones don't count; Discord holds 50 in a category); the same create in a retried event
+       * returns the first one's channel. It is the bot's own, as a channel it is added to: every message there (and in its
+       * threads) reaches its message handler, a ticket's included.
+       * Creates (threads, channels, roles) go 100 per 20 s per bot: past that one waits for room while the event has time.
+       * All Discord actions: 200 per event and 200 per 10 s per bot. Discord's own rate limits and the event deadline
+       * still apply; roles also count toward the moderation rate. For a bigger setup, make the rest from an alarm (`ctx.schedule.at("setup", 1000, { left })`).
+       *
+       * A ticket system (`channels: true` and `roles: true`):
+       * ```ts
+       * const t = await ctx.discord.createChannel({ name: `ticket-${n}`, category: TICKETS, members: [event.user.id],
+       *   roles: [STAFF], permissions: [{ user: event.user.id, allow: ["attach", "embed"] }] }); // store t.id with the ticket
+       * await ctx.discord.addMember(t.id, helper);                                          // later: someone else in
+       * await ctx.discord.setPermissions(t.id, { user: event.user.id }, { allow: ["view", "history"], deny: ["send"] }); // closed: read-only
+       * await ctx.discord.deleteChannel(t.id);                                             // or gone (store a transcript first: fetchMessages)
+       * ```
+       * Discord lets the bot's app allow or deny only the permissions it has itself in the server (Manage Messages,
+       * say, only once the server gives it that).
+       */
+      createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
+      /**
+       * Into a thread in the bot's channels (one it made, or one under its channels). With `roles: true` too, also into
+       * (or out of) a channel it made: they can see, post and read back there. Otherwise a channel's members are set when it is made.
+       */
+      addMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
+      removeMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
+      /**
+       * A member's or a role's permissions (replacing what they had there; null removes them): in a channel the bot made
+       * (`channels` and `roles`; not @everyone's), or in any channel of its servers with `manageChannels`, @everyone's
+       * too (`{ role: event.guild }`). Never a bot role's or its own.
+       */
+      setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions?: ChannelPermissions | null, options?: ModerationOptions): Promise<void>;
+      /** Rename, archive (or reopen) or lock a thread in the bot's channels. */
+      editThread(thread: Snowflake, edit: { name?: string; archived?: boolean; locked?: boolean }): Promise<void>;
+      /** Delete a channel or thread the bot made, or (with `manageChannels`) any in its servers. */
+      deleteChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      // Any channel in the bot's servers needs `manageChannels: true` (its servers are asked for Manage Channels and
+      // Manage Roles); a channel it made, `channels` alone (lock and hide with `roles` too). 30 changes a minute; each in
+      // the audit log with its reason and in the bot's logs. Past 5 channels deleted (not its own) in 10 minutes a bot's
+      // deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
+      /** A channel's settings and who may do what there (`channels` or `manageChannels`). */
+      getChannel(channel: Snowflake): Promise<ChannelInfo>;
+      /** Rename it, set its topic, slowmode (seconds), age restriction, category or position. Discord allows 2 renames or topics per 10 minutes. */
+      editChannel(channel: Snowflake, edit: ChannelEdit, options?: ModerationOptions): Promise<void>;
+      /** Stop @everyone posting there (and in its threads), or let them again; roles allowed to post still can, and so can the bot. */
+      lockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      unlockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Hide it from @everyone (roles allowed to see it still do, and so does the bot), or show it again. */
+      hideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      unhideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
+      /**
+       * A new channel like this one: its settings, category and permissions, not its messages (its name by default).
+       * A copy of a channel the bot is added to is added too: `/nuke` is clone, then delete the old one.
+       */
+      cloneChannel(channel: Snowflake, options?: ModerationOptions & { name?: string }): Promise<{ id: Snowflake }>;
+      /**
+       * One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a
+       * message. Only the bot's channels (those it is added to or made, and their threads): not a command's channel
+       * elsewhere, which throws "this bot isn't added to channel …".
+       */
+      fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
+      // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
+      // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
+      // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
+      // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
+      // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
+      // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
+      // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
+      // limits likewise), or have actions past the rate wait for room while the event has time instead of throwing:
+      // the bot's page, Settings → Safety limits (https://bots.camelai.com/bots/<id>?tab=settings).
+      /** Remove a member (they can join again with an invite). */
+      kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Ban a user (a member or not), deleting their recent messages when asked. */
+      ban(guild: Snowflake, user: Snowflake, options?: ModerationOptions & { deleteMessageSeconds?: number }): Promise<void>;
+      unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */
+      timeout(guild: Snowflake, user: Snowflake, until: number | Date | string | null, options?: ModerationOptions): Promise<void>;
+      /** Set a member's nickname (32 characters at most); null or "" resets it (Manage Nicknames, with `moderation`). */
+      setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options?: ModerationOptions): Promise<void>;
+      /** Give or take any role below the app's highest (not @everyone, nor a bot's or an integration's). */
+      addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
+      removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** A role in the event's server (or `guild`): 50 the bot made per server at most; the same create in a retried event returns the first one's. */
+      createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
+      /**
+       * A role the bot made, or (with `manageRoles`) any in its servers below the app's highest (not @everyone, nor a
+       * bot's or an integration's). `position` orders it among the server's roles (higher is above; 1 is just over
+       * @everyone; listRoles gives theirs), below the bot's own role: Discord refuses a place at or above it.
+       */
+      editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">> & { position?: number }): Promise<void>;
+      /**
+       * As editRole. Past 5 roles deleted (not its own) in 10 minutes a bot's deletes, bans and kicks are stopped for 30
+       * minutes (they throw, saying until when).
+       */
+      deleteRole(role: Snowflake): Promise<void>;
+      /** The server's roles, highest first (@everyone, whose id is the server's, last). */
+      listRoles(guild: Snowflake): Promise<GuildRole[]>;
+      /** A member's roles and when they joined; null when they aren't in the server. */
+      fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
+      /**
+       * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's
+       * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
+       * before acting on someone), none in a channel they can't view. null when they aren't in the server.
+       */
+      memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
+      // Reads of the bot's servers (`guild`: the event's by default, or the bot's only one).
+      /** Its name, icon, owner, member and online counts, and boosts: needs nothing in the manifest. */
+      getServer(guild?: Snowflake): Promise<ServerInfo>;
+      /**
+       * Its channels and categories (not threads) that the bot's app can view, as getChannel gives one, in Discord's
+       * order (those in no category first, then each category and its channels): needs nothing in the manifest. Changing
+       * one keeps its rules: a channel the bot made (`channels`), or any (`manageChannels`). A role's overwrite
+       * everywhere: `for (const c of await ctx.discord.listChannels()) await ctx.discord.setPermissions(c.id, { role }, …)`.
+       */
+      listChannels(guild?: Snowflake): Promise<ChannelInfo[]>;
+      /**
+       * Its members, by id, `limit` (100; 1000 at most) after `after` (the last id of the page before), to page through
+       * all: needs `members: true`, Discord's Server Members intent (the shared camel app has it only while Discord
+       * allows; an own app switches it on in its portal). Without it, this throws: count them with getServer.
+       */
+      listMembers(guild?: Snowflake, options?: { limit?: number; after?: Snowflake }): Promise<GuildMember[]>;
+      /**
+       * A member's status, custom status and activities (needs `presence: true`): Discord's Presence intent. Works on
+       * the bot's own app with Bot > Presence Intent switched on in its Developer Portal (not yet on the shared camel
+       * app: it throws there, saying so). Counts as a Discord action.
+       */
+      getPresence(user: Snowflake, guild?: Snowflake): Promise<MemberPresence>;
+      /**
+       * Its invites and how often each was used (needs `invites: true`; its servers are asked for Manage Server, which
+       * Discord requires). Invite tracking: on a member join, list them and compare with the uses you stored; the one
+       * that went up is how they came in (two joins at once can't be told apart; a vanity URL's inviter is null).
+       */
+      listInvites(guild?: Snowflake): Promise<Invite[]>;
+      /** Its audit log, newest first: of an `action`, by a `user`, `before` an entry; `limit` 50 (100 at most). Needs `audit: true`. */
+      fetchAuditLog(guild?: Snowflake, options?: { action?: AuditAction; user?: Snowflake; before?: Snowflake; limit?: number }): Promise<AuditEntry[]>;
+      /**
+       * A link to Discord's screen where someone lets the bot's own app add them to servers (`joinServers: true`; own
+       * app only, with its client secret and camel's redirect): send it in a button (`url`). Each lasts 30 minutes.
+       * `data` (100 characters, readable by them) comes back in the `authorized` event, which arrives once they allow it.
+       */
+      authorizeLink(options?: { data?: string }): Promise<{ url: string }>;
+      /**
+       * Add someone who authorized the bot (an `authorized` event) to one of its servers; `roles` (up to 10; needs
+       * `roles: true`) given on joining. `added` false: they were in it already. 10 a minute; past 50 in 10 minutes
+       * camel stops it for 30 (its limit against pulling people in en masse). Throws when they never authorized it, or
+       * removed it since (send a new link), or the server is one the bot isn't in.
+       */
+      addToServer(guild: Snowflake, user: Snowflake, options?: { roles?: Snowflake[]; reason?: string }): Promise<{ added: boolean }>;
+      /**
+       * Leave one of the bot's servers (an owner's `/leave` command: gate it with `requires`): under its own app, the
+       * app leaves it; on the camel app, only this bot is removed from it (camelBot stays for the server's other bots).
+       * Its events from there stop, and adding it back takes its install link. `left` false when it wasn't in it.
+       */
+      leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+      /**
+       * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
+       * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
+       * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 30 a minute, in the
+       * audit log with its reason; past 60 moves and disconnects in 10 minutes a bot's moves, deletes, bans and kicks
+       * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
+       */
+      moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
+    };
     /** The bot's own SQLite database. */
     sql: Sql;
     /** JSON values by key, in a `kv` table of the same database. */
@@ -713,7 +952,7 @@ declare module "camel-bots" {
      * Transcribe an audio attachment (a voice message's): 25 MB and 30 minutes at most, billed to the AI budget.
      * `language` (ISO 639-1) is detected when left out; `prompt` hints names and jargon.
      */
-    transcribe(attachment: Attachment, options?: { language?: string; prompt?: string }): Promise<Transcript>;
+    transcribe(attachment: Attachment | RecordingFile, options?: { language?: string; prompt?: string }): Promise<Transcript>;
     /** Files' bytes and pictures' sizes: an attachment (fetched as ctx.fetch fetches), or a file of this event. */
     files: {
       /** Its bytes, 8 MiB at most. */
@@ -763,287 +1002,76 @@ declare module "camel-bots" {
       /** Stop a schedule or alarm; a name with none is fine. */
       cancel(name: string): Promise<void>;
     };
-    /** Voice calls (the manifest's `listen` and `speak`): the Voice interface. */
-    voice: Voice;
+    /**
+     * Voice channels (needs `listen: true`). Without `speak` the bot joins muted and transcribes: what people say comes
+     * to its `speech` handler as text. With `speak: true` the call is realtime: a voice model hears the call and talks
+     * with the people there aloud, as the bot's persona: who it is (its name and description), its first agent's
+     * instructions, and the join's `style`. For anything beyond talk (facts, its data, actions) the model asks that
+     * agent, in one conversation per server's call (key "voice-<server>"), and says its answer in its own words; without
+     * an agent it only talks. The code never writes what it says: there is no ctx.voice.say, and ctx.reply to a speech
+     * event is written in the voice chat, never spoken.
+     *
+     * `join(channel)`: the bot joins that voice channel (in one of its servers); camel posts a notice in its chat that it
+     * is transcribing (and may speak), always: bots can't turn it off. One voice channel per server; joining another moves
+     * it. On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
+     * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
+     * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's AI
+     * budget runs out, or when someone disconnects it: the bot's logs say why, and camel says why in the voice channel's
+     * chat (not after a disconnect). After a call nobody used (nobody else there, or nobody spoke), `join` from an event
+     * no person caused (a schedule) throws for that channel until a person comes into it or asks (a command, a message):
+     * don't keep the bot in voice on a schedule; use `autoJoin`. A new version that turns `speak` on or off joins again;
+     * one without `listen` leaves.
+     * Hearing and talking are billed to the AI budget. A
+     * bot's own `/join` and `/leave` commands call these.
+     *
+     * "Join me": `join()` without a channel joins the voice channel the event's person is in (a command's caller), and
+     * throws when they aren't in one. `channelOf(user, guild?)` says which voice channel someone is in now (null when
+     * none; the event's server by default). Give a /join's `channel` option `channelTypes: ["voice"]` so Discord's
+     * picker lists only voice channels, and leave it optional for "join me":
+     *
+     *     commands: [{ name: "join", description: "Join your voice channel, or the one you pick",
+     *       options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] }]
+     *     // in command(event, ctx):
+     *     try { await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined); await ctx.reply("Joined!"); }
+     *     catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
+     *
+     * `join(channel?, options?)` takes how it is in the call (VoiceJoinOptions: voice, style, bargeIn, pauseMs,
+     * language, vocabulary, only, ignore). They are set as it joins: change them by leaving and joining again (`only`
+     * and `ignore` change with a join while it is in). It is in one call per server (Discord's rule), in as many servers
+     * as it likes: `list()` says which. Talking, in a group call it answers what is said to it and stays quiet while
+     * people talk to each other; with the manifest's `wakeWords` it answers only turns that name it (or a wake word), or
+     * come from someone already talking with it.
+     *
+     * A `speech` handler gets what people said, as transcripts (optional with `speak`, where the model answered
+     * already): keep notes, score a game, moderate in text. `stop(guild?)` cuts off what the voice model is saying.
+     *
+     * Recording (`recordVoice: true`): `record.start({ guild?, tracks?, maxMinutes? })` records the call: `tracks`
+     * "mixed" (default, one file) or "speakers" (a file each); `maxMinutes` 1 to 240 (60); 24 MiB at most (a mixed hour
+     * is about 7 MB). camel first posts in the voice chat that it records (if it can't, start throws), tells people who
+     * join, and says when it stops. `record.stop(guild?)` answers the VoiceRecording, its files this event's. One that
+     * ends by itself comes to the `recording` handler. Asking the people recorded for consent is the owner's job.
+     *
+     *     const rec = await ctx.voice.record.stop();
+     *     await ctx.reply({ content: `Recording (${Math.round(rec.seconds / 60)} min)`, files: rec.files });
+     */
+    voice: {
+      join(channel?: Snowflake, options?: VoiceJoinOptions): Promise<{ channel: Snowflake; guild: Snowflake }>;
+      channelOf(user: Snowflake, guild?: Snowflake): Promise<Snowflake | null>;
+      leave(guild?: Snowflake): Promise<{ left: boolean }>;
+      stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
+      list(): Promise<VoiceCall[]>;
+      record: {
+        start(options?: { guild?: Snowflake; tracks?: "mixed" | "speakers"; maxMinutes?: number }): Promise<{ id: string; guild: Snowflake; channel: Snowflake; tracks: "mixed" | "speakers"; maxMinutes: number }>;
+        stop(guild?: Snowflake): Promise<VoiceRecording>;
+        /** One of the bot's recordings again, its files this event's, until it expires. */
+        get(id: string): Promise<VoiceRecording>;
+        delete(id: string): Promise<{ deleted: boolean }>;
+      };
+    };
     /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
-  }
-
-  /**
-   * ctx.discord: what a bot does in Discord, one object. Its methods are declared in four interfaces by what they act
-   * on (each fits one part of the SDK reference): DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers.
-   */
-  export interface Discord extends DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers {}
-
-  /** ctx.discord's messages: send, edit, delete, react, delete anyone's, DMs. */
-  export interface DiscordMessages {
-    /** Post in one of the bot's channels (or the event's). */
-    send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-    /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
-    edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
-    /**
-     * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,
-     * such as a message event's, throws "a bot can only delete its own messages", live and in previews alike.
-     */
-    delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
-    /** React to a message: the event's, by default. */
-    react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
-    // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
-    // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
-    // another camel bot's message. A message already gone counts as deleted. Past 500 messages deleted in 10 minutes
-    // a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
-    /** Delete anyone's message in the bot's channels: the event's channel by default. */
-    deleteMessage(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
-    deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
-    /**
-     * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
-     * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
-     * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
-     * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
-     * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
-     */
-    dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-  }
-
-  /** ctx.discord's threads, channels and their permissions, and channel history. */
-  export interface DiscordChannels {
-    // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's
-    // channels" are those it is added to, the channels and threads it made, and threads in either.
-    /**
-     * A thread in one of the bot's channels: private by default (only its members, and moderators, see it). Its
-     * members get added (10 at most). The same create in a retried event returns the first one's thread. Given one of
-     * the bot's threads (a button pressed in a ticket), it is made in that thread's channel, as Discord has no thread
-     * in a thread (and not from `message`, which is in the thread); a warning in the logs says so. In a forum or
-     * media channel it is a post, with `post` its first message.
-     */
-    createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
-    /**
-     * A channel in one of the bot's servers (the event's, by default): text, or a category or voice channel (`type`).
-     * Private by default, so only the bot, `members` and `roles` see it, and `permissions` sets anyone's own. With
-     * `roles: true` too, addMember, removeMember and setPermissions change who is in it later. 200 the bot made per
-     * server at most (deleted ones don't count; Discord holds 50 in a category); the same create in a retried event
-     * returns the first one's channel. It is the bot's own, as a channel it is added to: every message there (and in its
-     * threads) reaches its message handler, a ticket's included.
-     * Creates (threads, channels, roles) go 100 per 20 s per bot: past that one waits for room while the event has time.
-     * All Discord actions: 200 per event and 200 per 10 s per bot. Discord's own rate limits and the event deadline
-     * still apply; roles also count toward the moderation rate. For a bigger setup, make the rest from an alarm (`ctx.schedule.at("setup", 1000, { left })`).
-     *
-     * A ticket system (`channels: true` and `roles: true`):
-     * ```ts
-     * const t = await ctx.discord.createChannel({ name: `ticket-${n}`, category: TICKETS, members: [event.user.id],
-     *   roles: [STAFF], permissions: [{ user: event.user.id, allow: ["attach", "embed"] }] }); // store t.id with the ticket
-     * await ctx.discord.addMember(t.id, helper);                                          // later: someone else in
-     * await ctx.discord.setPermissions(t.id, { user: event.user.id }, { allow: ["view", "history"], deny: ["send"] }); // closed: read-only
-     * await ctx.discord.deleteChannel(t.id);                                             // or gone (store a transcript first: fetchMessages)
-     * ```
-     * Discord lets the bot's app allow or deny only the permissions it has itself in the server (Manage Messages,
-     * say, only once the server gives it that).
-     */
-    createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
-    /**
-     * Into a thread in the bot's channels (one it made, or one under its channels). With `roles: true` too, also into
-     * (or out of) a channel it made: they can see, post and read back there. Otherwise a channel's members are set when it is made.
-     */
-    addMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
-    removeMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
-    /**
-     * A member's or a role's permissions (replacing what they had there; null removes them): in a channel the bot made
-     * (`channels` and `roles`; not @everyone's), or in any channel of its servers with `manageChannels`, @everyone's
-     * too (`{ role: event.guild }`). Never a bot role's or its own.
-     */
-    setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions?: ChannelPermissions | null, options?: ModerationOptions): Promise<void>;
-    /** Rename, archive (or reopen) or lock a thread in the bot's channels. */
-    editThread(thread: Snowflake, edit: { name?: string; archived?: boolean; locked?: boolean }): Promise<void>;
-    /** Delete a channel or thread the bot made, or (with `manageChannels`) any in its servers. */
-    deleteChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
-    // Any channel in the bot's servers needs `manageChannels: true` (its servers are asked for Manage Channels and
-    // Manage Roles); a channel it made, `channels` alone (lock and hide with `roles` too). 30 changes a minute; each in
-    // the audit log with its reason and in the bot's logs. Past 5 channels deleted (not its own) in 10 minutes a bot's
-    // deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
-    /** A channel's settings and who may do what there (`channels` or `manageChannels`). */
-    getChannel(channel: Snowflake): Promise<ChannelInfo>;
-    /** Rename it, set its topic, slowmode (seconds), age restriction, category or position. Discord allows 2 renames or topics per 10 minutes. */
-    editChannel(channel: Snowflake, edit: ChannelEdit, options?: ModerationOptions): Promise<void>;
-    /** Stop @everyone posting there (and in its threads), or let them again; roles allowed to post still can, and so can the bot. */
-    lockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
-    unlockChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Hide it from @everyone (roles allowed to see it still do, and so does the bot), or show it again. */
-    hideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
-    unhideChannel(channel: Snowflake, options?: ModerationOptions): Promise<void>;
-    /**
-     * A new channel like this one: its settings, category and permissions, not its messages (its name by default).
-     * A copy of a channel the bot is added to is added too: `/nuke` is clone, then delete the old one.
-     */
-    cloneChannel(channel: Snowflake, options?: ModerationOptions & { name?: string }): Promise<{ id: Snowflake }>;
-    /**
-     * One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a
-     * message. Only the bot's channels (those it is added to or made, and their threads): not a command's channel
-     * elsewhere, which throws "this bot isn't added to channel …".
-     */
-    fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
-  }
-
-  /** ctx.discord's moderation (kick, ban, timeout, nicknames), roles and a member's permissions. */
-  export interface DiscordMembers {
-    // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
-    // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
-    // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
-    // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
-    // retried event doesn't do it twice. A bot that bans or kicks more than 20 members in 10 minutes is stopped from
-    // bans and kicks for 30 minutes (they throw, saying until when; its owner is told): time out the rest of a raid.
-    // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
-    // limits likewise), or have actions past the rate wait for room while the event has time instead of throwing:
-    // the bot's page, Settings → Safety limits (https://bots.camelai.com/bots/<id>?tab=settings).
-    /** Remove a member (they can join again with an invite). */
-    kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Ban a user (a member or not), deleting their recent messages when asked. */
-    ban(guild: Snowflake, user: Snowflake, options?: ModerationOptions & { deleteMessageSeconds?: number }): Promise<void>;
-    unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */
-    timeout(guild: Snowflake, user: Snowflake, until: number | Date | string | null, options?: ModerationOptions): Promise<void>;
-    /** Set a member's nickname (32 characters at most); null or "" resets it (Manage Nicknames, with `moderation`). */
-    setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options?: ModerationOptions): Promise<void>;
-    /** Give or take any role below the app's highest (not @everyone, nor a bot's or an integration's). */
-    addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
-    removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** A role in the event's server (or `guild`): 50 the bot made per server at most; the same create in a retried event returns the first one's. */
-    createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
-    /**
-     * A role the bot made, or (with `manageRoles`) any in its servers below the app's highest (not @everyone, nor a
-     * bot's or an integration's). `position` orders it among the server's roles (higher is above; 1 is just over
-     * @everyone; listRoles gives theirs), below the bot's own role: Discord refuses a place at or above it.
-     */
-    editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">> & { position?: number }): Promise<void>;
-    /**
-     * As editRole. Past 5 roles deleted (not its own) in 10 minutes a bot's deletes, bans and kicks are stopped for 30
-     * minutes (they throw, saying until when).
-     */
-    deleteRole(role: Snowflake): Promise<void>;
-    /** The server's roles, highest first (@everyone, whose id is the server's, last). */
-    listRoles(guild: Snowflake): Promise<GuildRole[]>;
-    /** A member's roles and when they joined; null when they aren't in the server. */
-    fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
-    /**
-     * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's
-     * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
-     * before acting on someone), none in a channel they can't view. null when they aren't in the server.
-     */
-    memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
-  }
-
-  /** ctx.discord's servers: a server's info, channels, members, presences, invites and audit log; own apps' joins; leaving; voice moves. */
-  export interface DiscordServers {
-    // Reads of the bot's servers (`guild`: the event's by default, or the bot's only one).
-    /** Its name, icon, owner, member and online counts, and boosts: needs nothing in the manifest. */
-    getServer(guild?: Snowflake): Promise<ServerInfo>;
-    /**
-     * Its channels and categories (not threads) that the bot's app can view, as getChannel gives one, in Discord's
-     * order (those in no category first, then each category and its channels): needs nothing in the manifest. Changing
-     * one keeps its rules: a channel the bot made (`channels`), or any (`manageChannels`). A role's overwrite
-     * everywhere: `for (const c of await ctx.discord.listChannels()) await ctx.discord.setPermissions(c.id, { role }, …)`.
-     */
-    listChannels(guild?: Snowflake): Promise<ChannelInfo[]>;
-    /**
-     * Its members, by id, `limit` (100; 1000 at most) after `after` (the last id of the page before), to page through
-     * all: needs `members: true`, Discord's Server Members intent (the shared camel app has it only while Discord
-     * allows; an own app switches it on in its portal). Without it, this throws: count them with getServer.
-     */
-    listMembers(guild?: Snowflake, options?: { limit?: number; after?: Snowflake }): Promise<GuildMember[]>;
-    /**
-     * A member's status, custom status and activities (needs `presence: true`): Discord's Presence intent. Works on
-     * the bot's own app with Bot > Presence Intent switched on in its Developer Portal (not yet on the shared camel
-     * app: it throws there, saying so). Counts as a Discord action.
-     */
-    getPresence(user: Snowflake, guild?: Snowflake): Promise<MemberPresence>;
-    /**
-     * Its invites and how often each was used (needs `invites: true`; its servers are asked for Manage Server, which
-     * Discord requires). Invite tracking: on a member join, list them and compare with the uses you stored; the one
-     * that went up is how they came in (two joins at once can't be told apart; a vanity URL's inviter is null).
-     */
-    listInvites(guild?: Snowflake): Promise<Invite[]>;
-    /** Its audit log, newest first: of an `action`, by a `user`, `before` an entry; `limit` 50 (100 at most). Needs `audit: true`. */
-    fetchAuditLog(guild?: Snowflake, options?: { action?: AuditAction; user?: Snowflake; before?: Snowflake; limit?: number }): Promise<AuditEntry[]>;
-    /**
-     * A link to Discord's screen where someone lets the bot's own app add them to servers (`joinServers: true`; own
-     * app only, with its client secret and camel's redirect): send it in a button (`url`). Each lasts 30 minutes.
-     * `data` (100 characters, readable by them) comes back in the `authorized` event, which arrives once they allow it.
-     */
-    authorizeLink(options?: { data?: string }): Promise<{ url: string }>;
-    /**
-     * Add someone who authorized the bot (an `authorized` event) to one of its servers; `roles` (up to 10; needs
-     * `roles: true`) given on joining. `added` false: they were in it already. 10 a minute; past 50 in 10 minutes
-     * camel stops it for 30 (its limit against pulling people in en masse). Throws when they never authorized it, or
-     * removed it since (send a new link), or the server is one the bot isn't in.
-     */
-    addToServer(guild: Snowflake, user: Snowflake, options?: { roles?: Snowflake[]; reason?: string }): Promise<{ added: boolean }>;
-    /**
-     * Leave one of the bot's servers (an owner's `/leave` command: gate it with `requires`): under its own app, the
-     * app leaves it; on the camel app, only this bot is removed from it (camelBot stays for the server's other bots).
-     * Its events from there stop, and adding it back takes its install link. `left` false when it wasn't in it.
-     */
-    leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
-    /**
-     * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
-     * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
-     * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 30 a minute, in the
-     * audit log with its reason; past 60 moves and disconnects in 10 minutes a bot's moves, deletes, bans and kicks
-     * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
-     */
-    moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
-  }
-
-  /**
-   * Voice channels (needs `listen: true`). Without `speak` the bot joins muted and transcribes: what people say comes
-   * to its `speech` handler as text. With `speak: true` the call is realtime: a voice model hears the call and talks
-   * with the people there aloud, as the bot's persona: who it is (its name and description), its first agent's
-   * instructions, and the join's `style`. For anything beyond talk (facts, its data, actions) the model asks that
-   * agent, in one conversation per server's call (key "voice-<server>"), and says its answer in its own words; without
-   * an agent it only talks. The code never writes what it says: there is no ctx.voice.say, and ctx.reply to a speech
-   * event is written in the voice chat, never spoken.
-   *
-   * `join(channel)`: the bot joins that voice channel (in one of its servers); camel posts a notice in its chat that it
-   * is transcribing (and may speak), always: bots can't turn it off. One voice channel per server; joining another moves
-   * it. On camel's shared app one camel bot can be in voice per server: join throws while another is. `leave(guild?)`:
-   * leaves (the event's server by default); `left` false when it wasn't in voice there. camel also leaves by itself
-   * when nobody else is in the channel for a minute, after 30 minutes without speech, after 4 hours, when the bot's AI
-   * budget runs out, or when someone disconnects it: the bot's logs say why, and camel says why in the voice channel's
-   * chat (not after a disconnect). After a call nobody used (nobody else there, or nobody spoke), `join` from an event
-   * no person caused (a schedule) throws for that channel until a person comes into it or asks (a command, a message):
-   * don't keep the bot in voice on a schedule; use `autoJoin`. A new version that turns `speak` on or off joins again;
-   * one without `listen` leaves.
-   * Hearing and talking are billed to the AI budget. A
-   * bot's own `/join` and `/leave` commands call these.
-   *
-   * "Join me": `join()` without a channel joins the voice channel the event's person is in (a command's caller), and
-   * throws when they aren't in one. `channelOf(user, guild?)` says which voice channel someone is in now (null when
-   * none; the event's server by default). Give a /join's `channel` option `channelTypes: ["voice"]` so Discord's
-   * picker lists only voice channels, and leave it optional for "join me":
-   *
-   *     commands: [{ name: "join", description: "Join your voice channel, or the one you pick",
-   *       options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] }]
-   *     // in command(event, ctx):
-   *     try { await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined); await ctx.reply("Joined!"); }
-   *     catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
-   *
-   * `join(channel?, options?)` takes how it is in the call (VoiceJoinOptions: voice, style, bargeIn, pauseMs,
-   * language, vocabulary, only, ignore). They are set as it joins: change them by leaving and joining again (`only`
-   * and `ignore` change with a join while it is in). It is in one call per server (Discord's rule), in as many servers
-   * as it likes: `list()` says which. Talking, in a group call it answers what is said to it and stays quiet while
-   * people talk to each other; with the manifest's `wakeWords` it answers only turns that name it (or a wake word), or
-   * come from someone already talking with it.
-   *
-   * A `speech` handler gets what people said, as transcripts (optional with `speak`, where the model answered
-   * already): keep notes, score a game, moderate in text. `stop(guild?)` cuts off what the voice model is saying.
-   */
-  export interface Voice {
-    join(channel?: Snowflake, options?: VoiceJoinOptions): Promise<{ channel: Snowflake; guild: Snowflake }>;
-    channelOf(user: Snowflake, guild?: Snowflake): Promise<Snowflake | null>;
-    leave(guild?: Snowflake): Promise<{ left: boolean }>;
-    stop(guild?: Snowflake): Promise<{ stopped: boolean }>;
-    list(): Promise<VoiceCall[]>;
   }
 
   /** Why, for the server's audit log: 400 characters at most. */
@@ -1190,8 +1218,8 @@ declare module "camel-bots" {
     user?: { id: string; name: string };
     maxUsd?: number;
     data?: Record<string, string>;
-    /** Audio attachments (5 at most), transcribed before the turn starts: the agent reads their transcripts first. */
-    audio?: Attachment[];
+    /** Audio attachments or recording files (5 at most), transcribed before the turn starts: the agent reads their transcripts first. */
+    audio?: Array<Attachment | RecordingFile>;
     /**
      * Images the agent sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
      * attachments, or files. They may come alone (`text` ""), or with words saying what to do with them; they stay in
@@ -1231,6 +1259,8 @@ declare module "camel-bots" {
     audit?: Handler<AuditEvent>;
     /** What people say in the voice channel it joined, as transcripts (with `listen: true`; optional with `speak`, whose voice model answered already). */
     speech?: Handler<SpeechEvent>;
+    /** A recording that ended by itself (its limit, or the call ended), with its files (needs `recordVoice: true`). */
+    recording?: Handler<RecordingEvent>;
     /** Someone authorized it to add them to servers (with `joinServers: true`). */
     authorized?: Handler<AuthorizedEvent>;
     /** Members' custom statuses changing, and their coming online or going offline (with `presence: true`). */
@@ -1448,6 +1478,11 @@ declare module "camel-bots" {
      * agent's instructions), so it joins unmuted; its servers are asked for Speak, and its owner sees that it talks.
      */
     speak?: boolean;
+    /**
+     * With `listen: true`: it may record the calls it is in (ctx.voice.record). Its owner sees that when publishing it,
+     * and camel posts in the voice channel's chat as a recording starts and stops, and to people who join meanwhile.
+     */
+    recordVoice?: boolean;
     /** Its realtime character voice. A join option overrides this; otherwise the saved Voice setting applies. */
     voiceCharacter?: VoiceCharacter;
     /**

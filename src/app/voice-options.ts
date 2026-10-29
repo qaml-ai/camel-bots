@@ -127,3 +127,24 @@ export function personAsked(event: BotEvent): boolean {
     default: return false;
   }
 }
+
+/**
+ * Recordings: how long one runs by default and at most (minutes), the audio it may hold (under the event's 48 MiB of
+ * files, and transcription's 25 MB), how long camelRun keeps its files, and how often people coming into a recorded
+ * channel are told.
+ */
+export const RECORDING = Object.freeze({ maxMinutes: { default: 60, max: 240 }, maxBytes: 24 * 1024 * 1024, retentionDays: 30, reminderMs: 60_000 });
+
+/** ctx.voice.record.start's options: `tracks` (mixed, or a file each) and `maxMinutes`; `guild` is the host's. */
+export function recordOptions(given: unknown): { tracks: "mixed" | "speakers"; maxMinutes: number } {
+  if (given === undefined || given === null) return { tracks: "mixed", maxMinutes: RECORDING.maxMinutes.default };
+  if (typeof given !== "object" || Array.isArray(given)) throw new HostError("ctx.voice.record.start takes { guild?, tracks?, maxMinutes? }");
+  const { guild: _guild, tracks = "mixed", maxMinutes = RECORDING.maxMinutes.default, ...rest } = given as Record<string, unknown>;
+  const extra = Object.keys(rest)[0];
+  if (extra) throw new HostError(`ctx.voice.record.start has no option ${extra}: guild, tracks or maxMinutes`);
+  if (tracks !== "mixed" && tracks !== "speakers") throw new HostError("tracks must be \"mixed\" (one file) or \"speakers\" (a file each)");
+  if (typeof maxMinutes !== "number" || !Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > RECORDING.maxMinutes.max) {
+    throw new HostError(`maxMinutes must be a whole number of minutes from 1 to ${RECORDING.maxMinutes.max}`);
+  }
+  return { tracks, maxMinutes };
+}

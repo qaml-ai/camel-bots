@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
@@ -105,8 +105,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const tools = bridge(host, event, transaction, Date.now() + limits.wallMs - EVENT_LIMITS.aiRoomMs);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
+    let shown = visible(event);
+    // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
+    if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
     const { result, cpuMs } = await execute({
-      script: options.version.script, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: tools,
+      script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, bridge: tools,
       ...(options.pool ? { pool: options.pool } : {}),
       onLog: log => {
         logs.push(log);
@@ -139,7 +142,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list"] as const;
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
+  "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -189,11 +193,6 @@ const audioInput = (value: unknown, name: string, own: ReadonlySet<string>): Aud
   if (seconds !== undefined && seconds > AUDIO_LIMITS.seconds) throw new TypeError(`${name} is over 30 minutes, the most transcription takes`);
   const file = optional(given.name, `${name}.name`, string);
   return { url, ...(file ? { name: file } : {}), ...(contentType ? { contentType } : {}), ...(seconds !== undefined && seconds >= 0 ? { seconds } : {}) };
-};
-const audioList = (value: unknown, own: ReadonlySet<string>) => {
-  if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments");
-  if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
-  return value.map((entry, index) => audioInput(entry, `audio[${index}]`, own));
 };
 /** camelRun's most states in one decisions request (the prelude splits a larger batch's calls under the bridge's 128 KB). */
 export const DECISION_ITEMS = 100;
@@ -327,7 +326,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, aiDeadline: number): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
@@ -376,6 +375,41 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     const file = name ?? stored.name, type = contentType ?? stored.contentType;
     return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
   };
+  /** Audio to transcribe: an attachment (camelRun fetches its URL), or an event's file (a recording's) as its bytes. */
+  const toAudio = (value: unknown, at: string): AudioInput => {
+    const given = record(value, at);
+    // A recording's file that wasn't fetched into the event (too large, or recording off) says why.
+    if (given.handle === undefined && typeof given.error === "string") throw new TypeError(`${at} is a recording's file that ${given.error}`);
+    if (given.handle === undefined) return audioInput(given, at, own);
+    const stored = files.get(given.handle, at);
+    if (stored.data.byteLength > AUDIO_LIMITS.bytes) throw new TypeError(`${at} is over 25 MB, the most transcription takes`);
+    const seconds = typeof given.seconds === "number" ? given.seconds : undefined;
+    if (seconds !== undefined && seconds > AUDIO_LIMITS.seconds) throw new TypeError(`${at} is over 30 minutes, the most transcription takes`);
+    const name = optional(given.name, `${at}.name`, string) ?? stored.name;
+    return { data: stored.data, ...(name ? { name } : {}), ...(stored.contentType ? { contentType: stored.contentType } : {}), ...(seconds !== undefined ? { seconds } : {}) };
+  };
+  const toAudioList = (value: unknown) => {
+    if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments or files");
+    if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
+    return value.map((entry, index) => toAudio(entry, `audio[${index}]`));
+  };
+  const recorder = () => {
+    if (!host.voice) throw new Error(VOICE_OFF);
+    if (!host.voice.record) throw new Error("Recording voice calls isn't available here");
+    return host.voice.record;
+  };
+  /** A recording's files as the event's (by handle); one that doesn't fit in the event's files says so instead. */
+  const withFiles = async (given: VoiceRecording): Promise<VoiceRecording> => ({
+    ...given,
+    files: await Promise.all(given.files.map(async file => {
+      try {
+        const data = await recorder().file(given.id, file.name);
+        return { ...file, handle: files.add(data, file.name, file.contentType) };
+      } catch (error) {
+        return { ...file, error: `wasn't fetched: ${error instanceof RangeError ? error.message : errorText(error).slice(0, 200)}` };
+      }
+    })),
+  });
   const aiImages = (value: unknown) => {
     if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
     return value.map((entry, index) => aiImage(entry, `images[${index}]`));
@@ -498,7 +532,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         return value.map(entry => ({ role: entry.role as "user" | "assistant", content: entry.content as string }));
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
-      const audio = optional(args.audio, "audio", value => audioList(value, own));
+      const audio = optional(args.audio, "audio", toAudioList);
       const images = optional(args.images, "images", aiImages);
       // Images alone reach the host, which says what they need with them.
       if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
@@ -510,7 +544,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     transcribe: args => {
       const options = optional(args.options, "options", record) ?? {};
       const language = optional(options.language, "language", string), prompt = optional(options.prompt, "prompt", string);
-      return host.transcribe(audioInput(args.audio, "the attachment", own), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
+      return host.transcribe(toAudio(args.audio, "the attachment"), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
     },
     // As ctx.ai's: it gives up in time for the handler to answer.
     decide: args => host.decide(decisionRequest(args.request), { deadline: aiDeadline }),
@@ -543,7 +577,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
         if (!Object.values(given).every(entry => typeof entry === "string")) throw new TypeError("data's values must be strings");
         return given as Record<string, string>;
       });
-      const audio = optional(options.audio, "audio", value => audioList(value, own));
+      const audio = optional(options.audio, "audio", toAudioList);
       // As ctx.ai's: the host checks them, and what they need with them.
       const images = optional(options.images, "images", aiImages);
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
@@ -601,6 +635,15 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       if (!host.voice) throw new Error(VOICE_OFF);
       return host.voice.stop(optional(args.guild, "guild", string) ?? null);
     },
+    // Recording its call (`recordVoice`): the host checks the manifest, the call and the options; the files it gives
+    // back are the event's.
+    voice_record_start: async args => {
+      const options = optional(args.options, "options", record) ?? {};
+      return recorder().start(optional(options.guild, "guild", string) ?? null, options);
+    },
+    voice_record_stop: async args => withFiles(await recorder().stop(optional(args.guild, "guild", string) ?? null)),
+    voice_record_get: async args => withFiles(await recorder().get(string(args.id, "id"))),
+    voice_record_delete: async args => recorder().delete(string(args.id, "id")),
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),
   };
@@ -615,5 +658,6 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
       ended = true;
       await statements;
     },
+    recording: withFiles,
   };
 }

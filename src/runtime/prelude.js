@@ -305,6 +305,13 @@
       // Cuts off what its realtime voice model is saying.
       stop: guild => call("voice_stop", { guild: guild ?? null }),
       list: () => call("voice_list", {}),
+      // Recording the call (`recordVoice: true`): camel tells the channel; the files are this event's (attach, transcribe).
+      record: Object.freeze({
+        start: options => call("voice_record_start", options === undefined ? {} : { options }),
+        stop: guild => call("voice_record_stop", { guild: guild ?? null }),
+        get: id => call("voice_record_get", { id }),
+        delete: id => call("voice_record_delete", { id }),
+      }),
       // Removed with realtime voice (the model talks and asks the agent itself): they fail, saying what to do instead.
       say: () => call("voice_removed", { api: "say" }),
       converse: () => call("voice_removed", { api: "converse" }),

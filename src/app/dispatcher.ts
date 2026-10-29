@@ -3,12 +3,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { AGENT_LIMITS, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
-import { joinOptions, personAsked, type VoiceJoinOptions } from "./voice-options.ts";
+import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
@@ -135,11 +135,16 @@ export interface DispatcherOptions {
   previewFiles?: PreviewFiles;
   /** Bots listening in voice channels (VOICE=on; src/app/voice.ts); without it, ctx.voice says it isn't available. */
   voice?: {
-    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean }): Promise<{ channel: string; guild: string }>;
+    join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
     leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
+    recordStart(bot: string, guild: string | null, options: unknown): Promise<{ id: string; guild: string; channel: string; tracks: "mixed" | "speakers"; maxMinutes: number }>;
+    recordStop(bot: string, guild: string | null): Promise<VoiceRecording>;
+    recording(bot: string, id: string): Promise<VoiceRecording>;
+    deleteRecording(bot: string, id: string): Promise<{ deleted: boolean }>;
+    recordingFile(bot: string, id: string, name: string, maxBytes: number): Promise<Uint8Array>;
   };
 }
 
@@ -155,6 +160,10 @@ function previewVoiceOptions(options: VoiceJoinOptions, talks: boolean): string 
 }
 
 const LISTEN_NEEDED = "ctx.voice needs `listen: true` in the manifest";
+const RECORD_NEEDED = "ctx.voice.record needs `recordVoice: true` in the manifest (with `listen: true`)";
+/** A preview's recording: it records nothing, and answers one second of silence as its file. */
+const PREVIEW_RECORDING = "vr_000000000000000000000000";
+const PREVIEW_RECORDING_FILE = Buffer.from("T2dnUwACAAAAAAAAAAA7B+W4AAAAAPFOz3ABE09wdXNIZWFkAQEAAIC7AAAAAABPZ2dTAAAAAAAAAAAAADsH5bgBAAAAvrU1mQEeT3B1c1RhZ3MOAAAAY2FtZWxSdW4gdm9pY2UAAAAAT2dnUwAEgLsAAAAAAAA7B+W4AgAAAC6yip0yAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwP4//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//74//4=", "base64");
 /** ctx.voice.join() without a channel, in an event without a person in a server (a schedule, a DM). */
 const JOIN_WHO = "ctx.voice.join() without a channel joins the voice channel of the person who used the command, and this event has none: pass a voice channel's id";
 /** ctx.voice.stop outside a call: as live (src/app/voice.ts). */
@@ -680,6 +689,7 @@ export class Dispatcher {
   private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
+    const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
     return {
       join: async (channel, options) => {
         listens();
@@ -691,7 +701,7 @@ export class Dispatcher {
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
         await progress(`Joining <#${channel}>…`);
-        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event) });
+        const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event), records: manifest.recordVoice === true });
         acted();
         return result;
       },
@@ -712,6 +722,24 @@ export class Dispatcher {
       stop: async guild => {
         listens();
         return voice.stop(event.bot, guild ?? event.guild ?? null);
+      },
+      record: {
+        start: async (guild, options) => {
+          records();
+          // Starting posts camel's notice in the voice channel's chat: people see it, so it has acted.
+          const started = await voice.recordStart(event.bot, guild ?? event.guild ?? null, options);
+          acted();
+          return started;
+        },
+        stop: async guild => {
+          records();
+          const stopped = await voice.recordStop(event.bot, guild ?? event.guild ?? null);
+          acted();
+          return stopped;
+        },
+        get: async id => { records(); return voice.recording(event.bot, id); },
+        delete: async id => { records(); return voice.deleteRecording(event.bot, id); },
+        file: async (id, name) => { records(); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
       },
     };
   }
@@ -839,6 +867,43 @@ export class Dispatcher {
           discord.voiceNote("Stopped talking in voice");
           return { stopped: true };
         },
+        // As live, but nothing is recorded: its file is a second of silence.
+        record: (() => {
+          const records = () => {
+            if (request.manifest.listen !== true) throw new HostError(LISTEN_NEEDED);
+            if (request.manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED);
+          };
+          let recording: { channel: string; tracks: "mixed" | "speakers"; maxMinutes: number; startedAt: number } | null = null;
+          const made = (channel: string, startedAt: number): VoiceRecording => ({
+            id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel, tracks: "mixed", seconds: 1, endedBy: "stopped", startedAt, expiresAt: startedAt + RECORDING.retentionDays * 86_400_000,
+            files: [{ name: "recording.ogg", contentType: "audio/ogg", size: PREVIEW_RECORDING_FILE.byteLength, seconds: 1 }],
+          });
+          return {
+            start: async (_guild, given) => {
+              records();
+              if (!inVoice) throw new HostError(NOT_IN_CALL);
+              const { tracks, maxMinutes } = recordOptions(given);
+              recording = { channel: inVoice, tracks, maxMinutes, startedAt: Date.now() };
+              discord.voiceNote(`Started recording ${(labels as Record<string, string>)[inVoice] ?? `channel ${inVoice}`} (${tracks === "speakers" ? "a file each speaker" : "one file"}, up to ${maxMinutes} minutes); live, camel first posts in its chat that the bot is recording, and tells people who join. Nothing is recorded in a preview: stopping gives a second of silence`, inVoice);
+              return { id: PREVIEW_RECORDING, guild: PREVIEW_GUILD, channel: inVoice, tracks, maxMinutes };
+            },
+            stop: async () => {
+              records();
+              if (!recording) throw new HostError("The bot isn't recording there: ctx.voice.record.start() first");
+              const { channel, startedAt } = recording;
+              recording = null;
+              discord.voiceNote("Stopped recording; live, camel posts in the voice channel's chat that it stopped", channel);
+              return made(channel, startedAt);
+            },
+            get: async id => {
+              records();
+              if (id !== PREVIEW_RECORDING) throw new HostError("That isn't one of the bot's recordings");
+              return made(inVoice ?? PREVIEW_VOICE.lounge, Date.now());
+            },
+            delete: async id => { records(); return { deleted: id === PREVIEW_RECORDING }; },
+            file: async () => { records(); return new Uint8Array(PREVIEW_RECORDING_FILE); },
+          } satisfies NonNullable<NonNullable<BotHost["voice"]>["record"]>;
+        })(),
       } } : {}),
       log: () => {},
     };

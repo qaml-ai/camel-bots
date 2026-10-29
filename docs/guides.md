@@ -333,4 +333,9 @@ Other voice bots, the same way:
   matches its word list in `speech` and acts in text (`ctx.reply` in the voice chat, a timeout with `moderation`).
 - **Game host** (trivia, word games): `speak: true`; its agent's instructions run the game aloud; its tools (or `ctx.sql` through
   them) keep the score, so the model asks the agent to record answers. `vocabulary` with the answers' hard words.
+- **Recorder** (a meeting's audio): `listen: true, recordVoice: true`; `/record` runs `ctx.voice.record.start()`, `/stop`
+  posts `ctx.voice.record.stop()`'s files (`ctx.reply({ files: rec.files })`), and a `recording` handler posts one that
+  ended by itself (its `maxMinutes`, the call ended). One mixed file (about 7 MB an hour), or `tracks: "speakers"`;
+  `ctx.transcribe(rec.files[0])` for text (30 minutes at most). camel tells the channel; tell the owner that asking the
+  people recorded for consent is theirs to do.
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.

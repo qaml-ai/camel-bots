@@ -328,7 +328,7 @@ export class CamelRunAi implements Ai {
     let result;
     try {
       result = await this.agents.transcriptions.create({
-        url: audio.url, context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+        ...(audio.data ? { file: audio.data } : { url: audio.url }), context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
         ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
       });
     } catch (error) {

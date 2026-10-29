@@ -57,7 +57,7 @@ async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   let next = 1;
   // `listenUnknown`: a camelRun from before its listen brain, which refuses the name (400).
-  const state = { refuse: null as null | { status: number; code: string; error?: string }, listenUnknown: false };
+  const state = { refuse: null as null | { status: number; code: string; error?: string }, listenUnknown: false, recordings: new Map<string, string>() };
   const server = createServer(async (req: IncomingMessage, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -72,6 +72,28 @@ async function fakeCamelRun() {
       // As camelRun: how the bot should be in the channel (unmuted: a realtime brain speaks).
       return send(201, { id: `vs_${next++}`, state: "connecting", notice: { required: true, channelId: body.discord.channelId, text: body.notice }, join: { self_mute: !(body.speak || body.brain === "realtime"), self_deaf: false } });
     }
+    // Recordings (qaml-ai/run#503): one at a time a session; a stop answers it ready with one file.
+    const recordingView = (id: string, session: string, ready: boolean, extra: object = {}) => ({
+      id, session, state: ready ? "ready" : "recording", tracks: "mixed", maxMinutes: 60, startedAt: Date.now() - 12_000, endedAt: ready ? Date.now() : null,
+      endReason: ready ? "stopped" : null, seconds: ready ? 12 : null, files: ready ? [{ name: "recording.ogg", contentType: "audio/ogg", bytes: 4, seconds: 12 }] : [],
+      expiresAt: ready ? Date.now() + 30 * 86_400_000 : null, metadata: {}, ...extra,
+    });
+    const recordingPath = req.url!.match(/^\/v1\/voice\/sessions\/([^/]+)\/recording$/);
+    if (recordingPath && req.method === "POST") {
+      if (state.recordings.has(recordingPath[1])) return send(409, { error: "recording already", code: "VOICE_RECORDING_EXISTS" });
+      const id = `vr_${String(next++).padStart(24, "0")}`;
+      state.recordings.set(recordingPath[1], id);
+      return send(201, recordingView(id, recordingPath[1], false));
+    }
+    if (recordingPath && req.method === "DELETE") {
+      const id = state.recordings.get(recordingPath[1]);
+      if (!id) return send(409, { error: "not recording", code: "VOICE_NOT_RECORDING" });
+      state.recordings.delete(recordingPath[1]);
+      return send(200, recordingView(id, recordingPath[1], true));
+    }
+    if (req.method === "GET" && /^\/v1\/voice\/recordings\/[^/]+\/files\//.test(req.url!)) { res.writeHead(200, { "content-type": "audio/ogg", "content-length": "4" }); return res.end("OggS"); }
+    if (req.method === "GET" && req.url!.startsWith("/v1/voice/recordings/")) return send(200, recordingView(req.url!.split("/").pop()!, "vs_x", true));
+    if (req.method === "DELETE" && req.url!.startsWith("/v1/voice/recordings/")) return send(200, { id: req.url!.split("/").pop(), deleted: true });
     // A realtime session refuses POST …/speak (409 VOICE_REALTIME): camel-bots never sends one.
     if (req.method === "POST" && req.url!.endsWith("/speak")) return send(409, { error: "realtime", code: "VOICE_REALTIME" });
     if (req.method === "DELETE" && req.url!.endsWith("/speak")) return send(200, { stopped: true });
@@ -605,6 +627,91 @@ test("a call nobody used: a schedule can't join that channel again until a perso
   assert.equal(sessions(), 4);
 });
 
+const RECORDER = `
+export const manifest = {
+  listen: true,
+  recordVoice: true,
+  commands: [
+    { name: "join", description: "Listen", options: [{ name: "channel", type: "channel", description: "The voice channel", required: true }] },
+    { name: "record", description: "Record" },
+    { name: "stop", description: "Stop recording" },
+    { name: "forget", description: "Delete a recording", options: [{ name: "id", type: "string", description: "Its id", required: true }] },
+  ],
+};
+export default {
+  async command(event, ctx) {
+    try {
+      if (event.name === "join") { await ctx.voice.join(String(event.options.channel)); return ctx.reply("listening"); }
+      if (event.name === "record") { const started = await ctx.voice.record.start(); return ctx.reply("recording " + started.id + " for " + started.maxMinutes); }
+      if (event.name === "forget") return ctx.reply("deleted " + (await ctx.voice.record.delete(String(event.options.id))).deleted);
+      const rec = await ctx.voice.record.stop();
+      await ctx.discord.send("${CHANNEL}", { content: "the call", files: rec.files });
+      return ctx.reply("stopped " + rec.endedBy + " " + rec.seconds + "s " + rec.files.map(file => file.name + ":" + (file.handle ? "attached" : file.error)).join(","));
+    } catch (error) { return ctx.reply("no: " + error.message); }
+  },
+  async recording(event, ctx) { await ctx.reply({ content: "ended " + event.recording.endedBy, files: event.recording.files }); },
+};`;
+
+test("recording: camel says so before it starts, tells people who join, and when it stops; stop answers the files, and one that ends by itself comes to the recording handler", { skip, timeout: 180_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("taper", RECORDER);
+  assert.equal(await w.join("taper"), "listening");
+  const said = () => w.rest.find("POST", `/channels/${VOICE}/messages`).map(request => String(request.body?.content ?? ""));
+
+  // Its join notice says audio is kept only when camel says it is recording.
+  assert.match(w.camelRun.calls.find(call => call.method === "POST" && call.path === "/v1/voice/sessions")!.body.notice, /Audio is not stored unless camel says here that it is recording\.$/);
+
+  // No notice, no recording: camelRun is never asked.
+  const handler = w.rest.handler;
+  w.rest.handler = req => req.method === "POST" && req.path === `/channels/${VOICE}/messages` && /is recording/.test(String(req.body?.content)) ? { status: 403, body: { message: "Missing Permissions", code: 50013 } } : handler(req);
+  assert.match(await w.command("taper", "record"), /^no: camel couldn't post the notice that the bot is recording in the voice channel's chat \(it needs Send Messages there\), so it didn't record$/);
+  assert.ok(!w.camelRun.calls.some(call => call.path.endsWith("/recording")));
+  w.rest.handler = handler;
+
+  // Started: camel's notice in the voice channel's chat first, then camelRun records.
+  const reply = await w.command("taper", "record");
+  assert.match(reply, /^recording vr_\d+ for 60$/);
+  assert.ok(said().some(text => /^\*\*taper\*\* is recording this voice channel now: everyone's voice here is saved as audio \(for up to 60 minutes\)/.test(text)), said().join("\n"));
+  const started = w.camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/recording"))!;
+  assert.deepEqual(started.body, { tracks: "mixed", maxMinutes: 60, maxBytes: 24 * 1024 * 1024, retentionHours: 720, metadata: { botId: "taper", guild: GUILD } });
+  assert.match(await w.command("taper", "record"), /^no: The bot is recording that call already/);
+
+  // Someone comes in while it records: they are told (once a minute a channel).
+  const before = said().length;
+  w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: VOICE, user_id: USER.id, session_id: "u1", member: { user: USER, roles: [] } });
+  await w.eventually(async () => said().length > before);
+  assert.match(said().at(-1)!, /is recording this voice channel: everyone's voice here is saved as audio/);
+
+  // Stopped: the files are this event's, attached where the code sends them.
+  assert.equal(await w.command("taper", "stop"), "stopped stopped 12s recording.ogg:attached");
+  const sent = w.rest.find("POST", `/channels/${CHANNEL}/messages`).find(request => request.files?.length);
+  assert.deepEqual(sent?.files?.map(file => [file.name, file.data.toString()]), [["recording.ogg", "OggS"]]);
+  assert.match(said().at(-1)!, /^\*\*taper\*\* stopped recording this voice channel\.$/);
+  assert.match(await w.command("taper", "stop"), /^no: The bot isn't recording there/);
+
+  // One that reached its limit: camelRun's webhook, to the recording handler, which posts it in the voice chat.
+  const second = (await w.command("taper", "record")).split(" ")[1]!;
+  const session = [...w.camelRun.state.recordings.keys()][0]!;
+  w.camelRun.state.recordings.delete(session);
+  const ended = { id: second, session, state: "ready", tracks: "mixed", maxMinutes: 60, startedAt: Date.now() - 3_600_000, endedAt: Date.now(), endReason: "max_duration", seconds: 3600,
+    files: [{ name: "recording.ogg", contentType: "audio/ogg", bytes: 4, seconds: 3600 }], expiresAt: Date.now() + 30 * 86_400_000, metadata: { botId: "taper", guild: GUILD } };
+  for (let i = 0; i < 2; i++) {
+    const response = await w.webhook(w.a, { id: "evt_rec_1", type: "voice.recording.ended", created: Math.floor(Date.now() / 1000), data: { session, recording: ended, metadata: {} } });
+    assert.equal(response.status, 204);
+  }
+  await w.eventually(async () => w.rest.find("POST", `/channels/${VOICE}/messages`).some(request => request.files?.length));
+  const posted = w.rest.find("POST", `/channels/${VOICE}/messages`).filter(request => request.files?.length);
+  assert.equal(posted.length, 1, "once, however often the webhook comes");
+  assert.equal(posted[0]!.body.content, "ended maxMinutes");
+  assert.ok(said().some(text => text === "**taper** stopped recording this voice channel (it reached 60 minutes, its longest)."));
+
+  // The bot's own recordings only; deleting one deletes it at camelRun.
+  assert.equal(await w.command("taper", "forget", [{ name: "id", type: 3, value: "vr_000000000000000000000999" }]), "deleted false");
+  assert.ok(!w.camelRun.calls.some(call => call.method === "DELETE" && call.path.endsWith("vr_000000000000000000000999")), "another's is never asked for");
+  assert.equal(await w.command("taper", "forget", [{ name: "id", type: 3, value: second }]), "deleted true");
+  assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/recordings/${second}`));
+});
+
 test("personAsked: a person's command, press, message, reaction, move or speech asks; a schedule, a bot's message or move, an agent's turn doesn't", () => {
   const base = { bot: "b", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: 1 };
   const asked = (event: object) => personAsked(event as never);
@@ -818,6 +925,36 @@ export default {
   const heard = await w.a.dispatcher.preview({ bot: "vp", store: "vp--preview-0", script, manifest, event: speech });
   assert.ok(heard.outcome.ok, JSON.stringify(heard.outcome));
   assert.deepEqual(heard.actions.map(action => action.type), ["reply"]);
+});
+
+test("previews record as live but keep nothing: record needs recordVoice and a call, and stop answers a second of silence", { skip, timeout: 120_000 }, async () => {
+  const w = await world({ voice: true });
+  const source = (record: boolean) => `
+export const manifest = { listen: true, speak: true${record ? ", recordVoice: true" : ""} };
+export default {
+  async schedule(event, ctx) {
+    try {
+      if (event.data.join) await ctx.voice.join();
+      const started = await ctx.voice.record.start({ maxMinutes: 10 });
+      const rec = await ctx.voice.record.stop();
+      ctx.log("recorded " + started.maxMinutes + " " + rec.files.map(file => file.name + " " + file.size + " " + (file.handle ? "attached" : "no")).join(","));
+      await ctx.discord.send("${CHANNEL}", { files: rec.files });
+    } catch (error) { ctx.log("no: " + error.message); }
+  },
+};`;
+  await w.a.directory.upsertBot({ id: "vr", name: "vr", description: "Records" });
+  const run = async (record: boolean, join: boolean) => {
+    const { script, manifest } = await bundleBot({ "bot.ts": source(record) }, "bot.ts", { pool: w.v8 });
+    const event = { kind: "schedule" as const, bot: "vr", name: "go", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now(), data: { join } };
+    const previewed = await w.a.dispatcher.preview({ bot: "vr", store: "vr--preview-0", script, manifest, event });
+    return { logs: previewed.outcome.logs.map(line => line.message), notes: previewed.actions.map(action => action.type === "discord" ? action.note : action.type) };
+  };
+  assert.deepEqual((await run(false, true)).logs, ["no: ctx.voice.record needs `recordVoice: true` in the manifest (with `listen: true`)"]);
+  assert.deepEqual((await run(true, false)).logs, ["no: The bot isn't in a voice channel there: ctx.voice.join first"]);
+  const recorded = await run(true, true);
+  assert.deepEqual(recorded.logs, ["recorded 10 recording.ogg 332 attached"]);
+  assert.ok(recorded.notes.some(note => /^Started recording voice channel Lounge \(one file, up to 10 minutes\); live, camel first posts in its chat that the bot is recording/.test(String(note))), JSON.stringify(recorded.notes));
+  assert.equal(w.camelRun.calls.filter(call => call.path.includes("recording")).length, 0, "nothing reaches camelRun");
 });
 
 test("a preview command's channel option takes the test server's voice channels by name, and only the kinds its channelTypes offer", async () => {

@@ -29,12 +29,26 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
 | camelRun: `ctx.decide` decisions (src/app/ai.ts) | The states the bot's code asks about (often message text) and its questions | Not kept: camelRun logs neither states nor answers (only counts, sizes and costs), and TypeSafe, the decision model's provider, is zero data retention | n/a |
 | camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
+| camelRun: voice recordings (`ctx.voice.record`, src/app/voice.ts) | The audio of a voice call, everyone in it and the bot (only for a bot whose manifest has `recordVoice`, only while its code records, after camel's notice in the voice channel's chat) | camelRun keeps the audio in its object storage while it records, then the Ogg Opus files for **30 days** after it ends (`RECORDING.retentionDays`, camelRun's `retentionHours`; its hourly prune deletes them), sooner when the bot's code deletes one (`ctx.voice.record.delete`). Where the bot's code puts a file (a Discord message, an agent, a transcript in its database) it is kept as that place keeps things. `voice_recordings` here: ids, bot, server, channel, times; no audio | Yes (camelRun's files and the rows) |
 | `mcp_turns` (src/api/mcp.ts) | No: a camel-builder turn started from the ChatGPT app, as its request id, owner, agent, times, poll count and status | 30 days | n/a (deleted with the account) |
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
 | CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
 versioned, so a deleted snapshot is recoverable for **30 days**. After those windows deleted data is gone.
+
+## Voice recordings
+
+A bot records a voice call only when its manifest has `recordVoice: true` (its owner sees that on the publish card)
+and its code calls `ctx.voice.record.start`. camel posts in the voice channel's chat before the recording starts (a
+recording whose notice can't be posted never starts), tells people who come into the channel while it records (once a
+minute at most), and says when it stops. A recording lasts `maxMinutes` (default 60, at most 240) and 24 MiB of audio at
+most, and ends when the bot leaves the call. Its files go only where the bot's code puts them: the code gets them
+(`ctx.voice.record.stop`, the `recording` handler) and may post them, transcribe them or give them to an agent.
+camelRun keeps them 30 days so the code can fetch them again (`ctx.voice.record.get`), then deletes them; deleting the
+bot deletes them at once. Nobody on the team listens to them; operators could read them in camelRun's object storage
+(`recordings/<tenant>/…`) with production access. Asking the people recorded for their consent, where the law asks for
+it, is the bot owner's responsibility: the publish card says so.
 
 ## Who can read it
 
