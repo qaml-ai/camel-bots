@@ -841,10 +841,10 @@ test("a call whose OpenAI voice's connection fails joins again once in that voic
   const posted = () => w.rest.requests.filter(r => r.method === "POST" && r.path === `/channels/${VOICE}/messages`).map(r => String(r.body?.content));
   const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message as string);
 
-  // The account's live sessions are all in use (camelRun's 429, whose words say "voice"): the join fails as it is, and
+  // The account's live sessions are all in use (camelRun's 429, whose words say "voice"): the join fails saying so, and
   // no other voice is tried.
   w.camelRun.state.refuse = { status: 429, code: "VOICE_SESSION_LIMIT", error: "This account has 10 live voice sessions, its limit: end one first" };
-  assert.equal(await w.join("mochi"), "no: camel couldn't start the voice call; try again");
+  assert.equal(await w.join("mochi"), "no: camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes");
   assert.equal(sessions().length, 1);
 
   // A minute into a call people talk in, its provider's connection fails (camelRun's realtime_failed): it joins again in
