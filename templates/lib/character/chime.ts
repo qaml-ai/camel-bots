@@ -53,12 +53,9 @@ export async function joinIn(event: MessageEvent, ctx: Ctx, core: CharacterCore,
   const answers = await nouls(ctx, { character: CHARACTER.oneLine, lines }, QUESTIONS).catch(() => null);
   if (!answers || (answers.join ?? 0) <= rule.join || (answers.sensitive ?? 1) >= JOIN_IN.sensitiveBelow) return;
 
-  convo.chime_at = now;
-  convo.chime_gap = gap;
-  convo.chime_answered = 0;
-  const before = linesBefore(convo, new Set(), now, false);
+  Object.assign(convo, { chime_at: now, chime_gap: gap, chime_answered: 0 });
   const sent = await sendTurn(ctx, core, place, {
-    waiting: [], fresh: [], stream: false, kind: "chime", extra: [...(before ? [before] : []), BOT.chime],
+    waiting: [], fresh: [], stream: false, kind: "chime", extra: [...linesBefore(convo, new Set(), now, false), BOT.chime],
     data: { at: String(now), after: event.message.id },
   });
   if (sent.result === "sent") await countServer(ctx, guild, now, 1, 1);
