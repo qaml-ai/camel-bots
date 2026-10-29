@@ -21,11 +21,16 @@ export const CREDIT_MARKUP_BPS = 7_500;
 export const CREDIT_DAILY_LIMIT = 500;
 
 /**
- * What 30 days of one bot without the "Made with camelAI" line cost someone without the plan (src/shared/made-with.ts).
- * With the plan, every bot of theirs goes without it while the plan lasts.
+ * What 30 days of one bot without the "Made with camelAI" line cost (src/shared/made-with.ts). With the plan, up to
+ * MADE_WITH_PLAN_BOTS of a person's bots go without it at no charge while the plan lasts; more cost this each.
  */
 export const MADE_WITH_OFF_CREDITS = 100;
 export const MADE_WITH_OFF_DAYS = 30;
+/**
+ * How many bots camelBot Plus takes the line off (decided 2026-10-28): 92% of owners with live bots have 3 or fewer,
+ * and the cap keeps the line on the biggest bots (docs/paid-credits.md, "Why").
+ */
+export const MADE_WITH_PLAN_BOTS = 3;
 
 /** A balance in camelRun's units, as whole credits (rounded down: never shows more than there is). */
 /** A balance as whole credits, owed ones below zero (rounded down, so a debt never shows less than it is). */

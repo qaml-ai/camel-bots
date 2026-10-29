@@ -149,8 +149,9 @@ export interface Api {
   /** Change its look (fields left out stay), or remove it (null). */
   saveServerProfile(id: string, patch: ProfilePatch | null): Promise<ServerProfile>;
   /**
-   * Show its "Made with camelAI" line, or take it off (paid credits): off costs 100 credits every 30 days without
-   * camelBot Plus, the first now (402 credits_short when there aren't enough); 503 credits_unavailable while they're off.
+   * Show its "Made with camelAI" line, or take it off (paid credits): off is free on up to 3 bots with camelBot Plus,
+   * else 100 credits every 30 days, the first now (402 credits_short when there aren't enough); 503
+   * credits_unavailable while they're off.
    */
   setMadeWith(id: string, shown: boolean): Promise<Bot>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */

@@ -480,7 +480,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus (every bot of theirs is without it already); without the plan it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off */
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 503 credits_unavailable while paid credits are off */
         put: operations["putApiBotsBy_idMadewith"];
         post?: never;
         delete?: never;
@@ -1473,17 +1473,24 @@ export interface components {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
             shown: boolean;
             /**
-             * @description plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on
+             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on
              * @enum {string}
              */
             why: "plan" | "paid" | "shown" | "short";
             /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
             until: string | null;
+            /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
+            plan: {
+                /** @description How many of the owner's bots their camelBot Plus covers now (this one too, when it's one) */
+                used: number;
+                /** @description How many it covers at most */
+                of: number;
+            } | null;
             /** @description Where credits and camelBot Plus are sold (Discord's store page) */
             storeUrl: string;
         };
         SetMadeWith: {
-            /** @description false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund) */
+            /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
             shown: boolean;
         };
         Bot: {

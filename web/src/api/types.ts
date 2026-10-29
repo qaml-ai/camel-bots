@@ -483,11 +483,14 @@ export type BotApp = z.infer<typeof botAppSchema>;
 /**
  * A bot's "Made with camelAI" line (docs/paid-credits.md), while paid credits are on: whether it shows, and why. `until`:
  * when paid, the paid 30 days' end; when shown, a paid period still running (switching off again is free until then).
+ * `plan`: with camelBot Plus, how many of the person's bots it covers now, of how many (switching off is free while
+ * there's room); absent or null without it.
  */
 export const madeWithSchema = z.object({
   shown: z.boolean(),
   why: z.enum(["plan", "paid", "shown", "short"]),
   until: z.string().nullable(),
+  plan: z.object({ used: z.number(), of: z.number() }).nullable().optional(),
   storeUrl: z.string(),
 });
 export type MadeWith = z.output<typeof madeWithSchema>;

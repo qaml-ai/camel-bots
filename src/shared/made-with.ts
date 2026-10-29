@@ -10,9 +10,9 @@
  * what Discord shows; on an own app, it's the owner's app: it stays as it is, without the line, until they save an
  * About me that fits.
  *
- * Paid credits take it off a bot (docs/paid-credits.md, decided 2026-10-28): with camelBot Plus, every bot of the
- * person's; without it, a bot switched off in its Settings, 100 credits every 30 days (src/app/made-with-off.ts keeps
- * who; src/discord/made-with-off.ts is the rule both apps read). Each function takes `{ line }` (on by default). The
+ * Paid credits take it off a bot switched off in its Settings (docs/paid-credits.md, decided 2026-10-28): free on up
+ * to 3 of the person's bots with camelBot Plus, else 100 credits every 30 days (src/app/made-with-off.ts keeps who;
+ * src/discord/made-with-off.ts is the rule both apps read). Each function takes `{ line }` (on by default). The
  * room for the line stays kept while it's off (ABOUT_ME_MAX is the same either way), so the person's text still fits
  * when it comes back (the plan ended, or the credits ran short) and is never cut then.
  *

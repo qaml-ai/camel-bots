@@ -3,16 +3,24 @@
  * src/shared/made-with.ts). Only while paid credits are on (CREDIT_SKUS: node.ts makes this with the node's
  * PaidCredits); without them every bot has the line, as before.
  *
- * - **Who goes without it.** Everyone with camelBot Plus (their wallet's `plan`): all their bots, while the plan lasts.
- *   Anyone else: a bot they switched off in its Settings and paid for, MADE_WITH_OFF_CREDITS (100) for each
- *   MADE_WITH_OFF_DAYS (30) days, through PaidCredits.spend with the key `made-with:<bot>:<period start ISO>`, so each
- *   period is paid once however often it's asked (a second click, a retry after no answer: the start is kept first,
- *   in `renewing_from`). src/discord/made-with-off.ts is the rule as both apps read it.
+ * - **Who goes without it.** A bot its owner switched off in its Settings, and either one of the MADE_WITH_PLAN_BOTS
+ *   (3) bots their camelBot Plus covers (their wallet's `plan`; `plan_at`, at no charge while the plan lasts) or paid
+ *   for, MADE_WITH_OFF_CREDITS (100) for each MADE_WITH_OFF_DAYS (30) days, through PaidCredits.spend with the key
+ *   `made-with:<bot>:<period start ISO>`, so each period is paid once however often it's asked (a second click, a
+ *   retry after no answer: the start is kept first, in `renewing_from`). With the plan, a bot switched off takes one of
+ *   its places while one is free; past that it's paid for as without the plan. Places are taken under a lock per
+ *   person, so two clicks can't both take the last. src/discord/made-with-off.ts is the rule as both apps read it.
+ * - **A plan that starts** fills its places: first with bots already switched off and paid for (the longest off
+ *   first; their paid days stay, and nothing is charged while they keep the place), then with the person's live bots
+ *   that still show the line, the ones in the most servers first (the newest on a tie). Only when the plan starts,
+ *   never at a month's renewal, so a bot switched back on stays on. **A plan that ends** frees them: a bot with paid
+ *   days left keeps them and renews from credits at their end; one without gets the line back.
  * - **Renewal.** A round every few minutes, on whichever node holds the `credits:made-with` lease (as owner notices
- *   and the watcher do), renews each switched-off bot RENEW_LEAD before its period ends: with the plan, nothing is
- *   charged and it stays without the line; without it, the next 30 days are spent for; too few credits, and it's
- *   switched back on, the line comes back, and its Settings say why. Switching it back on stops renewing, without a
- *   refund: switching it off again before the paid period ends costs nothing.
+ *   and the watcher do), renews each switched-off bot RENEW_LEAD before its period ends: with the plan and a place
+ *   (its own, or a free one it takes), nothing is charged and it stays without the line; otherwise the next 30 days
+ *   are spent for; too few credits, and it's switched back on, the line comes back, and its Settings say why.
+ *   Switching it back on frees its place and stops renewing, without a refund: switching it off again before the paid
+ *   period ends costs nothing.
  * - **The plan.** Wallets are read when a bot's page asks (view), when a purchase says (refreshOwner: the plan's
  *   gateway events and reconciler can call it), once a day for everyone with a bot whose About me shows (a look on
  *   Camel's app, or an own app), and again whenever a plan's renewal or end has come. What they said is kept
@@ -24,10 +32,10 @@
  *   doesn't work or Discord doesn't answer, it's marked (`app_due`) and tried each round once the app is ready again.
  * - **The About me line test** (src/discord/bio-test.ts): a bot without the line is out of it (ServerProfiles.desired).
  */
-import type { Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { queueBotGuilds, type DiscordApps } from "../discord/index.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
-import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, storeUrl, type PaidCredits, type Wallet } from "./credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS, storeUrl, type PaidCredits, type Wallet } from "./credit-skus.ts";
 
 /** The lease one node holds to run the rounds. */
 export const MADE_WITH_ACTOR = "credits:made-with";
@@ -40,7 +48,7 @@ const OWNER_RECHECK_HOURS = 24;
 /** How long a page waits for a wallet before going by what was last read. */
 const VIEW_WALLET_MS = 3_000;
 
-/** Why a bot's line shows or not: `plan`, camelBot Plus; `paid`, switched off and paid for; `short`, back on since a renewal found too few credits; `shown`, on. */
+/** Why a bot's line shows or not: `plan`, one of the bots camelBot Plus covers; `paid`, switched off and paid for; `short`, back on since a renewal found too few credits; `shown`, on. */
 export type MadeWithWhy = "plan" | "paid" | "shown" | "short";
 
 /** A bot's line as its Settings show it (the API's `madeWith`). */
@@ -49,16 +57,20 @@ export interface MadeWithView {
   why: MadeWithWhy;
   /** `paid`: when the paid period ends (it renews from credits before then); `shown`: a paid period still running, so switching off again is free until then. Else null. */
   until: string | null;
+  /** With camelBot Plus: how many of the bots it covers are taken (`used`, this one too when it's one), of how many. Else null. */
+  plan: { used: number; of: number } | null;
   /** Where to buy credits or the plan. */
   storeUrl: string;
 }
 
-/** Switching off without the plan, and too few credits for the first 30 days: nothing was taken. */
+/** Switching off past what the plan covers (or without it), and too few credits for the first 30 days: nothing was taken. */
 export class MadeWithCreditsShort extends Error {
   readonly credits: number;
   readonly storeUrl: string;
-  constructor(credits: number, store: string) {
-    super(`Turning off “Made with camelAI” costs ${MADE_WITH_OFF_CREDITS} credits for ${MADE_WITH_OFF_DAYS} days, and you have ${credits}. Get more credits, or camelBot Plus, in our store: ${store}`);
+  constructor(credits: number, store: string, plan = false) {
+    super(plan
+      ? `camelBot Plus covers ${MADE_WITH_PLAN_BOTS} bots, and all ${MADE_WITH_PLAN_BOTS} are in use. Turning off “Made with camelAI” on this one costs ${MADE_WITH_OFF_CREDITS} credits for ${MADE_WITH_OFF_DAYS} days, and you have ${credits}. Get more credits in our store: ${store}`
+      : `Turning off “Made with camelAI” costs ${MADE_WITH_OFF_CREDITS} credits for ${MADE_WITH_OFF_DAYS} days, and you have ${credits}. Get more credits, or camelBot Plus, in our store: ${store}`);
     this.name = "MadeWithCreditsShort";
     this.credits = credits;
     this.storeUrl = store;
@@ -80,7 +92,7 @@ export interface MadeWithOffOptions {
 
 export interface MadeWithRound { owners: number; renewed: number; short: number; apps: number }
 
-interface OffRow { off: boolean; paid_through: Date | null; short_at: Date | null }
+interface OffRow { off: boolean; paid_through: Date | null; short_at: Date | null; plan_at: Date | null }
 
 export class MadeWithOff {
   readonly #options: MadeWithOffOptions;
@@ -158,10 +170,11 @@ export class MadeWithOff {
         console.error(JSON.stringify({ type: "made_with_wallet_failed", owner, error: (error as Error).message }));
       }
     }
+    // A bot the plan covers isn't due while the plan lasts; one switched off past what it covers is, like any other.
     const { rows: due } = await this.#db.query<{ bot: string; owner: string }>(`
       select m.bot, b.owner from made_with_off m join app_bots b using (bot)
       where m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
-        and not exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan)
+        and not (m.plan_at is not null and exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan))
       order by m.paid_through nulls first limit $1`, [batch, RENEW_LEAD_MS / 1000]);
     for (const row of due) {
       try {
@@ -220,24 +233,25 @@ export class MadeWithOff {
       plan = (await this.#db.query<{ plan: boolean }>("select plan from made_with_owners where owner = $1", [owner])).rows[0]?.plan === true;
     }
     const row = await this.#row(bot);
-    return { ...viewOf(plan, row), storeUrl: this.#store };
+    return { ...viewOf(plan, row, plan ? await this.#placesTaken(this.#db, owner) : 0), storeUrl: this.#store };
   }
 
   /**
-   * Switch a bot's line on (`shown`) or off, for its owner (checked by the caller). Off without the plan charges the
-   * first 30 days now, unless a paid period is still running; too few credits throws MadeWithCreditsShort and changes
-   * nothing. On stops renewing; what was paid isn't refunded. With the plan the line is off on every bot already: off
-   * changes nothing, and on is kept for when the plan ends. What Discord shows is sent again.
+   * Switch a bot's line on (`shown`) or off, for its owner (checked by the caller). Off with the plan takes one of the
+   * bots it covers while one is free (nothing charged; one it covers already changes nothing). Otherwise off charges
+   * the first 30 days now, unless a paid period is still running; too few credits throws MadeWithCreditsShort and
+   * changes nothing. On frees its place in the plan and stops renewing; what was paid isn't refunded. What Discord
+   * shows is sent again.
    */
   async set(owner: string, bot: string, shown: boolean): Promise<void> {
     if (shown) {
-      await this.#db.query(`update made_with_off set off = false, short_at = null, updated_at = now() where bot = $1`, [bot]);
+      await this.#db.query(`update made_with_off set off = false, plan_at = null, off_at = null, short_at = null, updated_at = now() where bot = $1`, [bot]);
       await this.apply([bot]);
       return;
     }
     const changed = new Set<string>([bot]);
     const wallet = await this.#checkOwner(owner, changed);
-    if (wallet.plan) {
+    if (wallet.plan && await this.#takePlace(owner, bot, { switchOff: true })) {
       await this.apply([...changed]);
       return;
     }
@@ -245,14 +259,71 @@ export class MadeWithOff {
     if (row?.off && row.paid_through && row.paid_through > new Date()) return;
     if (row?.paid_through && row.paid_through > new Date()) {
       // Switched back on within a paid period: off again until its end, at no cost; renewed from then.
-      await this.#db.query(`update made_with_off set off = true, short_at = null, updated_at = now() where bot = $1`, [bot]);
+      await this.#db.query(`update made_with_off set off = true, off_at = now(), short_at = null, updated_at = now() where bot = $1`, [bot]);
     } else {
       if (!await this.#charge(owner, bot, { switchOff: true })) {
         const credits = (await this.#options.paidCredits.wallet(owner).catch(() => wallet)).credits;
-        throw new MadeWithCreditsShort(credits, this.#store);
+        throw new MadeWithCreditsShort(credits, this.#store, wallet.plan !== null);
       }
     }
     await this.apply([...changed]);
+  }
+
+  /**
+   * Make a switched-off bot (or one being switched off) one of the bots its owner's plan covers, while fewer than
+   * MADE_WITH_PLAN_BOTS are: under a lock per person, so two at once can't both take the last place. Whether it is one
+   * now (it was already, or took a free place). The caller knows the person has the plan. `switchOff`: its owner's
+   * click; a renewal (false) takes a place only for a bot still switched off, as #charge leaves the switch as it is.
+   */
+  async #takePlace(owner: string, bot: string, { switchOff }: { switchOff: boolean }): Promise<boolean> {
+    return transaction(this.#db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('made-with-plan:' || $1))", [owner]);
+      const { rows: [mine] } = await sql.query<{ off: boolean; held: boolean }>("select off, off and plan_at is not null as held from made_with_off where bot = $1", [bot]);
+      if (mine?.held) return true;
+      if (!switchOff && !mine?.off) return false;
+      if (await this.#placesTaken(sql, owner) >= MADE_WITH_PLAN_BOTS) return false;
+      await sql.query(`
+        insert into made_with_off (bot, off, plan_at, off_at) values ($1, true, now(), now())
+        on conflict (bot) do update set off = true, plan_at = now(), off_at = case when made_with_off.off then coalesce(made_with_off.off_at, now()) else now() end,
+          short_at = null, updated_at = now()`, [bot]);
+      console.log(JSON.stringify({ type: "made_with_plan_bot", owner, bot }));
+      return true;
+    });
+  }
+
+  /** How many of a person's bots their plan covers now (switched off, with `plan_at`). */
+  async #placesTaken(sql: Sql | Db, owner: string): Promise<number> {
+    const { rows: [row] } = await sql.query<{ n: number }>(`
+      select count(*)::int as n from made_with_off m join app_bots b using (bot) where b.owner = $1 and m.off and m.plan_at is not null`, [owner]);
+    return row?.n ?? 0;
+  }
+
+  /**
+   * A plan that just started fills its places, under the same lock as #takePlace: bots switched off and paid for
+   * first (the longest off first; their paid days stay), then live bots that still show the line (a look on Camel's
+   * app, or an own app), the ones in the most servers first and the newest on a tie.
+   */
+  async #planStarted(owner: string): Promise<void> {
+    await transaction(this.#db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('made-with-plan:' || $1))", [owner]);
+      let free = MADE_WITH_PLAN_BOTS - await this.#placesTaken(sql, owner);
+      if (free <= 0) return;
+      const { rows: paid } = await sql.query<{ bot: string }>(`
+        update made_with_off set plan_at = now(), updated_at = now() where bot in (
+          select m.bot from made_with_off m join app_bots b using (bot)
+          where b.owner = $1 and m.off and m.plan_at is null order by m.off_at nulls last, m.bot limit $2)
+        returning bot`, [owner, free]);
+      free -= paid.length;
+      if (free <= 0) return;
+      await sql.query(`
+        insert into made_with_off (bot, off, plan_at, off_at)
+        select b.bot, true, now(), now() from app_bots b join discord_bots d using (bot)
+        where b.owner = $1 and exists (select 1 from bot_releases r where r.bot = b.bot)
+          and (d.app is not null or exists (select 1 from bot_profiles p where p.bot = b.bot))
+          and not exists (select 1 from made_with_off m where m.bot = b.bot and m.off)
+        order by (select count(*) from discord_bindings g where g.bot = b.bot) desc, b.created_at desc, b.bot limit $2
+        on conflict (bot) do update set off = true, plan_at = now(), off_at = now(), short_at = null, updated_at = now()`, [owner, free]);
+    });
   }
 
   /**
@@ -293,7 +364,14 @@ export class MadeWithOff {
     const was = row?.was ?? false;
     if (was === plan) return wallet;
     console.log(JSON.stringify({ type: plan ? "made_with_plan_started" : "made_with_plan_ended", owner }));
-    if (!plan) {
+    if (plan) await this.#planStarted(owner);
+    else {
+      // The bots it covered: without paid days left, the line comes back; with some, they renew from credits at
+      // their end (now, for those ending within RENEW_LEAD).
+      await this.#db.query(`
+        update made_with_off m set off = case when m.paid_through > now() then m.off else false end,
+          off_at = case when m.paid_through > now() then m.off_at end, plan_at = null, updated_at = now()
+        from app_bots b where b.bot = m.bot and b.owner = $1 and m.plan_at is not null`, [owner]);
       const { rows: off } = await this.#db.query<{ bot: string }>(`
         select m.bot from made_with_off m join app_bots b using (bot)
         where b.owner = $1 and m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))`, [owner, RENEW_LEAD_MS / 1000]);
@@ -305,13 +383,13 @@ export class MadeWithOff {
   }
 
   /**
-   * Renew a switched-off bot whose period ends soon (or has): nothing with the plan; else the next 30 days from
-   * credits, or, too few, back on (its note says why, and its paid time ends now, so switching off again starts a new
-   * period). `wallet`: one just read, else it is read here.
+   * Renew a switched-off bot whose period ends soon (or has): nothing while the plan covers it (or a free place in it
+   * it takes now); else the next 30 days from credits, or, too few, back on (its note says why, and its paid time ends
+   * now, so switching off again starts a new period). `wallet`: one just read, else it is read here.
    */
   async #renew(owner: string, bot: string, changed: Set<string>, wallet?: Wallet): Promise<"plan" | "renewed" | "short"> {
     const now = wallet ?? await this.#checkOwner(owner, changed);
-    if (now.plan) return "plan";
+    if (now.plan && await this.#takePlace(owner, bot, { switchOff: false })) return "plan";
     if (await this.#charge(owner, bot, { switchOff: false })) return "renewed";
     await this.#db.query(`update made_with_off set off = false, short_at = now(), paid_through = least(paid_through, now()), updated_at = now() where bot = $1`, [bot]);
     console.log(JSON.stringify({ type: "made_with_short", bot, credits: now.credits }));
@@ -339,7 +417,7 @@ export class MadeWithOff {
     const paid = await this.#options.paidCredits.spend(owner, MADE_WITH_OFF_CREDITS, key, `No Made with camelAI line on bot ${bot} for ${MADE_WITH_OFF_DAYS} days`);
     if (paid) {
       const { rows: [from] } = await this.#db.query<{ from: Date }>(`
-        update made_with_off set off = off or $4, paid_through = greatest($2::timestamptz, now()) + make_interval(days => $3), renewing_from = null, short_at = null, updated_at = now()
+        update made_with_off set off = off or $4, off_at = case when $4 and not off then now() else off_at end, paid_through = greatest($2::timestamptz, now()) + make_interval(days => $3), renewing_from = null, short_at = null, updated_at = now()
         where bot = $1 and renewing_from = $2::timestamptz returning paid_through - make_interval(days => $3) as from`, [bot, start, MADE_WITH_OFF_DAYS, switchOff]);
       console.log(JSON.stringify({ type: "made_with_paid", bot, from: (from?.from ?? start).toISOString() }));
     } else {
@@ -349,17 +427,21 @@ export class MadeWithOff {
   }
 
   async #row(bot: string): Promise<OffRow | null> {
-    const { rows } = await this.#db.query<OffRow>("select off, paid_through, short_at from made_with_off where bot = $1", [bot]);
+    const { rows } = await this.#db.query<OffRow>("select off, paid_through, short_at, plan_at from made_with_off where bot = $1", [bot]);
     return rows[0] ?? null;
   }
 }
 
-/** What a bot's Settings say, from the plan and its row (src/discord/made-with-off.ts's rule). */
-function viewOf(plan: boolean, row: OffRow | null): Omit<MadeWithView, "storeUrl"> {
+/**
+ * What a bot's Settings say, from the plan, its row and how many bots the plan covers now (`taken`; src/discord/
+ * made-with-off.ts's rule).
+ */
+function viewOf(plan: boolean, row: OffRow | null, taken: number): Omit<MadeWithView, "storeUrl"> {
   const now = Date.now();
   const paid = row?.paid_through && row.paid_through.getTime() > now ? row.paid_through.toISOString() : null;
-  if (plan) return { shown: false, why: "plan", until: null };
-  if (row?.off && paid) return { shown: false, why: "paid", until: paid };
-  if (row?.short_at) return { shown: true, why: "short", until: null };
-  return { shown: true, why: "shown", until: paid };
+  const places = plan ? { used: taken, of: MADE_WITH_PLAN_BOTS } : null;
+  if (plan && row?.off && row.plan_at) return { shown: false, why: "plan", until: null, plan: places };
+  if (row?.off && paid) return { shown: false, why: "paid", until: paid, plan: places };
+  if (row?.short_at) return { shown: true, why: "short", until: null, plan: places };
+  return { shown: true, why: "shown", until: paid, plan: places };
 }

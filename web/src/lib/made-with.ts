@@ -6,15 +6,22 @@ export const shortDate = (iso: string, timeZone?: string) =>
 
 /**
  * The one line under "Show “Made with camelAI”" in a bot's Settings (docs/paid-credits.md): what it costs, why it's
- * off, or why it came back.
+ * off, or why it came back. With camelBot Plus, it covers up to `plan.of` bots for free, and says how many are used.
  */
 export function madeWithNote(madeWith: MadeWith, timeZone?: string): string {
-  if (madeWith.why === "plan") return "Off on all your bots with camelBot Plus.";
-  if (madeWith.why === "paid" && madeWith.until) return `Off until ${shortDate(madeWith.until, timeZone)}. Renews from your credits.`;
-  if (madeWith.why === "short") return "It's back on: not enough credits to renew.";
+  const plan = madeWith.plan ?? null;
+  const room = plan !== null && plan.used < plan.of;
+  if (madeWith.why === "plan") return `Included in camelBot Plus (${plan ? `${plan.used} of ${plan.of}` : "up to 3"} bots).`;
+  if (madeWith.why === "paid" && madeWith.until) {
+    return `Off until ${shortDate(madeWith.until, timeZone)}. ${room ? "Then camelBot Plus covers it." : "Renews from your credits."}`;
+  }
+  if (plan && room) return `Turning it off is free with camelBot Plus. You've used ${plan.used} of ${plan.of} bots.`;
+  const full = plan ? `camelBot Plus covers ${plan.of} bots, and all ${plan.of} are in use. ` : "";
+  if (madeWith.why === "short") return `${full}It's back on. There weren't enough credits to renew it.`;
   // Switched back on with paid days left: off again costs nothing until they end.
-  if (madeWith.until) return `Turning it off is free until ${shortDate(madeWith.until, timeZone)}, then 100 credits every 30 days.`;
-  return "Turning it off costs 100 credits every 30 days for this bot. It's free with camelBot Plus.";
+  if (madeWith.until) return `${full}Turning it off is free until ${shortDate(madeWith.until, timeZone)}, then 100 credits every 30 days.`;
+  if (plan) return `${full}This one costs 100 credits every 30 days.`;
+  return "Turning it off costs 100 credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.";
 }
 
 /** Whether Discord shows the line at the end of this bot's About me: always without paid credits (no `madeWith`). */

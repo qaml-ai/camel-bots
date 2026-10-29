@@ -172,12 +172,16 @@ export const BotApp = z.object({
 /** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */
 export const MadeWith = z.object({
   shown: z.boolean().describe(`Its About me ends with "${MADE_WITH_LINE}" in Discord`),
-  why: z.enum(["plan", "paid", "shown", "short"]).describe("plan: off on all the owner's bots with camelBot Plus; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"),
+  why: z.enum(["plan", "paid", "shown", "short"]).describe("plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; shown: on"),
   until: z.string().nullable().describe("ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null"),
+  plan: z.object({
+    used: z.number().int().describe("How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"),
+    of: z.number().int().describe("How many it covers at most"),
+  }).nullable().describe("With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan"),
   storeUrl: z.string().describe("Where credits and camelBot Plus are sold (Discord's store page)"),
 }).meta({ id: "MadeWith" });
 export const SetMadeWith = z.object({
-  shown: z.boolean().describe("false takes the line off: free with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back and stops renewing (no refund)"),
+  shown: z.boolean().describe("false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
 }).meta({ id: "SetMadeWith" });
 
 export const Bot = z.object({

@@ -35,7 +35,7 @@ import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { CREDIT_DAILY_LIMIT, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
-import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS } from "../app/credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
 import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
@@ -70,7 +70,7 @@ export const builderInstructions = (web: boolean) => web ? BUILDER_INSTRUCTIONS 
  */
 const MADE_WITH_FIXED = "(it can't be turned off)";
 if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line can't be turned off");
-export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and it's free on all their bots with camelBot Plus)`;
+export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
 /** A prompt's or guide's text, saying how the made-with line comes off while paid credits are on. */
 export const withMadeWithSwitch = (text: string, on: boolean) => on ? text.replaceAll(MADE_WITH_FIXED, MADE_WITH_SWITCH) : text;
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */

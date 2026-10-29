@@ -1,17 +1,19 @@
 // No "Made with camelAI" line for people who pay (src/app/made-with-off.ts, src/discord/made-with-off.ts;
-// docs/paid-credits.md): switching it off with and without credits, renewals once per period, camelBot Plus on every
-// bot and its end, what both apps send Discord, the About me line test, and the API's words. Postgres for real,
+// docs/paid-credits.md): switching it off with and without credits, renewals once per period, camelBot Plus on up to
+// 3 bots (its places, when it starts and when it ends), what both apps send Discord, the About me line test, and the
+// API's words. Postgres for real,
 // Discord faked at its HTTP boundary, and PaidCredits faked as the interface says it behaves.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { MADE_WITH_OFF_CREDITS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_PLAN_BOTS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { MadeWithCreditsShort, MadeWithOff, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import { BUILDER_INSTRUCTIONS, MADE_WITH_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
 import { readGuide } from "../src/api/guides.ts";
 import { ApiError } from "../src/api/http.ts";
 import { BIO_TEST, BIO_TEST_LINE, DiscordApps, DiscordRest, LocalTokenVault, MADE_WITH_LINE, PgBotDirectory, ServerProfiles, aboutMeForDiscord, bioArm, recordCreateRun } from "../src/discord/index.ts";
+import { LINE_OFF_SQL } from "../src/discord/made-with-off.ts";
 import { bioTestReadout } from "../src/ops/bio-test.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -22,6 +24,9 @@ const ANA = "300000000000000001";
 const BO = "300000000000000002";
 const G1 = "100000000000000011";
 const G2 = "100000000000000012";
+const G3 = "100000000000000013";
+const G4 = "100000000000000014";
+const G5 = "100000000000000015";
 const STORE = storeUrl(APP);
 const DAY_MS = 86_400_000;
 
@@ -98,6 +103,11 @@ async function world(options: { bioTest?: boolean } = {}) {
     await apps.updateProfile(owner, app.id, { description });
     return { id, app };
   };
+  /** Its first version released: a live bot. */
+  const release = async (id: string) => {
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [id]);
+    await db.query("insert into bot_releases (bot, version) values ($1, 1)", [id]);
+  };
   /** Every due server applied, until none is left. */
   const run = async () => {
     await db.query("update guild_bot_profiles set due_at = now() where due_at is not null and attempts = 0");
@@ -106,7 +116,10 @@ async function world(options: { bioTest?: boolean } = {}) {
   /** The bio a server's member was last sent. */
   const bio = (guild: string) => discord.find("PATCH", `/guilds/${guild}/members/@me`).map(req => req.body).filter(body => "bio" in body).at(-1)?.bio;
   after(() => discord.stop());
-  return { db, discord, fakes, directory, apps, profiles, credits, madeWith, lookBot, ownBot, run, bio };
+  /** The bots of `owner` the plan covers now. */
+  const covered = async (owner: string) => (await db.query<{ bot: string }>(
+    "select m.bot from made_with_off m join app_bots b using (bot) where b.owner = $1 and m.off and m.plan_at is not null order by m.bot", [owner])).rows.map(row => row.bot);
+  return { db, discord, fakes, directory, apps, profiles, credits, madeWith, lookBot, ownBot, release, run, bio, covered };
 }
 
 test("switching off: 100 credits now takes the line off on both apps; too few changes nothing and says so; back on keeps what was paid", { timeout: 60_000 }, async () => {
@@ -117,7 +130,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   assert.equal(w.bio(G1), aboutMeForDiscord("Rolls dice.", "camelApp"));
   assert.equal(dicey.app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
   w.credits.balance.set(ANA, 150);
-  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
 
   // Off with enough: the first 30 days are paid now, once, with the period's key; its servers get the text alone.
   const before = Date.now();
@@ -140,7 +153,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   await assert.rejects(w.madeWith.set(ANA, dicey.id, false), (error: unknown) => error instanceof MadeWithCreditsShort && error.credits === 50
     && error.message === `Turning off “Made with camelAI” costs 100 credits for 30 days, and you have 50. Get more credits, or camelBot Plus, in our store: ${STORE}`);
   assert.equal(dicey.app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
-  assert.deepEqual(await w.madeWith.view(ANA, dicey.id), { shown: true, why: "shown", until: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, dicey.id), { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
   // With more: its own app's About me goes without the line at once, and a save keeps it so.
   w.credits.balance.set(ANA, 250);
   await w.madeWith.set(ANA, dicey.id, false);
@@ -154,7 +167,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   await w.madeWith.set(ANA, pebble, true);
   await w.run();
   assert.equal(w.bio(G1), aboutMeForDiscord("Rolls dice.", "camelApp"));
-  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: paid.until, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, pebble), { shown: true, why: "shown", until: paid.until, plan: null, storeUrl: STORE });
   assert.equal(w.credits.balance.get(ANA), 150);
   await w.madeWith.set(ANA, pebble, false);
   await w.run();
@@ -206,7 +219,7 @@ test("renewal: before the period ends, once per period (a lost answer spends the
   assert.deepEqual([round.renewed, round.short], [1, 1]);
   assert.equal(w.credits.balance.get(ANA), 0);
   const shortBot = (await w.madeWith.view(ANA, pebble)).why === "short" ? pebble : dicey.id;
-  assert.deepEqual(await w.madeWith.view(ANA, shortBot), { shown: true, why: "short", until: null, storeUrl: STORE });
+  assert.deepEqual(await w.madeWith.view(ANA, shortBot), { shown: true, why: "short", until: null, plan: null, storeUrl: STORE });
   // Its paid time ends now, so switching off again starts a new period (and costs again).
   assert.equal((await w.db.query("select paid_through <= now() as ended from made_with_off where bot = $1", [shortBot])).rows[0].ended, true);
   // Then the other, at its next end: both back on, with the line on both apps.
@@ -223,53 +236,197 @@ test("renewal: before the period ends, once per period (a lost answer spends the
   assert.ok(!earlier.includes(w.credits.asked.at(-1)!.key), w.credits.asked.at(-1)!.key);
 });
 
-test("camelBot Plus: every bot of theirs goes without the line, free; when it ends, switched-off bots renew from credits and the rest get the line back", { timeout: 60_000 }, async () => {
+test("camelBot Plus: switching off is free on 3 bots and the 4th is charged; on again frees a place, which a renewal takes free", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const [a, b, c, d] = [
+    await w.lookBot("b0000000000000021", ANA, "ash", G1, "One."),
+    await w.lookBot("b0000000000000022", ANA, "birch", G2, "Two."),
+    await w.lookBot("b0000000000000023", ANA, "cedar", G3, "Three."),
+    await w.lookBot("b0000000000000024", ANA, "dogwood", G4, "Four."),
+  ] as const;
+  w.credits.plans.set(ANA, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+  // None is live, so the plan's start fills no place: each is switched off by hand.
+  await w.madeWith.refreshOwner(ANA);
+  assert.deepEqual(await w.covered(ANA), []);
+  assert.deepEqual(await w.madeWith.view(ANA, a), { shown: true, why: "shown", until: null, plan: { used: 0, of: 3 }, storeUrl: STORE });
+  for (const bot of [a, b, c]) await w.madeWith.set(ANA, bot, false);
+  assert.equal(w.credits.asked.length, 0, "the plan's 3: nothing charged");
+  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  // Off again: one it covers already, nothing changes.
+  await w.madeWith.set(ANA, a, false);
+  assert.deepEqual([await w.covered(ANA), w.credits.asked.length], [[a, b, c], 0]);
+
+  // The 4th: as without the plan, and its words say the plan's 3 are in use.
+  await assert.rejects(w.madeWith.set(ANA, d, false), (error: unknown) => error instanceof MadeWithCreditsShort && error.credits === 0
+    && error.message === `camelBot Plus covers 3 bots, and all 3 are in use. Turning off “Made with camelAI” on this one costs 100 credits for 30 days, and you have 0. Get more credits in our store: ${STORE}`);
+  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: true, why: "shown", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  w.credits.balance.set(ANA, 100);
+  await w.madeWith.set(ANA, d, false);
+  assert.equal(w.credits.balance.get(ANA), 0);
+  const asked = w.credits.asked.length;
+  const paid = await w.madeWith.view(ANA, d);
+  assert.deepEqual([paid.shown, paid.why, paid.plan], [false, "paid", { used: 3, of: 3 }]);
+  await w.run();
+  assert.deepEqual([w.bio(G1), w.bio(G2), w.bio(G3), w.bio(G4)], ["One.", "Two.", "Three.", "Four."]);
+
+  // birch back on: its place is free, the line comes back.
+  await w.madeWith.set(ANA, b, true);
+  assert.deepEqual(await w.covered(ANA), [a, c]);
+  assert.deepEqual(await w.madeWith.view(ANA, b), { shown: true, why: "shown", until: null, plan: { used: 2, of: 3 }, storeUrl: STORE });
+  await w.run();
+  assert.equal(w.bio(G2), aboutMeForDiscord("Two.", "camelApp"));
+  // dogwood's paid days end: its renewal takes the free place, nothing charged, and it stays without the line.
+  await w.db.query("update made_with_off set paid_through = now() + interval '10 minutes' where bot = $1", [d]);
+  await w.madeWith.round();
+  assert.equal(w.credits.asked.length, asked);
+  assert.deepEqual(await w.covered(ANA), [a, c, d]);
+  assert.deepEqual(await w.madeWith.view(ANA, d), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  // A bot the plan covers is never due while it lasts, whatever its paid days say.
+  await w.db.query("update made_with_off set paid_through = now() - interval '1 day' where bot = $1", [d]);
+  assert.deepEqual([(await w.madeWith.round()).renewed, w.credits.asked.length], [0, asked]);
+  await w.run();
+  assert.equal(w.bio(G4), "Four.");
+});
+
+test("camelBot Plus: two bots switched off at once can't both take the last place", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const bots = [
+    await w.lookBot("b0000000000000031", ANA, "one", G1, "1."),
+    await w.lookBot("b0000000000000032", ANA, "two", G2, "2."),
+    await w.lookBot("b0000000000000033", ANA, "three", G3, "3."),
+    await w.lookBot("b0000000000000034", ANA, "four", G4, "4."),
+  ] as const;
+  w.credits.plans.set(ANA, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+  await w.madeWith.set(ANA, bots[0], false);
+  await w.madeWith.set(ANA, bots[1], false);
+  const results = await Promise.allSettled([w.madeWith.set(ANA, bots[2], false), w.madeWith.set(ANA, bots[3], false)]);
+  assert.deepEqual(results.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+  assert.ok(results.some(result => result.status === "rejected" && result.reason instanceof MadeWithCreditsShort));
+  assert.equal((await w.covered(ANA)).length, MADE_WITH_PLAN_BOTS);
+  assert.equal(w.credits.balance.get(ANA) ?? 0, 0);
+});
+
+test("camelBot Plus starts: paid bots take its places first (longest off first), then live bots with the line, most servers first, newest on a tie; never more than 3, never again at a renewal", { timeout: 60_000 }, async () => {
+  const w = await world();
+  // Bo: four bots switched off and paid for before the plan, a live bot in 3 servers and a live bot in 1.
+  const p1 = await w.lookBot("b0000000000000041", BO, "first-paid", G1, "P1.");
+  const p2 = await w.lookBot("b0000000000000042", BO, "second-paid", G2, "P2.");
+  const p3 = await w.lookBot("b0000000000000045", BO, "third-paid", G5, "P3.");
+  const p4 = await w.lookBot("b0000000000000046", BO, "fourth-paid", G1, "P4.");
+  const wide = await w.lookBot("b0000000000000043", BO, "wide", G3, "Wide.");
+  const narrow = await w.lookBot("b0000000000000044", BO, "narrow", G4, "Narrow.");
+  for (const bot of [p1, p2, p3, p4, wide, narrow]) await w.release(bot);
+  for (const guild of [G4, G5]) await w.directory.bind(wide, guild, ["200000000000000001"]);
+  w.credits.balance.set(BO, 400);
+  for (const bot of [p4, p3, p2, p1]) await w.madeWith.set(BO, bot, false);
+  // p2 was switched off first, then p1, then p3; p4 last.
+  await w.db.query("update made_with_off set off_at = now() - make_interval(days => case bot when $1 then 3 when $2 then 2 when $3 then 1 else 0 end)", [p2, p1, p3]);
+  const p2Through = (await w.db.query("select paid_through from made_with_off where bot = $1", [p2])).rows[0].paid_through as Date;
+  const asked = w.credits.asked.length;
+  w.credits.plans.set(BO, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+  await w.madeWith.refreshOwner(BO);
+  assert.deepEqual(await w.covered(BO), [p1, p2, p3].sort());
+  assert.equal(w.credits.asked.length, asked, "nothing charged");
+  // Their paid days stay.
+  assert.equal(((await w.db.query("select paid_through from made_with_off where bot = $1", [p2])).rows[0].paid_through as Date).getTime(), p2Through.getTime());
+  assert.deepEqual(await Promise.all([p4, wide, narrow].map(async bot => (await w.madeWith.view(BO, bot)).why)), ["paid", "shown", "shown"]);
+  // p3 and p4 back on, then a new plan (the old one ended): the longest off take the places, then the widest live bot.
+  await w.madeWith.set(BO, p3, true);
+  await w.madeWith.set(BO, p4, true);
+  w.credits.plans.delete(BO);
+  await w.madeWith.refreshOwner(BO);
+  w.credits.plans.set(BO, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+  await w.madeWith.refreshOwner(BO);
+  assert.deepEqual(await w.covered(BO), [p1, p2, wide].sort());
+  await w.run();
+  assert.deepEqual([w.bio(G3), w.bio(G4)], ["Wide.", aboutMeForDiscord("Narrow.", "camelApp")]);
+
+  // Ana: four live bots with a look (one in 2 servers, three in 1, made a day apart), one not live in 5 servers, and
+  // a live one in 4 servers with no look (its About me never shows the line).
+  const made = (bot: string, daysAgo: number) => w.db.query("update app_bots set created_at = now() - make_interval(days => $2) where bot = $1", [bot, daysAgo]);
+  const two = await w.lookBot("b0000000000000051", ANA, "two-servers", G1, "Two.");
+  await w.directory.bind(two, G2, ["200000000000000001"]);
+  const old = await w.lookBot("b0000000000000052", ANA, "old", G3, "Old.");
+  const mid = await w.lookBot("b0000000000000053", ANA, "mid", G4, "Mid.");
+  const young = await w.lookBot("b0000000000000054", ANA, "young", G5, "Young.");
+  for (const [bot, daysAgo] of [[two, 9], [old, 3], [mid, 2], [young, 1]] as const) {
+    await w.release(bot);
+    await made(bot, daysAgo);
+  }
+  const draft = await w.lookBot("b0000000000000055", ANA, "draft", G2, "Draft.");
+  for (const guild of [G1, G3, G4, G5]) await w.directory.bind(draft, guild, ["200000000000000001"]);
+  const faceless = "b0000000000000056";
+  await w.db.query("insert into app_bots (bot, owner) values ($1, $2)", [faceless, ANA]);
+  await w.directory.createBot({ id: faceless, name: "faceless" });
+  for (const guild of [G1, G2, G3, G4]) await w.directory.bind(faceless, guild, ["200000000000000001"]);
+  await w.release(faceless);
+  w.credits.plans.set(ANA, { left: 1_250, renewsAt: new Date(Date.now() + 20 * DAY_MS).toISOString(), endsAt: null });
+  await w.madeWith.refreshOwner(ANA);
+  assert.deepEqual(await w.covered(ANA), [two, mid, young].sort());
+  assert.deepEqual(await w.madeWith.view(ANA, two), { shown: false, why: "plan", until: null, plan: { used: 3, of: 3 }, storeUrl: STORE });
+  assert.equal((await w.madeWith.view(ANA, old)).why, "shown");
+
+  // Switched back on, then the plan renews: not filled again; it stays on.
+  await w.madeWith.set(ANA, young, true);
+  w.credits.plans.set(ANA, { left: 1_250, renewsAt: new Date(Date.now() + 50 * DAY_MS).toISOString(), endsAt: null });
+  await w.madeWith.refreshOwner(ANA);
+  assert.deepEqual(await w.covered(ANA), [two, mid].sort());
+  assert.equal((await w.madeWith.view(ANA, young)).why, "shown");
+});
+
+test("camelBot Plus ends: a bot it covered without paid days gets the line back; one with paid days keeps them and renews from credits; paid bots carry on", { timeout: 60_000 }, async () => {
   const w = await world();
   const mochi = await w.lookBot("b0000000000000011", BO, "mochi", G2, "Bakes.");
   const bun = await w.ownBot("b0000000000000012", BO, "bun", "Rises.");
+  const roll = await w.ownBot("b0000000000000013", BO, "roll", "Rolls.");
+  const crumb = await w.lookBot("b0000000000000014", BO, "crumb", G3, "Crumbs.");
   w.credits.balance.set(BO, 100);
   // Switched off before the plan: paid for 30 days.
   await w.madeWith.set(BO, mochi, false);
   assert.equal(w.credits.balance.get(BO), 0);
 
-  // The plan bought: a day on, a round reads the wallet again (no word from the purchase needed), and every bot of
-  // theirs goes without the line.
+  // The plan bought: a day on, a round reads the wallet again (no word from the purchase needed). mochi, paid for,
+  // takes a place; then bun and roll are switched off free, and crumb, the 4th, is paid for.
   const renewsAt = new Date(Date.now() + 20 * DAY_MS).toISOString();
   w.credits.plans.set(BO, { left: 1_250, renewsAt, endsAt: null });
   assert.equal((await w.madeWith.round()).owners, 0, "read when switched off: not again for a day");
   await w.db.query("update made_with_owners set checked_at = now() - interval '25 hours'");
   assert.equal((await w.madeWith.round()).owners, 1);
-  await w.run();
-  assert.equal(w.bio(G2), "Bakes.");
-  assert.equal(bun.app.description, "Rises.");
-  assert.deepEqual(await w.madeWith.view(BO, bun.id), { shown: false, why: "plan", until: null, storeUrl: STORE });
-  // Off with the plan costs nothing (it's off already); a bot made now has no line either.
-  const asked = w.credits.asked.length;
+  assert.deepEqual(await w.covered(BO), [mochi]);
   await w.madeWith.set(BO, bun.id, false);
-  assert.equal(w.credits.asked.length, asked);
-  const roll = await w.ownBot("b0000000000000013", BO, "roll", "Rolls.");
-  assert.equal(roll.app.description, "Rolls.");
-  // mochi's paid days run out during the plan: nothing is charged, it stays without the line.
-  await w.db.query("update made_with_off set paid_through = now() - interval '1 day' where bot = $1", [mochi]);
-  await w.madeWith.round();
-  assert.equal(w.credits.asked.length, asked);
-  assert.equal((await w.madeWith.view(BO, mochi)).why, "plan");
-
-  // The plan ends (its renewal came and went): mochi, switched off, renews from credits; the others get the line back.
-  w.credits.plans.delete(BO);
+  await w.madeWith.set(BO, roll.id, false);
   w.credits.balance.set(BO, 100);
+  await w.madeWith.set(BO, crumb, false);
+  assert.equal(w.credits.balance.get(BO), 0);
+  await w.run();
+  assert.deepEqual([w.bio(G2), w.bio(G3), bun.app.description, roll.app.description], ["Bakes.", "Crumbs.", "Rises.", "Rolls."]);
+  assert.deepEqual([(await w.madeWith.view(BO, bun.id)).why, (await w.madeWith.view(BO, crumb)).why], ["plan", "paid"]);
+  const asked = w.credits.asked.length;
+
+  // The plan ends (its renewal came and went). mochi still has paid days: it keeps them, without the plan's place.
+  // bun and roll had none: the line comes back. crumb, paid for, carries on.
+  w.credits.plans.delete(BO);
   await w.db.query("update made_with_owners set plan_through = now() - interval '1 minute', checked_at = now() - interval '1 hour' where owner = $1", [BO]);
   await w.madeWith.round();
   await w.run();
-  assert.equal(w.credits.balance.get(BO), 0);
-  assert.equal(w.bio(G2), "Bakes.");
-  assert.deepEqual([(await w.madeWith.view(BO, mochi)).why, (await w.madeWith.view(BO, bun.id)).why], ["paid", "shown"]);
+  assert.deepEqual(await w.covered(BO), []);
+  assert.equal(w.credits.asked.length, asked, "nothing due yet");
+  assert.deepEqual([w.bio(G2), w.bio(G3)], ["Bakes.", "Crumbs."]);
+  assert.deepEqual(await Promise.all([mochi, bun.id, roll.id, crumb].map(async bot => (await w.madeWith.view(BO, bot)).why)), ["paid", "shown", "shown", "paid"]);
   assert.equal(bun.app.description, `Rises.\n\n${MADE_WITH_LINE}`);
   assert.equal(roll.app.description, `Rolls.\n\n${MADE_WITH_LINE}`);
-  // A plan's end Discord can't be told of at once (its token reset): marked, and sent once it's ready again.
+  // mochi's paid days end: renewed from credits, as any paid bot.
+  w.credits.balance.set(BO, 100);
+  await w.db.query("update made_with_off set paid_through = now() + interval '10 minutes' where bot = $1", [mochi]);
+  assert.equal((await w.madeWith.round()).renewed, 1);
+  assert.equal(w.credits.balance.get(BO), 0);
+
+  // A plan's start Discord can't be told of at once (roll's token reset): marked, and sent once it's ready again.
+  await w.release(roll.id);
   w.credits.plans.set(BO, { left: 1_250, renewsAt, endsAt: null });
   await w.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [roll.app.id]);
   await w.madeWith.refreshOwner(BO);
+  assert.ok((await w.covered(BO)).includes(roll.id));
   assert.equal(roll.app.description, `Rolls.\n\n${MADE_WITH_LINE}`);
   assert.equal((await w.db.query("select app_due from made_with_off where bot = $1", [roll.id])).rows[0].app_due, true);
   await w.db.query("update discord_apps set status = 'ready' where application_id = $1", [roll.app.id]);
@@ -279,6 +436,28 @@ test("camelBot Plus: every bot of theirs goes without the line, free; when it en
   await w.db.query("delete from discord_bots where bot = $1", [roll.id]);
   await w.db.query("delete from app_bots where bot = $1", [roll.id]);
   assert.equal((await w.db.query("select count(*)::int as n from made_with_off where bot = $1", [roll.id])).rows[0].n, 0);
+});
+
+test("the line's rule (LINE_OFF_SQL): off with the plan's place while the plan lasts, or off and paid for; the plan alone takes it off no bot", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const bot = await w.lookBot("b0000000000000061", ANA, "rule", G1, "Rule.");
+  const off = async () => (await w.db.query(`select ${LINE_OFF_SQL("$1::text", "$2::text")} as off`, [bot, ANA])).rows[0].off as boolean;
+  const state = async (row: { off: boolean; plan: boolean; paid: "future" | "past" | null; place: boolean }) => {
+    await w.db.query("delete from made_with_off");
+    await w.db.query("insert into made_with_owners (owner, plan) values ($1, $2) on conflict (owner) do update set plan = excluded.plan", [ANA, row.plan]);
+    await w.db.query(`insert into made_with_off (bot, off, paid_through, plan_at)
+      values ($1, $2, case $3::text when 'future' then now() + interval '1 day' when 'past' then now() - interval '1 day' end, case when $4 then now() end)`,
+      [bot, row.off, row.paid, row.place]);
+    return off();
+  };
+  assert.equal(await state({ off: true, plan: true, paid: null, place: true }), true, "the plan's place");
+  assert.equal(await state({ off: true, plan: false, paid: null, place: true }), false, "a place, the plan over");
+  assert.equal(await state({ off: true, plan: false, paid: "future", place: true }), true, "a place, the plan over, paid days left");
+  assert.equal(await state({ off: true, plan: false, paid: "future", place: false }), true, "paid for");
+  assert.equal(await state({ off: true, plan: true, paid: "past", place: false }), false, "the plan, but no place and no paid days");
+  assert.equal(await state({ off: false, plan: true, paid: "future", place: true }), false, "switched on");
+  await w.db.query("delete from made_with_off");
+  assert.equal(await off(), false, "the plan alone");
 });
 
 test("a switch-off whose spend got no answer: asked again (days later, renamed), it pays once, for 30 days from then", { timeout: 60_000 }, async () => {
@@ -322,6 +501,7 @@ test("a switch-off whose spend got no answer: asked again (days later, renamed),
 test("camelBot Plus cancelled (ending): kept until its end, read again then; once over, the line comes back", { timeout: 60_000 }, async () => {
   const w = await world();
   const mochi = await w.lookBot("b0000000000000011", BO, "mochi", G2, "Bakes.");
+  await w.release(mochi);
   const endsAt = new Date(Date.now() + 5 * DAY_MS).toISOString();
   w.credits.plans.set(BO, { left: 1_250, renewsAt: null, endsAt });
   await w.madeWith.refreshOwner(BO);
@@ -408,7 +588,7 @@ test("the API: a bot's madeWith, its switch, 402 credits_short with words, and 5
   const deps = (madeWith?: MadeWithOff) => ({ db: w.db, admin: { directory: w.directory }, rest: new DiscordRest({ token: "bot-token", baseUrl: w.discord.url }), ...(madeWith ? { madeWith } : {}) }) as unknown as BotsDeps;
   const bots = new Bots(deps(w.madeWith));
   const bot = await bots.withMadeWith(ANA, await bots.get(ANA, pebble));
-  assert.deepEqual(bot.madeWith, { shown: true, why: "shown", until: null, storeUrl: STORE });
+  assert.deepEqual(bot.madeWith, { shown: true, why: "shown", until: null, plan: null, storeUrl: STORE });
   await assert.rejects(bots.setMadeWith(ANA, pebble, false), (error: unknown) => error instanceof ApiError && error.status === 402 && error.code === "credits_short" && error.message.includes(STORE));
   w.credits.balance.set(ANA, MADE_WITH_OFF_CREDITS);
   const off = await bots.setMadeWith(ANA, pebble, false);
@@ -429,5 +609,5 @@ test("camel-builder hears the line can come off only while paid credits are on: 
     const on = withMadeWithSwitch(text, true);
     assert.ok(on.includes(MADE_WITH_SWITCH) && !on.includes(fixed));
   }
-  assert.match(MADE_WITH_SWITCH, /"Show 'Made with camelAI'".*Settings.*100 credits every 30 days.*free on all their bots with camelBot Plus/);
+  assert.match(MADE_WITH_SWITCH, /"Show 'Made with camelAI'".*Settings.*100 credits every 30 days.*camelBot Plus makes it free on up to 3 of their bots/);
 });

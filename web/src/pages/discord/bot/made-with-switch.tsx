@@ -7,9 +7,9 @@ import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
 
 /**
  * "Show “Made with camelAI”" near a bot's About me, while paid credits are on (the bot's `madeWith`;
- * docs/paid-credits.md): off costs 100 credits every 30 days, the first at once, or is free on every bot with
- * camelBot Plus (then the switch stays off). One plain line under it says which. Too few credits: the server's words,
- * with the store a click away.
+ * docs/paid-credits.md): off is free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first at
+ * once; on again frees its place in the plan. One plain line under it says which. Too few credits: the server's
+ * words, with the store a click away.
  */
 export function MadeWithSwitch({ bot }: { bot: Bot }) {
   const client = useQueryClient();
@@ -31,7 +31,7 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
         <Switch
           id={switchId}
           checked={madeWith.shown}
-          disabled={madeWith.why === "plan" || change.isPending}
+          disabled={change.isPending}
           aria-describedby={noteId}
           className="data-[state=checked]:bg-brand"
           onCheckedChange={(shown) => change.mutate(shown)}

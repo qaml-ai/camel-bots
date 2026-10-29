@@ -6,17 +6,25 @@ const store = "https://discord.com/application-directory/1000000000000000001/sto
 const line = (madeWith: Omit<MadeWith, "storeUrl">) => madeWithNote({ ...madeWith, storeUrl: store }, "UTC");
 
 describe("the Made with camelAI switch's line", () => {
-  it("says what turning it off costs, and that the plan makes it free", () => {
-    expect(line({ shown: true, why: "shown", until: null })).toBe("Turning it off costs 100 credits every 30 days for this bot. It's free with camelBot Plus.");
+  it("says what turning it off costs, and that the plan makes it free on up to 3 bots", () => {
+    expect(line({ shown: true, why: "shown", until: null })).toBe("Turning it off costs 100 credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.");
   });
-  it("with the plan: off on every bot", () => {
-    expect(line({ shown: false, why: "plan", until: null })).toBe("Off on all your bots with camelBot Plus.");
+  it("with the plan: one of the bots it covers, and how many are used", () => {
+    expect(line({ shown: false, why: "plan", until: null, plan: { used: 2, of: 3 } })).toBe("Included in camelBot Plus (2 of 3 bots).");
+  });
+  it("with the plan and room: free, and how many are used", () => {
+    expect(line({ shown: true, why: "shown", until: null, plan: { used: 1, of: 3 } })).toBe("Turning it off is free with camelBot Plus. You've used 1 of 3 bots.");
+  });
+  it("with the plan and no room: what this one costs", () => {
+    expect(line({ shown: true, why: "shown", until: null, plan: { used: 3, of: 3 } })).toBe("camelBot Plus covers 3 bots, and all 3 are in use. This one costs 100 credits every 30 days.");
+    expect(line({ shown: false, why: "paid", until: "2026-11-28T21:35:20.918Z", plan: { used: 3, of: 3 } })).toBe("Off until Nov 28. Renews from your credits.");
+    expect(line({ shown: false, why: "paid", until: "2026-11-28T21:35:20.918Z", plan: { used: 2, of: 3 } })).toBe("Off until Nov 28. Then camelBot Plus covers it.");
   });
   it("paid: off until the day the 30 days end, renewed from credits", () => {
     expect(line({ shown: false, why: "paid", until: "2026-11-28T21:35:20.918Z" })).toBe("Off until Nov 28. Renews from your credits.");
   });
   it("short: back on, and why", () => {
-    expect(line({ shown: true, why: "short", until: null })).toBe("It's back on: not enough credits to renew.");
+    expect(line({ shown: true, why: "short", until: null })).toBe("It's back on. There weren't enough credits to renew it.");
   });
   it("back on with paid days left: off again is free until they end", () => {
     expect(line({ shown: true, why: "shown", until: "2026-11-28T21:35:20.918Z" })).toBe("Turning it off is free until Nov 28, then 100 credits every 30 days.");
