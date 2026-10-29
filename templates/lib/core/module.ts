@@ -3,7 +3,7 @@
 import type {
   AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, GuildMember, InteractionEvent, Json, Manifest,
   MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, PresenceEvent, ReactionEvent, RecordingEvent, ScheduleEvent,
-  SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent,
+  SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent, FeedEvent, ErlcEvent,
 } from "camel-bots";
 import type { AnswerOf, ApiOf, Apis, EventName, Events } from "./events.ts";
 
@@ -242,6 +242,10 @@ export interface Module<S extends Settings = Settings> {
   presence?(event: PresenceEvent, ctx: Ctx, core: Core<S>): Result;
   /** A Twitch channel the bot hears going live or offline (`twitch` in its manifest, or channels its code follows): not a server's, so look up which servers want it. */
   twitch?(event: TwitchEvent, ctx: Ctx, core: Core<S>): Result;
+  /** A new item in a feed the bot watches (manifest `feeds`, or ctx.feeds.watch): every module that has one hears each, and keeps to its own URLs. */
+  feed?(event: FeedEvent, ctx: Ctx, core: Core<S>): Result;
+  /** New entries in the ER:LC private server's logs (manifest `erlc`): every module that has one hears each. */
+  erlc?(event: ErlcEvent, ctx: Ctx, core: Core<S>): Result;
   tools?: Readonly<Record<string, ModuleTool<S>>>;
 }
 

@@ -526,8 +526,10 @@ const WATCH = `import { defineModule } from "../core/index.ts";
 export default defineModule({
   id: "watch", title: "Watch",
   migrations: ["create table if not exists watch_log (n integer primary key, what text not null)"],
-  manifest: { twitch: { events: ["offline"] } },
+  manifest: { twitch: { events: ["offline"] }, feeds: [{ url: "https://example.com/feed.xml" }], erlc: { events: ["modcall"] }, pins: true },
   async twitch(event, ctx) { await ctx.sql.exec("insert into watch_log (what) values (?)", "watch " + event.action); },
+  async feed(event, ctx) { await ctx.sql.exec("insert into watch_log (what) values (?)", "feed " + event.item.title); },
+  async erlc(event, ctx) { await ctx.sql.exec("insert into watch_log (what) values (?)", "erlc " + event.entries.length); },
 });
 `;
 
@@ -538,13 +540,18 @@ test("the platform's newer parts compose: flags like mentionRoles kept, webhooks
     assert.equal(manifest.mentionRoles, true);
     assert.deepEqual(manifest.webhooks, [{ name: "hooks-game" }]);
     assert.deepEqual(manifest.twitch, { channels: ["somechan"], events: ["online", "offline"] });
+    assert.deepEqual(manifest.feeds, [{ url: "https://example.com/feed.xml" }]);
+    assert.deepEqual(manifest.erlc, { events: ["modcall"] });
+    assert.equal(manifest.pins, true);
     const hooked = await rig.webhook("hooks-game", "{\"kills\":3}");
     ok(hooked);
     assert.deepEqual(logged(hooked, /failed/), []);
     ok(await rig.twitch("online", "somechan", { title: "Ranked" }));
     ok(await rig.twitch("offline", "somechan"));
+    ok(await rig.feed("https://example.com/feed.xml", { title: "New video", link: "https://example.com/v/1" }));
+    ok(await rig.erlc([{ type: "modcall", at: Date.now(), caller: { name: "Pat", id: 2 }, moderator: null }]));
     assert.deepEqual(rig.query("select what from hooks_log order by n").map(row => row.what), ["hook hooks-game {\"kills\":3}", "hooks online somechan", "hooks offline somechan"]);
-    assert.deepEqual(rig.query("select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline"]);
+    assert.deepEqual(rig.query("select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline", "feed New video", "erlc 1"]);
   } finally { rig.close(); }
 
   // A module's webhooks carry its id, so a POST finds its module; a twitch handler alone still hears what its code follows.
