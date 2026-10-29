@@ -139,6 +139,11 @@ pictures = case when day = excluded.day then pictures else 0 end, day = excluded
   return row!;
 }
 
+/** A reply counted for a message that wasn't answered (a person's own limit stopped it): given back to the server. */
+export async function giveReply(ctx: Ctx, guild: string, now: number): Promise<void> {
+  await ctx.sql.exec("update character_servers set replies = max(0, replies - 1) where guild_id = ? and day = ?", guild, utcDay(now));
+}
+
 /** One picture more today for a person and their server, unless either has had its share: whether it fit. */
 export async function takePicture(ctx: Ctx, guild: string, user: string, now: number, caps: { person: number; server: number }): Promise<boolean> {
   const day = utcDay(now);

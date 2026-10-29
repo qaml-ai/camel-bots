@@ -322,7 +322,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     const text = textOf(card);
     assert.match(text, /What I remember about you/);
     assert.match(text, /1\. Goes by Al\n2\. Has a dog named Bean/);
-    assert.match(text, /We first talked <t:\d+:D>\./);
+    assert.match(text, /We first talked on <t:\d+:D>\./);
     assert.match(text, /I forget our conversations after 30\s+days.*The bot's owner can see what the bot keeps\./s);
     assert.doesNotMatch(text, /other server|From a DM/);
     const select = components(card).find(component => component.customId === "character:forget")!;
@@ -521,12 +521,11 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
 test("22-26, 28: the AI allowance used, Replies a day, the person's hour and day, the picture cap, the crisis line, content and pictures", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
-    // 22. Out of AI: the rest line (it tries again in an hour); then 💤; then nothing within the minute.
+    // 22. Out of AI: the rest line (for today, back at the next midnight UTC); then 💤; then nothing within the minute.
     rig.refusals.set("agent.send", BUDGET);
     const resting = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     const midnight = Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-    const back = Number(/^I've used up my energy for now, so I'm resting\. I'll be back <t:(\d+):R>\.$/.exec(replies(resting)[0] ?? "")?.[1]);
-    assert.ok(Math.abs(back - (Date.now() + HOUR) / 1000) < 60, replies(resting).join());
+    assert.deepEqual(replies(resting), [`I've used up my energy for today, so I'm resting. I'll be back <t:${midnight}:R>.`]);
     rig.refusals.delete("agent.send");
     const zzz = await rig.message("mochi, hello?", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual([reactions(zzz), zzz.agentSends.length, replies(zzz)], [["💤"], 0, []]);
@@ -833,14 +832,17 @@ test("critic 2: a message that may be a crisis gets through every limit, never j
 test("critic 3-6: hush in a chat channel and by a complaint; quiet now lifts a hush; no join-in past Replies a day; a join-in's event delivered twice posts once", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
-    // 3. Hushed in a chat channel: it answers only what is said to it there.
+    // 3. Hushed in a chat channel: only join-ins and starters stop (its line says so); it still answers everyone there.
     await rig.message("warm up", { user: jo, channel: MEMES });
     setSettings(rig, { chatChannels: [HANGOUT] });
     decisions(rig, { hush: 0.9 });
-    await rig.message("mochi please stop talking so much", { user: sam, channel: HANGOUT, mentionsBot: true });
-    await rig.agent({ key: `c:${HANGOUT}`, text: "ok, i'll keep quiet" });
+    const hushing = await rig.message("mochi please stop talking so much", { user: sam, channel: HANGOUT, mentionsBot: true });
+    assert.match(hushing.agentSends[0]!.text, /⟦bot⟧ Sam asked you to talk less here\. .* This is your chat channel, so you'll still answer here/);
+    await rig.agent({ key: `c:${HANGOUT}`, text: "ok, i'll keep it down" });
     decisions(rig);
-    assert.equal((await rig.message("anyway what's for dinner", { user: jo, channel: HANGOUT })).agentSends.length, 0);
+    assert.ok(Number(convo(rig, `c:${HANGOUT}`)!.hush_until) > Date.now() + 23 * HOUR);
+    assert.equal((await rig.message("anyway what's for dinner", { user: jo, channel: HANGOUT })).agentSends.length, 1);
+    await rig.agent({ key: `c:${HANGOUT}`, text: "fish" });
     assert.equal((await rig.message("mochi, what's for dinner?", { user: jo, channel: HANGOUT, mentionsBot: true })).agentSends.length, 1);
     await rig.agent({ key: `c:${HANGOUT}`, text: "fish" });
     // A complaint naming it, not said to it: hushed, and no emoji.

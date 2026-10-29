@@ -6,9 +6,10 @@
 // agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { errorText, fillTemplate, fitText, timestamp } from "../core/index.ts";
-import { CRISIS_WORDS, DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
+import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
+import { crisisWords } from "./crisis.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
@@ -48,7 +49,8 @@ export const turnRunning = (convo: Convo, now: number) => convo.busy_turn !== nu
 export const postIn = (core: CharacterCore, convo: Convo) => async (text: string) => { await core.post({ guild: convo.guild_id, channel: convo.channel_id, purpose: "chat" }, text); };
 
 // The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
-// ctx.decide is billed to the same budget today, so while it rests the crisis check is CRISIS_WORDS (config.ts).
+// ctx.decide is billed to the same budget as the agent, so while it rests, and whenever it fails, the crisis check is
+// CRISIS_WORDS (crisis.ts): a message that may be a crisis gets the helpline even with no AI at all.
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
   const until = await ctx.kv.get<number>(REST_KEY);
@@ -56,12 +58,6 @@ export async function restingUntil(ctx: Ctx, now: number): Promise<number | null
 }
 
 export const markRest = (ctx: Ctx, now: number) => ctx.kv.set(REST_KEY, now + RETRY_MS);
-
-/** Whether a message has one of CRISIS_WORDS: the crisis check when ctx.decide can't answer. */
-export function crisisWords(text: string): boolean {
-  const said = ` ${text.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, " ")} `;
-  return CRISIS_WORDS.some(words => said.includes(words));
-}
 
 /** A limit's line once per conversation a day (`limits_told`, written first), else 💤 at most once a minute when `react`. */
 export async function limitLine(ctx: Ctx, place: Place, what: string, text: string, react: boolean, now: number): Promise<void> {
@@ -150,7 +146,7 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   }
   const text = turnText(contentLine(settings), context, [...checks, ...(turn.extra ?? [])], saidText(said));
   // Too long with what it would tell about the server and people: told none of it, so it all comes next time.
-  if (!text.context) convo.told = before.told;
+  if (!text.context) convo.told = restart ? "{}" : before.told;
   const last = said.filter(heard => heard.user).pop()?.user;
   const images = said.flatMap(heard => heard.images).slice(0, 4), audio = said.flatMap(heard => heard.audio).slice(0, 5);
   const options: AgentSendOptions = {
@@ -225,7 +221,8 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   await crisisLine(core, guild, crisis, place.tell);
   if (why === "budget") {
     await markRest(ctx, now);
-    if (!chime) await restLine(ctx, place, now, place.react === true);
+    // Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there.
+    if (turn.kind === "reply" || turn.kind === "batch") await restLine(ctx, place, now, place.react === true);
     return { result: "resting", until: nextMidnight(now) };
   }
   if (chime) return { result: "refused" };
@@ -301,13 +298,12 @@ async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings,
 }
 
 /**
- * Only the crisis check, for a message a limit would otherwise stop (it goes through when it may be one). While
- * resting (`resting`), or when ctx.decide fails: CRISIS_WORDS.
+ * Only the crisis check, for a message a limit or a rest would otherwise stop (it goes through when it may be one).
+ * `ask` false (resting: ctx.decide would fail with the same budget) or ctx.decide failing: CRISIS_WORDS decides.
  */
-export async function crisisCheck(ctx: Ctx, heard: Heard, resting = false): Promise<number> {
+export async function crisisCheck(ctx: Ctx, heard: Heard, ask = true): Promise<number> {
   if (!heard.flags) {
-    heard.flags = resting ? wordsOnly(heard)
-      : await nouls(ctx, stateOf(heard), { crisis: CHECKS.crisis }).then(flagsOf, () => wordsOnly(heard));
+    heard.flags = ask ? await nouls(ctx, stateOf(heard), { crisis: CHECKS.crisis }).then(flagsOf, () => wordsOnly(heard)) : wordsOnly(heard);
   }
   return heard.flags.crisis;
 }
@@ -360,7 +356,7 @@ async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: 
   }
   // Resting: what waited is dropped, but anyone who may be in crisis (flagged, or by CRISIS_WORDS) gets the helpline.
   const said = waiting.map(row => jsonOf<Heard | null>(row.heard, null)).filter((heard): heard is Heard => heard?.user != null);
-  for (const heard of said) await crisisCheck(ctx, heard, true);
+  for (const heard of said) await crisisCheck(ctx, heard, false);
   await dropPending(ctx, convo.guild_id, convo.key);
   await crisisLine(core, convo.guild_id, crisisIn(said), place.tell);
   await restLine(ctx, place, Date.now(), false);

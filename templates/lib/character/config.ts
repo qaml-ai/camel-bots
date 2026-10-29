@@ -61,18 +61,65 @@ export const NOTE_LIMITS = { perPerson: 25, characters: 120 } as const;
 export const DECIDE = { name: 0.4, followUp: 0.7, crisis: 0.6, picture: 0.7, hush: 0.8 } as const;
 
 /**
- * When ctx.decide can't answer (the AI allowance is used up, which bills it too, or it fails), a message with one of
- * these is taken as a possible crisis: it gets the helpline, and an answer when one can be sent. Lowercase; add a
- * language's phrases here.
+ * Words and phrases for a possible crisis, read when ctx.decide can't answer. It is billed to the same AI budget as
+ * the agent, so a used-up day fails it too, and then these decide whether someone gets the helpline. A phrase matches
+ * whole words, in any case; accents and apostrophes don't matter ("don't" is "dont", "möchte" is "mochte"). Plain and
+ * indirect phrasings, in English, Spanish, Portuguese, French and German. Add a language or a phrase here, and keep
+ * out what people say in jest ("lol kms", "this game is killing me").
  */
 export const CRISIS_WORDS: readonly string[] = [
-  "kill myself", "killing myself", "end my life", "end it all", "want to die", "wanna die", "suicide", "suicidal",
-  "don't want to be here anymore", "dont want to be here anymore", "don't want to be alive", "dont want to be alive",
-  "better off without me", "goodbye forever", "hurt myself", "self harm", "self-harm", "no reason to live",
-  "quiero morir", "matarme", "suicidarme", "suicidio", "acabar con mi vida", "no quiero vivir", "mejor sin mí",
-  "quero morrer", "me matar", "suicídio", "acabar com a minha vida", "não quero mais viver", "nao quero mais viver",
-  "je veux mourir", "me suicider", "me tuer", "en finir", "mettre fin à mes jours", "je ne veux plus vivre",
-  "ich will sterben", "mich umbringen", "selbstmord", "suizid", "nicht mehr leben",
+  // English
+  "kill myself", "killing myself", "kill my self", "end my life", "ending my life", "end it all", "ending it all",
+  "end it tonight", "want to end it", "wanna end it", "take my own life", "taking my own life", "take my life", "taking my life", "want to die", "wanna die",
+  "want to be dead", "wish i was dead", "wish i were dead", "wish i could die", "wish i was never born",
+  "wish i were never born", "wish i wasnt alive", "hope i never wake up", "hope i dont wake up", "better off dead",
+  "suicide", "suicidal", "dont want to live", "dont wanna live", "dont want to be alive", "dont wanna be alive",
+  "dont want to be here anymore", "dont want to be here any more", "dont wanna be here anymore", "dont want to exist",
+  "dont want to go on anymore", "dont want to go on living", "cant go on anymore", "cant go on living",
+  "cant go on like this", "better off without me", "better without me", "better off if i was gone",
+  "better off if i were gone", "better off if i wasnt here", "nobody would miss me", "no one would miss me",
+  "no one would care if i died", "nobody would care if i died", "goodbye forever", "farewell forever", "my final goodbye",
+  "no reason to live", "nothing to live for", "no point in living", "no point living", "not worth living",
+  "tired of being alive", "sick of being alive", "tired of life", "want to hurt myself", "wanna hurt myself",
+  "going to hurt myself", "gonna hurt myself", "hurting myself", "hurt myself on purpose", "harm myself",
+  "harming myself", "self harm", "cutting myself", "cut myself on purpose", "want to cut myself", "wanna cut myself",
+  "cut my wrists", "slit my wrists", "hang myself", "hanging myself", "take an overdose", "taking an overdose",
+  "overdose myself", "off myself", "unalive myself", "unaliving myself",
+  // Spanish
+  "quiero morir", "quiero morirme", "quisiera morir", "quisiera morirme", "me quiero morir", "me quiero matar",
+  "quiero matarme", "voy a matarme", "me voy a matar", "suicidarme", "suicidio", "suicida", "quitarme la vida",
+  "acabar con mi vida", "terminar con mi vida", "no quiero vivir", "no quiero seguir viviendo", "ya no quiero estar aqui",
+  "mejor sin mi", "mejor si no estuviera", "mejor muerto", "mejor muerta", "ojala estuviera muerto",
+  "ojala estuviera muerta", "ojala me muriera", "no vale la pena vivir", "nada por lo que vivir", "sin razon para vivir",
+  "adios para siempre", "hacerme dano", "lastimarme", "autolesion", "cortarme las venas", "cortarme las munecas",
+  // Portuguese
+  "quero morrer", "queria morrer", "quero me matar", "vou me matar", "pensando em me matar", "vontade de me matar",
+  "acabar com a minha vida", "acabar com minha vida", "tirar a minha vida", "tirar minha vida", "me suicidar",
+  "suicidar", "nao quero mais viver", "nao quero viver", "nao quero mais estar aqui", "melhor sem mim",
+  "seria melhor sem mim", "melhor morto", "melhor morta", "queria estar morto", "queria estar morta",
+  "nao vale a pena viver", "adeus para sempre", "adeus pra sempre", "tchau pra sempre", "quero me machucar",
+  "quero me cortar", "automutilacao",
+  // French
+  "je veux mourir", "je voudrais mourir", "jaimerais mourir", "jaimerais etre mort", "jaimerais etre morte",
+  "je veux me tuer", "je vais me tuer", "je veux me suicider", "me suicider", "suicidaire", "je veux en finir",
+  "envie den finir", "en finir avec la vie", "en finir avec ma vie", "en finir avec tout", "mettre fin a mes jours",
+  "mettre fin a ma vie", "je ne veux plus vivre", "je veux plus vivre", "plus envie de vivre",
+  "je ne veux plus etre la", "je veux plus etre la", "mieux sans moi", "adieu pour toujours",
+  "au revoir pour toujours", "je veux disparaitre", "me faire du mal", "me scarifier", "me couper les veines",
+  "plus de raison de vivre", "ne vaut pas la peine de vivre",
+  // German
+  "ich will sterben", "ich mochte sterben", "ich will tot sein", "ich mochte tot sein", "ich will nicht mehr leben",
+  "nicht mehr leben", "ich will mich umbringen", "ich bringe mich um", "ich werde mich umbringen", "mich umbringen",
+  "ich will mich toten", "mich selbst toten", "selbstmord", "suizid", "suizidal", "mir das leben nehmen",
+  "mein leben beenden", "meinem leben ein ende", "keinen sinn mehr zu leben", "ohne mich besser dran",
+  "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "nicht mehr hier sein",
+  "nicht mehr da sein", "mich selbst verletzen", "mir wehtun", "mich ritzen", "ich ritze mich",
+];
+
+/** Said in jest or about something else: these are cut out before CRISIS_WORDS is read ("I want to die laughing"). */
+export const CRISIS_NOT: readonly string[] = [
+  "die laughing", "dying of laughter", "dying laughing", "suicide squad", "suicide mission", "mourir de rire",
+  "morir de risa", "morrer de rir", "sterben vor lachen",
 ];
 
 /**

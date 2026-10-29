@@ -17,8 +17,7 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   if (settings.quietChannels.includes(channel)) return { result: "quiet" };
   const convo = await loadConvo(ctx, guild, `c:${channel}`, channel);
   if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
-  const resting = await restingUntil(ctx, now);
-  if (resting) return { result: "resting", until: resting };
+  if (await restingUntil(ctx, now)) return { result: "resting", until: nextMidnight(now) };
   const server = await countServer(ctx, guild, now, 1, 0);
   if (server.replies > settings.dailyReplies) return { result: "resting", until: nextMidnight(now) };
   // Its failures are the caller's to show (staff's private answer, the starter's /settings problem), not the channel's.
