@@ -31,7 +31,8 @@ const REFUNDED = { label: "Refunded", color: "var(--chart-5)" };
 
 const signedMoney = (value: number) => (value < 0 ? `−${money(-value)}` : money(value));
 const credits = (value: number) => count(Math.round(value));
-const percent = (share: number) => `${Math.round(share * 100)}%`;
+/** A share in whole percent; one above 0 that would round to 0% says so. */
+const percent = (share: number) => (share > 0 && share < 0.005 ? "under 1%" : `${Math.round(share * 100)}%`);
 const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 /** A product's sales that day, in dollars at list price. */
 const sold = (row: OpsMoneyDay, key: (typeof PRODUCTS)[number]["key"]) =>
