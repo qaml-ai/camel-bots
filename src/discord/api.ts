@@ -63,12 +63,17 @@ export const Permissions = {
   MANAGE_NICKNAMES: 1n << 27n,
   MANAGE_ROLES: 1n << 28n,
   MANAGE_WEBHOOKS: 1n << 29n,
+  MANAGE_GUILD_EXPRESSIONS: 1n << 30n,
   USE_APPLICATION_COMMANDS: 1n << 31n,
+  MANAGE_EVENTS: 1n << 33n,
   MANAGE_THREADS: 1n << 34n,
   CREATE_PUBLIC_THREADS: 1n << 35n,
   CREATE_PRIVATE_THREADS: 1n << 36n,
   SEND_MESSAGES_IN_THREADS: 1n << 38n,
   MODERATE_MEMBERS: 1n << 40n,
+  CREATE_GUILD_EXPRESSIONS: 1n << 43n,
+  CREATE_EVENTS: 1n << 44n,
+  PIN_MESSAGES: 1n << 51n,
 } as const;
 
 export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2, MESSAGE_COMPONENT: 3, AUTOCOMPLETE: 4, MODAL_SUBMIT: 5 } as const;
@@ -228,6 +233,8 @@ export interface RawMessage {
   flags?: number;
   attachments?: RawAttachment[];
   embeds?: RawEmbed[];
+  /** Its stickers: `format_type` 1 PNG, 2 APNG, 3 Lottie, 4 GIF. */
+  sticker_items?: Array<{ id: Snowflake; name: string; format_type: number }>;
   webhook_id?: Snowflake;
   mentions?: RawUser[];
   /** What it replies to (type 0, or none), or what it forwards (type 1). */

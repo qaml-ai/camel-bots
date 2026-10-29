@@ -22,8 +22,8 @@
  * again for a release since (src/app/dispatcher.ts).
  */
 
-import type { Attachment, BotManifest, HandlerName, MessageEvent, ReceivedEmbed, Snowflake } from "../types.ts";
-import { person, snowflakeTime, type RawMessage } from "./api.ts";
+import type { Attachment, BotManifest, HandlerName, MessageEvent, MessageSticker, ReceivedEmbed, Snowflake } from "../types.ts";
+import { isSnowflake, person, snowflakeTime, type RawMessage } from "./api.ts";
 import { hears, type BotDirectory, type BotProfile, type DmTalk, type GuildBot } from "./directory.ts";
 import { botAuthor, byBot, defaultBreaker, fromBotOf, hearsBots, type BotAuthor, type BotChatBreaker } from "./hear-bots.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -85,6 +85,22 @@ export function attachmentsOf(message: Pick<RawMessage, "flags" | "attachments">
   }));
 }
 
+/** Discord's sticker `format_type`s. */
+export const STICKER_FORMATS = { 1: "png", 2: "apng", 3: "lottie", 4: "gif" } as const;
+
+/** A message's stickers as bots see them: each with its image on Discord's CDN (none for a Lottie one). */
+export function stickersOf(message: Pick<RawMessage, "sticker_items">): MessageSticker[] {
+  return (message.sticker_items ?? []).flatMap((item): MessageSticker[] => {
+    const format = STICKER_FORMATS[item.format_type as keyof typeof STICKER_FORMATS];
+    if (!format || !isSnowflake(item.id)) return [];
+    return [{ id: item.id, name: item.name, format, url: stickerUrl(item.id, format) }];
+  });
+}
+
+/** A sticker's image on Discord's CDN: GIF for a GIF one, PNG (APNG animates) otherwise; none for Lottie. */
+export const stickerUrl = (id: Snowflake, format: MessageSticker["format"]) =>
+  format === "lottie" ? null : `https://media.discordapp.net/stickers/${id}.${format === "gif" ? "gif" : "png"}`;
+
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 /** A message's embeds as bots see them: a sent embed's fields, its author and time; parts without text left out. */
@@ -108,9 +124,11 @@ export function embedsOf(message: Pick<RawMessage, "embeds">): ReceivedEmbed[] {
 function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined, forOtherBot = false, author: BotAuthor | null = null): MessageEvent["message"] {
   const attachments = attachmentsOf(message);
   const embeds = embedsOf(message);
+  const stickers = stickersOf(message);
   return {
     id: message.id, content: message.content, mentionsBot, ...(forOtherBot ? { forOtherBot: true as const } : {}),
-    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}), ...(author ? { fromBot: fromBotOf(author) } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}), ...(stickers.length ? { stickers } : {}),
+    ...(author ? { fromBot: fromBotOf(author) } : {}),
   };
 }
 

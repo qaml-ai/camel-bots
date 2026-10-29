@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { HostError } from "../discord/index.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
+import type { FetchHosts } from "../ops/fetch-hosts.ts";
 
 /**
  * `ctx.fetch`'s outbound policy (camelRun's src/outbound.ts, small): https only, to the public internet. The host name
@@ -13,6 +14,8 @@ import { FILE_LIMITS } from "../discord/files.ts";
  * big as a message may attach, held by the host, never in the sandbox), and each bot a rate of requests and of bytes.
  */
 export interface OutboundPolicy {
+  /** Node-local ctx.fetch rollup; never stores request or response payloads. */
+  fetchHosts?: FetchHosts;
   /** http:// as well (tests and development only). */
   allowHttp?: boolean;
   /** Ranges reachable despite the built-in blocks, e.g. 127.0.0.1/32 for a test server. */
@@ -94,7 +97,17 @@ const BUILT_IN = [...BLOCKED_V4, ...BLOCKED_V6].map(cidr);
 const MAPPED = cidr("::ffff:0:0/96"), NAT64 = cidr("64:ff9b::/96"), SIX_TO_FOUR = cidr("2002::/16");
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
+/** The host's own refusal, not the service's failure: fetch_hosts leaves it out, or counts the answer it cut short. */
+class Refused extends HostError {
+  readonly response?: { status: number; contentType?: string };
+  constructor(message: string, response?: { status: number; contentType?: string }) {
+    super(message);
+    this.response = response;
+  }
+}
+
 export class Outbound {
+  private readonly fetchHosts?: FetchHosts;
   private readonly allowHttp: boolean;
   private readonly allow: Cidr[];
   private readonly resolve: NonNullable<OutboundPolicy["resolve"]>;
@@ -109,6 +122,7 @@ export class Outbound {
   private readonly received = new Map<string, Array<{ at: number; bytes: number }>>();
 
   constructor(policy: OutboundPolicy = {}) {
+    this.fetchHosts = policy.fetchHosts;
     this.allowHttp = !!policy.allowHttp;
     this.allow = (policy.allow ?? []).map(cidr);
     this.resolve = policy.resolve ?? (hostname => dnsLookup(hostname, { all: true, verbatim: true }));
@@ -134,14 +148,14 @@ export class Outbound {
   private take(bot: string) {
     const now = Date.now();
     const recent = (this.recent.get(bot) ?? []).filter(at => at > now - 60_000);
-    if (recent.length >= this.perMinute) throw new HostError(`fetch is limited to ${this.perMinute} requests a minute per bot`);
+    if (recent.length >= this.perMinute) throw new Refused(`fetch is limited to ${this.perMinute} requests a minute per bot`);
     recent.push(now);
     this.recent.set(bot, recent);
     if (this.recent.size > 10_000) for (const [key, times] of this.recent) if (!times.some(at => at > now - 60_000)) this.recent.delete(key);
     const received = (this.received.get(bot) ?? []).filter(entry => entry.at > now - 60_000);
     if (received.length) this.received.set(bot, received); else this.received.delete(bot);
     const bytes = received.reduce((sum, entry) => sum + entry.bytes, 0);
-    if (bytes >= this.perMinuteBytes) throw new HostError(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`);
+    if (bytes >= this.perMinuteBytes) throw new Refused(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`);
     return this.perMinuteBytes - bytes;
   }
 
@@ -171,15 +185,29 @@ export class Outbound {
    * `maxTextBytes` when that is less.
    */
   async fetchBytes(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number; maxTextBytes?: number } = {}): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    const at = new Date();
+    const accept = Object.entries(init.headers ?? {}).find(([name]) => name.toLowerCase() === "accept")?.[1];
+    try {
+      const response = await this.requestBytes(bot, input, init);
+      this.fetchHosts?.record(bot, input, { status: response.status, contentType: response.headers["content-type"], accept }, at);
+      return response;
+    } catch (error) {
+      if (!(error instanceof Refused)) this.fetchHosts?.record(bot, input, {}, at);
+      else if (error.response) this.fetchHosts?.record(bot, input, { ...error.response, accept }, at);
+      throw error;
+    }
+  }
+
+  private async requestBytes(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string; maxBytes?: number; maxTextBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const maxBytes = init.maxBytes ?? this.maxResponseBytes;
     let url: URL;
-    try { url = new URL(input); } catch { throw new HostError(`Invalid URL: ${String(input).slice(0, 200)}`); }
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && this.allowHttp)) throw new HostError(`Only https:// URLs are allowed, not ${url.protocol}//`);
-    if (url.username || url.password) throw new HostError("URLs may not carry credentials");
+    try { url = new URL(input); } catch { throw new Refused(`Invalid URL: ${String(input).slice(0, 200)}`); }
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && this.allowHttp)) throw new Refused(`Only https:// URLs are allowed, not ${url.protocol}//`);
+    if (url.username || url.password) throw new Refused("URLs may not carry credentials");
     const method = (init.method ?? "GET").toUpperCase();
-    if (!METHODS.has(method)) throw new HostError(`fetch takes ${[...METHODS].join(", ")}`);
+    if (!METHODS.has(method)) throw new Refused(`fetch takes ${[...METHODS].join(", ")}`);
     const body = init.body === undefined ? undefined : Buffer.from(init.body);
-    if (body && body.byteLength > this.maxRequestBytes) throw new HostError(`A request body is at most ${this.maxRequestBytes} bytes`);
+    if (body && body.byteLength > this.maxRequestBytes) throw new Refused(`A request body is at most ${this.maxRequestBytes} bytes`);
     const allowance = this.take(bot);
     const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
     let addresses: Array<{ address: string; family: number }>;
@@ -201,18 +229,26 @@ export class Outbound {
     const headers: Record<string, string> = { ...init.headers, ...(body ? { "content-length": String(body.byteLength) } : {}) };
     let size = 0;
     return new Promise<{ status: number; headers: Record<string, string>; body: Buffer }>((resolve, reject) => {
+      // Rejects, then closes quietly: once the response has begun, request.destroy(error) emits the error nowhere it is
+      // listened for, an uncaught exception that stops the node (a body over the cap, or trickling past the deadline).
+      const fail = (error: Error) => {
+        clearTimeout(deadline);
+        reject(error instanceof HostError ? error : new HostError(`fetch failed: ${error.message}`));
+        request.destroy();
+      };
       const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method, headers, lookup, timeout: this.timeoutMs }, (response: IncomingMessage) => {
         const type = response.headers["content-type"]?.split(";")[0]?.trim();
+        const answer = { status: response.statusCode ?? 0, contentType: response.headers["content-type"] };
         const cap = type && init.maxTextBytes !== undefined && TEXT_TYPE.test(type) ? Math.min(init.maxTextBytes, maxBytes) : maxBytes;
         const declared = Number(response.headers["content-length"]);
         // A length it says is too big fails before its bytes come; one it hides fails as they pass the cap.
-        if (declared > cap) return request.destroy(new HostError(`The response is over ${cap} bytes (it is ${declared})`));
-        if (declared > allowance) return request.destroy(new HostError(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`));
+        if (declared > cap) return fail(new Refused(`The response is over ${cap} bytes (it is ${declared})`, answer));
+        if (declared > allowance) return fail(new Refused(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`, answer));
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => {
           size += chunk.byteLength;
-          if (size > cap) return request.destroy(new HostError(`The response is over ${cap} bytes`));
-          if (size > allowance) return request.destroy(new HostError(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`));
+          if (size > cap) return fail(new Refused(`The response is over ${cap} bytes`, answer));
+          if (size > allowance) return fail(new Refused(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`, answer));
           chunks.push(chunk);
         });
         response.on("end", () => {
@@ -221,12 +257,12 @@ export class Outbound {
           for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) flat[name] = Array.isArray(value) ? value.join(", ") : value;
           resolve({ status: response.statusCode ?? 0, headers: flat, body: Buffer.concat(chunks) });
         });
-        response.on("error", error => request.destroy(error));
+        response.on("error", fail);
       });
       // The whole exchange, not only idle time: a slow trickle ends too.
-      const deadline = setTimeout(() => request.destroy(new HostError(`No complete response within ${this.timeoutMs} ms`)), this.timeoutMs);
-      request.on("timeout", () => request.destroy(new HostError(`No response within ${this.timeoutMs} ms`)));
-      request.on("error", error => { clearTimeout(deadline); reject(error instanceof HostError ? error : new HostError(`fetch failed: ${error.message}`)); });
+      const deadline = setTimeout(() => fail(new HostError(`No complete response within ${this.timeoutMs} ms`)), this.timeoutMs);
+      request.on("timeout", () => fail(new HostError(`No response within ${this.timeoutMs} ms`)));
+      request.on("error", fail);
       request.end(body);
     }).finally(() => this.count(bot, size));
   }

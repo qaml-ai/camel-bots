@@ -33,11 +33,24 @@ const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.c
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 512 KB, unminified), and the share core and each module
- * may take of it: core 80 KB, a module 40 KB of its own (its bot's bundle less core alone's). Seven modules and core
- * then fit in 360 KB, leaving room for the bot's own code. Parsing is cheap (about 1.5 ms of CPU per 100 KB): size is
- * the limit, not time.
+ * may take of it (its bot's bundle less core alone's): core 96 KB (with the typed-time parser a module pulls in); a
+ * module by its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 90 KB, tier 2 60 KB,
+ * tier 3 45 KB; set 2026-10-29 from the first full builds, when specs' must-haves came to 80-130 KB). A module not
+ * listed is tier 3. An all-in-one of the commonest eight (ALL_IN_ONE) must leave room for the bot's own code
+ * (`ownCode`). Parsing is cheap (about 1.5 ms of CPU per 100 KB): size is the limit, not time.
  */
-export const BUNDLE_BUDGET = { limit: BUNDLE_LIMITS.scriptBytes, core: 80 * 1024, module: 40 * 1024 } as const;
+const KB = 1024;
+const TIER = { 1: 90 * KB, 2: 60 * KB, 3: 45 * KB } as const;
+const TIERS: Record<string, keyof typeof TIER> = {
+  moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1,
+  verification: 2, economy: 2, trivia: 2, voice: 2, helpdesk: 2, announce: 2, events: 2,
+};
+export const BUNDLE_BUDGET = {
+  limit: BUNDLE_LIMITS.scriptBytes, core: 96 * KB, ownCode: 64 * KB,
+  module: (id: string) => TIER[TIERS[id] ?? 3],
+} as const;
+/** The commonest all-in-one: what most community bots combine (those of them built so far are checked together). */
+export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "economy", "giveaways", "character"] as const;
 
 /** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
 export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
@@ -429,6 +442,8 @@ export class TemplateRig {
     const alarms = this.alarms;
     const host: BotHost = {
       discord: discord as unknown as BotHost["discord"],
+      // A game server's status (ctx.games): offline, unless a module's tests stub it.
+      games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },
       sql: {
         exec: async (statement, params) => { sql.push(statement); return db.exec(statement, params); },
         query: async (statement, params) => { sql.push(statement); return db.query(statement, params); },

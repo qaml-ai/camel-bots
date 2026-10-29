@@ -249,7 +249,8 @@ export interface CreatedChannel {
   guild: Snowflake;
   /** A thread's channel, or a channel's category. */
   parent: Snowflake | null;
-  kind: "channel" | "thread" | "role";
+  /** Scheduled events, emojis and stickers too (`event`, `emoji`, `sticker`): what it made, it may change and delete. */
+  kind: "channel" | "thread" | "role" | "emoji" | "sticker" | "event";
   name: string;
   /** Its id (a role's too). */
   channel: Snowflake | null;
@@ -681,7 +682,7 @@ export class MemoryBotDirectory implements BotDirectory {
   async madeBy(channels: Snowflake[]) {
     const found = new Map<Snowflake, string>();
     for (const [bot, rows] of this.#created) {
-      for (const row of rows.values()) if (row.channel && channels.includes(row.channel) && row.kind !== "role" && !row.deleted) found.set(row.channel, bot);
+      for (const row of rows.values()) if (row.channel && channels.includes(row.channel) && (row.kind === "channel" || row.kind === "thread") && !row.deleted) found.set(row.channel, bot);
     }
     return found;
   }

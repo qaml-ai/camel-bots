@@ -46,6 +46,8 @@ declare module "camel-bots" {
       attachments?: Attachment[];
       /** Its embeds (a bot's, or a link's preview), as `send` takes them: copy one, or read its fields. */
       embeds?: ReceivedEmbed[];
+      /** Its stickers: copy one into a server with `ctx.discord.createSticker({ image: sticker, … })`. */
+      stickers?: MessageSticker[];
       /**
        * Set when a bot or a webhook wrote it (only with `hearBots`): `camelBot`, the id of the camel bot that did (camel
        * bots post as webhooks, so `webhook` alone doesn't mean another app); `depth`, how far down a chain of bots
@@ -364,6 +366,30 @@ declare module "camel-bots" {
     recording: VoiceRecording;
   }
 
+  /**
+   * New entries in the bot's ER:LC private server's logs (the manifest's `erlc` and an `erlc` handler): camel reads the
+   * server every 10 s for every bot that hears it and delivers what is new, oldest first, 50 at most an event. No
+   * `ctx.reply`: post with ctx.discord.send. Never poll the logs yourself.
+   */
+  export interface ErlcEvent {
+    kind: "erlc";
+    bot: string;
+    at: number;
+    guild: null;
+    channel: null;
+    user: null;
+    server: { id: string; name: string };
+    entries: ErlcEntry[];
+  }
+  /** One ER:LC log entry (`at` epoch ms); players as `{ name, id }` (their Roblox id). */
+  type ErlcEntry =
+    | { type: "join" | "leave"; at: number; player: ErlcPlayerRef }
+    | { type: "kill"; at: number; killer: ErlcPlayerRef; killed: ErlcPlayerRef }
+    | { type: "command"; at: number; player: ErlcPlayerRef; command: string }
+    | { type: "modcall"; at: number; caller: ErlcPlayerRef; moderator: ErlcPlayerRef | null }
+    | { type: "emergency"; at: number; team: string; caller: number; number: number; description: string; place: string; players: number[] };
+  interface ErlcPlayerRef { name: string; id: number }
+
   /** A native realtime provider voice, with optional library display metadata. */
   export interface VoiceCharacter {
     /** OpenAI when absent. ElevenLabs takes a library voice_id; Grok takes an xAI voice name. */
@@ -562,7 +588,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
   export interface Embed {
     title?: string;
@@ -814,8 +840,59 @@ declare module "camel-bots" {
   /** A batch's item: its answers, or why it alone failed (the others still answer; a failed one isn't billed). */
   export type DecisionResult<Q extends Questions> = { answers: DecisionAnswers<Q>; error?: undefined } | { error: { message: string }; answers?: undefined };
 
+  /** Native public game-server queries. Read read_guide games before using these. */
+  export interface Games {
+    /**
+     * Real read-only queries, also in preview. Defaults: Java 25565 (SRV when port omitted), Bedrock 19132,
+     * Source/CS2 query port 27015, FiveM 30120; ports 1024 to 65535. Public hostname/IP only; no URL. Private DNS answers are refused.
+     * At most 3 seconds; shared 45-second cache. Unreachable/invalid replies give online:false; bad input,
+     * private addresses and limits throw. 60 calls/bot/minute, 300/owner, 1000/node (cache hits count).
+     * Source player names are best effort; compressed Source replies are unsupported. No manifest flag needed.
+     */
+    status(query: { kind: "minecraft" | "bedrock" | "source" | "fivem"; host: string; port?: number }): Promise<GameStatus>;
+  }
+
+  export interface GameStatus {
+    online: boolean;
+    name?: string;
+    motd?: string;
+    players: { online: number; max: number; sample?: Array<{ name: string; id?: string }> };
+    version?: string;
+    map?: string;
+    /** Query wall time, including DNS; a cached result keeps its original latency. */
+    latencyMs: number;
+    /** Selected game-specific fields, at most 8 KiB; strings 1024 characters, arrays 20 items. */
+    raw?: Record<string, unknown>;
+  }
+
+  /** RSS/Atom and YouTube feeds. HTTPS public URLs only; 20 subscriptions per bot, 100 per owner.
+   * Shared polling every 5-15 minutes; errors back off to 6 hours. A first poll sends no old items; later, up to 10 new a poll.
+   * read is cached for 5 minutes; 30 reads per owner per minute. Feeds may refuse our IP: errors are reported,
+   * never bypassed. No AI charge for fetching; a feed handler's AI calls use its normal budget.
+   */
+  export interface Feeds {
+    /** Start watching; an existing URL keeps its baseline. Names are optional, at most 64 characters. */
+    watch(url: string, name?: string): Promise<void>;
+    /** Stop a dynamic watch. Manifest feeds must be removed from the manifest. */
+    unwatch(url: string): Promise<void>;
+    list(): Promise<FeedSubscription[]>;
+    /** Latest 50 items, newest first. Summaries are plain text, at most 4000 characters. */
+    read(url: string): Promise<FeedItem[]>;
+  }
+  export interface FeedSubscription { url: string; name?: string }
+  export interface FeedItem {
+    id: string; title: string; link: string; published: string | null; author: string | null;
+    summary: string; image?: string;
+  }
+  /** A newly seen item. No channel or person: send to a channel saved by your bot with ctx.discord.send. */
+  export interface FeedEvent {
+    kind: "feed"; bot: string; at: number; guild: null; channel: null; user: null;
+    feed: FeedSubscription; item: FeedItem;
+  }
+
   export interface Ctx {
     webhooks: WebhookApi; crypto: WebhookCrypto;
+    feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */
     reply(message: Message): Promise<{ id: Snowflake | null }>;
     /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
@@ -833,6 +910,7 @@ declare module "camel-bots" {
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /** The bot's secrets: API keys for ctx.fetch (Secrets). */
     secrets: Secrets;
+    games: Games;
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
      * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
@@ -937,6 +1015,14 @@ declare module "camel-bots" {
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
      */
     dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+    /**
+     * Pin a message in the bot's channels (the event's by default), anyone's: needs `pins: true` (its servers are asked
+     * for Pin Messages). Discord keeps 250 pins per channel and says in the channel that the app pinned it.
+     */
+    pin(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+    unpin(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+    /** A channel's pins, newest pinned first: 50 (`limit`) pinned before `before` (a pin's pinnedAt). `pins` or `history`. */
+    listPins(channel?: Snowflake, options?: { limit?: number; before?: number | string | Date }): Promise<PinnedMessage[]>;
   }
 
   /** ctx.discord's threads, channels and their permissions, and channel history. */
@@ -1127,6 +1213,33 @@ declare module "camel-bots" {
      * are stopped for 30 minutes. Throws when they aren't in voice (a move), or as the role hierarchy refuses.
      */
     moveMember(guild: Snowflake, user: Snowflake, channel: Snowflake | null, options?: ModerationOptions): Promise<void>;
+    // Emojis and stickers: the lists need nothing; making and deleting need `manageExpressions: true` (its servers are
+    // asked for Create Expressions and Manage Expressions). `guild`: the event's server by default. Server slots are
+    // Discord's (50 emojis and 5 stickers without boosts). Past 10 emojis and stickers deleted (not its own) in 10
+    // minutes a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
+    listEmojis(guild?: Snowflake): Promise<ServerEmoji[]>;
+    /**
+     * A custom emoji in a server: `name` 2-32 letters, digits or _; `roles` keeps it to those roles. To copy ("steal")
+     * the custom emojis in a message: `for (const [mention, name] of content.matchAll(/<a?:(\w+):\d+>/g))
+     * await ctx.discord.createEmoji({ name, image: mention })`.
+     */
+    createEmoji(options: { name: string; image: ExpressionImage; roles?: Snowflake[]; guild?: Snowflake }): Promise<ServerEmoji>;
+    /** By id or as written (`<:name:id>`). */
+    deleteEmoji(emoji: Snowflake | string, options?: ModerationOptions): Promise<void>;
+    listStickers(guild?: Snowflake): Promise<ServerSticker[]>;
+    /** `tags`: the emoji or words it comes up for ("😂"); `name` 2-30 characters, `description` up to 100. */
+    createSticker(options: { name: string; tags: string; description?: string; image: ExpressionImage; guild?: Snowflake }): Promise<ServerSticker>;
+    deleteSticker(sticker: Snowflake, options?: ModerationOptions): Promise<void>;
+    // Scheduled events (a server's Events tab): listing needs nothing; making them, and changing and deleting those
+    // it made, `scheduledEvents: true` (Create Events); anyone's, `manageEvents: true` (Manage Events; past 5 deleted
+    // in 10 minutes its deletes, bans and kicks are stopped for 30 minutes). People see who made it as the app.
+    /** Its server's events, soonest first. */
+    listScheduledEvents(guild?: Snowflake): Promise<ScheduledEvent[]>;
+    /** The same create in a retried event returns the first one's. */
+    createScheduledEvent(options: ScheduledEventOptions): Promise<ScheduledEvent>;
+    /** Change it; `status` "active" starts it, "completed" ends it (once active), "canceled" cancels it (before). */
+    editScheduledEvent(event: Snowflake, edit: Partial<Omit<ScheduledEventOptions, "guild">> & { status?: "active" | "completed" | "canceled" }): Promise<ScheduledEvent>;
+    deleteScheduledEvent(event: Snowflake): Promise<void>;
   }
 
   /**
@@ -1224,6 +1337,12 @@ declare module "camel-bots" {
    *   `robloxRanks: true` and the group's Open Cloud API key (group:write) in the bot's secret ROBLOX_API_KEY (or
    *   `secret`). 30 a minute; past 60 in 10 minutes camel stops it for 30 minutes. `changed` false: they had it.
    *   `guild`: the server it's for, when the event has none.
+   * - `erlc(secret?)`: an ER:LC private server (PRC's API), its key in the bot's secret ERLC_SERVER_KEY (or `secret`, or
+   *   the manifest's `erlc.secret`): `server()` (name, players, maxPlayers, joinKey), `players()` (team, permission,
+   *   callsign, location), `queue()`, `staff()`, `vehicles()`, `logs()` and `joinLogs()`, `killLogs()`, `commandLogs()`,
+   *   `modCalls()`, `emergencyCalls()`. One read every 5 s per server, shared. `command(":h hi", { reason, guild })`
+   *   needs `erlcCommands: true`; 1 per 5 s per server (PRC's), and past 20 bans, kicks and unbans in 10 minutes camel
+   *   stops them for 30 minutes. To act on new log entries, use the `erlc` handler, not a schedule that polls.
    */
   export interface Roblox {
     user(idOrName: number | string): Promise<RobloxUser | null>;
@@ -1236,6 +1355,23 @@ declare module "camel-bots" {
     linked(user: Snowflake | { id: Snowflake }): Promise<RobloxLink | null>;
     linkUrl(): Promise<string>;
     setRank(group: number, user: number, role: number | string, options?: { reason?: string; guild?: Snowflake; secret?: string }): Promise<RankChange>;
+    erlc(secret?: string): ErlcServer;
+  }
+  interface ErlcServer {
+    server(): Promise<{ id: string; name: string; ownerId: number; coOwnerIds: number[]; players: number; maxPlayers: number; joinKey: string; accountVerification: string; teamBalance: boolean }>;
+    players(): Promise<Array<ErlcPlayerRef & { team: string; permission: string; callsign: string | null; wantedStars: number; location: { x: number; z: number; postal: string; street: string; building: string } | null }>>;
+    /** Roblox ids waiting to join, first in line first. */
+    queue(): Promise<number[]>;
+    staff(): Promise<{ admins: ErlcPlayerRef[]; mods: ErlcPlayerRef[]; helpers: ErlcPlayerRef[] }>;
+    vehicles(): Promise<Array<{ name: string; owner: string; plate: string; texture: string; color: string }>>;
+    /** The server's recent logs, every kind, oldest first; the others filter them (joinLogs: joins and leaves). */
+    logs(): Promise<ErlcEntry[]>;
+    joinLogs(): Promise<ErlcEntry[]>;
+    killLogs(): Promise<ErlcEntry[]>;
+    commandLogs(): Promise<ErlcEntry[]>;
+    modCalls(): Promise<ErlcEntry[]>;
+    emergencyCalls(): Promise<ErlcEntry[]>;
+    command(command: string, options?: { reason?: string; guild?: Snowflake }): Promise<{ message: string }>;
   }
 
   interface RobloxUser { id: number; name: string; displayName: string; verified: boolean; description?: string; created?: string; banned?: boolean }
@@ -1414,6 +1550,41 @@ declare module "camel-bots" {
     replyTo?: Snowflake;
     attachments?: Attachment[];
     embeds?: ReceivedEmbed[];
+    stickers?: MessageSticker[];
+  }
+
+  /** A pinned message (listPins): `pinnedAt`, epoch ms. */
+  export interface PinnedMessage extends FetchedMessage { pinnedAt: number }
+
+  export type StickerFormat = "png" | "apng" | "lottie" | "gif";
+  /** A sticker on a message: `url`, its image (null for a Lottie one, which only Discord's own servers have). */
+  export interface MessageSticker { id: Snowflake; name: string; format: StickerFormat; url: string | null }
+  /** A server's custom emoji: `mention` writes it in a message (`<:name:id>`) or reacts with it; `mine`: the bot made it. */
+  export interface ServerEmoji { id: Snowflake; name: string; animated: boolean; url: string; mention: string; roles: Snowflake[]; available: boolean; mine: boolean }
+  /** A server's sticker: `url`, its image (null for a Lottie one); `mine`: the bot made it. */
+  export interface ServerSticker { id: Snowflake; name: string; description: string; tags: string; format: StickerFormat; url: string | null; available: boolean; mine: boolean }
+  /**
+   * An emoji's or sticker's image: a message's attachment or sticker, a server emoji (or its `url`), a custom emoji as
+   * messages write it (`"<:name:id>"`, copied from another server: steal), a file from ctx.fetch or ctx.images.generate,
+   * or bytes (`{ data }`). Emojis: PNG, JPEG, GIF or WebP, 256 KiB at most. Stickers: PNG, APNG or GIF, 512 KiB.
+   */
+  export type ExpressionImage = Attachment | MessageSticker | ServerEmoji | FetchedFile | Image | { data: Uint8Array | string; name?: string } | string;
+  /**
+   * A server's scheduled event (its Events tab): in a voice or stage `channel`, or at a `location` (a place or a link).
+   * Times are epoch ms; `interested`: people who said they're interested; `url` opens it; `mine`: the bot made it.
+   */
+  export interface ScheduledEvent {
+    id: Snowflake; guild: Snowflake; name: string; description: string | null; start: number; end: number | null;
+    channel: Snowflake | null; location: string | null; status: "scheduled" | "active" | "completed" | "canceled";
+    creator: Snowflake | null; interested: number; url: string; mine: boolean;
+  }
+  /**
+   * A scheduled event to make: `start` (a Date, an ISO time or epoch ms, in the future) and `end`; a voice or stage
+   * `channel` of the server, or a `location` (an hour long when no `end`). `guild`: the event's server by default.
+   */
+  export interface ScheduledEventOptions {
+    name: string; start: Date | number | string; end?: Date | number | string | null; description?: string | null;
+    channel?: Snowflake; location?: string; guild?: Snowflake;
   }
 
   export interface AgentSendOptions {
@@ -1445,6 +1616,7 @@ declare module "camel-bots" {
     message?: Handler<MessageEvent>;
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
+    feed?: Handler<FeedEvent>;
     schedule?: Handler<ScheduleEvent>;
     webhook?: Handler<WebhookEvent>;
     agent?: Handler<AgentEvent>;
@@ -1465,6 +1637,8 @@ declare module "camel-bots" {
     speech?: Handler<SpeechEvent>;
     /** A recording that ended by itself (its limit, or the call ended), with its files (needs `recordVoice: true`). */
     recording?: Handler<RecordingEvent>;
+    /** New ER:LC log entries (the manifest's `erlc`). */
+    erlc?: Handler<ErlcEvent>;
     /** Someone authorized it to add them to servers (with `joinServers: true`). */
     authorized?: Handler<AuthorizedEvent>;
     /** Members' custom statuses changing, and their coming online or going offline (with `presence: true`). */
@@ -1569,6 +1743,8 @@ declare module "camel-bots" {
   export interface Manifest {
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
     commands?: Command[];
+    /** Public RSS/Atom feeds; new items run the feed handler. First poll seeds without old events. */
+    feeds?: FeedSubscription[];
     /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
     schedules?: Array<{ name: string; every: string | number }>;
     /** Inbound URLs are created on publish; see read_guide("webhooks"). */
@@ -1652,6 +1828,17 @@ declare module "camel-bots" {
      * `mentionEveryone` too. Without it they show as text.
      */
     mentionRoles?: boolean;
+    /**
+     * It makes and deletes its servers' emojis and stickers, anyone's (ctx.discord.createEmoji and the rest): its servers
+     * are asked for Create Expressions and Manage Expressions, and its owner sees that when publishing it.
+     */
+    manageExpressions?: boolean;
+    /** It pins and unpins messages in its channels (ctx.discord.pin, unpin): its servers are asked for Pin Messages. */
+    pins?: boolean;
+    /** It makes scheduled events, and changes and deletes the ones it made: its servers are asked for Create Events. */
+    scheduledEvents?: boolean;
+    /** It changes and deletes anyone's scheduled events in its servers: its servers are asked for Manage Events. */
+    manageEvents?: boolean;
     /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
     reactions?: boolean;
     /**
@@ -1736,6 +1923,13 @@ declare module "camel-bots" {
      * owner sees that when publishing it.
      */
     robloxRanks?: boolean;
+    /**
+     * Its ER:LC private server's logs as `erlc` events: `secret` the bot's secret holding the server's key
+     * (ERLC_SERVER_KEY by default), `events` the kinds it hears (all by default).
+     */
+    erlc?: { secret?: string; events?: Array<"join" | "leave" | "kill" | "command" | "modcall" | "emergency"> };
+    /** It runs commands in its ER:LC server (ctx.roblox.erlc().command); its owner sees that when publishing it. */
+    erlcCommands?: boolean;
   }
 }
 

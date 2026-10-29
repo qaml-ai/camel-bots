@@ -31,6 +31,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"message">, Sdk.MessageEvent>,
       Same<Visible<"command">, Sdk.CommandEvent>,
       Same<Visible<"interaction">, Sdk.InteractionEvent>,
+      Same<Visible<"feed">, Sdk.FeedEvent>,
+      Same<Host.Feeds, Sdk.Feeds>,
       Same<Visible<"schedule">, Sdk.ScheduleEvent>,
       Same<Visible<"reaction">, Sdk.ReactionEvent>,
       Same<Visible<"member">, Sdk.MemberEvent>,
@@ -56,6 +58,11 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<WithoutFiles<Exclude<NonNullable<Host.ThreadOptions["post"]>, string>>, WithoutFiles<Exclude<NonNullable<Sdk.ThreadOptions["post"]>, string>>>,
       Same<Host.ChannelOptions, Sdk.ChannelOptions>,
       Same<Host.FetchedMessage, Sdk.FetchedMessage>,
+      Same<Host.PinnedMessage, Sdk.PinnedMessage>,
+      Same<Host.MessageSticker, Sdk.MessageSticker>,
+      Same<Host.ServerEmoji, Sdk.ServerEmoji>,
+      Same<Host.ServerSticker, Sdk.ServerSticker>,
+      Same<Host.ScheduledEvent, Sdk.ScheduledEvent>,
       Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
       Same<Parameters<Host.BotHost["discord"]["addMember"]>, Parameters<Sdk.Ctx["discord"]["addMember"]>>,
       Same<Host.FetchOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchMessages"]>[1]>>,
@@ -75,9 +82,9 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Parameters<Host.BotHost["discord"]["addRole"]>, [Snowflake, Snowflake, Snowflake, Sdk.ModerationOptions]>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
@@ -231,7 +238,7 @@ test("layout messages typecheck, and the SDK catches mixing them with content, a
 });
 
 test("the builder's example module typechecks as it is", async () => {
-  const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
+  const docs = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
   const example = /```ts\n(import type \{ Bot, Manifest, Tools \}[\s\S]*?)```/.exec(docs)![1];
   assert.deepEqual(await typecheck({ "bot.ts": example }), []);
 });
@@ -300,4 +307,16 @@ export default {
 } satisfies Bot;
 `;
   assert.deepEqual(await typecheck({ "bot.ts": code }), []);
+});
+
+test("games has its own typed namespace and normalized result", async () => {
+  const source = `import type { Bot, Games, GameStatus } from "camel-bots";
+    export const manifest = {};
+    export default { async message(event, ctx) {
+      const games: Games = ctx.games;
+      const status: GameStatus = await games.status({ kind: "minecraft", host: "play.example.com" });
+      await ctx.reply(String(status.players.online));
+    } } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  assert.ok((await typecheck({ "bot.ts": source.replace('kind: "minecraft"', 'kind: "unsupported"') })).length > 0);
 });

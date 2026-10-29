@@ -35,7 +35,7 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook" | "erlc" | "feed";
   /** reaction: its emoji (`messageId` the message reacted to). */
   emoji?: string;
   /** reaction: add or remove; member: join or leave; voice: join, leave or move. */
@@ -70,6 +70,8 @@ export interface PreviewRunRequest {
   modal?: string;
   /** A message's files, or a command's attachment options', as the bot got them. */
   attachments?: Array<{ id: string; name: string; url: string; contentType: string | null; size: number; voice?: { seconds: number } }>;
+  /** feed: the feed whose latest item ran. */
+  feed?: string;
   /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
   webhook?: string;
   schedule?: string;
@@ -358,6 +360,7 @@ function triggerText(request: PreviewRunRequest): string {
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
     case "webhook": return `sent test webhook ${request.webhook}`;
+    case "feed": return `latest item from ${request.feed}`;
     case "schedule": return request.auto ? `alarm ${request.schedule} went off` : `fired ${request.once ? "alarm" : "schedule"} ${request.schedule}`;
     case "reaction": return `${request.action === "remove" ? "removed the reaction" : "reacted"} ${request.emoji} ${request.action === "remove" ? "from" : "to"} message ${request.messageId}${placeOf(request)}`;
     case "member": return request.action === "leave" ? "left the server" : "joined the server";
@@ -368,6 +371,7 @@ function triggerText(request: PreviewRunRequest): string {
     case "audit": return `made an audit log entry: ${request.auditAction}${placeOf(request)}`;
     case "speech": return `said in voice channel Lounge: ${quote(request.content ?? "")}${placeOf(request)}`;
     case "presence": return request.action === "leave" ? "went offline" : request.content ? `set their custom status to ${quote(request.content)}` : "came online";
+    case "erlc": return request.content ? `ran ${quote(request.content)} in the ER:LC server` : request.action === "leave" ? "left the ER:LC server" : "joined the ER:LC server";
     case "twitch": return `made Twitch channel ${request.content ?? "(the manifest's first)"} go ${request.action === "offline" ? "offline" : "live"}`;
     case "authorized": return `authorized the bot to add them to servers${request.content ? ` (data ${quote(request.content)})` : ""}`;
   }
