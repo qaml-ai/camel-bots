@@ -6,7 +6,7 @@ import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
   AppErrorReport,
   HelloAction, HelloDraft,
-  OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
+  OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
@@ -226,6 +226,8 @@ export interface Api {
     botCohorts(weeks: number): Promise<OpsBotCohort[]>;
     /** What AI cost the last `days` UTC days (1 to 90), by what it went to, who and which bots; `team`: the team's accounts counted in too. */
     spend(days: number, team: boolean): Promise<OpsSpend>;
+    /** What paid credits sold and cost the last `days` UTC days (1 to 90): sales, refunds, plans, buyers, paid AI spend, balances. */
+    money(days: number): Promise<OpsMoney>;
     /** camel-builder's issue reports of the last `days` (1 to 30), newest first: the tool's one-line summary, never more. */
     reports(days: number): Promise<OpsReport[]>;
     /** What blocked outside builders the last `days` UTC days (1 to 14): per person, per day, and the bots that failed. */

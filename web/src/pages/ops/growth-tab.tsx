@@ -4,7 +4,7 @@ import { useEffect, useMemo, type Dispatch, type SetStateAction } from "react";
 import { api, type OpsBot, type OpsDay, type OpsUser } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
+  ACTIVITY_RANGES, KEPT_SINCE, activeLines, activity, botCohortGrid, cohortGrid, count, dailySeries, dollars, duration, firstLive, funnel, growthTiles, lastUntrackedDay, shortDay,
   signupCountries, signupOrigins, signupServers, signupsByDay, sourceStats, stickiness, turnover, untracked7d, type ActiveKind, type ActivityRangeKey, type GrowthTile,
 } from "@/lib/ops";
 import { cn } from "@/lib/utils";
@@ -13,9 +13,10 @@ import { Card, Choice, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Tog
 import { WorldMap } from "./world-map";
 
 /**
- * Growth: are we growing? Outside users' headline figures with their week against the one before, the days' trends
- * (who is active, and who is new, returning and lost), Bot activity, where people drop off and how fast they publish,
- * and whether builders come back and bots stay in use.
+ * Growth: are we growing? Outside users' headline figures with their week against the one before, a glance at sales
+ * against the AI bill (the Money tab has the rest), the days' trends (who is active, and who is new, returning and
+ * lost), Bot activity, where people drop off and how fast they publish, and whether builders come back and bots stay
+ * in use.
  */
 
 const DAY_RANGES = [7, 30, 90] as const;
@@ -24,6 +25,8 @@ const SOURCE_RANGES = [7, 30] as const;
 /** daily and actives are read once, 90 days: every range, the tiles' two weeks and the stickiness's 30 full days. */
 const DAILY_DAYS = 90;
 const COHORT_WEEKS = 12;
+/** The sales glance's days. */
+const MONEY_DAYS = 30;
 
 /**
  * The Daily Active cards (from `actives`), and what each falls back to on a server from before it (from `daily`): that
@@ -141,6 +144,7 @@ export function GrowthTab({ users, bots, view, setView }: {
   const cohorts = useQuery({ queryKey: opsKey("cohorts", COHORT_WEEKS), queryFn: () => api.ops.cohorts(COHORT_WEEKS), ...OPS_OPTIONS });
   const actives = useQuery({ queryKey: opsKey("actives", DAILY_DAYS), queryFn: () => api.ops.actives(DAILY_DAYS), ...OPS_OPTIONS });
   const botCohorts = useQuery({ queryKey: opsKey("bot_cohorts", COHORT_WEEKS), queryFn: () => api.ops.botCohorts(COHORT_WEEKS), ...OPS_OPTIONS });
+  const money = useQuery({ queryKey: opsKey("money", MONEY_DAYS), queryFn: () => api.ops.money(MONEY_DAYS), ...OPS_OPTIONS });
 
   const tiles = users.data && bots.data ? growthTiles(users.data, bots.data, daily.data) : null;
   const untracked = bots.data ? untracked7d(bots.data) : 0;
@@ -295,6 +299,28 @@ export function GrowthTab({ users, bots, view, setView }: {
           the count within a week.
         </p>
       ) : null}
+
+      <Card
+        title="Sales and the AI bill"
+        note={`What we kept from sales each UTC day, after Discord's cut and refunds, against camelRun's whole AI bill. The last ${MONEY_DAYS} days. The Money tab has the rest.`}
+        query={money}
+        figure={money.data ? (
+          money.data.summary.first_sale_at === null
+            ? <Figure value="No sales yet">{money.data.summary.ai_bill.days ? `${dollars(money.data.summary.ai_bill.usd)} AI bill` : ""}</Figure>
+            : <Figure value={dollars(money.data.summary.kept_usd)}>kept, against a {dollars(money.data.summary.ai_bill.usd)} AI bill</Figure>
+        ) : null}
+      >
+        {money.data ? (
+          <LinesChart
+            dollars
+            height={120}
+            days={money.data.rows.map((row) => row.day)}
+            bars={{ label: "Sales kept", color: "var(--chart-1)", values: money.data.rows.map((row) => row.kept_usd) }}
+            lines={[{ label: "AI bill", color: "var(--chart-2)", values: money.data.rows.map((row) => row.ai_bill_usd ?? 0) }]}
+            label={`Sales kept and the AI bill per day, the last ${MONEY_DAYS} days: ${dollars(money.data.summary.kept_usd)} kept, ${dollars(money.data.summary.ai_bill.usd)} AI bill`}
+          />
+        ) : null}
+      </Card>
 
       <SectionHead
         title="Day by day"

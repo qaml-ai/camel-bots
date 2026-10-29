@@ -6,7 +6,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
+  opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
   emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, helloSchema, helloResultSchema,
 } from "./types";
@@ -257,6 +257,7 @@ export const realApi: Api = {
     actives: async (days) => (await json(rowsOf(opsActiveDaySchema), "GET", `/api/ops/actives?days=${days}`)).rows,
     botCohorts: async (weeks) => (await json(rowsOf(opsBotCohortSchema), "GET", `/api/ops/bot_cohorts?weeks=${weeks}`)).rows,
     spend: (days, team) => json(opsSpendSchema, "GET", `/api/ops/spend?days=${days}${team ? "&team=true" : ""}`),
+    money: (days) => json(opsMoneySchema, "GET", `/api/ops/money?days=${days}`),
     reports: async (days) => (await json(rowsOf(opsReportSchema), "GET", `/api/ops/reports?days=${days}`)).rows,
     blockers: (days) => json(opsBlockersSchema, "GET", `/api/ops/blockers?days=${days}`),
     blockerDays: async (days) => (await json(opsBlockerDaysSchema, "GET", `/api/ops/blockers?days=${days}&parts=days`)).days,

@@ -270,6 +270,25 @@ a deleted account's spend went with it. To run it again, delete its `ops_state` 
 it is registered, nothing before, and staging's would arrive too unless filtered. Until then camel-builder's split
 rests on camelRun's count of each person's `builder` bucket, read as messages come and while they write.
 
+### Money, kept by day
+
+What do paid credits sell and cost (docs/paid-credits.md)? Sales, refunds, plans and buyers are our purchase records
+(`credit_purchases`, `credit_plan_months`, `credit_subscriptions`, `credit_spends`; migrations/134_paid_credits.sql).
+What people spend from their balances, and what they hold, are camelRun's own, so the watcher copies them while paid
+credits are on (`CREDIT_SKUS` set; src/ops/money.ts `captureCreditDays`, migrations/136_credit_days.sql):
+
+| table | what | from |
+|---|---|---|
+| `credit_holders` (owner) | each balance other than zero, or that was: below zero is owed | every round, camelRun's list of end users read whole (200 a page) |
+| `credit_days` (owner, day) | what a balance paid that UTC day, with the markup (`paid_charged`), and camel-builder's part of it | camelRun's `days` for those whose balance moved since they were last read, from the day of that read (the first time, from their first purchase), at most 100 people a round; a balance that didn't move spent nothing paid |
+| `credit_balance_days` (day) | balances summed, the team's left out: credits held and by how many, credits owed and by how many | every round, today's row rewritten |
+
+A timeout, a network failure, a 429 or a 5xx ends the round's reads (`credit_days_read_failed`), and the next round goes
+on; a person whose read failed is read the next round (their balance still differs from the one their days were read
+at). The `money` tool reads these with the purchase records and `camelrun_usage_daily` (the AI bill). What we keep of
+a sale is an estimate, 79% of the list price (Discord's 6% fee, then its 15% of the rest, about a point of tax):
+Discord's payout reports are the real figure.
+
 ### Sign-ins with Discord
 
 Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
@@ -758,13 +777,15 @@ the message.
 ## The team's dashboard page (/ops)
 
 `https://bots.camelai.com/ops` is the team's product dashboard, in the app itself: no claude.ai account or connector
-needed. It has five tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage`,
-`/ops?tab=support`, `/ops?tab=health` and `/ops?tab=triage`. Outside users only, everywhere: the team's accounts and bots are left out
+needed. It has six tabs, each in the address so it can be linked: Growth (bare `/ops`), `/ops?tab=usage`,
+`/ops?tab=money`, `/ops?tab=support`, `/ops?tab=health` and `/ops?tab=triage`. Outside users only, everywhere: the team's accounts and bots are left out
 (tables show them on a switch).
 
 - **Growth**: six headline figures (sign-ups, built a bot, published a bot, active builders, bots used and people
   reached), each with its last 7 days from `daily` against the 7 before (people and bots a day on average; usage isn't
-  compared while either week holds untracked events). Then by UTC day over 7, 30 or 90 days: sign-ups by source
+  compared while either week holds untracked events). Sales and the AI bill (`money`, the last 30 days): what we kept
+  from sales each UTC day against camelRun's whole bill, small, a glance ("No sales yet" until paid credits launch).
+  Then by UTC day over 7, 30 or 90 days: sign-ups by source
   (`signups_daily`), bots created, bots that went live for the first time, versions published, active builders,
   messages to camel-builder, bots used and people reached (`daily`). "Were they in Discord already?": per source over
   those days, sign-ups, how many are known, and of those how many manage a server and how many were in one with
@@ -789,6 +810,18 @@ needed. It has five tabs, each in the address so it can be linked: Growth (bare 
   per bot, size, personal or community (10 members or fewer, or a small non-Community server, 50 members or fewer,
   whose owner built one of its bots), language (Community servers only: Discord sets every other server's to English), how
   chatty each is (what bots there saw a day, from its own `used_7d` and `heard_7d`) and the largest.
+- **Money**: what paid credits sell and cost (`money`, over 7, 30 or 90 UTC days; test purchases and the team's
+  accounts left out; [Money, kept by day](#money-kept-by-day)). Six figures: sales at list price and what we keep,
+  buyers (first-time, and the share of active builders who bought), camelBot Plus live now (new, renewed, cancelled),
+  the margin on paid AI, credits not spent yet, and refunds. Then by UTC day: sales by product with refunds below
+  zero, buyers (first purchase or bought before), camelBot Plus months (new, renewed, plans ended below zero), paid AI
+  (what its credits brought in after Discord's cut against what it cost us), who pays for the AI bill (credits, and
+  free and everything else in grey), and credits held. Bots without "Made with camelAI" (by camelBot Plus or paid),
+  refunds with the credits taken back and owed, and the last 14 days from running out of free AI (camel-builder's
+  refusals, bots' free-AI notices) to a purchase within 7 days, with what isn't tracked: Discord tells us nothing
+  before a purchase, and camel-builder's refusals don't say whether they carried the buy buttons. Until the first
+  sale, every card says "No sales yet". A line warns of purchase events failing, packs not consumed, or a SKU Discord
+  lists with another type.
 - **Support**: who's stuck, and which bots need a look. Six figures for the last 7 UTC days (`blockers`): people who
   hit their daily camel-builder budget, camel-builder's errors (tools and replies), its refusals, issue reports, own
   apps to fix right now, and bots failing a lot (at least 5 failures, on at least 10% of everything the bot ran on).
@@ -838,7 +871,7 @@ as a failure. Tabs picked with a click are steps Back returns through; the arrow
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
   `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `dms?days=`, `front_door_daily?days=`, `daily?days=`, `servers`,
   `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `bot_cohorts?weeks=`, `used_by_others?days=`, `actives?days=`,
-  `spend?days=&team=true`, `blockers?days=`, `bio_test`, `triage`,
+  `spend?days=&team=true`, `money?days=`, `blockers?days=`, `bio_test`, `triage`,
   `triage_problem?key=`), with the web session cookie: signed out 401,
   off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET),
   `cache-control: no-store`. A tab reads its tools when it opens, each kept a minute; the header's `users`, `bots` and
@@ -949,8 +982,9 @@ in with Discord, so it can't use `/ops/mcp` or the web session, and `OPS_TOKEN` 
 people's messages; `reply` writes to them).
 
 - **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above but `spend`,
-  `blockers`, `triage` and `triage_problem`, the same rows and limits as the team's session), and nothing else. `spend`
-  (what each named person and bot cost), `blockers` (each named person's budget hits, refusals and reports) and the
+  `purchases`, `money`, `blockers`, `triage` and `triage_problem`, the same rows and limits as the team's session), and
+  nothing else. `spend` (what each named person and bot cost), `purchases` and `money` (what we sold and took in),
+  `blockers` (each named person's budget hits, refusals and reports) and the
   triage tools (the agent's issue text, and who asked for each theme) are a 403 `not_for_read_token`
   (`READ_TOKEN_EXCLUDED`): the triage agent files issues about production's health and needs none of them (`errors` has
   camel-builder's failures). The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
