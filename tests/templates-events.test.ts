@@ -14,7 +14,7 @@ test.after(() => pool.close());
 
 const NY = "America/New_York";
 const G = IDS.guildA, HERE = IDS.general;
-const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
+const ada: { id: string; name: string } = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
 const sends = (run: Run) => run.actions.filter((action): action is Extract<typeof action, { type: "send" }> => action.type === "send");
 const edits = (run: Run) => run.actions.filter((action): action is Extract<typeof action, { type: "edit" }> => action.type === "edit");

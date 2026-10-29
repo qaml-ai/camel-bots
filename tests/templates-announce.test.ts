@@ -16,7 +16,7 @@ test.after(() => pool.close());
 
 const NY = "America/New_York";
 const G = IDS.guildA, NEWS = IDS.levels, ALERTS = IDS.spam;
-const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
+const ada: { id: string; name: string } = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
 const sends = (run: Run, channel?: string) => run.actions.filter((action): action is Extract<typeof action, { type: "send" }> => action.type === "send" && (!channel || action.channel === channel));
 const edits = (run: Run) => run.actions.filter((action): action is Extract<typeof action, { type: "edit" }> => action.type === "edit");
@@ -37,7 +37,7 @@ const post = (rig: TemplateRig, id = 1) => rig.query<Record<string, unknown>>("s
 const timer = (rig: TemplateRig, kind: string, key: string) => rig.query<{ due: number; data: string }>("select due, data from core_timers where module = 'announce' and kind = ? and key = ?", kind, key)[0];
 
 /** The composer's form, submitted (in #general by Ada unless said), and its preview's draft number. */
-async function compose(rig: TemplateRig, fields: Record<string, string>, at: { user?: typeof ada; channel?: string } = {}) {
+async function compose(rig: TemplateRig, fields: Record<string, string>, at: { user?: { id: string; name: string }; channel?: string } = {}) {
   const run = await rig.click("post", { modal: "announce-post", fields: { text: "", title: "", when: "", picture: "", ...fields }, ...at });
   ok(run);
   const draft = components(lastMessage(run)).map(component => /^announce:d:(\d+):/.exec(String(component.customId))?.[1]).find(Boolean)!;
