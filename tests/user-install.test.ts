@@ -107,6 +107,18 @@ test("an interaction through someone's own install routes with context user, onl
   const dm = await routeApp(directory, bot, command("card", null, { "0": "0" }, 1));
   assert.ok(dm.ok && "event" in dm && (dm.event as CommandEvent).context === undefined);
   assert.equal(byUserInstall(command("card", null, { "0": "0", "1": USER.id }, 1)), false);
+  // There Discord may name only the user's install (a tap on a button the bot sent in its DM, #556): still not context
+  // user, so its handler may do all it can, and a `dms` command isn't refused as user-installed.
+  assert.equal(byUserInstall(command("roll", null, viaUser, 1)), false);
+  const roll = await routeApp(directory, bot, command("roll", null, viaUser, 1));
+  assert.ok(roll.ok && "event" in roll && (roll.event as CommandEvent).context === undefined, JSON.stringify(roll));
+  const tap = await routeApp(directory, bot, { ...command("card", null, viaUser, 1), type: InteractionType.MESSAGE_COMPONENT, message: { id: snowflake() }, data: { custom_id: "b:mochi:ticket", component_type: 2 } } as RawInteraction);
+  assert.ok(tap.ok && "event" in tap && (tap.event as InteractionEvent).context === undefined, JSON.stringify(tap));
+  const submit = await routeApp(directory, bot, {
+    ...command("card", null, viaUser, 1), type: InteractionType.MODAL_SUBMIT, message: { id: snowflake() },
+    data: { custom_id: "f:mochi:ticketform:ticket", components: [] },
+  } as RawInteraction);
+  assert.ok(submit.ok && "event" in submit && (submit.event as InteractionEvent).context === undefined, JSON.stringify(submit));
   // A shared-app bot's event never says user (its commands are guild commands; camelBot's user install is /camel's).
   await directory.upsertBot({ id: "pip", name: "pip" });
   await directory.setManifest("pip", { commands: [{ name: "roll", description: "Roll" }] });

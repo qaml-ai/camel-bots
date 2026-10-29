@@ -188,6 +188,22 @@
     }
   }
   let hmacId = 0;
+  // An emoji's or sticker's image with bytes uploads them first, as a message's files do.
+  const withImage = (name, options) => {
+    const image = options && typeof options === "object" ? options.image : undefined;
+    if (!image || typeof image !== "object" || image.data === undefined || image.handle !== undefined) return call(name, { options });
+    const made = fileRef(image).then(file => call(name, { options: { ...options, image: file } }));
+    calls.push(made);
+    return made;
+  };
+  // A scheduled event's times: a Date crosses as its ISO time.
+  const eventTimes = value => {
+    if (!value || typeof value !== "object") return value;
+    const out = { ...value };
+    for (const key of ["start", "end"]) if (out[key] instanceof Date) out[key] = out[key].toISOString();
+    return out;
+  };
+
   const ctx = Object.freeze({
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
@@ -243,9 +259,23 @@
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
       leaveServer: guild => call("discord_leave_server", { guild }),
       moveMember: (guild, user, channel, options) => call("discord_move_member", { guild, user, channel: channel ?? null, options }),
+      pin: (messageId, channel, options) => call("discord_pin", { messageId, channel, options }),
+      unpin: (messageId, channel, options) => call("discord_unpin", { messageId, channel, options }),
+      listPins: (channel, options) => call("discord_list_pins", { channel, options: options && options.before instanceof Date ? { ...options, before: options.before.getTime() } : options }),
+      listEmojis: guild => call("discord_list_emojis", { guild }),
+      createEmoji: options => withImage("discord_create_emoji", options),
+      deleteEmoji: (emoji, options) => call("discord_delete_emoji", { emoji, options }),
+      listStickers: guild => call("discord_list_stickers", { guild }),
+      createSticker: options => withImage("discord_create_sticker", options),
+      deleteSticker: (sticker, options) => call("discord_delete_sticker", { sticker, options }),
+      listScheduledEvents: guild => call("discord_list_events", { guild }),
+      createScheduledEvent: options => call("discord_create_event", { options: eventTimes(options) }),
+      editScheduledEvent: (event, edit) => call("discord_edit_event", { event, edit: eventTimes(edit) }),
+      deleteScheduledEvent: event => call("discord_delete_event", { event }),
     }),
     sql,
     kv,
+    games: Object.freeze({ status: options => call("games_status", { options }) }),
     fetch: async (url, init = {}) => {
       const response = await call("fetch", { url: String(url), init: { method: init.method, headers: init.headers, body: init.body } });
       return Object.freeze({
@@ -343,6 +373,12 @@
       },
       timingSafeEqual: (a, b) => call("crypto_equal", { a: encode(a), b: encode(b) }),
     }),
+    feeds: Object.freeze({
+      watch: (url, name) => call("feeds_watch", { url, name }),
+      unwatch: url => call("feeds_unwatch", { url }),
+      list: () => call("feeds_list", {}),
+      read: url => call("feeds_read", { url }),
+    }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
       // A Date crosses as its ISO string (an invalid one throws here).
@@ -412,6 +448,25 @@
       linked: user => call("roblox_linked", { user: user && typeof user === "object" ? user.id : user }),
       linkUrl: () => call("roblox_link_url", {}),
       setRank: (group, user, role, options) => call("roblox_set_rank", { group, user, role, options: options ?? {} }),
+      // An ER:LC private server, its key in the bot's secret `secret` (the manifest's erlc.secret, else ERLC_SERVER_KEY).
+      erlc: secret => {
+        const part = name => call("roblox_erlc", { secret: secret ?? null, part: name });
+        const logs = type => part("logs").then(entries => entries.filter(entry => entry.type === type || (type === "join" && entry.type === "leave")));
+        return Object.freeze({
+          server: () => part("server"),
+          players: () => part("players"),
+          queue: () => part("queue"),
+          staff: () => part("staff"),
+          vehicles: () => part("vehicles"),
+          logs: () => part("logs"),
+          joinLogs: () => logs("join"),
+          killLogs: () => logs("kill"),
+          commandLogs: () => logs("command"),
+          modCalls: () => logs("modcall"),
+          emergencyCalls: () => logs("emergency"),
+          command: (command, options) => call("roblox_erlc_command", { secret: secret ?? null, command, options: options ?? {} }),
+        });
+      },
     }),
     // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
     agent: (key, name) => Object.freeze({

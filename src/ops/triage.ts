@@ -3,7 +3,8 @@ import { schema, tool, type Tool, type ToolContext, type Tools } from "@camelai/
 import { bearerToken, serveTools, verifyRuntimeToken, type RuntimeIdentity } from "@camelai/run/server";
 import { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { CamelRun } from "../app/camelrun.ts";
+import { CamelRunError, type CamelRun } from "../app/camelrun.ts";
+import { creditRefused } from "../app/credits.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { opsTools, type OpsTool } from "./mcp.ts";
@@ -151,7 +152,7 @@ const notFiled = (problem: { class: string; check: string }) =>
   SAFETY.includes(problem.check) ? "abuse and safety signals are ops-only: the digest's safety section and scripts/ops.ts triage"
   : ownerTold(problem) ? "owners are told directly by notices; tracked in scripts/ops.ts triage" : null;
 /** The ops tools the agent reads, of src/ops/mcp.ts's: no accounts list, no servers, and no AI-written bot summaries. */
-export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots"] as const;
+export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_hourly", "signups_daily", "daily", "bots", "fetch_hosts"] as const;
 /** A key: a problem's (problemKey), a watcher finding's (`check:subject`), or one the agent makes for what is no finding (FREE_KEY). */
 const KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,199}$/;
 /** Keys that need no finding: a feature-request theme, or one report. */
@@ -1611,6 +1612,20 @@ export class Triage {
    */
   private async tick(context: ToolContext): Promise<Record<string, unknown>> {
     const call = await this.caller(context);
+    // Why the last tick moved nothing (ops' "last tick"): a failure, or a run the tick would not start; cleared by one that did.
+    const failed = (reason: string | null) => this.config.db.query("update triage_state set tick_failure = $1, tick_failed_at = case when $1::text is null then null else now() end", [reason]);
+    let answer: Record<string, unknown>;
+    try {
+      answer = await this.ticked(call);
+    } catch (error) {
+      await failed(tickFailure(error)).catch(() => {});
+      throw error;
+    }
+    await failed(answer.prompted === false ? String(answer.reason) : null);
+    return answer;
+  }
+
+  private async ticked(call: Call): Promise<Record<string, unknown>> {
     const { db, camelRun } = this.config;
     const reports = (await this.read("reports", { days: 7 })).rows as Array<{ id: string }>;
     // CloudWatch and GitHub's pull requests are read before the lock is taken: a slow answer holds nobody up, and a failed one changes nothing.
@@ -1943,7 +1958,7 @@ export class Triage {
     const { rows } = await db.query(`
       select id, at, action, key, dry, outcome, reason, issue, run, detail from triage_writes
       where at > now() - $1 * interval '1 second' order by id desc limit $2`, [sinceSeconds, limit]);
-    const { rows: [state] } = await db.query("select ticked_at, spend_day, github_failures, breaker_until, labels_missing from triage_state");
+    const { rows: [state] } = await db.query("select ticked_at, tick_failure, tick_failed_at, spend_day, github_failures, breaker_until, labels_missing from triage_state");
     const { rows: [issues] } = await db.query("select count(*) filter (where state = 'open')::int as open, count(*)::int as total from triage_issues where dry = $1", [this.dry]);
     const { problems, others } = await this.state(db);
     // Live: what still waits for its first real issue (the dry run's backlog among it), and the dry run's open ones, for the record.
@@ -1962,7 +1977,7 @@ export class Triage {
         signalPeople: this.limits.signalPeople, signalHours: this.limits.signalHours, signalQuietHours: this.limits.signalQuietHours, statusStaleDays: this.limits.statusStaleDays,
       },
       state: {
-        tickedAt: state.ticked_at, spendDay: state.spend_day, githubFailures: state.github_failures, breakerUntil: state.breaker_until, openIssues: issues.open, issues: issues.total,
+        tickedAt: state.ticked_at, tickFailure: state.tick_failure ?? null, tickFailedAt: state.tick_failed_at ?? null, spendDay: state.spend_day, githubFailures: state.github_failures, breakerUntil: state.breaker_until, openIssues: issues.open, issues: issues.total,
         pending, labelsMissing: state.labels_missing ?? [], ...(this.dry ? {} : { dryRunOpen: dryOpen.n }),
       },
       problems, others, occurrences, writes: rows,
@@ -2061,4 +2076,15 @@ export class Triage {
       }),
     };
   }
+}
+
+/**
+ * Why a tick failed, in a line for ops: camelRun out of the triage bucket's credit (402 END_USER_CREDIT) or past the
+ * agent's spend limit, another camelRun refusal, or the error itself. Scrubbed, as every string ops shows.
+ */
+export function tickFailure(error: unknown): string {
+  if (creditRefused(error)) return `out of credit (triage $${TRIAGE_DAILY_USD}/day used): ${scrub(error, 200)}`;
+  if (error instanceof CamelRunError && error.code === "SPEND_LIMIT") return `the agent's spend limit is reached: ${scrub(error.message, 200)}`;
+  if (error instanceof CamelRunError) return `camelRun refused the run (${error.status}${error.code ? ` ${error.code}` : ""}): ${scrub(error.message, 200)}`;
+  return scrub(error, 200);
 }

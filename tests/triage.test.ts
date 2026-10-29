@@ -917,7 +917,15 @@ test("tick: a run is started only when there is something new to decide, once pe
   camelRun.fail("POST", new RegExp(`/v1/agents/${w.made.agent.id}/prompt$`), 503);
   assert.equal((await w.call("tick")).ok, false);
   assert.equal(w.agent.prompts.length, 1);
+  // Out of the triage bucket's credit: ops says why the last tick is old, until a tick goes through.
+  camelRun.fail("POST", new RegExp(`/v1/agents/${w.made.agent.id}/prompt$`), 402, "END_USER_CREDIT");
+  assert.equal((await w.call("tick")).ok, false);
+  const stale = (await w.triage.written(86_400)).state;
+  assert.match(stale.tickFailure, /^out of credit \(triage \$100\/day used\): /);
+  assert.ok(stale.tickFailedAt instanceof Date);
+  assert.equal(w.agent.prompts.length, 1);
   assert.equal((await w.call("tick")).data.prompted, true);
+  assert.deepEqual((({ tickFailure, tickFailedAt }) => ({ tickFailure, tickFailedAt }))((await w.triage.written(86_400)).state), { tickFailure: null, tickFailedAt: null });
   assert.equal(w.agent.prompts.length, 2);
   assert.ok((w.agent.prompts[1] as any).text.includes("\"problems_needing_an_issue\":{\"keys\":[\"gateway\"]}"));
 
@@ -1006,14 +1014,14 @@ test("digest: recorded only unless email is on, once a day, to the team's addres
 
 test("spend: the agent's camelRun limit is set afresh once each UTC day, by whichever node gets there", async () => {
   const w = await world();
-  assert.deepEqual(w.agent.spendLimit, { usd: 10, spent: 0 }, "set when the agent was made");
+  assert.deepEqual(w.agent.spendLimit, { usd: 100, spent: 0 }, "set when the agent was made");
   const patches = () => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v1/agents/${w.made.agent.id}/configuration`);
   w.agent.spendLimit = { usd: 10, spent: 9.5 };
   // Two nodes at once: one sets it.
   const results = await Promise.all([w.triage.resetSpend(), w.triage.resetSpend()]);
   assert.deepEqual(results.sort(), [false, true]);
-  assert.deepEqual(patches().map(entry => entry.body), [{ spendLimit: { usd: 10 } }]);
-  assert.deepEqual(w.agent.spendLimit, { usd: 10, spent: 0 });
+  assert.deepEqual(patches().map(entry => entry.body), [{ spendLimit: { usd: 100 } }]);
+  assert.deepEqual(w.agent.spendLimit, { usd: 100, spent: 0 });
   assert.equal(await w.triage.resetSpend(), false, "today's is set");
   // A new day: again.
   await w.db.query("update triage_state set spend_day = spend_day - 1");

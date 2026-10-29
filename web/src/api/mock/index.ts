@@ -309,6 +309,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     }, named ? 0.0012 : 0);
   }
   if (asked.kind === "webhook") return finish({ outcome: { ok: false, error: "Webhook handlers are not available in this mock", wallMs: 0, logs: [] }, actions: [] });
+  if (asked.kind === "feed") return finish({ outcome: { ok: false, error: "Feed fetching is unavailable in the demo preview", reason: "request", wallMs: 0, logs: [] }, actions: [] });
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
