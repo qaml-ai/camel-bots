@@ -24,11 +24,11 @@ only must-haves left may reach 1.5 times it, reporting its size (`BUNDLE_BUDGET.
 the kind, the more it does. The commonest all-in-one (`ALL_IN_ONE` in the harness: moderation, welcome, leveling,
 tickets, verification, economy, giveaways, character) must leave 64 KB of the bundle limit for the bot's own code. The
 platform's script limit is 1 MB (raised from 512 KB with the templates, d1a09ae8; about 15 ms of CPU to parse a 1 MB
-bundle). Two exceptions: moderation, the flagship (a quarter of all published bots, the fullest spec), has 190 KB; trivia's question bank is data beside its code, 90 KB on top of its tier.
+bundle). Two exceptions: moderation, the flagship (a quarter of all published bots, the fullest spec), has 210 KB (ban appeals kept, spec principle 8; the server log moved to `logs`); trivia's question bank is data beside its code, 90 KB on top of its tier.
 
 | Order | Module id | Spec | Tier (budget) | Needs | Why here |
 |---|---|---|---|---|---|
-| 10 | `moderation` | moderation.md | flagship (190 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
+| 10 | `moderation` | moderation.md | flagship (210 KB) | | Deletes and `STOP`s first, so nothing counts a removed message. |
 | 20 | `verification` | verification.md | 2 (60 KB) | | No message handler. Before welcome, which waits on it. |
 | 25 | `roblox` | roblox.md | 1 (90 KB) | | Passive message handler (never `STOP`s). After verification, whose gate it serves; before welcome, so a joining linked member has roles first. |
 | 30 | `welcome` | welcome.md | 1 (90 KB) | | No message handler. |
