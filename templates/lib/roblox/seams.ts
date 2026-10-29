@@ -13,24 +13,17 @@ import { nicknameTemplate, type RobloxCore, type RobloxSettings } from "./settin
 import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, parseRanks, rankFromApplication, savePending, type Person } from "./store.ts";
 import { singleRank } from "./binds.ts";
 import { busRankRule } from "./authority.ts";
-import { changeRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, logLine, rankingKey, readGroup } from "./reads.ts";
+import { applicationRank, changeRank } from "./ranks.ts";
+import { groupName, isRobloxBusy, linkOf, logLine, rankingKey, readGroup } from "./reads.ts";
 import { heldText, holdFor, staffReason } from "./requirements.ts";
-import { checkMember, finishLater, queueCheck, ranksIn } from "./sync.ts";
+import { checkMember, queueCheck, ranksIn, readAccount } from "./sync.ts";
 import { staffAnswer } from "./everyone.ts";
 
 type On = { [K in keyof Events]?: Listener<K, RobloxSettings> };
 
-/** Their Roblox account: this server's row, else camel's link (one Discord call for someone not in the event). */
-async function linkOf(ctx: Ctx, guild: string, user: string): Promise<{ id: number; name: string } | null> {
-  const row = await getPerson(ctx, guild, user);
-  if (row?.status === "linked" && row.roblox_id && row.flag !== "unlinked") return { id: row.roblox_id, name: row.roblox_name };
-  return ctx.roblox.linked(user);
-}
-
 export const LISTENERS: On = {
   "verification:verified": async (data, ctx, core) => {
-    await finishLater(core, data.guild, await checkMember(ctx, core, data.guild, data.user.id, "verified"), data.user.id);
+    await checkMember(ctx, core, data.guild, data.user.id, "verified");
   },
 
   "applications:decided": async (data, ctx, core) => {
@@ -50,14 +43,11 @@ export const LISTENERS: On = {
     const group = escapeMarkdown(bind.group_name || (await groupName(ctx, data.guild, bind.group_id)));
     const rankName = (await ctx.roblox.group(bind.group_id).catch(() => null))?.roles.find(role => role.rank === bind.min_rank)?.name ?? String(bind.min_rank);
     const link = await linkOf(ctx, data.guild, data.user);
-    const current = link ? (await ctx.roblox.groups(link.id)).find(entry => entry.group.id === bind.group_id)?.role : undefined;
+    const current = link ? (await ctx.roblox.groups(link.roblox)).find(entry => entry.group.id === bind.group_id)?.role : undefined;
     if (link && current) {
       if (current.rank >= bind.min_rank) return;
-      const done = await changeRank(ctx, core, data.guild, settings, {
-        roblox: link.id, name: link.name, user: data.user, group: bind.group_id, groupName: group, from: { rank: current.rank, name: current.name }, to: bind.min_rank,
-        by: `applications:${data.number}`, byName: `application #${data.number}`, byLabel: `Application #${data.number}`, reason: "", kind: "application", application: data.number,
-      });
-      if (done.ok) return void await finishLater(core, data.guild, await checkMember(ctx, core, data.guild, data.user, "ranked"), data.user);
+      const done = await applicationRank(ctx, core, data.guild, settings, { ...link, user: data.user }, bind.group_id, group, current, bind.min_rank, data.number);
+      if (done.ok) return void await checkMember(ctx, core, data.guild, data.user, "ranked");
     }
     await savePending(ctx, data.guild, { user_id: data.user, group_id: bind.group_id, rank: bind.min_rank, rank_name: rankName, role_id: bind.role_id, application: data.number, by: data.by, at: Date.now() });
     await logLine(core, data.guild, settings.rankLog, TEXT.logAppPending(userMention(data.user), data.number, escapeMarkdown(rankName), group), "ranks");
@@ -88,16 +78,16 @@ export const LISTENERS: On = {
       const asked = String(data.rank).trim().toLowerCase();
       const to = group.roles.find(role => role.name.toLowerCase() === asked || String(role.rank) === asked);
       if (!to) return { ok: false, text: TEXT.noSuchRank(escapeMarkdown(String(data.rank)), escapeMarkdown(group.name)) };
-      const current = (await ctx.roblox.groups(link.id)).find(entry => entry.group.id === group.id)?.role ?? { id: 0, name: "Guest", rank: 0 };
-      const refused = busRankRule({ roblox: link.id, name: link.name, user: data.user, rank: current.rank }, to.rank, group.name);
+      const current = (await ctx.roblox.groups(link.roblox)).find(entry => entry.group.id === group.id)?.role ?? { id: 0, name: "Guest", rank: 0 };
+      const refused = busRankRule({ ...link, user: data.user, rank: current.rank }, to.rank, group.name);
       if (refused) return { ok: false, text: refused };
       const by = /^\d{17,20}$/.test(data.by) ? userMention(data.by) : escapeMarkdown(data.by || data.from);
       const done = await changeRank(ctx, core, data.guild, settings, {
-        roblox: link.id, name: link.name, user: data.user, group: group.id, groupName: escapeMarkdown(group.name), from: { rank: current.rank, name: current.name },
+        ...link, user: data.user, group: group.id, groupName: escapeMarkdown(group.name), from: current,
         to: to.rank, by: data.by || data.from, byName: by, byLabel: data.by || data.from, reason: data.reason, kind: "staff",
       });
       if (!done.ok) return done;
-      await finishLater(core, data.guild, await checkMember(ctx, core, data.guild, data.user, "ranked"), data.user);
+      await checkMember(ctx, core, data.guild, data.user, "ranked");
       return { ok: true, from: { rank: done.from.rank, name: done.from.name }, to: { rank: done.to.rank, name: done.to.name } };
     } catch (error) {
       if (isRobloxBusy(error)) return { ok: false, text: TEXT.busy };
@@ -107,7 +97,6 @@ export const LISTENERS: On = {
 
   "roblox:sync": async (data, ctx, core) => {
     const checked = await checkMember(ctx, core, data.guild, data.user, "bus");
-    await finishLater(core, data.guild, checked, data.user);
     return { text: await staffAnswer(ctx, core, data.guild, data.user, checked) };
   },
 };
@@ -147,25 +136,16 @@ export function robloxApi(ctx: Ctx, core: RobloxCore): Apis["roblox"] {
       const now = Date.now();
       const link = await ctx.roblox.linked(user);
       if (!link) return { ok: false, why: "unlinked", text: TEXT.unlinked, staffText: TEXT.staffUnlinked };
-      const before = (await getPerson(ctx, guild, user)) ?? blankPerson(user);
-      const changed = before.roblox_id !== link.id;
-      const person: Person = {
-        ...before, status: "linked", roblox_id: link.id, roblox_name: link.name, display_name: link.displayName, via: link.via,
-        flag: changed || before.flag === "unlinked" ? null : before.flag, allowed_by: changed ? "" : before.allowed_by,
-      };
-      let banned = person.flag === "banned";
+      let read: Awaited<ReturnType<typeof readAccount>>;
       try {
-        if (changed) {
-          const account = await ctx.roblox.user(link.id);
-          person.account_at = Date.parse(account?.created ?? "") || 0;
-          banned = account?.banned === true;
-        }
-        person.ranks = JSON.stringify(ranksIn(await ctx.roblox.groups(link.id), settings.group > 0 ? [settings.group] : []));
+        read = await readAccount(ctx, (await getPerson(ctx, guild, user)) ?? blankPerson(user), link, settings.group > 0 ? [settings.group] : [], now);
       } catch (error) {
         if (!isRobloxBusy(error)) throw error;
         return { ok: false, why: "busy", text: TEXT.busy, staffText: TEXT.busy };
       }
-      const flag = person.allowed_by ? null : await holdFor(ctx, guild, settings, person, parseRanks(person), banned, now);
+      const { person, ranks, banned } = read;
+      person.ranks = JSON.stringify(ranks);
+      const flag = person.allowed_by ? null : await holdFor(ctx, guild, settings, person, ranks, banned, now);
       if (!flag || flag === "unlinked") return { ok: true, account: accountOf(person, settings.group) };
       const name = await groupName(ctx, guild, settings.group);
       return {

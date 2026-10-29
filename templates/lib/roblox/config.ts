@@ -78,7 +78,6 @@ export function matchKey(name: string): string {
 /** ctx.decide's suggestions for ranks with no same-name role are shown at this confidence or more. */
 export const SUGGEST_AT = 0.8;
 
-const days = (ms: number) => Math.round(ms / DAY);
 
 /** Everything members and staff read. */
 export const TEXT = {
@@ -219,10 +218,9 @@ export const TEXT = {
   rankAppsHelp: "When an accepted application gives a role that stands for one rank, the bot sets that rank in the group too.",
 
   // The rank log and the log (5.6, 5.9). Names are escaped; mentions sit in embeds, so nobody is pinged.
-  logPromoted: (name: string, who: string, from: string, to: string, group: string, by: string, reason: string) =>
-    `📈 **Promoted** ${name}${who ? ` (${who})` : ""} from **${from}** to **${to}** in ${group}. By ${by}.${reason ? ` “${reason}”` : ""}`,
-  logDemoted: (name: string, who: string, from: string, to: string, group: string, by: string, reason: string) =>
-    `📉 **Demoted** ${name}${who ? ` (${who})` : ""} from **${from}** to **${to}** in ${group}. By ${by}.${reason ? ` “${reason}”` : ""}`,
+  /** "📈 **Promoted** builderman (@Cy) from **Corporal** to **Sergeant** in Ace Military. By @Ada. “Passed NCO training”", or 📉 **Demoted**. */
+  logRanked: (up: boolean, name: string, who: string, from: string, to: string, group: string, by: string, reason: string) =>
+    `${up ? "📈 **Promoted**" : "📉 **Demoted**"} ${name}${who ? ` (${who})` : ""} from **${from}** to **${to}** in ${group}. By ${by}.${reason ? ` “${reason}”` : ""}`,
   logSeen: (who: string, to: string, group: string, from: string) => `🔄 ${who} is now **${to}** in ${group} (was ${from}). Changed on Roblox.`,
   logAppRanked: (who: string, n: number, to: string, group: string) => `📝 ${who} was accepted (application #${n}), so they're now **${to}** in ${group}.`,
   logAppPending: (who: string, n: number, to: string, group: string) => `📝 ${who} was accepted (application #${n}). They'll be made **${to}** in ${group} once they link and join the group.`,
@@ -289,6 +287,7 @@ export const TEXT = {
   stepGame: (name: string, where: string) => `✅ **Game status** ${name}${where ? `, in ${where}` : ". Pick a channel on the Game page"}.`,
   postPanel: "Post the verify panel here",
   panelPosted: (where: string) => `Posted the verify panel in ${where}.`,
+  panelFailed: (why: string) => `I couldn't post the panel here. ${why}`,
   panelVerification: "Verification's panel links Roblox. Set it up with /verify setup.",
   testOnMe: "Test it on me",
   pages: { group: "Group", roles: "Roles", ranking: "Ranking", game: "Game", back: "Back" },
@@ -354,5 +353,3 @@ export const TEXT = {
   panelLine: (group: string, ranks: number, linked: number) => `${group} · ${ranks} rank ${ranks === 1 ? "role" : "roles"} · ${linked.toLocaleString("en-US")} members linked here`,
   notSetUp: (cmd: string) => `Not set up yet. Run /${cmd}.`,
 } as const;
-
-export { days };

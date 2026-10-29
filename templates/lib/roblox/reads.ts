@@ -1,10 +1,10 @@
 // Small shared reads: whether ctx.roblox said "busy", the ranking key, the group's name, and the log channels. Roblox
 // reads go through ctx.roblox only (cached by camel and shared by every bot on its nodes), never ctx.fetch.
 import type { Ctx, RobloxGroup } from "camel-bots";
-import { COLORS, errorText, userMention } from "../core/index.ts";
+import { COLORS, errorText } from "../core/index.ts";
 import { RANKING, TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
-import { getServer, updateServer } from "./store.ts";
+import { getPerson, getServer, updateServer } from "./store.ts";
 
 /** ctx.roblox's "Roblox's limit is used up: try again in N s" (and Roblox down): never a failure, tried again later. */
 export function isRobloxBusy(error: unknown): boolean {
@@ -42,8 +42,13 @@ export async function logLine(core: RobloxCore, guild: string, channel: string |
   if (channel) await core.post({ guild, channel, purpose }, { embeds: [{ description: text, color: purpose === "ranks" ? COLORS.brand : COLORS.muted }] });
 }
 
-/** A member's mention, or a Roblox name for someone not in Discord. */
-export const who = (user: string | null | undefined, fallback: string) => (user ? userMention(user) : fallback);
+/** A member's Roblox account: this server's row, else camel's link (one Discord call for someone not in the event). */
+export async function linkOf(ctx: Ctx, guild: string, user: string): Promise<{ roblox: number; name: string } | null> {
+  const row = await getPerson(ctx, guild, user);
+  if (row?.status === "linked" && row.roblox_id && row.flag !== "unlinked") return { roblox: row.roblox_id, name: row.roblox_name };
+  const link = await ctx.roblox.linked(user);
+  return link ? { roblox: link.id, name: link.name } : null;
+}
 
 /** A group's id from what someone typed: a roblox.com group or community link, or the number. */
 export function groupIdFrom(text: string): number | null {

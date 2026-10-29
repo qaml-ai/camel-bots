@@ -120,11 +120,15 @@ export async function countLinked(ctx: Ctx, guild: string): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** Every user id this server has a row for, but people who left. */
-export async function knownUsers(ctx: Ctx, guild: string, status: "linked" | "any"): Promise<string[]> {
-  const rows = status === "linked"
-    ? await ctx.sql.query<{ user_id: string }>("select user_id from roblox_people where guild_id = ? and status = 'linked'", guild)
-    : await ctx.sql.query<{ user_id: string }>("select user_id from roblox_people where guild_id = ? and status <> 'left'", guild);
+/** Everyone linked here. */
+export async function linkedUsers(ctx: Ctx, guild: string): Promise<string[]> {
+  return (await ctx.sql.query<{ user_id: string }>("select user_id from roblox_people where guild_id = ? and status = 'linked'", guild)).map(row => row.user_id);
+}
+
+/** Those of `users` this server has a row for (people who left aside): one query for a page of members. */
+export async function knownUsers(ctx: Ctx, guild: string, users: readonly string[]): Promise<string[]> {
+  const rows = await ctx.sql.query<{ user_id: string }>(
+    "select user_id from roblox_people where guild_id = ? and status <> 'left' and user_id in (select value from json_each(?))", guild, JSON.stringify(users));
   return rows.map(row => row.user_id);
 }
 
@@ -172,7 +176,7 @@ export async function firstTime(ctx: Ctx, guild: string, name: string): Promise<
 // Binds
 
 export async function listBinds(ctx: Ctx, guild: string): Promise<Bind[]> {
-  return ctx.sql.query<Bind>("select id, kind, group_id, group_name, min_rank, max_rank, role_id, made from roblox_binds where guild_id = ? order by group_id, min_rank desc, id", guild);
+  return ctx.sql.query<Bind>("select * from roblox_binds where guild_id = ? order by group_id, min_rank desc, id", guild);
 }
 
 export async function addBind(ctx: Ctx, guild: string, bind: Omit<Bind, "id">, by: string): Promise<void> {
@@ -183,7 +187,7 @@ export async function addBind(ctx: Ctx, guild: string, bind: Omit<Bind, "id">, b
 }
 
 export async function removeBind(ctx: Ctx, guild: string, id: number): Promise<Bind | null> {
-  const [row] = await ctx.sql.query<Bind>("delete from roblox_binds where guild_id = ? and id = ? returning id, kind, group_id, group_name, min_rank, max_rank, role_id, made", guild, id);
+  const [row] = await ctx.sql.query<Bind>("delete from roblox_binds where guild_id = ? and id = ? returning *", guild, id);
   return row ?? null;
 }
 
@@ -200,14 +204,14 @@ export async function addRankRow(ctx: Ctx, guild: string, row: Omit<RankRow, "n"
 
 export async function lastRankChange(ctx: Ctx, guild: string, roblox: number): Promise<RankRow | null> {
   const [row] = await ctx.sql.query<RankRow>(
-    "select n, roblox_id, user_id, group_id, from_rank, from_name, to_rank, to_name, by, reason, at from roblox_ranks where guild_id = ? and roblox_id = ? order by n desc limit 1", guild, roblox);
+    "select * from roblox_ranks where guild_id = ? and roblox_id = ? order by n desc limit 1", guild, roblox);
   return row ?? null;
 }
 
 /** The rank an application set, if it set one. */
 export async function rankFromApplication(ctx: Ctx, guild: string, application: number): Promise<RankRow | null> {
   const [row] = await ctx.sql.query<RankRow>(
-    "select n, roblox_id, user_id, group_id, from_rank, from_name, to_rank, to_name, by, reason, at from roblox_ranks where guild_id = ? and by = ? order by n desc limit 1", guild, `applications:${application}`);
+    "select * from roblox_ranks where guild_id = ? and by = ? order by n desc limit 1", guild, `applications:${application}`);
   return row ?? null;
 }
 
@@ -221,35 +225,31 @@ export async function saveCard(ctx: Ctx, guild: string, card: Omit<Card, "id">):
 }
 
 export async function getCard(ctx: Ctx, guild: string, id: number): Promise<Card | null> {
-  const [row] = await ctx.sql.query<Card>("select id, actor, target_roblox, target_user, reason, made_at from roblox_cards where guild_id = ? and id = ?", guild, id);
+  const [row] = await ctx.sql.query<Card>("select * from roblox_cards where guild_id = ? and id = ?", guild, id);
   return row ?? null;
 }
 
 export interface Pending { user_id: string; group_id: number; rank: number; rank_name: string; role_id: string; application: number; by: string; at: number }
 
 export async function getPending(ctx: Ctx, guild: string, user: string): Promise<Pending | null> {
-  const [row] = await ctx.sql.query<Pending>("select user_id, group_id, rank, rank_name, role_id, application, by, at from roblox_pending where guild_id = ? and user_id = ?", guild, user);
+  const [row] = await ctx.sql.query<Pending>("select * from roblox_pending where guild_id = ? and user_id = ?", guild, user);
   return row ?? null;
 }
 
 export async function savePending(ctx: Ctx, guild: string, p: Pending): Promise<void> {
   await ctx.sql.exec(
-    `insert into roblox_pending (guild_id, user_id, group_id, rank, rank_name, role_id, application, by, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     on conflict (guild_id, user_id) do update set group_id = excluded.group_id, rank = excluded.rank, rank_name = excluded.rank_name,
-       role_id = excluded.role_id, application = excluded.application, by = excluded.by, at = excluded.at`,
+    "replace into roblox_pending (guild_id, user_id, group_id, rank, rank_name, role_id, application, by, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     guild, p.user_id, p.group_id, p.rank, p.rank_name, p.role_id, p.application, p.by, p.at);
 }
 
-export async function deletePending(ctx: Ctx, guild: string, user: string, application?: number): Promise<Pending | null> {
-  const [row] = application === undefined
-    ? await ctx.sql.query<Pending>("delete from roblox_pending where guild_id = ? and user_id = ? returning user_id, group_id, rank, rank_name, role_id, application, by, at", guild, user)
-    : await ctx.sql.query<Pending>("delete from roblox_pending where guild_id = ? and user_id = ? and application = ? returning user_id, group_id, rank, rank_name, role_id, application, by, at", guild, user, application);
-  return row ?? null;
+/** Drop someone's pending rank (only if it came from `application`, when given). */
+export async function deletePending(ctx: Ctx, guild: string, user: string, application = 0): Promise<void> {
+  await ctx.sql.exec("delete from roblox_pending where guild_id = ? and user_id = ? and (? = 0 or application = ?)", guild, user, application, application);
 }
 
 /** Pending ranks older than `before`, across servers (the daily sweep drops them). */
 export async function expiredPending(ctx: Ctx, before: number): Promise<Array<Pending & { guild_id: string }>> {
-  return ctx.sql.query("delete from roblox_pending where at < ? returning guild_id, user_id, group_id, rank, rank_name, role_id, application, by, at", before);
+  return ctx.sql.query("delete from roblox_pending where at < ? returning *", before);
 }
 
 /** The daily tidy, by each table's "kept" rule. */

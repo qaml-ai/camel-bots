@@ -4,7 +4,7 @@ import type { Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
 import { card, channelMention, escapeMarkdown, idParts, pager, privately, roleMention } from "../core/index.ts";
 import { TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
-import { addBind, getServer, listBinds, removeBind, type Bind } from "./store.ts";
+import { addBind, getServer, listBinds, removeBind } from "./store.ts";
 import { bindText, givableRanks, refuseBind, unboundRanks } from "./binds.ts";
 import { groupIdFrom, rankingKey, readGroup } from "./reads.ts";
 
@@ -19,7 +19,8 @@ export const BIND_ROLE = "roblox:bind:role";
 export const BIND_KIND = "roblox:bk";
 export const BIND_DELETE = "roblox:bind:del";
 
-const button = (label: string, customId: string, style: "primary" | "secondary" = "secondary") => ({ type: "button" as const, label, customId, style });
+export const button = (label: string, customId: string, style: "primary" | "secondary" = "secondary", emoji?: string) =>
+  ({ type: "button" as const, label, customId, style, ...(emoji ? { emoji } : {}) });
 const back = (caller: string) => button(TEXT.pages.back, step("card", caller));
 
 /** The Roles page: each rank of the group with its role, the other binds, and the buttons that change them. */
@@ -50,7 +51,7 @@ export async function rolesPage(ctx: Ctx, core: RobloxCore, guild: string, calle
   const missing = group ? unboundRanks(group.roles, binds, group.id).length : 0;
   const rows: Row[] = [{ type: "row", components: [
     ...(group ? [button(TEXT.matchAgain, step("match", caller))] : []),
-    ...(missing ? [button(TEXT.makeMissing(missing), step("makeroles", caller))] : []),
+    ...(missing ? [button(TEXT.makeMissing(missing), step("make", caller, "roles"))] : []),
     button(TEXT.addRole, `${BIND_ROLE}:${caller}`, "primary"),
     ...(binds.length ? [button(TEXT.removeRole, `${BIND_DELETE}:${caller}`)] : []),
     back(caller),
@@ -80,10 +81,7 @@ export async function bindClick(event: InteractionEvent, ctx: Ctx, core: RobloxC
   if (refused) return void await ctx.reply(privately(refused));
   const group = settings.group > 0 ? escapeMarkdown((await getServer(ctx, guild)).group_name || `group ${settings.group}`) : "";
   const kind = (code: string, label: string) => ({ type: "button" as const, label, customId: `${BIND_KIND}:${code}:${role}:${caller}`, style: "secondary" as const });
-  const choices = [
-    ...(settings.group > 0 ? [{ ...kind("r", TEXT.kindRange), modal: "roblox-bind" }, kind("g", TEXT.kindGroup(group)), kind("n", TEXT.kindGuest(group))] : [{ ...kind("r", TEXT.kindRange), modal: "roblox-bind" }]),
-    kind("l", TEXT.kindLinked),
-  ];
+  const choices = [{ ...kind("r", TEXT.kindRange), modal: "roblox-bind" }, ...(settings.group > 0 ? [kind("g", TEXT.kindGroup(group)), kind("n", TEXT.kindGuest(group))] : []), kind("l", TEXT.kindLinked)];
   await ctx.reply(card({ title: TEXT.whatGives(roleMention(role)), ephemeral: true, rows: [{ type: "row", components: choices }] }));
 }
 
@@ -91,27 +89,23 @@ export async function bindClick(event: InteractionEvent, ctx: Ctx, core: RobloxC
 async function addKind(event: InteractionEvent, ctx: Ctx, core: RobloxCore, code: string, role: string): Promise<void> {
   const guild = event.guild!;
   const settings = await core.settings(guild);
-  let groupId = settings.group, name = (await getServer(ctx, guild)).group_name;
-  let bind: Omit<Bind, "id"> | null = null;
-  if (code === "r") {
-    const other = (event.fields?.group ?? "").trim();
+  const kind = ({ r: "rank", g: "group", n: "guest", l: "linked" } as const)[code as "r" | "g" | "n" | "l"];
+  if (!kind) return;
+  let group = { id: settings.group, name: (await getServer(ctx, guild)).group_name }, min = 0, max = 0;
+  if (kind === "rank") {
+    const other = event.fields?.group?.trim();
     if (other) {
-      const id = groupIdFrom(other);
-      const found = id ? await ctx.roblox.group(id) : null;
+      const id = groupIdFrom(other), found = id ? await ctx.roblox.group(id) : null;
       if (!found) return void await ctx.reply(privately(TEXT.noSuchGroup));
-      ({ id: groupId, name } = found);
+      group = found;
     }
-    const from = Number(event.fields?.from ?? ""), to = event.fields?.to?.trim() ? Number(event.fields.to) : from;
-    const ok = (n: number) => Number.isInteger(n) && n >= 1 && n <= 254;
-    if (!ok(from) || !ok(to)) return void await ctx.reply(privately(TEXT.rankNumbers));
-    bind = { kind: "rank", group_id: groupId, group_name: name, min_rank: Math.min(from, to), max_rank: Math.max(from, to), role_id: role, made: 0 };
-  } else if (code === "g" || code === "n") {
-    bind = { kind: code === "g" ? "group" : "guest", group_id: groupId, group_name: name, min_rank: 0, max_rank: 0, role_id: role, made: 0 };
-  } else if (code === "l") {
-    bind = { kind: "linked", group_id: 0, group_name: "", min_rank: 0, max_rank: 0, role_id: role, made: 0 };
+    const from = Number(event.fields?.from), to = event.fields?.to?.trim() ? Number(event.fields.to) : from;
+    if (![from, to].every(n => Number.isInteger(n) && n >= 1 && n <= 254)) return void await ctx.reply(privately(TEXT.rankNumbers));
+    [min, max] = [Math.min(from, to), Math.max(from, to)];
   }
-  if (!bind) return;
-  if (bind.kind !== "linked" && bind.group_id <= 0) return void await ctx.reply(privately(TEXT.noGroupForBind));
+  if (kind === "linked") group = { id: 0, name: "" };
+  else if (group.id <= 0) return void await ctx.reply(privately(TEXT.noGroupForBind));
+  const bind = { kind, group_id: group.id, group_name: group.name, min_rank: min, max_rank: max, role_id: role, made: 0 };
   const refused = await refuseBind(ctx, core, guild, role, await ctx.discord.listRoles(guild), core.module("verification") ? null : settings.linkedRole, bind.group_id);
   if (refused) return void await ctx.reply(privately(refused));
   await addBind(ctx, guild, bind, event.user.id);

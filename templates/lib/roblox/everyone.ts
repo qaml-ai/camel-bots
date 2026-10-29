@@ -7,10 +7,10 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { card, idParts, privately, userMention, type Job, type Sweep, type Timer } from "../core/index.ts";
 import { NAME_REFRESH, SWEEP_PER_HOUR, TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
-import { countLinked, getServer, knownUsers, updateServer } from "./store.ts";
+import { countLinked, getServer, knownUsers, linkedUsers, updateServer } from "./store.ts";
 import { isRobloxBusy, logLine } from "./reads.ts";
 import { staffReason } from "./requirements.ts";
-import { checkMember, queueCheck, type Checked } from "./sync.ts";
+import { checkMember, type Checked } from "./sync.ts";
 import { changesText, show } from "./views.ts";
 import { groupName } from "./reads.ts";
 
@@ -30,7 +30,6 @@ export async function updateCommand(event: CommandEvent, ctx: Ctx, core: RobloxC
   const member = typeof event.options.member === "string" ? event.options.member : null;
   if (!member) return void await ctx.reply(await everyoneCard(ctx, core, guild, event.user.id));
   const checked = await checkMember(ctx, core, guild, member, "staff");
-  if (checked.slowed) await queueCheck(core, guild, [member]);
   await ctx.reply(privately(await staffAnswer(ctx, core, guild, member, checked)));
 }
 
@@ -84,7 +83,7 @@ export async function everyoneClick(event: InteractionEvent, ctx: Ctx, core: Rob
   if (no) return void await done(TEXT.everyoneCancelled);
   const running = progressOf((await getServer(ctx, guild)).everyone);
   if (running) return void await done(TEXT.everyoneRunning(running.done, running.total));
-  const users = await knownUsers(ctx, guild, "linked");
+  const users = await linkedUsers(ctx, guild);
   const scan = (await hasMembersIntent(ctx, guild)) ? "0" : null;
   await updateServer(ctx, guild, { everyone: JSON.stringify({ by: caller, at: Date.now(), total: users.length, done: 0, changed: 0, left: 0, unlinked: 0, scan } satisfies Progress) });
   await core.queue.add(guild, "check", users.map((user): CheckJob => ({ user, all: true, bulk: true })), "other");
@@ -99,7 +98,7 @@ export async function scanTimer(timer: Timer, ctx: Ctx, core: RobloxCore): Promi
   const progress = progressOf((await getServer(ctx, guild)).everyone);
   if (!progress || progress.scan === null) return;
   const page = await ctx.discord.listMembers(guild, { limit: 1000, ...(progress.scan !== "0" ? { after: progress.scan } : {}) });
-  const known = new Set(await knownUsers(ctx, guild, "any"));
+  const known = new Set(await knownUsers(ctx, guild, page.map(member => member.id)));
   const fresh = page.filter(member => !member.bot && !known.has(member.id)).map(member => member.id);
   await core.queue.add(guild, "check", fresh.map((user): CheckJob => ({ user, all: true, bulk: true })), "other");
   const next = page.length === 1000 ? page[page.length - 1]!.id : null;
@@ -112,7 +111,7 @@ export async function scanTimer(timer: Timer, ctx: Ctx, core: RobloxCore): Promi
 export async function checkJob(job: Job, ctx: Ctx, core: RobloxCore): Promise<void> {
   const data = job.data as CheckJob;
   if (data.bulk && (await core.raid.get(job.guild))) throw new Error("slow down: raid mode is on, so bulk Roblox checks wait until it ends");
-  const checked = await checkMember(ctx, core, job.guild, data.user, data.bulk ? "trickle" : "chat");
+  const checked = await checkMember(ctx, core, job.guild, data.user, data.bulk ? "trickle" : "queued");
   if (checked.kind === "busy" || checked.slowed) throw new Error("slow down: Roblox or Discord asked to wait");
   if (!data.all) return;
   const progress = progressOf((await getServer(ctx, job.guild)).everyone);

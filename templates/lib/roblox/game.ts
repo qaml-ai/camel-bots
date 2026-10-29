@@ -63,60 +63,56 @@ function peakAfter(server: Server, playing: number, zone: string, now: number): 
   return { game_peak: playing, game_peak_at: now, game_peak_day: today };
 }
 
+/**
+ * The game now (camel keeps a game's numbers a minute), today's peak after it, and its card: "busy" when Roblox is,
+ * null when the game is gone. `shown` is what the post shows, to edit it only when a number changed.
+ */
+async function status(ctx: Ctx, core: RobloxCore, guild: string, server: Server, at: number, ephemeral = false) {
+  let game: RobloxGame | null;
+  try { game = await ctx.roblox.game(server.game_universe); } catch (error) {
+    if (isRobloxBusy(error)) return "busy";
+    throw error;
+  }
+  if (!game) return null;
+  const zone = await core.timezone(guild);
+  const peak = peakAfter(server, game.playing, zone, at);
+  return { peak, shown: [game.playing, game.visits, game.favorites, game.updated, peak.game_peak].join("|"), card: gameCard(game, { ...server, ...peak }, zone, ephemeral) };
+}
+
 /** /… game: the card, privately, or that no game is set. */
 export async function gameCommand(ctx: Ctx, core: RobloxCore, guild: string): Promise<void> {
   const server = await getServer(ctx, guild);
-  if (!server.game_universe) return void await ctx.reply(privately(TEXT.gameNone));
-  try {
-    const game = await ctx.roblox.game(server.game_universe);
-    if (!game) return void await ctx.reply(privately(TEXT.gameNone));
-    await ctx.reply(gameCard(game, server, await core.timezone(guild), true));
-  } catch (error) {
-    if (!isRobloxBusy(error)) throw error;
-    await ctx.reply(privately(TEXT.busy));
-  }
+  const now = server.game_universe ? await status(ctx, core, guild, server, Date.now(), true) : null;
+  await ctx.reply(now === "busy" ? privately(TEXT.busy) : now ? now.card : privately(TEXT.gameNone));
 }
 
 /** Post the status card in the Game status channel (a new post), and keep it updated. */
 export async function postGame(ctx: Ctx, core: RobloxCore, guild: string): Promise<void> {
-  const settings = await core.settings(guild);
+  const channel = (await core.settings(guild)).gameChannel;
   const server = await getServer(ctx, guild);
-  if (!server.game_universe || !settings.gameChannel) return;
-  const game = await ctx.roblox.game(server.game_universe).catch(() => null);
-  if (!game) return;
-  const zone = await core.timezone(guild);
-  const peak = peakAfter(server, game.playing, zone, Date.now());
-  const posted = await core.post({ guild, channel: settings.gameChannel, purpose: "game" }, gameCard(game, { ...server, ...peak }, zone));
-  await updateServer(ctx, guild, { ...peak, game_message: posted.ok ? posted.id : "", game_shown: shown(game, peak.game_peak) });
-  if (posted.ok) {
-    await core.problem(guild, "roblox-game", null);
-    await core.timers.set({ guild, ...GAME_TIMER, when: GAME_EVERY });
-  }
+  const now = server.game_universe && channel ? await status(ctx, core, guild, server, Date.now()) : null;
+  if (!now || now === "busy") return;
+  const posted = await core.post({ guild, channel, purpose: "game" }, now.card);
+  await updateServer(ctx, guild, { ...now.peak, game_message: posted.ok ? posted.id : "", game_shown: now.shown });
+  if (!posted.ok) return;
+  await core.problem(guild, "roblox-game", null);
+  await core.timers.set({ guild, ...GAME_TIMER, when: GAME_EVERY });
 }
 
-const shown = (game: RobloxGame, peak: number) => [game.playing, game.visits, game.favorites, game.updated, peak].join("|");
-
-/** Every GAME_EVERY: read the game (cached by camel), and edit the post when a number changed. */
+/** Every GAME_EVERY: read the game, and edit the post when a number changed. */
 export async function gameTimer(timer: Timer, ctx: Ctx, core: RobloxCore): Promise<void> {
   const guild = timer.guild;
-  const settings = await core.settings(guild);
+  const channel = (await core.settings(guild)).gameChannel;
   const server = await getServer(ctx, guild);
-  if (!server.game_universe || !server.game_message || !settings.gameChannel) return;
+  if (!server.game_universe || !server.game_message || !channel) return;
   // Set again first: a busy read or a refused edit below doesn't stop the next one.
   await core.timers.set({ guild, ...GAME_TIMER, when: GAME_EVERY });
-  let game: RobloxGame | null;
-  try { game = await ctx.roblox.game(server.game_universe); } catch (error) {
-    if (isRobloxBusy(error)) return;
-    throw error;
-  }
-  if (!game) return;
-  const zone = await core.timezone(guild);
-  const peak = peakAfter(server, game.playing, zone, timer.due);
-  const now = shown(game, peak.game_peak);
-  if (now === server.game_shown) return;
+  const now = await status(ctx, core, guild, server, timer.due);
+  if (!now || now === "busy" || now.shown === server.game_shown) return;
   try {
-    await ctx.discord.edit(server.game_message, gameCard(game, { ...server, ...peak }, zone), settings.gameChannel);
-    await updateServer(ctx, guild, { ...peak, game_shown: now });
+    const { ephemeral: _, ...card } = now.card;
+    await ctx.discord.edit(server.game_message, card, channel);
+    await updateServer(ctx, guild, { ...now.peak, game_shown: now.shown });
   } catch (error) {
     const said = errorText(error);
     if (/slow down|rate.?limit|try it again later/i.test(said)) return;

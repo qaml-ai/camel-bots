@@ -7,7 +7,7 @@
 //  roles; alone, a held member gets none. 8-9. Wanted and managed roles, given and taken. 10. The nickname. 11. A rank
 //  changed on Roblox: the rank log. 12. The row.
 // No step reads a Discord role to decide a rank, and only step 5 sets one: that is what keeps it free of loops.
-import type { Ctx, GuildMember, RobloxMembership } from "camel-bots";
+import type { Ctx, GuildMember, RobloxLink, RobloxMembership } from "camel-bots";
 import { errorText, escapeMarkdown, hasAnyRole, roleMention, userMention } from "../core/index.ts";
 import { BUSY_RETRY_MS, NICKNAMES, READBACK_HOLD, REQUIREMENTS_ONGOING, TEXT } from "./config.ts";
 import { nicknameTemplate, type RobloxCore, type Values } from "./settings.ts";
@@ -15,11 +15,14 @@ import { blankPerson, deletePending, getPending, getPerson, listBinds, markLeft,
 import { boundGroups, wantedFromBinds } from "./binds.ts";
 import { heldLogLine, holdFor } from "./requirements.ts";
 import { nicknameFor } from "./nickname.ts";
-import { changeRank } from "./ranks.ts";
+import { applicationRank } from "./ranks.ts";
 import { groupName, isRobloxBusy, logLine, rankingKey } from "./reads.ts";
 
-/** Why a check runs: "staff" (an Update by staff) also takes the roles of someone kept by "Leave them until staff update". */
-export type Why = "chat" | "join" | "press" | "staff" | "verified" | "trickle" | "ranked" | "bus" | "setup";
+/**
+ * Why a check runs: "staff" (an Update by staff) also takes the roles of someone kept by "Leave them until staff update";
+ * "queued" and "trickle" run as queued jobs, which Discord's "slow down" makes the queue try again.
+ */
+export type Why = "queued" | "trickle" | "join" | "press" | "staff" | "verified" | "ranked" | "bus" | "setup";
 
 /** What a check found and did, which the member, staff and the logs read. */
 export interface Checked {
@@ -54,7 +57,8 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const now = Date.now();
   const settings = await core.settings(guild);
   const row = await getPerson(ctx, guild, user);
-  const member = await core.member(guild, user);
+  // Just verified: read again, as verification may have read them before it gave its role in this event.
+  const member = await core.member(guild, user, { fresh: why === "verified" });
   if (!member) {
     if (row) await markLeft(ctx, guild, user, now);
     return result("left", row);
@@ -65,34 +69,22 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const link = await ctx.roblox.linked(user);
   if (!link) return unlink(ctx, core, guild, settings, row, member, linkedRole, why, now);
 
-  // 3. The account: a new one (or another than before) is read in full, once.
+  // 3-4. The account (a new one read in full) and their ranks in every bound group.
   const before = row ?? blankPerson(user);
-  const changed = before.roblox_id !== link.id;
-  const person: Person = changed
-    ? { ...before, roblox_id: link.id, roblox_name: link.name, display_name: link.displayName, via: link.via, ranks: "{}", main_rank: -1, ranked_group: 0, ranked_to: 0, ranked_at: 0, flag: null, allowed_by: "", named_at: now, linked_at: before.linked_at || now }
-    : { ...before, via: link.via, flag: before.flag === "unlinked" ? null : before.flag };
-  person.status = "linked";
-  person.left_at = 0;
-  if (member.name !== person.nick) person.dname = member.name;
-  let memberships: RobloxMembership[];
-  let banned = person.flag === "banned";
+  const binds = await listBinds(ctx, guild);
+  let read: Awaited<ReturnType<typeof readAccount>>;
   try {
-    if (changed) {
-      const account = await ctx.roblox.user(link.id);
-      person.account_at = Date.parse(account?.created ?? "") || 0;
-      banned = account?.banned === true;
-    }
-    memberships = await ctx.roblox.groups(link.id);
+    read = await readAccount(ctx, before, link, boundGroups(binds, settings.group), now);
   } catch (error) {
     if (!isRobloxBusy(error)) throw error;
     // Nothing is counted as a failure: they're looked at again in about an hour.
     if (row) await setChecked(ctx, guild, user, now - settings.checkEvery + BUSY_RETRY_MS);
     return result("busy", row);
   }
+  const { person, ranks, banned, changed } = read;
+  if (member.name !== person.nick) person.dname = member.name;
 
-  // 4-6. Their ranks in every bound group, an application's rank waiting for them, and the read-back hold.
-  const binds = await listBinds(ctx, guild);
-  const ranks = ranksIn(memberships, boundGroups(binds, settings.group));
+  // 5-6. An application's rank waiting for them, and the read-back hold.
   let pending = await getPending(ctx, guild, user);
   let applied = false;
   if (pending && settings.rankFromApplications && rankingKey(ctx, settings)) {
@@ -102,10 +94,8 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
       pending = null;
     } else if (current >= 1) {
       const name = await groupName(ctx, guild, pending.group_id);
-      const done = await changeRank(ctx, core, guild, settings, {
-        roblox: link.id, name: link.name, user, group: pending.group_id, groupName: name, from: { rank: current, name: ranks[String(pending.group_id)]![1] },
-        to: pending.rank, by: `applications:${pending.application}`, byName: `application #${pending.application}`, byLabel: `Application #${pending.application}`, reason: "", kind: "application", application: pending.application,
-      });
+      const from = { rank: current, name: ranks[String(pending.group_id)]![1] };
+      const done = await applicationRank(ctx, core, guild, settings, { roblox: link.id, name: link.name, user }, pending.group_id, name, from, pending.rank, pending.application);
       if (done.ok) {
         await deletePending(ctx, guild, user);
         Object.assign(person, { ranked_group: pending.group_id, ranked_to: done.to.rank, ranked_name: done.to.name, ranked_at: Date.now() });
@@ -136,7 +126,7 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
     const mayTake = held ? changed && before.roblox_id > 0 : settings.takeRoles;
     if (mayTake) take = [...managed].filter(role => member.roles.includes(role) && !wanted.has(role));
   }
-  const roles = await changeRoles(ctx, core, guild, user, give, take);
+  const roles = await changeRoles(ctx, core, guild, user, give, take, why);
   if (roles.given.length || roles.taken.length) person.nick_blocked = 0;
 
   // 10. The nickname.
@@ -168,6 +158,25 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   });
 }
 
+/**
+ * A linked account as this server keeps it: one new here (or another than before) is read in full once (its date and
+ * a ban on Roblox); then their ranks in `groups`, in one read. Throws ctx.roblox's "busy".
+ */
+export async function readAccount(ctx: Ctx, before: Person, link: RobloxLink, groups: readonly number[], now: number) {
+  const changed = before.roblox_id !== link.id;
+  const person: Person = changed
+    ? { ...before, roblox_id: link.id, roblox_name: link.name, display_name: link.displayName, ranks: "{}", main_rank: -1, ranked_group: 0, ranked_to: 0, ranked_at: 0, flag: null, allowed_by: "", named_at: now, linked_at: before.linked_at || now }
+    : { ...before, flag: before.flag === "unlinked" ? null : before.flag };
+  Object.assign(person, { status: "linked", via: link.via, left_at: 0 });
+  let banned = person.flag === "banned";
+  if (changed) {
+    const account = await ctx.roblox.user(link.id);
+    person.account_at = Date.parse(account?.created ?? "") || 0;
+    banned = account?.banned === true;
+  }
+  return { person, ranks: ranksIn(await ctx.roblox.groups(link.id), groups), banned, changed };
+}
+
 /** Their rank and its name in each of `groups` (0 and "" when they aren't in it), by group id. */
 export function ranksIn(memberships: readonly RobloxMembership[], groups: readonly number[]): Ranks {
   const ranks: Ranks = {};
@@ -197,7 +206,7 @@ async function unlink(ctx: Ctx, core: RobloxCore, guild: string, settings: Value
   }
   const binds = await listBinds(ctx, guild);
   const take = [...managedRoles(binds, linkedRole)].filter(role => member.roles.includes(role));
-  const roles = await changeRoles(ctx, core, guild, member.id, [], take);
+  const roles = await changeRoles(ctx, core, guild, member.id, [], take, why);
   if (NICKNAMES && person.nick && member.name === person.nick) {
     await ctx.discord.setNickname(guild, member.id, null, { reason: "Roblox: unlinked" }).catch(error => core.log(`couldn't reset a nickname: ${errorText(error)}`));
   }
@@ -208,9 +217,10 @@ async function unlink(ctx: Ctx, core: RobloxCore, guild: string, settings: Value
 
 /**
  * Give and take roles, one Discord call each. A refusal (the bot's role below it) is shown in /settings and the rest go
- * on; a deleted role is its own problem; "slow down" stops here, for a check a minute later.
+ * on; a deleted role is its own problem; "slow down" stops here, and the rest waits for a check through the queue (a
+ * queued check's job tries again itself).
  */
-export async function changeRoles(ctx: Ctx, core: RobloxCore, guild: string, user: string, give: readonly string[], take: readonly string[]): Promise<Pick<Checked, "given" | "taken" | "refused" | "slowed">> {
+export async function changeRoles(ctx: Ctx, core: RobloxCore, guild: string, user: string, give: readonly string[], take: readonly string[], why: Why): Promise<Pick<Checked, "given" | "taken" | "refused" | "slowed">> {
   const done = { given: [] as string[], taken: [] as string[], refused: [] as string[], slowed: false };
   const changes = [...give.map(role => ({ role, add: true })), ...take.map(role => ({ role, add: false }))];
   for (const { role, add } of changes) {
@@ -222,6 +232,7 @@ export async function changeRoles(ctx: Ctx, core: RobloxCore, guild: string, use
       const said = errorText(error);
       if (/slow down|rate.?limit|try it again later/i.test(said)) {
         done.slowed = true;
+        if (why !== "queued" && why !== "trickle") await queueCheck(core, guild, [user]);
         break;
       }
       if (/isn't a member|unknown member/i.test(said)) break;
@@ -276,13 +287,8 @@ async function seenOnRoblox(ctx: Ctx, core: RobloxCore, guild: string, settings:
 }
 
 /** A check for a member who isn't the event's, through the queue (lane `other`, 60 a minute). */
-export async function queueCheck(core: RobloxCore, guild: string, users: readonly string[], all = false): Promise<number> {
-  return core.queue.add(guild, "check", users.map(user => (all ? { user, all: true } : { user })), "other");
-}
-
-/** A check that Discord slowed: what's left, a minute later through the queue. */
-export async function finishLater(core: RobloxCore, guild: string, checked: Checked, user: string): Promise<void> {
-  if (checked.slowed) await queueCheck(core, guild, [user]);
+export async function queueCheck(core: RobloxCore, guild: string, users: readonly string[]): Promise<number> {
+  return core.queue.add(guild, "check", users.map(user => ({ user })), "other");
 }
 
 export type { Flag };

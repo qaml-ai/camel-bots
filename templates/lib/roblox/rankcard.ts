@@ -9,8 +9,8 @@ import { getCard, getPerson, linkedTo, saveCard, type Card } from "./store.ts";
 import { givableRanks } from "./binds.ts";
 import { canRank, type RankTarget } from "./authority.ts";
 import { changeRank } from "./ranks.ts";
-import { isRobloxBusy } from "./reads.ts";
-import { checkMember, finishLater } from "./sync.ts";
+import { isRobloxBusy, linkOf } from "./reads.ts";
+import { checkMember } from "./sync.ts";
 import { headshot, show } from "./views.ts";
 
 export const RK = "roblox:rk";
@@ -19,10 +19,9 @@ export const RK = "roblox:rk";
 async function findTarget(ctx: Ctx, guild: string, group: number, member: string | null, username: string): Promise<RankTarget | { text: string }> {
   let roblox = 0, name = "", user: string | null = member;
   if (member) {
-    const row = await getPerson(ctx, guild, member);
-    const link = row?.status === "linked" && row.roblox_id ? { id: row.roblox_id, name: row.roblox_name } : await ctx.roblox.linked(member);
+    const link = await linkOf(ctx, guild, member);
     if (!link) return { text: TEXT.hasntLinked(userMention(member)) };
-    ({ id: roblox, name } = link);
+    ({ roblox, name } = link);
   } else if (username) {
     const account = await ctx.roblox.user(username);
     if (!account) return { text: TEXT.noSuchUser(escapeMarkdown(username)) };
@@ -105,7 +104,7 @@ export async function rankPress(event: InteractionEvent, ctx: Ctx, core: RobloxC
       from: { rank: target.rank, name: now?.name ?? "Guest" }, to, by: event.user.id, byName: userMention(event.user.id), byLabel: event.user.name, reason: saved.reason, kind: "staff",
     });
     if (!done.ok) return void await ctx.reply(privately(done.text));
-    if (target.user) await finishLater(core, guild, await checkMember(ctx, core, guild, target.user, "ranked"), target.user);
+    if (target.user) await checkMember(ctx, core, guild, target.user, "ranked");
     const headline = done.changed ? TEXT.rankDone(escapeMarkdown(target.name), escapeMarkdown(done.to.name), target.user !== null) : TEXT.rankUnchanged(escapeMarkdown(target.name), escapeMarkdown(done.to.name));
     const after = await rankCard(ctx, guild, saved.id, { ...target, rank: done.to.rank }, group, check.actorRank, settings.rankLog, headline);
     await show(event, ctx, after);

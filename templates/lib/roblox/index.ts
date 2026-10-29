@@ -7,7 +7,7 @@ import { defineModule, escapeMarkdown, idParts, privately, userMention } from ".
 import { COOLDOWN_MS, LEFT_KEPT_MS, NICKNAMES, PENDING_DAYS, RANKING, RANKS_KEPT_MS, CARD_MS, SYNC_ON_CHAT, TEXT, UNLINKED_RECHECK } from "./config.ts";
 import { SETTINGS, type RobloxCore } from "./settings.ts";
 import { MIGRATIONS, claimDue, countLinked, expiredPending, getServer, listBinds, markLeft, setUpServers, tidy } from "./store.ts";
-import { checkMember, finishLater, queueCheck } from "./sync.ts";
+import { checkMember, queueCheck } from "./sync.ts";
 import { beforeSetupCard, DONE, linkCard, ME, memberCard } from "./views.ts";
 import { WHO, letIn, whoisCommand } from "./whois.ts";
 import { RK, openCard, rankCommand, rankPress } from "./rankcard.ts";
@@ -54,7 +54,6 @@ async function pressMe(event: CommandEvent | InteractionEvent, ctx: Ctx, core: R
     return void await ctx.reply(link ? beforeSetupCard({ display_name: link.displayName, roblox_name: link.name }) : await linkCard(ctx));
   }
   const checked = await checkMember(ctx, core, guild, event.user.id, "press");
-  await finishLater(core, guild, checked, event.user.id);
   const done = event.kind === "interaction" && event.customId === DONE;
   if (done && (checked.kind === "none" || checked.kind === "unlinked")) return void await ctx.reply(privately(TEXT.doneNoLink));
   await ctx.reply(await memberCard(ctx, core, guild, checked));
@@ -68,7 +67,6 @@ async function whoClick(event: InteractionEvent, ctx: Ctx, core: RobloxCore): Pr
   if (!(await core.isStaff(guild, event.user.id))) return void await ctx.reply(privately(TEXT.staffOnly));
   if (action === "l") return letIn(event, ctx, core, user);
   const checked = await checkMember(ctx, core, guild, user, "staff");
-  await finishLater(core, guild, checked, user);
   await ctx.reply(privately(await staffAnswer(ctx, core, guild, user, checked)));
 }
 
@@ -105,7 +103,7 @@ export default defineModule({
     if (event.action === "leave") return markLeft(ctx, event.guild, event.user.id, Date.now());
     // The joiner is the event's person, so camel's link is free to read: someone linked for another camel bot has
     // their roles before they've read the rules.
-    if ((await core.settings(event.guild)).ready) await finishLater(core, event.guild, await checkMember(ctx, core, event.guild, event.user.id, "join"), event.user.id);
+    if ((await core.settings(event.guild)).ready) await checkMember(ctx, core, event.guild, event.user.id, "join");
   },
 
   async command(event, ctx, core) {

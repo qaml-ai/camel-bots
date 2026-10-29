@@ -49,9 +49,16 @@ export async function changeRank(ctx: Ctx, core: RobloxCore, guild: string, sett
   const name = escapeMarkdown(ask.name), member = ask.user ? userMention(ask.user) : "";
   const line = ask.kind === "application"
     ? TEXT.logAppRanked(member || name, ask.application ?? 0, to.name, ask.groupName)
-    : (to.rank > from.rank ? TEXT.logPromoted : TEXT.logDemoted)(name, member, from.name, to.name, ask.groupName, ask.byName, ask.reason);
+    : TEXT.logRanked(to.rank > from.rank, name, member, from.name, to.name, ask.groupName, ask.byName, ask.reason);
   await logLine(core, guild, settings.rankLog, line, "ranks");
   return { ok: true, from, to, changed };
+}
+
+/** The rank an accepted application's role stands for, set now (never lowered: the caller checks). */
+export function applicationRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, who: Pick<RankChangeAsk, "roblox" | "name" | "user">, group: number, groupName: string, from: RankChangeAsk["from"], to: number, application: number): Promise<RankChangeResult> {
+  return changeRank(ctx, core, guild, settings, {
+    ...who, group, groupName, from, to, by: `applications:${application}`, byName: `application #${application}`, byLabel: `Application #${application}`, reason: "", kind: "application", application,
+  });
 }
 
 /** What the bot set, kept for the read-back hold: the next checks keep it while Roblox's read catches up. */
