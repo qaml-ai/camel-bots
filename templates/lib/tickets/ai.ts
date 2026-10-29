@@ -60,13 +60,16 @@ export async function aiFailed(ctx: Ctx, core: TicketsCore, guild: string, error
 
 /**
  * The AI is done with a ticket: staff are asked now (pinged when the AI held their first ping back, or `ping`), `said`
- * is posted in the ticket, and the cards say so. The member is told nothing about the AI.
+ * is posted in the ticket, and the cards say so. The member is told nothing about the AI. When staff are asked now the
+ * ticket waits on them from now: their reminders count from here, and the member isn't asked to close it.
  */
 export async function handOff(ctx: Ctx, core: TicketsCore, t: Ticket, said: string | null, ping: boolean): Promise<void> {
-  const held = !t.asked_at;
-  await save(ctx, t, { ai_state: "off", asked_at: t.asked_at || Date.now() });
+  const held = !t.asked_at && !t.first_reply_at, now = Date.now();
+  const asked = held || ping ? { asked_at: t.asked_at || now, last_side: "member" as const, last_at: now, reminders: 0 } : {};
+  await save(ctx, t, { ai_state: "off", ...asked });
   if (said) await sendIn(ctx, core, t, said);
   if (ping || held) await pingStaff(ctx, core, t, held && !ping ? TEXT.waiting : TEXT.needsPerson);
+  await setCheck(ctx, core, t);
   await refreshCards(ctx, core, t);
 }
 
