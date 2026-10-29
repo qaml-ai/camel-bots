@@ -243,14 +243,12 @@ plays no music or sound files.
   voice channel a person enters, and leaves once nobody else is there. Left out, only its code joins. It never moves
   from a channel it is in, and waits 10 minutes after `/leave` or being disconnected.
 - `ctx.voice.join(channelId, options?)` joins a voice channel in its servers; camel posts in the channel's chat that it
-  is listening and may speak (always; code can't change it). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
-  which calls it is in (one per server, any number of servers); `ctx.voice.channelOf(user, guild?)` which voice
-  channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel in the same server moves it.
+  is listening and may speak (always). `ctx.voice.leave(guild?)` leaves; `ctx.voice.list()` says
+  its calls (one per server); `ctx.voice.channelOf(user, guild?)` which voice
+  channel someone is in (null: none); `ctx.voice.join()` without a channel joins the event's person's. Joining another channel there moves it.
   It throws, saying why, when the id isn't a voice channel in its servers, its app lacks Connect (or Speak) there, or
-  another camel bot is in voice (camel app: one per server): catch it and reply with the message.
-- camel leaves a call nobody uses: nobody else there for a minute, nobody spoke for 30 minutes (the bot's logs and the
-  voice chat say why). After that, a join from an event no person caused (a schedule) throws for that channel until a
-  person comes into it or asks (a command, a message): don't rejoin on a schedule to stay in voice; use `autoJoin`.
+  another camel bot is in voice (camel app: one per server), or from a schedule after an unused call there (stay
+  in voice with `autoJoin`, not schedules): catch it and reply with the message.
 - Join options: `voice` (leave it out: the bot's Voice setting, the person's pick in Settings, or update_bot's), `style`
   (how it speaks: "Warm, slow, a pirate's accent"), `bargeIn: false` (it talks on when someone speaks), `pauseMs` (the
   pause that ends what someone said), `language`, `vocabulary` (names and words to hear right), `only` (whose speech
