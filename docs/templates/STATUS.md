@@ -34,6 +34,9 @@ own conversation grew very long. Run it lean, without lowering the bar.
 - **Ship in steps.** PR 1 is core, the platform changes, builder tooling and the templates that have passed. Later PRs
   add the rest. Each is pushed once, after local tests.
 - **Fixers commit after each fixed item,** so a stop loses little. Critics write at most one scratch test per blocker.
+- **Agents that write get `isolation: "worktree"`.** A hook stops the lead's session writing into other worktrees,
+  so a fixer gets a new worktree and starts with `git reset --hard worktree-agent-<old id>`. The module's branch id
+  then changes to the new one, and the table below says which is current. Critics only read, so they need no worktree.
 
 ## How it works
 1. Each template has a spec in `docs/templates/<id>.md`. `seams.md` says how modules meet, and `decisions.md` holds the
