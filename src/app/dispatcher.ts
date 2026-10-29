@@ -27,6 +27,7 @@ import type { Versions } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
+import type { Webhooks } from "./webhooks.ts";
 
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
@@ -101,6 +102,7 @@ export interface DispatcherOptions {
   store: BotStore;
   versions: Versions;
   schedules: Schedules;
+  webhooks?: Webhooks;
   outbound: Outbound;
   /** ctx.roblox (src/app/roblox-host.ts): the node's Roblox client, the links people made, and the link page's site. */
   roblox?: { client: Roblox; links: RobloxLinks; publicUrl: string };
@@ -570,6 +572,12 @@ export class Dispatcher {
     const working = <T>(call: Promise<T>): Promise<T> => call.then(value => { worked = true; return value; });
     const host: BotHost = {
       discord,
+      ...(this.options.webhooks ? { webhooks: {
+        create: name => working(this.options.webhooks!.create(event.bot, name)),
+        list: () => this.options.webhooks!.list(event.bot),
+        rotate: name => working(this.options.webhooks!.rotate(event.bot, name)),
+        remove: name => working(this.options.webhooks!.remove(event.bot, name)),
+      } } : {}),
       sql: database.sql,
       fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => working(ai.run(event.bot, request, options)),
@@ -1093,7 +1101,7 @@ export class Dispatcher {
       select id from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         // A command by its group and name (`giveaway create`): two groups may each have one of the same name.
-        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "schedule" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
+        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
           : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
           // A presence event's: "offline", "online", or "status" (its custom status changed).

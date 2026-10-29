@@ -272,6 +272,10 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
+  assert.equal(hook.status, 200);
+  assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${counter.id}/webhooks/github`)).status, 204);
   const counterVolume = (await draftVolume(counter.id))!;
   const workspace = camelRun.agent(agentId)!.mounts.find(mount => mount.path === "/workspace")!.volumeId;
   assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", workspace]]);

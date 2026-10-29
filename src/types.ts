@@ -133,6 +133,30 @@ export interface InteractionEvent extends EventBase {
   dmOpened?: true;
 }
 
+/**
+ * An inbound POST to one of the bot's webhook URLs (src/app/webhooks.ts). Its body crosses once, as `rawBody` (base64):
+ * the runtime gives code the bytes and their UTF-8 text.
+ */
+export interface WebhookEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
+  kind: "webhook";
+  /** The hook's name. */
+  name: string;
+  method: string;
+  /** Lowercase names; hop-by-hop, credential and proxy headers left out. */
+  headers: Record<string, string>;
+  query: Record<string, string[]>;
+  contentType: string | null;
+  rawBody: string;
+  receivedAt: number;
+  guild: null; channel: null; user: null;
+}
+export interface WebhookHost {
+  create(name: string): Promise<{ name: string; url: string }>;
+  list(): Promise<Array<{ name: string; url: string }>>;
+  rotate(name: string): Promise<{ name: string; url: string }>;
+  remove(name: string): Promise<void>;
+}
+
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
   kind: "schedule";
   name: string;
@@ -432,7 +456,7 @@ export interface ToolEvent extends TurnOrigin {
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
-  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent;
+  | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -442,13 +466,13 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
-  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch",
+  authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook",
 };
 
 /**
@@ -575,6 +599,7 @@ export type SqlRow = Record<string, SqlValue>;
  * trust arguments.
  */
 export interface BotHost {
+  webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
     send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
@@ -1088,6 +1113,7 @@ export interface BotManifest {
   modals?: Record<string, BotModal>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
+  webhooks?: Array<{ name: string }>;
   /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
   agents?: Record<string, BotAgentConfig>;
   /**

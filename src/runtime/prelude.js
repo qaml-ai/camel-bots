@@ -158,6 +158,18 @@
     return sent;
   };
 
+  if (event?.kind === "webhook") {
+    event.rawBody = Uint8Array.fromBase64(event.rawBody);
+    event.body = "";
+    let offset = 0;
+    while (true) {
+      const part = await call("webhook_body", { offset });
+      event.body += part;
+      if (part.length !== 16384) break;
+      offset += 16384;
+    }
+  }
+  let hmacId = 0;
   const ctx = Object.freeze({
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
@@ -289,6 +301,29 @@
         calls.push(made);
         return made;
       },
+    }),
+    webhooks: Object.freeze({
+      create: name => call("webhook_create", { name }),
+      list: () => call("webhook_list", {}),
+      rotate: name => call("webhook_rotate", { name }),
+      remove: name => call("webhook_remove", { name }),
+    }),
+    crypto: Object.freeze({
+      hmac: async (algorithm, key, data) => {
+        if (typeof data !== "string" && !(data instanceof Uint8Array)) throw new TypeError("HMAC data must be text or Uint8Array");
+        const id = String(++hmacId);
+        await call("crypto_hmac", { id, algorithm, key: encode(key) });
+        let offset = 0;
+        while (data.length > offset) {
+          let end = Math.min(data.length, offset + 8192);
+          // Keep a UTF-16 surrogate pair in one UTF-8 chunk.
+          if (typeof data === "string" && end !== data.length && data.charCodeAt(end - 1) >= 0xd800 && 0xdc00 > data.charCodeAt(end - 1)) end--;
+          await call("crypto_hmac", { id, data: encode(data.slice(offset, end)) });
+          offset = end;
+        }
+        return call("crypto_hmac", { id, finish: true });
+      },
+      timingSafeEqual: (a, b) => call("crypto_equal", { a: encode(a), b: encode(b) }),
     }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),

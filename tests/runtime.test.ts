@@ -19,6 +19,7 @@ test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
 const events = {
+  webhook: { kind: "webhook", bot: "b1", name: "github", method: "POST", headers: {}, query: {}, contentType: "application/json", rawBody: "e30=", receivedAt: 0, at: 0, guild: null, channel: null, user: null },
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
   interaction: { ...base, kind: "interaction", customId: "again", values: ["x"], interaction: { id: "i2", token: "secret-token" }, message: { id: "m2" } },
@@ -1773,4 +1774,63 @@ test("a twitch event reaches the twitch handler; ctx.twitch's reads and follows 
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: {} }; export default { command() {} };" }, "bot.ts", { pool }), /manifest.twitch needs a twitch handler/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { channels: ['twitch.tv/x'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /a Twitch login/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { twitch: { events: ['raid'] } }; export default { twitch() {} };" }, "bot.ts", { pool }), /twitch/);
+});
+
+test("webhook SDK preserves full raw bytes and checks signatures through bounded RPC", { skip, timeout: 30_000 }, async () => {
+  const { createHmac } = await import("node:crypto");
+  // Control characters (escaped six times over as JSON) and invalid UTF-8: the text comes in parts, the bytes exact.
+  const raw = Buffer.alloc(256 * 1024, 1);
+  raw[0] = 0;
+  raw[1] = 255;
+  const expected = createHmac("sha256", "test-key").update(raw).digest("hex");
+  const bot = await version(`
+    export const manifest = { webhooks: [{name: "github"}] };
+    export default { async webhook(event, ctx) {
+      if (!(event.rawBody instanceof Uint8Array) || event.rawBody.length !== 262144 || event.rawBody[0] !== 0) throw new Error("wrong bytes");
+      if (event.body.length !== 262144 || event.body.slice(0, 3) !== "\\ufffd\\ufffd\\u0001") throw new Error("wrong body");
+      const got = await ctx.crypto.hmac("sha256", "test-key", event.rawBody);
+      if (!await ctx.crypto.timingSafeEqual(got, event.headers.signature)) throw new Error("bad signature");
+      const unicode = await ctx.crypto.hmac("sha256", "test-key", "a".repeat(8191) + "😀");
+      ctx.log(unicode);
+      try { await ctx.webhooks.create("preview"); } catch (error) { ctx.log(error.message); }
+    } };
+  `);
+  const fake = fakeHost();
+  const outcome = await run(bot, { ...events.webhook, rawBody: raw.toString("base64"), headers: { signature: expected } }, fake.host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(outcome.logs[0].message, createHmac("sha256", "test-key").update("a".repeat(8191) + "😀").digest("hex"));
+  assert.match(outcome.logs[1].message, /not available in preview/);
+  const bad = await run(bot, { ...events.webhook, rawBody: raw.toString("base64"), headers: { signature: "wrong" } }, fake.host);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error!, /bad signature/);
+});
+
+test("ctx.crypto.hmac keys with a secret's stand-in: the host opens the value, the bot gets only the digest", { skip, timeout: 30_000 }, async () => {
+  const { createHmac } = await import("node:crypto");
+  const secret = "whsec_abcdefghijklmnop0123";
+  const bot = await version(`
+    export const manifest = { webhooks: [{name: "stripe"}] };
+    export default { async webhook(event, ctx) {
+      const key = ctx.secrets.STRIPE_WEBHOOK_SECRET;
+      const digest = await ctx.crypto.hmac("sha256", key, event.rawBody);
+      ctx.log(key + " " + digest + " " + await ctx.crypto.timingSafeEqual(digest, event.headers.signature));
+      try { await ctx.crypto.hmac("sha256", "x" + key, "data"); } catch (error) { ctx.log(error.message); }
+      // Text, not a key: a stand-in in the data stays the stand-in.
+      ctx.log(await ctx.crypto.hmac("sha256", "k", key));
+    } };
+  `);
+  const { host } = fakeHost();
+  const asked: string[] = [];
+  host.secrets = { names: async () => ["STRIPE_WEBHOOK_SECRET"], values: async names => (asked.push(...names), Object.fromEntries(names.map(name => [name, secret]))) };
+  const body = Buffer.from('{"id":"evt_1"}');
+  const expected = createHmac("sha256", secret).update(body).digest("hex");
+  const outcome = await run(bot, { ...events.webhook, rawBody: body.toString("base64"), headers: { signature: expected } }, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [first, second, third] = outcome.logs.map(log => log.message);
+  assert.match(first!, new RegExp(`^camel-secret-STRIPE_WEBHOOK_SECRET-[0-9a-f]{24} ${expected} true$`));
+  assert.match(second!, /a key only on its own/);
+  const standIn = first!.split(" ")[0]!;
+  assert.equal(third, createHmac("sha256", "k").update(standIn).digest("hex"));
+  assert.deepEqual(asked, ["STRIPE_WEBHOOK_SECRET"]);
+  assert.ok(!JSON.stringify(outcome).includes(secret));
 });

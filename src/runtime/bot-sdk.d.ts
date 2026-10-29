@@ -131,6 +131,31 @@ declare module "camel-bots" {
     dmOpened?: true;
   }
 
+  /** Inbound POST; no Discord channel or user. Verify signatures before acting. read_guide("webhooks"). */
+  export interface WebhookEvent {
+    kind: "webhook"; bot: string; name: string; method: string;
+    headers: Record<string, string>; query: Record<string, string[]>; contentType: string | null;
+    body: string; rawBody: Uint8Array; receivedAt: number; at: number;
+    guild: null; channel: null; user: null;
+  }
+  /** Capability URLs are secrets: show them only to the owner, never log them or post them to Discord. */
+  export interface WebhookApi {
+    /** Idempotent by name; 10 per bot, 100 per owner. Available live only. */
+    create(name: string): Promise<{ name: string; url: string }>;
+    list(): Promise<Array<{ name: string; url: string }>>;
+    /** Invalidates the previous URL immediately. */
+    rotate(name: string): Promise<{ name: string; url: string }>;
+    /** Manifest hooks must instead be removed from the manifest and published. */
+    remove(name: string): Promise<void>;
+  }
+  /** Signature helpers, in previews too. Text is UTF-8. A signing secret is `ctx.secrets.NAME` as the key: its value stays on the host. */
+  export interface WebhookCrypto {
+    /** Lowercase hex digest of up to 1 MB. `key`: a ctx.secrets stand-in on its own (nothing added to it), or text or bytes. */
+    hmac(algorithm: "sha1" | "sha256" | "sha512", key: string | Uint8Array, data: string | Uint8Array): Promise<string>;
+    /** Constant-time for equal-length inputs; different lengths return false. */
+    timingSafeEqual(a: string | Uint8Array, b: string | Uint8Array): Promise<boolean>;
+  }
+
   /** One of the bot's schedules firing, or one of its alarms (`ctx.schedule.at`, then `once` is true). */
   export interface ScheduleEvent {
     kind: "schedule";
@@ -537,7 +562,7 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent;
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent;
 
   export interface Embed {
     title?: string;
@@ -786,6 +811,7 @@ declare module "camel-bots" {
   export type DecisionResult<Q extends Questions> = { answers: DecisionAnswers<Q>; error?: undefined } | { error: { message: string }; answers?: undefined };
 
   export interface Ctx {
+    webhooks: WebhookApi; crypto: WebhookCrypto;
     /** Answer the event: a reply to a message, or the response to a command or component. */
     reply(message: Message): Promise<{ id: Snowflake | null }>;
     /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
@@ -1413,6 +1439,7 @@ declare module "camel-bots" {
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
     schedule?: Handler<ScheduleEvent>;
+    webhook?: Handler<WebhookEvent>;
     agent?: Handler<AgentEvent>;
     /** Reactions added and removed (with `reactions: true`). */
     reaction?: Handler<ReactionEvent>;
@@ -1537,6 +1564,8 @@ declare module "camel-bots" {
     commands?: Command[];
     /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
     schedules?: Array<{ name: string; every: string | number }>;
+    /** Inbound URLs are created on publish; see read_guide("webhooks"). */
+    webhooks?: Array<{ name: string }>;
     /** Its agents by name (as command names; 8 at most). */
     agents?: Record<string, AgentConfig>;
     /**

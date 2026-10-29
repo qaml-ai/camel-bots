@@ -86,6 +86,8 @@ export const realApi: Api = {
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
   createBot: (input) => json(botSchema, "POST", "/api/bots", input),
+  webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
+  rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
   setSafetyLimits: (id, limits) => json(botSchema, "PUT", `/api/bots/${enc(id)}/safety-limits`, limits),
   async deleteBot(id) {

@@ -174,6 +174,9 @@ export const BotSafetyLimits = SafetyLimitsInput.extend({
   setAt: z.string().describe("ISO 8601"),
 }).meta({ id: "BotSafetyLimits" });
 
+export const Webhook = z.object({ name: z.string(), url: z.string() }).meta({ id: "Webhook" });
+export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) }).meta({ id: "NewWebhook" });
+
 export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
@@ -252,6 +255,7 @@ export const FileContent = z.object({ path: z.string(), content: z.string() }).m
 
 export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
+  webhooks: z.array(z.object({ name: z.string() })).optional(),
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
 }).loose().meta({ id: "Manifest" });
 export const CheckResult = z.object({
@@ -263,10 +267,12 @@ export const CheckResult = z.object({
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]),
+  kind: z.enum(["message", "command", "interaction", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook"]),
   emoji: z.string().max(100).optional().describe("reaction: the emoji (\"✅\", or <:name:id>)"),
   action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; presence: join (the default: came online, or changed status) or leave (went offline); twitch: online (the default) or offline"),
   auditAction: z.string().max(32).optional().describe("audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)"),
+  webhook: z.string().max(64).optional().describe("webhook: the hook's name"),
+  headers: z.record(z.string(), z.string()).optional().describe("webhook: the test POST's headers (a signature to check)"),
   schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
   content: z.string().max(4000).optional().describe("message: the message's text; messageEdited: its new text; speech: what was said in voice channel Lounge (typed: a test channel hears no voice); authorized: the authorize link's data; presence: the new custom status (empty: came online with none); twitch: the channel's login (the manifest's first by default)"),
   command: z.string().max(65).optional().describe("command: the command's name, or its group and name (\"giveaway create\"); a command's form: customId so"),
@@ -307,7 +313,7 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     emoji: z.string().optional().describe("reaction: its emoji"),
     action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional().describe("reaction: add or remove; member: join or leave; voice: join, leave or move; presence: join (online) or leave (offline); twitch: online or offline"),
     auditAction: z.string().optional().describe("audit: what the entry did"),
@@ -329,6 +335,7 @@ export const PreviewRun = z.object({
     checked: z.record(z.string(), z.boolean()).optional().describe("interaction: a form's checkboxes"),
     modal: z.string().optional().describe("interaction: the manifest modal a button opened"),
     as: z.string().optional().describe("Who said it, when not the owner"), channel: z.string().optional().describe("Where, when not the test channel's own"),
+    webhook: z.string().optional(),
     schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
     auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
     agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),

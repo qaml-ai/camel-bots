@@ -8,7 +8,8 @@
  * What comes back is cleaned too: a value in a response's body or headers, or in a fetch's error, is replaced by
  * `[hidden: secret NAME]` before the bot sees it, so an API that echoes a key back can't hand it to the bot's code.
  *
- * Values are opened only for a fetch that carries a stand-in, and only those it carries, once each in the event.
+ * Values are opened only for a fetch that carries a stand-in, and only those it carries, or for an HMAC keyed with one
+ * (ctx.crypto.hmac, which returns the digest alone), once each in the event.
  */
 
 import { randomBytes } from "node:crypto";
@@ -100,6 +101,24 @@ export class EventSecrets {
       return [key, basic ? `${basic.before}${Buffer.from(this.#fill(basic.decoded), "utf8").toString("base64")}${basic.after}` : this.#fill(value)];
     }));
     return { url: this.#fill(request.url), ...(headers ? { headers } : {}), ...(request.body !== undefined ? { body: this.#fill(request.body) } : {}) };
+  }
+
+  /**
+   * An HMAC key (ctx.crypto.hmac): a stand-in of this event, on its own, is its secret's value, which stays here (only
+   * the digest goes back). Other text is the key as it is; a stand-in inside other text is refused, never half filled.
+   */
+  async key(text: string): Promise<string> {
+    const name = this.#names.get(text);
+    if (!name) {
+      if (HAS_STAND_IN.test(text)) throw new Error("A secret's stand-in is a key only on its own: pass ctx.secrets.NAME as the key, nothing added");
+      return text;
+    }
+    if (!this.#values.has(name)) {
+      const opened = await this.#host.values([name]);
+      if (opened[name] === undefined) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
+      this.#values.set(name, opened[name]);
+    }
+    return this.#values.get(name)!;
   }
 
   /** `text` with every value opened this event (as it is, and URL-encoded) replaced by `[hidden: secret NAME]`. */

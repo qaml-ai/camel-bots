@@ -40,6 +40,7 @@ import { VoiceCalls } from "./voice.ts";
 import { PresenceReader } from "./presence.ts";
 import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
+import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { createApi } from "../api/api.ts";
 import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -416,6 +417,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   const versions = new Versions(db);
   const schedules = new Schedules(db);
+  const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? 1;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
@@ -494,7 +496,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(config.twitch.intervalMs ? { intervalMs: config.twitch.intervalMs } : {}),
   }) : undefined;
   const dispatcher = new Dispatcher({
-    node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool, dms, dmChat,
+    node: config.node, db, store, versions, schedules, webhooks, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
@@ -546,6 +548,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
+      await webhooks.sync(bot, stored.manifest, sql);
     });
     twitch?.kick();
     await releaseBot(admin, bot, stored.manifest);
@@ -656,7 +659,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     firstUsers = hellos;
     const bots: Bots = new Bots({
       voiceLibrary: new CamelRun(camelRun),
-      db, journey, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
+      db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
@@ -813,6 +816,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/hooks/")) return accepting ? webhooks.receive(request, (key, events, sql) => inbox.prepare(key, events, sql)) : new Response("draining", { status: 503 });
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.
     if (path === TRIAGE_PATH) return triage ? triage.handler(request) : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -865,8 +869,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (response.status >= 500 && accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: response.status }, config.node);
     return response;
   };
-  // A test channel's file uploads take up to a file's limit; everything else a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20, closing: () => !accepting }));
+  // A test channel's file uploads take up to a file's limit, a webhook its body's; everything else a megabyte.
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -1157,6 +1161,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
     // Done keys (and what given-up events held) last at most a day: 23 hours, plus up to this hourly tick.
+    void db.query("delete from webhook_budgets where day < current_date - 1").catch(() => {});
     void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void gatewayState.prune(24 * 3600_000)

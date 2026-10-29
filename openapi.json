@@ -1190,6 +1190,178 @@
         }
       }
     },
+    "/api/bots/{id}/webhooks": {
+      "get": {
+        "summary": "Owner's webhook URLs",
+        "operationId": "getApiBotsBy_idWebhooks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Webhook"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a webhook",
+        "operationId": "postApiBotsBy_idWebhooks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/webhooks/{name}/rotate": {
+      "post": {
+        "summary": "Rotate a webhook URL",
+        "operationId": "postApiBotsBy_idWebhooksBy_nameRotate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/webhooks/{name}": {
+      "delete": {
+        "summary": "Remove a dynamic webhook",
+        "operationId": "deleteApiBotsBy_idWebhooksBy_name",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}": {
       "get": {
         "summary": "One bot",
@@ -4531,6 +4703,33 @@
           "setAt"
         ]
       },
+      "Webhook": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ]
+      },
+      "NewWebhook": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
       "Bot": {
         "type": "object",
         "properties": {
@@ -4953,6 +5152,20 @@
               "additionalProperties": {}
             }
           },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
           "schedules": {
             "type": "array",
             "items": {
@@ -5016,7 +5229,8 @@
                 "authorized",
                 "presence",
                 "recording",
-                "twitch"
+                "twitch",
+                "webhook"
               ]
             }
           },
@@ -5059,7 +5273,8 @@
               "speech",
               "authorized",
               "presence",
-              "twitch"
+              "twitch",
+              "webhook"
             ]
           },
           "emoji": {
@@ -5084,6 +5299,18 @@
             "description": "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…)",
             "type": "string",
             "maxLength": 32
+          },
+          "webhook": {
+            "description": "webhook: the hook's name",
+            "type": "string",
+            "maxLength": 64
+          },
+          "headers": {
+            "description": "webhook: the test POST's headers (a signature to check)",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           },
           "schedule": {
             "description": "schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)",
@@ -5396,7 +5623,8 @@
                   "speech",
                   "authorized",
                   "presence",
-                  "twitch"
+                  "twitch",
+                  "webhook"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
@@ -5559,6 +5787,9 @@
               },
               "channel": {
                 "description": "Where, when not the test channel's own",
+                "type": "string"
+              },
+              "webhook": {
                 "type": "string"
               },
               "schedule": {

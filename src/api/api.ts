@@ -883,6 +883,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Bots.
   route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
   route("POST", "/api/bots", async (request, _params, context) => ok(S.Bot, await bots.create(signedIn(context).user.id, await body(request, S.CreateBot)), 201));
+  route("GET", "/api/bots/:id/webhooks", async (_request, params, context) => ok(S.Webhook.array(), await bots.webhooks.list((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/webhooks", async (request, params, context) => {
+    const bot = (await owned(context, params)).bot;
+    return ok(S.Webhook, await bots.webhooks.create(bot, (await body(request, S.NewWebhook)).name));
+  });
+  route("POST", "/api/bots/:id/webhooks/:name/rotate", async (_request, params, context) => ok(S.Webhook, await bots.webhooks.rotate((await owned(context, params)).bot, params.name)));
+  route("DELETE", "/api/bots/:id/webhooks/:name", async (_request, params, context) => {
+    await bots.webhooks.remove((await owned(context, params)).bot, params.name);
+    return new Response(null, { status: 204 });
+  });
   route("GET", "/api/bots/:id", async (_request, params, context) => ok(S.Bot, await bots.get(signedIn(context).user.id, params.id)));
   route("PATCH", "/api/bots/:id", async (request, params, context) => ok(S.Bot, await bots.update(signedIn(context).user.id, params.id, await body(request, S.UpdateBot))));
   route("DELETE", "/api/bots/:id", async (_request, params, context) => {
@@ -1264,6 +1274,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
+  { method: "GET", path: "/api/bots/{id}/webhooks", summary: "Owner's webhook URLs", response: S.Webhook.array() },
+  { method: "POST", path: "/api/bots/{id}/webhooks", summary: "Create a webhook", body: S.NewWebhook, response: S.Webhook },
+  { method: "POST", path: "/api/bots/{id}/webhooks/{name}/rotate", summary: "Rotate a webhook URL", response: S.Webhook },
+  { method: "DELETE", path: "/api/bots/{id}/webhooks/{name}", summary: "Remove a dynamic webhook", status: 204 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/hello", summary: "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here", response: S.Hello },
   {

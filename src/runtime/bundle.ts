@@ -61,6 +61,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     }).optional(),
   modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
     .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),
+  webhooks: z.array(z.strictObject({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) })).max(10).refine(unique, "webhook names must be unique").optional(),
   schedules: z.array(z.strictObject({
     name: z.string().min(1).max(64),
     every: z.union([
@@ -241,6 +242,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   if (manifest.data.wakeWords !== undefined && manifest.data.listen !== true) paired.push("manifest.wakeWords needs `listen: true` (they are the names it answers to in voice calls)");
   if (manifest.data.recordVoice === true && manifest.data.listen !== true) paired.push("manifest.recordVoice: true needs `listen: true` (it records the calls it joins)");
   // Bots' messages reach only the message handler.
+  if (manifest.data.webhooks?.length && !handlers.includes("webhook")) paired.push("manifest.webhooks needs a webhook handler");
   if (manifest.data.hearBots && !handlers.includes("message")) paired.push("manifest.hearBots needs a message handler");
   // So do people's DMs with the shared app.
   if (manifest.data.dmChat && !handlers.includes("message")) paired.push("manifest.dmChat needs a message handler (it is people's DMs to the bot)");

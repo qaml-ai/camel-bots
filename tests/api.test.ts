@@ -1,6 +1,7 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
+import { Agents } from "@camelai/run";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -1300,7 +1301,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  return { node, discord, apps, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+  return { node, discord, apps, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
 }
 
 /** An API answer's status and error code. */
@@ -1824,4 +1825,64 @@ test("a bot's Last used and uses count real use: not what it ignored, a failed m
   assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(0.4).toISOString(), 8]);
   const quiet = (await call(ana, "GET", `/api/bots/${bot}/events?ignored=hide`)).body.items[0];
   assert.deepEqual([quiet.at, quiet.kind, quiet.ignored, quiet.used], [minutesAgo(0.4).toISOString(), "message", false, true]);
+});
+
+test("inbound webhooks: owner controls, live delivery, private payloads and isolated preview", { timeout: 60_000 }, async t => {
+  const webhookPool = new V8Exec({ prespawn: 0 });
+  t.after(() => webhookPool.close());
+  const { node, db, call, create, ana, bo, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "hook-bot");
+  const prefix = `/api/bots/${bot}/webhooks`;
+  assert.equal((await call(bo, "GET", prefix)).status, 404);
+  assert.equal((await call(bo, "POST", prefix, { name: "github" })).status, 404);
+  const made = await call(ana, "POST", prefix, { name: "github" });
+  assert.equal(made.status, 200);
+  const path = new URL(made.body.url).pathname;
+  assert.equal((await fetch(node.url + path, { method: "POST", body: "{}" })).status, 410);
+  const bundled = await import("../src/runtime/index.ts").then(m => m.bundleBot({ "bot.ts": `
+    export const manifest = { webhooks: [{name: "github"}] };
+    export default { async webhook(e, ctx) {
+      const old = await ctx.kv.get("count") || 0;
+      await ctx.kv.set("count", old + 1);
+      if (e.body !== "private-payload") throw new Error("wrong payload");
+    } };
+  ` }, "bot.ts", { pool: webhookPool }));
+  const stored = await node.versions.create(bot, bundled.script, bundled.manifest, { handlers: bundled.handlers });
+  await node.release(bot, stored.version);
+  assert.equal((await call(ana, "GET", prefix)).body[0].url, made.body.url);
+  const sent = await fetch(node.url + path, { method: "POST", body: "private-payload", headers: { "x-test-signature": "private-signature" } });
+  assert.equal(sent.status, 202);
+  for (let i = 0; i < 100; i++) {
+    if ((await db.query("select 1 from bot_events where bot=$1 and kind='webhook' and ok", [bot])).rowCount) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await db.query("select 1 from bot_events where bot=$1 and kind='webhook' and ok", [bot])).rowCount, 1);
+  // The owner can fire the same handler in isolated test data, without touching live URLs.
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, stored.version, { "bot.ts": `
+    export default { async webhook(e, ctx) {
+      await ctx.kv.set("only-preview", true);
+      ctx.log(e.name + ":" + e.body);
+      try { await ctx.webhooks.rotate(e.name); } catch (error) { ctx.log(error.message); }
+    } };
+  ` });
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const preview = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "webhook", webhook: "github", content: "preview-body" });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.outcome.ok, true, preview.body.outcome.error);
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message === "github:preview-body"));
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message.includes("not available in preview")));
+  assert.deepEqual(preview.body.request, { kind: "webhook", webhook: "github" });
+  assert.equal((await call(ana, "GET", prefix)).body[0].url, made.body.url);
+  const samples = JSON.stringify((await db.query("select payload from bot_event_payloads where bot=$1", [bot])).rows);
+  assert.ok(!samples.includes("private-payload"));
+  assert.ok(!samples.includes("private-signature"));
+  assert.equal((await call(bo, "POST", `${prefix}/github/rotate`)).status, 404);
+  const rotated = await call(ana, "POST", `${prefix}/github/rotate`);
+  assert.notEqual(rotated.body.url, made.body.url);
+  assert.equal((await fetch(node.url + path, { method: "POST", body: "{}" })).status, 404);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: true })).status, 200);
+  assert.equal((await fetch(node.url + new URL(rotated.body.url).pathname, { method: "POST", body: "{}" })).status, 503);
 });

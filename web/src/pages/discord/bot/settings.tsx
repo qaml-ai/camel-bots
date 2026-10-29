@@ -33,6 +33,7 @@ import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
+import { WebhooksRow } from "./webhooks";
 import { InviteLink } from "./invite-link";
 import { SecretsRow } from "./secrets";
 
@@ -85,6 +86,7 @@ export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitch
       <VoiceRow bot={bot} />
       <SecretsRow bot={bot} asked={secret} />
       <SafetyRow bot={bot} />
+      <WebhooksRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
   );

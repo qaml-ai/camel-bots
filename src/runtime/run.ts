@@ -3,6 +3,7 @@ import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, t
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
+import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
 import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
@@ -28,6 +29,8 @@ const RESULT_CHARACTERS = 16_000;
 const MAX_OUTPUT_CHARACTERS = 128_000;
 /** A tool's result, as JSON: the most a tool event may return to its agent's model. */
 export const TOOL_RESULT_CHARACTERS = 64_000;
+/** A webhook body's text per webhook_body call: prelude.js reads parts of this size until a shorter one. */
+const WEBHOOK_BODY_PART = 16_384;
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -150,7 +153,8 @@ export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_del
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
-  "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following"] as const;
+  "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
+  "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -366,6 +370,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     if (!host.roblox) throw new Error("ctx.roblox isn't set up on this server");
     return host.roblox;
   };
+  // A secret's stand-in as an HMAC key is its value, here and only here: the bot gets the digest.
+  const hmacCalls = new HmacCalls(secrets ? text => secrets.key(text) : undefined);
+  let body: string | undefined;
+  const webhooks = () => { if (!host.webhooks) throw new Error("Webhooks are not available in preview; publish and manage them on the bot page"); return host.webhooks; };
   const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
   const message = (value: unknown): OutgoingMessage | string => {
@@ -598,6 +606,19 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }, 
     },
     // As ctx.ai's: it gives up in time for the handler to answer.
     decide: args => host.decide(decisionRequest(args.request), { deadline: aiDeadline }),
+    // A webhook's text, read in parts: escaped as JSON, control characters could take it past the code's limit.
+    webhook_body: async args => {
+      body ??= event.kind === "webhook" ? Buffer.from(event.rawBody, "base64").toString("utf8").replace(/\u0000/g, "\ufffd") : undefined;
+      const offset = args.offset;
+      if (body === undefined || !Number.isInteger(offset) || (offset as number) < 0 || (offset as number) > body.length) throw new TypeError("Invalid webhook body offset");
+      return body.slice(offset as number, (offset as number) + WEBHOOK_BODY_PART);
+    },
+    webhook_create: args => webhooks().create(string(args.name, "name")),
+    webhook_list: async () => webhooks().list(),
+    webhook_rotate: args => webhooks().rotate(string(args.name, "name")),
+    webhook_remove: args => webhooks().remove(string(args.name, "name")),
+    crypto_hmac: args => hmacCalls.call(args),
+    crypto_equal: async args => safeEqual(args.a, args.b),
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
       return host.schedule.every(string(args.name, "name"), args.spec, args.data as Json | undefined);

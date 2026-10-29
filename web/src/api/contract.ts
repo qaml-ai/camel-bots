@@ -88,6 +88,8 @@ export interface Api {
   bot(id: string): Promise<Bot>;
   createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
+  webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
+  rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
   /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */
   setSafetyLimits(id: string, limits: SafetyLimits): Promise<Bot>;
   deleteBot(id: string): Promise<void>;

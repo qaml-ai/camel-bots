@@ -146,3 +146,18 @@ the owner's choice, as with messages), and are never used for training, advertis
 - A Roblox link is its person's to remove: Unlink on https://bots.camelai.com/roblox/link. An erasure request for
   someone who can't (they lost the Discord account) is `delete from roblox_links where discord_user = '<id>'`, by an
   operator.
+
+## Inbound webhooks
+
+`bot_webhooks` keeps names and 256-bit capability tokens for the owner's active hooks, deleted with the bot.
+Only the owner, their builder, and that bot's code can retrieve URLs. Rotation replaces the token.
+`webhook_budgets` keeps counts by owner, bot and hook name, never content or tokens; rows last until the hourly
+cleanup after two UTC date boundaries. Admission is serialized per owner across nodes.
+
+Webhook bodies (raw bytes, base64), bounded headers and query parameters use `event_inbox` only while delivering; proxy headers (the sender's address) are dropped first.
+Successful and given-up webhook rows lose their payload immediately. Normal retries last 14 minutes;
+a held claim from an interrupted live node expires after at most 56 minutes, plus a sweep interval.
+The remaining random inbox key, bot and kind last at most 24 hours. The receiver logs no body, query,
+signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The load balancer's access logs (S3, 90 days, operators only: infra/terraform/alb.tf) do record request paths, URL tokens included; a URL seen there is rotated. Self-heal samples contain metadata only.
+Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
+save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.

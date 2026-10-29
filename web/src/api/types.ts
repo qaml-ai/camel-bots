@@ -687,7 +687,7 @@ export const checkSchema = z.object({
   ok: z.boolean(),
   manifest: manifestSchema.optional(),
   /** When it bundles: which handlers it has. A `message` handler may read ordinary messages (Message Content). */
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch"])).optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook"])).optional(),
   problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
 });
 export type CheckResult = z.output<typeof checkSchema>;
@@ -806,7 +806,7 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "twitch", "webhook"]),
       /** reaction: its emoji; reaction: add or remove, member: join or leave. */
       emoji: z.string().optional(),
       action: z.enum(["add", "remove", "join", "leave", "move", "online", "offline"]).optional(),
@@ -835,6 +835,7 @@ export const previewRunSchema = z.object({
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
         .optional(),
       /** schedule: which fired; `once`, an alarm; `auto`, one that went off by itself. */
+      webhook: z.string().optional(),
       schedule: z.string().optional(),
       once: z.boolean().optional(),
       auto: z.boolean().optional(),
@@ -869,6 +870,7 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
     /** A form, submitted: a command's (customId its name), or `modal` a button opened (customId the button's). */
     fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
   }
+  | { kind: "webhook"; webhook: string; content?: string; headers?: Record<string, string> }
   | { kind: "schedule"; schedule: string }
   /** Someone joining or leaving the server, reacting to a message, or editing or deleting theirs. */
   | { kind: "member"; action: "join" | "leave" }

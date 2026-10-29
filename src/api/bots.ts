@@ -13,6 +13,7 @@ import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type Code
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
@@ -74,7 +75,7 @@ const deletedOf = (row: Record<string, unknown>): DeletedBot =>
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted" | "voice" | "boost" | "audit" | "speech" | "authorized" | "presence" | "twitch" | "webhook";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave; voice: join (the default), leave or move; twitch: online (the default) or offline. */
@@ -102,6 +103,9 @@ export interface PreviewInput {
   modal?: string;
   /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments; command: its attachment options' files, in order. */
   attachments?: string[];
+  /** webhook: the hook name and optional signature headers for an isolated test. */
+  webhook?: string;
+  headers?: Record<string, string>;
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
@@ -154,6 +158,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
   journey?: import("../journey/journey.ts").BotJourney;
   db: Db;
@@ -580,6 +585,7 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  readonly webhooks: Webhooks;
   /** What they made of the test server (roles, channels, people's roles). */
   readonly server: PreviewServer;
   /** Their per-server profiles on the shared app. */
@@ -594,6 +600,7 @@ export class Bots {
   private readonly binding = new Map<string, Promise<unknown>>();
   constructor(deps: BotsDeps) {
     this.deps = deps;
+    this.webhooks = deps.webhooks ?? new Webhooks(deps.db as import("pg").default.Pool, "https://bots.camelai.com");
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
     this.server = new PreviewServer(deps.db);
@@ -1500,6 +1507,14 @@ export class Bots {
           interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
         };
       };
+    } else if (input.kind === "webhook") {
+      const name = input.webhook;
+      try { webhookName(name); } catch { throw badRequest("webhook: a name starting with a lowercase letter, up to 64 letters, digits, - or _"); }
+      const fake = await webhookEvent(bot, name!, new Request("https://preview.invalid/", {
+        method: "POST", headers: input.headers ?? { "content-type": "application/json" }, body: input.content ?? "{}",
+      }));
+      request = { kind: "webhook", webhook: name };
+      event = () => fake;
     } else if (input.kind === "schedule") {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");

@@ -308,6 +308,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
       actions: named ? [{ type: "reply", message: { content: answer } }] : [],
     }, named ? 0.0012 : 0);
   }
+  if (asked.kind === "webhook") return finish({ outcome: { ok: false, error: "Webhook handlers are not available in this mock", wallMs: 0, logs: [] }, actions: [] });
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
@@ -499,6 +500,8 @@ export const mockApi: Api = {
     idea.botId = bot.id;
     return { bot, created: true };
   },
+  async webhooks() { return []; },
+  async rotateWebhook(_id, name) { return { name, url: "https://bots.example/hooks/test/" + name + "/preview" }; },
   async updateBot(id, patch) {
     await latency();
     fitsRequest(patch);

@@ -394,3 +394,52 @@ Other voice bots, the same way:
   `ctx.transcribe(rec.files[0])` for text (30 minutes at most). camel tells the channel; tell the owner that asking the
   people recorded for consent is theirs to do.
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
+
+## Inbound webhooks
+
+Declare `webhooks: [{ name: "github" }]` in the manifest and export a `webhook(event, ctx)` handler. Publishing makes
+a secret URL on bots.camelai.com for each; `open_bot` and `publish_bot` return them, and the owner copies, rotates or
+tests them in Settings → Webhooks. Live code can also `ctx.webhooks.create("github")` (and `list`, `rotate`, `remove`
+its own). Names: up to 64 lowercase letters, digits, - or _, starting with a letter. A URL is a password: never log it
+or post it in Discord. Rotating stops the old one at once. Publishing removes hooks dropped from the manifest.
+
+POST only: 202 once stored, before the handler runs. A paused bot answers 503, an unpublished one 410, an unknown or
+rotated URL 404, limits 429.
+
+The event: `name`, `method`, lowercase `headers` (no Cookie, Authorization, hop-by-hop or proxy headers), `query` (each
+name's values), `contentType`, `body` (UTF-8 text), `rawBody` (the exact bytes, a Uint8Array), `receivedAt` (ms). No
+user, guild or channel: post with `ctx.discord.send` to a channel the bot was set up with.
+
+Limits: 10 hooks a bot, 100 an owner; 256 KB body, 64 headers or 16 KB, 8 KB query. A minute: 30 a hook, 60 a bot,
+120 an owner or a sender address. A UTC day: 2,000 a bot, 5,000 an owner. Waiting to run: 20 a bot, 100 an owner.
+Payloads are erased once run (or given up on, after 14 minutes). Senders retry: after verifying, keep the provider's
+event id in `ctx.sql` (a primary key, pruned after a week) and skip ids seen.
+
+Check signatures on `rawBody`, never on `body`. The owner adds the signing secret on the bot's page (camel-builder:
+request_bot_secret); `ctx.crypto.hmac(algorithm, ctx.secrets.NAME, data)` ("sha256", "sha1" or "sha512"; data text or
+bytes, up to 1 MB) gives lowercase hex, its value never in the bot's code. `ctx.crypto.timingSafeEqual(a, b)` compares.
+
+GitHub (the secret set on the webhook, as GITHUB_WEBHOOK_SECRET):
+```ts
+async function github(event, ctx) {
+  const expected = "sha256=" + await ctx.crypto.hmac("sha256", ctx.secrets.GITHUB_WEBHOOK_SECRET, event.rawBody);
+  return ctx.crypto.timingSafeEqual(expected, event.headers["x-hub-signature-256"] ?? "");
+}
+```
+
+Stripe (the endpoint's signing secret, whsec_…, as STRIPE_WEBHOOK_SECRET; not an API key):
+```ts
+async function stripe(event, ctx) {
+  const parts = (event.headers["stripe-signature"] ?? "").split(",").map(part => part.split("="));
+  const t = parts.find(([key]) => key === "t")?.[1] ?? "";
+  if (!/^\d+$/.test(t) || Math.abs(event.receivedAt / 1000 - Number(t)) > 300) return false;
+  const signed = new Uint8Array(t.length + 1 + event.rawBody.length);
+  signed.set(Uint8Array.from(t + ".", c => c.charCodeAt(0)));
+  signed.set(event.rawBody, t.length + 1);
+  const expected = await ctx.crypto.hmac("sha256", ctx.secrets.STRIPE_WEBHOOK_SECRET, signed);
+  for (const [key, value] of parts) if (key === "v1" && await ctx.crypto.timingSafeEqual(expected, value ?? "")) return true;
+  return false;
+}
+```
+Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook", webhook:"github", content:"{}",
+headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.

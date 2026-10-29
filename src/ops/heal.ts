@@ -39,6 +39,7 @@ const LIMITS = { chars: 2_000, items: 50, depth: 8, bytes: 32_000 } as const;
  * it is kept (`truncated`).
  */
 export function capturePayload(event: BotEvent): Json {
+  if (event.kind === "webhook") return { kind: event.kind, bot: event.bot, name: event.name, at: event.at, truncated: true };
   const visible: Record<string, unknown> = { ...event };
   delete visible.delivery;
   delete visible.claim;
