@@ -14,6 +14,7 @@ import { STOP } from "./module.ts";
 import { forget, newScope, runOver, type Scope } from "./scope.ts";
 import { applyMigrations } from "./migrations.ts";
 import { coreFor } from "./core.ts";
+import { flatNames } from "./names.ts";
 import { SETTINGS_MODALS, settingsClick, settingsCommand } from "./panel.ts";
 import { commandPath, helpCard } from "./help.ts";
 import { TIMER_ALARM, runTimers, setTimer } from "./timers.ts";
@@ -30,13 +31,7 @@ export interface Composed {
   tools: Tools;
 }
 
-/**
- * How commands are named. "grouped": each module's in its own group (`/<bot> level rank`), always. "single-flat": a bot
- * of one template module (core and `custom` aside) has its commands without the group (`/<bot> rank`); with two or
- * more, grouped. Modules
- * see their own group on `event.group` either way. "single-flat" is the founder's call (docs/templates/decisions.md #6).
- */
-export const COMMAND_NAMES: "grouped" | "single-flat" = "single-flat";
+export { COMMAND_NAMES } from "./names.ts";
 
 const ID = /^[a-z][a-z0-9-]{0,15}$/;
 const SOMETHING_WRONG = "Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.";
@@ -83,7 +78,7 @@ const routeKey = (group: string | undefined, name: string) => `${group ?? ""} ${
 export function compose(modules: readonly AnyModule[]): Composed {
   checkIds(modules);
   // The bot's own code (`custom`) doesn't count: adding a command of its own leaves a template's names as they were.
-  const flat = COMMAND_NAMES === "single-flat" && modules.filter(module => module.id !== "custom").length === 1;
+  const flat = flatNames(modules);
   const all: readonly AnyModule[] = [coreModule(modules, flat), ...modules];
   const routes = commandRoutes(all, flat);
   return { manifest: mergeManifests(all, routes), handlers: handlersFor(all, routes), tools: toolsFor(all) };

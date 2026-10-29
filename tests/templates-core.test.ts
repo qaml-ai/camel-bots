@@ -517,7 +517,8 @@ const HOOKS = `import { defineModule } from "../core/index.ts";
 export default defineModule({
   id: "hooks", title: "Hooks",
   migrations: ["create table if not exists hooks_log (n integer primary key, what text not null)"],
-  manifest: { mentionRoles: true, webhooks: [{ name: "hooks-game" }], twitch: { channels: ["somechan"] } },
+  manifest: { mentionRoles: true, webhooks: [{ name: "hooks-game" }], twitch: { channels: ["somechan"] }, commands: [{ name: "where", group: "hooks", description: "Name a command" }] },
+  async command(event, ctx, core) { await ctx.reply({ content: "Use /" + core.command("where"), ephemeral: true }); },
   async webhook(event, ctx) { await ctx.sql.exec("insert into hooks_log (what) values (?)", "hook " + event.name + " " + event.body); },
   async twitch(event, ctx) { await ctx.sql.exec("insert into hooks_log (what) values (?)", "hooks " + event.action + " " + event.streamer.login); },
 });
@@ -552,11 +553,16 @@ test("the platform's newer parts compose: flags like mentionRoles kept, webhooks
     ok(await rig.erlc([{ type: "modcall", at: Date.now(), caller: { name: "Pat", id: 2 }, moderator: null }]));
     assert.deepEqual(rig.query("select what from hooks_log order by n").map(row => row.what), ["hook hooks-game {\"kills\":3}", "hooks online somechan", "hooks offline somechan"]);
     assert.deepEqual(rig.query("select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline", "feed New video", "erlc 1"]);
+    assert.equal(textOf(lastMessage(await rig.command("hooks where"))), "Use /hooks where");
   } finally { rig.close(); }
 
   // A module's webhooks carry its id, so a POST finds its module; a twitch handler alone still hears what its code follows.
   const misnamed = HOOKS.replace(`webhooks: [{ name: "hooks-game" }]`, `webhooks: [{ name: "game" }]`);
   await assert.rejects(TemplateRig.start(await withProbes([], { hooks: misnamed }), pool), /webhooks are named "hooks" or "hooks-…"/);
   const following = await TemplateRig.start(await withProbes([], { hooks: HOOKS.replace(`, twitch: { channels: ["somechan"] }`, "") }), pool);
-  try { assert.deepEqual(following.version.manifest.twitch, {}); } finally { following.close(); }
+  try {
+    assert.deepEqual(following.version.manifest.twitch, {});
+    // Alone in its bot, its commands have no group, and core.command names them so.
+    assert.equal(textOf(lastMessage(await following.command("hooks where"))), "Use /where");
+  } finally { following.close(); }
 });

@@ -150,6 +150,11 @@ export interface Core<S extends Settings = Settings> {
    * by the order of roles. Reads roles: `roles` or `moderation` in the manifest.
    */
   mayActOn(guild: string, actor: string, target: string, verb: string): Promise<string | null>;
+  /**
+   * One of this module's own commands as people type it after the bot's name, for copy that names it: "end" in a bot of
+   * this module alone, "giveaway end" once the bot has two (COMMAND_NAMES). `group` picks between two of one name.
+   */
+  command(name: string, group?: string): string;
   /** Into the bot's logs, starting with the module's id. */
   log(...values: unknown[]): void;
 }

@@ -173,6 +173,11 @@ saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.t
   `core.mayActOn(guild, actor, target, verb)` (null, or why not: not themselves, never the owner, else by the order of
   roles; needs `roles` or `moderation`), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
+- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
+  "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
+  choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
+  an embed (embeds never ping).
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.
