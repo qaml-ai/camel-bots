@@ -577,3 +577,164 @@ export function lastMessage(run: Run): unknown {
   const last = shown[shown.length - 1];
   return last && "message" in last ? last.message : undefined;
 }
+
+// streams: ctx.twitch and ctx.feeds for a rig, in the shapes of bot-sdk.d.ts's Twitch and Feeds, and events sent as
+// they are. The rig's host has neither (nor fetch answers, secrets, or a member who left), and its functions stay as
+// they are: `withFakes` gives TemplateRig.start a pool whose executions answer those ctx calls from the fakes before the
+// rig's host sees them, on the same wire the runtime uses (run.ts's tool names: twitch_stream, feeds_watch…).
+import type { Guest } from "../src/runtime/codemode.ts";
+import type { FeedItem, FeedSubscription, TwitchChannel, TwitchClip, TwitchFollow, TwitchStream, TwitchVideo } from "../src/types.ts";
+
+/**
+ * ctx.twitch: the channels, live streams and past broadcasts a test sets (`add`, `streams`, `videos`), and what the bot
+ * hears (`following`: the manifest's are set by the test; follow and unfollow change the rest, 100 at most). `fail`
+ * makes a call throw: by method ("follow") or method and login ("channel:sam"), in camel-bots' words.
+ */
+export class FakeTwitch {
+  readonly channels = new Map<string, TwitchChannel>();
+  readonly streams = new Map<string, TwitchStream>();
+  readonly videoList = new Map<string, TwitchVideo[]>();
+  readonly heard = new Map<string, Omit<TwitchFollow, "login">>();
+  readonly fail = new Map<string, string>();
+  readonly calls: Array<{ method: string; login?: string }> = [];
+  limit = 100;
+
+  /** A channel Twitch has: its login lowercase, the rest made up unless given. */
+  add(login: string, fields: Partial<TwitchChannel> = {}): TwitchChannel {
+    const channel: TwitchChannel = {
+      id: `tw-${login}`, login, name: login[0]!.toUpperCase() + login.slice(1), url: `https://www.twitch.tv/${login}`, avatar: `https://static-cdn.jtvnw.net/${login}.png`,
+      description: "", broadcasterType: "", createdAt: 0, title: "", game: "", tags: [], language: "en", ...fields,
+    };
+    this.channels.set(login, channel);
+    return channel;
+  }
+
+  /** A live stream of an added channel (`id` and `startedAt` as a go-live event of it says). */
+  live(login: string, fields: Partial<TwitchStream> = {}): TwitchStream {
+    const channel = this.channels.get(login) ?? this.add(login);
+    const stream: TwitchStream = {
+      id: `st-${login}`, login, name: channel.name, url: channel.url, title: "", game: "", viewers: 1, startedAt: Date.now(),
+      thumbnail: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg?t=${Date.now()}`, tags: [], language: "en", mature: false, ...fields,
+    };
+    this.streams.set(login, stream);
+    return stream;
+  }
+
+  private called(method: string, login?: string) {
+    this.calls.push({ method, ...(login !== undefined ? { login } : {}) });
+    const error = this.fail.get(login !== undefined ? `${method}:${login}` : method) ?? this.fail.get(method);
+    if (error) throw new Error(error);
+  }
+
+  async channel(login: string): Promise<TwitchChannel | null> { this.called("channel", login); return this.channels.get(login.toLowerCase()) ?? null; }
+  async stream(login: string): Promise<TwitchStream | null> { this.called("stream", login); return this.streams.get(login.toLowerCase()) ?? null; }
+  async clips(login: string): Promise<TwitchClip[]> { this.called("clips", login); return []; }
+  async videos(login: string, options: { type?: string; limit?: number } = {}): Promise<TwitchVideo[]> {
+    this.called("videos", login);
+    return (this.videoList.get(login) ?? []).filter(video => !options.type || options.type === "all" || video.type === options.type).slice(0, options.limit ?? 5);
+  }
+  async follow(login: string): Promise<{ followed: boolean }> {
+    this.called("follow", login);
+    if (!this.channels.has(login)) throw new Error(`there's no Twitch channel "${login}"`);
+    if (this.heard.has(login)) return { followed: false };
+    if (this.heard.size >= this.limit) throw new Error(`a bot hears ${this.limit} Twitch channels at most, and this one would hear ${this.heard.size + 1} (with this one): unfollow some (ctx.twitch.unfollow)`);
+    this.heard.set(login, { from: "follow", status: "listening" });
+    return { followed: true };
+  }
+  async unfollow(login: string): Promise<{ unfollowed: boolean }> {
+    this.called("unfollow", login);
+    if (this.heard.get(login)?.from === "manifest") throw new Error(`"${login}" is in the manifest's twitch.channels: release a version without it to stop hearing it`);
+    return { unfollowed: this.heard.delete(login) };
+  }
+  async following(): Promise<TwitchFollow[]> { this.called("following"); return [...this.heard].map(([login, entry]) => ({ login, ...entry })); }
+}
+
+/**
+ * ctx.feeds: what each URL reads (`items`, newest first; an Error's text to throw instead; an unknown URL answers
+ * HTTP 404, as YouTube does for a channel that doesn't exist) and what the bot watches (`watched`: the manifest's are
+ * set by the test as "manifest"), 20 at most.
+ */
+export class FakeFeeds {
+  readonly items = new Map<string, FeedItem[] | Error>();
+  readonly watched = new Map<string, "manifest" | "dynamic">();
+  readonly calls: Array<{ method: string; url?: string }> = [];
+  limit = 20;
+
+  async watch(url: string): Promise<void> {
+    this.calls.push({ method: "watch", url });
+    if (!this.watched.has(url) && this.watched.size >= this.limit) throw new Error(`Feed limit: ${this.limit} per bot and 100 per owner`);
+    if (!this.watched.has(url)) this.watched.set(url, "dynamic");
+  }
+  async unwatch(url: string): Promise<void> {
+    this.calls.push({ method: "unwatch", url });
+    if (this.watched.get(url) === "manifest") throw new Error("Remove this feed from the manifest");
+    this.watched.delete(url);
+  }
+  async list(): Promise<FeedSubscription[]> { this.calls.push({ method: "list" }); return [...this.watched.keys()].map(url => ({ url })); }
+  async read(url: string): Promise<FeedItem[]> {
+    this.calls.push({ method: "read", url });
+    const found = this.items.get(url);
+    if (found instanceof Error) throw found;
+    if (!found) throw new Error("The feed answered HTTP 404");
+    return found;
+  }
+}
+
+/** A ctx call answered by a test (`{ value }`, null too, or a throw), or undefined for the rig's host to answer. */
+export type FakeAnswer = (tool: string, args: Record<string, unknown>) => { value: unknown } | undefined;
+
+/**
+ * A pool whose executions answer ctx.twitch from `twitch`, ctx.feeds from `feeds`, any other ctx call `answer` takes
+ * (`fetch` for ctx.fetch, `discord_fetch_member`, `discord_get_server`…), and see `secrets` as ctx.secrets (each its
+ * stand-in, which ctx.fetch's answer sees unchanged): `TemplateRig.start(ids, withFakes(pool, { twitch, feeds }))`.
+ * Which calls are answered here is decided at once, so the rest reach the host in the order they were made.
+ */
+export function withFakes(pool: V8Exec, fakes: { twitch?: FakeTwitch; feeds?: FakeFeeds; answer?: FakeAnswer; secrets?: Record<string, string> }): V8Exec {
+  const fake = (tool: string, args: Record<string, unknown>): Promise<unknown> | undefined => {
+    const login = String(args.login ?? ""), url = String(args.url ?? "");
+    const twitch = fakes.twitch, feeds = fakes.feeds;
+    const options = (args.options ?? {}) as { type?: string; limit?: number };
+    const calls: Record<string, (() => Promise<unknown>) | undefined> = {
+      ...(twitch ? {
+        twitch_channel: () => twitch.channel(login), twitch_stream: () => twitch.stream(login), twitch_clips: () => twitch.clips(login),
+        twitch_videos: () => twitch.videos(login, options), twitch_follow: () => twitch.follow(login), twitch_unfollow: () => twitch.unfollow(login),
+        twitch_following: () => twitch.following(),
+      } : {}),
+      ...(feeds ? { feeds_watch: () => feeds.watch(url), feeds_unwatch: () => feeds.unwatch(url), feeds_list: () => feeds.list(), feeds_read: () => feeds.read(url) } : {}),
+    };
+    const own = calls[tool];
+    if (own) return own();
+    const answered = fakes.answer?.(tool, args);
+    return answered ? Promise.resolve(answered.value) : undefined;
+  };
+  const open = (): Guest => {
+    const guest = pool.open();
+    return {
+      get dispatched() { return guest.dispatched; },
+      send: message => {
+        // The execution's code ends with ctx.secrets' stand-ins (run.ts's execute): the test's, in place of none.
+        const params = message.type === "request" && message.method === "execute" ? message.params as { code?: string } : undefined;
+        if (params?.code && fakes.secrets && params.code.endsWith(", {});")) params.code = `${params.code.slice(0, -", {});".length)}, ${JSON.stringify(fakes.secrets)});`;
+        guest.send(message);
+      },
+      listen: (onMessage, onClose) => guest.listen(message => {
+        const request = message as { type?: string; id?: string; method?: string; params?: { name?: string; args?: Record<string, unknown> } };
+        if (request?.type !== "request" || request.method !== "tool" || typeof request.params?.name !== "string") return onMessage(message);
+        let answered: Promise<unknown> | undefined;
+        try { answered = fake(request.params.name, request.params.args ?? {}); } catch (error) { answered = Promise.reject(error); }
+        if (!answered) return onMessage(message);
+        answered.then(
+          value => guest.send({ type: "response", id: request.id!, result: JSON.stringify(value ?? null) }),
+          error => guest.send({ type: "response", id: request.id!, error: error instanceof Error ? error.message : String(error) }),
+        );
+      }, onClose),
+      end: () => guest.end(),
+    };
+  };
+  return Object.assign(Object.create(pool) as V8Exec, { open });
+}
+
+/** An event sent to the rig as it is (a go-live with its own stream id and start, a feed item with its own date). */
+export function sendEvent(rig: TemplateRig, event: BotEvent): Promise<Run> {
+  return rig["run"](event);
+}

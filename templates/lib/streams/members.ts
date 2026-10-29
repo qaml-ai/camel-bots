@@ -53,7 +53,9 @@ async function aiCheck(ctx: Ctx, core: StreamsCore, row: Channel, stream: LiveSt
 /** Where members' alerts go, in words. */
 const destination = (settings: StreamsSettings) => where(settings.memberChannel ?? settings.channel, "the alerts channel");
 
-/** Why this member can't link a channel here, or null; and their row (linked, or blocked by staff). */
+const BLOCKED = "Staff removed your channel from this server's alerts. Ask them if you'd like it back.";
+
+/** Why this member can't link a channel here (off, or not their role), or null; and their row (linked, or blocked). */
 async function gate(ctx: Ctx, core: StreamsCore, guild: string, user: string, settings: StreamsSettings): Promise<{ refusal: string | null; mine: Channel | null }> {
   const mine = await memberRow(ctx, guild, user);
   if (!TWITCH || !settings.memberAdds) return { refusal: "Members can't link their own channels here. Ask the staff.", mine };
@@ -61,7 +63,6 @@ async function gate(ctx: Ctx, core: StreamsCore, guild: string, user: string, se
   if (role && !(await core.member(guild, user))?.roles.includes(role)) {
     return { refusal: `Only members with ${roleText(role, namesOf(await readRoles(ctx, guild)).get(role))} can link a channel here.`, mine };
   }
-  if (mine?.state === "blocked") return { refusal: "Staff removed your channel from this server's alerts. Ask them if you'd like it back.", mine };
   return { refusal: null, mine };
 }
 
@@ -77,7 +78,7 @@ async function openProof(ctx: Ctx, guild: string, user: string): Promise<Proof |
 export async function linkCard(event: InteractionEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<void> {
   const settings = await core.settings(guild);
   const { refusal, mine } = await gate(ctx, core, guild, event.user.id, settings);
-  if (refusal) return void await ctx.reply(privately(refusal));
+  if (refusal || mine?.state === "blocked") return void await ctx.reply(privately(refusal ?? BLOCKED));
   const proof = await openProof(ctx, guild, event.user.id);
   await ctx.reply(proof ? proofCard(proof.code) : memberCard(mine?.state === "on" ? mine : null, destination(settings), settings.memberTopic));
 }
@@ -103,6 +104,7 @@ export async function linkForm(event: InteractionEvent, ctx: Ctx, core: StreamsC
     const text = takenText(taken, user);
     return void await (text ? say(text) : ctx.reply(memberCard(taken, destination(settings), settings.memberTopic)));
   }
+  if (mine?.state === "blocked") return void await say(BLOCKED);
   if (mine?.state !== "on" && (await counts(ctx, guild)).members >= LIMITS.members) return void await say("The server's list of members' channels is full. Ask the staff.");
   // 20 codes a server an hour: a raid can't flood Check's Twitch reads.
   const hour = Math.floor(Date.now() / 3_600_000);
@@ -124,7 +126,7 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   if (!proof) return void await say("That code ran out. Press Link my channel to start again.");
   const settings = await core.settings(guild);
   const { refusal, mine } = await gate(ctx, core, guild, user, settings);
-  if (refusal) return void await say(refusal);
+  if (refusal || mine?.state === "blocked") return void await say(refusal ?? BLOCKED);
   let channel;
   try { channel = await ctx.twitch.channel(proof.login); } catch (error) { return void await say(twitchTrouble(error, false)); }
   if (!channel) return void await say(`Twitch has no channel called **${proof.login}**. Press Link my channel to try another name.`);
