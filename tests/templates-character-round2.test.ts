@@ -55,7 +55,7 @@ function decisions(rig: TemplateRig, answers: Record<string, number> = {}) {
 let nextId = 760000000000000000n;
 const newId = () => String(++nextId);
 const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
-const dm = (rig: TemplateRig, content: string, user = alex) =>
+const dm = (rig: TemplateRig, content: string, user: { id: string; name: string } = alex) =>
   run(rig, { kind: "message", guild: null, channel: DM, user, message: { id: newId(), content, mentionsBot: true } });
 
 test("crisis words: plain and indirect phrasings in English, Spanish, Portuguese, French and German match; ordinary chat doesn't", () => {
@@ -274,7 +274,7 @@ function decideBy(rig: TemplateRig, crisisText: RegExp) {
 }
 const itemsOf = (request: DecisionRequest) => ("items" in request ? request.items : []);
 /** A chat channel where the first message starts a turn and the next `count` wait for it. */
-async function waiting(rig: TemplateRig, texts: string[], channel = HANGOUT, joSays = 1) {
+async function waiting(rig: TemplateRig, texts: string[], channel: string = HANGOUT, joSays = 1) {
   setSettings(rig, { chatChannels: [channel] });
   // Jo says one of them, and the rest rotate among three more people (a person's hour is 60 replies).
   const people = [sam, alex, { id: "300000000000000005", name: "Dan" }];

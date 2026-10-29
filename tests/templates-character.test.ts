@@ -63,7 +63,7 @@ let nextId = 700000000000000000n;
 const newId = () => String(++nextId);
 /** Any event, through the rig's runner: DMs (guild null), messages with files, tool calls from a turn. */
 const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
-const dm = (rig: TemplateRig, content: string, user = alex) =>
+const dm = (rig: TemplateRig, content: string, user: { id: string; name: string } = alex) =>
   run(rig, { kind: "message", guild: null, channel: DM, user, message: { id: newId(), content, mentionsBot: true } });
 const toolCall = (rig: TemplateRig, name: string, args: Record<string, unknown>, at: { turn: string | null; guild?: string | null; user?: { id: string; name: string }; key?: string }) =>
   run(rig, { kind: "tool", name, args, guild: at.guild === undefined ? IDS.guildA : at.guild, channel: at.guild === null ? DM : TRY, user: at.user ?? alex, call: { id: newId(), agent: { name: "character", key: at.key ?? `c:${TRY}` }, turn: at.turn } });
