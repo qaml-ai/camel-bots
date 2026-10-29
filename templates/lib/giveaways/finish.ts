@@ -5,10 +5,10 @@
 // redone names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, errorText, escapeMarkdown, privately, userMention } from "../core/index.ts";
-import { ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_TRIES, RECORDS_KEPT_MS, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
+import { BUSY_RETRY_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_SKIPS, MAX_TRIES, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
-  dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purge, replaceWinner, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
+  dropEntriesAndDraws, getGiveaway, newest, pickEntry, poolTickets, purgeEntries, replaceWinner, restoreWinners, saveDrawn, setClaimBy, updateGiveaway, winnersOf,
   type Giveaway, type Step, type Winner,
 } from "./store.ts";
 import { drawPeople, generator } from "./draw.ts";
@@ -38,7 +38,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
   const s = await core.settings(guild);
   try {
     if (g.step === "draw") {
-      if (!(await drawStep(ctx, core, g, s))) return later(core, g);
+      const drawn = await drawStep(ctx, core, g, s);
+      if (drawn !== "drawn") return later(core, g, drawn === "busy" ? BUSY_RETRY_MS : SHORT_RETRY_MS);
       g = await setStep(ctx, g, "post");
     }
     if (g.step === "post") {
@@ -85,9 +86,9 @@ async function setStep(ctx: Ctx, g: Giveaway, step: Step): Promise<Giveaway> {
   return { ...g, step };
 }
 
-/** Short of time: what was done is saved, and the round goes on 2 s from now. */
-async function later(core: GiveawaysCore, g: Giveaway): Promise<RoundEnd> {
-  await core.timers.set({ ...endTimer(g), when: SHORT_RETRY_MS });
+/** Stopped for now (short of time, or Discord said wait): what was done is saved, and the round goes on `after` ms on. */
+async function later(core: GiveawaysCore, g: Giveaway, after = SHORT_RETRY_MS): Promise<RoundEnd> {
+  await core.timers.set({ ...endTimer(g), when: after });
   return "later";
 }
 
@@ -98,27 +99,43 @@ async function failed(ctx: Ctx, core: GiveawaysCore, g: Giveaway, error: unknown
   await updateGiveaway(ctx, g, { tries });
   if (tries < MAX_TRIES) return "later";
   await core.timers.cancel(endTimer(g));
-  await core.problem(g.guild_id, `draw-${g.number}`, TEXT.problemStuck(g.number));
+  await core.problem(g.guild_id, `draw-${g.number}`, TEXT.problemStuck(g.number, core.command("end")));
   return "stopped";
 }
 
-/** Draw people one by one, checking each, each outcome saved as it's found. False when it stopped short of time. */
-async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<boolean> {
+/**
+ * Draw people one by one, checking each, each outcome saved as it's found. After MAX_SKIPS skips in a round the pool
+ * counts as empty (a deleted role would skip everyone). "short": it stopped short of time; "busy": Discord said wait
+ * while reading someone, so nothing was saved for them.
+ */
+async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<"drawn" | "short" | "busy"> {
   const winners = await winnersOf(ctx, g);
   const drawn = winners.filter(w => w.round === g.round);
   const olds = winners.filter(w => w.out_round === g.round);
   // Whom the next winners replace, in order (a redraw): those no winner of this round replaced yet.
   const free = olds.filter(old => !drawn.some(w => w.replaces === old.user_id)).map(old => old.user_id);
   const need = g.round === 1 ? g.winners : olds.length;
-  const won = drawn.filter(w => w.status !== "skipped").length;
-  return drawPeople(generator(g.seed, g.round), drawn.length, won, need,
-    { tickets: () => poolTickets(ctx, g), pick: x => pickEntry(ctx, g, x) },
+  let won = drawn.filter(w => w.status !== "skipped").length;
+  let skips = drawn.length - won;
+  let busy = false;
+  const done = await drawPeople(generator(g.seed, g.round), drawn.length, won, need,
+    { tickets: async () => (skips >= MAX_SKIPS ? 0 : poolTickets(ctx, g)), pick: x => pickEntry(ctx, g, x) },
     async person => {
-      const outcome = await eligible(core, g, s, person.user_id);
+      const outcome = await eligible(ctx, core, g, s, person.user_id);
+      if (outcome === "busy") {
+        busy = true;
+        return null;
+      }
       await saveDrawn(ctx, g, person, outcome, outcome.status === "won" ? free.shift() ?? null : null);
+      if (outcome.status === "won") won++;
+      else skips++;
       return outcome.status === "won";
     },
     () => timeIsShort(core));
+  if (!done) return busy ? "busy" : "short";
+  // A reroll that found nobody else who could win: the winner it was to replace keeps the prize.
+  if (g.round > 1 && won === 0 && g.round_by) await restoreWinners(ctx, g, g.round);
+  return "drawn";
 }
 
 /**
@@ -156,7 +173,7 @@ async function announceStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Givea
   const olds = winners.filter(w => w.out_round === g.round);
   // A redraw with nobody new to draw announces nothing: the staff log says so.
   if (g.round > 1 && !news.length) return "ok";
-  const redraw = g.round > 1 ? { olds: olds.map(name), why: olds[0]?.status === "expired" ? "claim" as const : "reroll" as const } : null;
+  const redraw = g.round > 1 ? { olds: olds.map(name), why: g.round_by ? "reroll" as const : "claim" as const } : null;
   const sent = await core.post({ guild: g.guild_id, channel: g.channel_id, purpose: "winners" }, announcement(g, s, news, redraw, core.module("tickets") !== null));
   return !sent.ok && sent.problem === "busy" ? "busy" : "ok";
 }
@@ -234,7 +251,7 @@ export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: Giveawa
   const g = await named(event, ctx, guild, "ended");
   if (typeof g === "string") return say(ctx, g);
   if (g.step !== "") return say(ctx, TEXT.stillBeing(g.number));
-  if (g.status === "running") return say(ctx, TEXT.notEnded(g.number));
+  if (g.status === "running") return say(ctx, TEXT.notEnded(g.number, core.command("end")));
   if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return say(ctx, TEXT.cleared(g.number, lengthWords(ENTRIES_KEPT_MS)));
   const winners = current(await winnersOf(ctx, g));
   const member = typeof event.options.member === "string" ? event.options.member : null;
@@ -244,37 +261,36 @@ export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: Giveawa
   if (!(await poolTickets(ctx, g))) return say(ctx, TEXT.nobodyNew);
   if ((await startRedraw(ctx, core, g, [old.user_id], "replaced", event.user.name)) !== "done") return say(ctx, TEXT.drawingNew(g.number));
   const fresh = (await winnersOf(ctx, g)).find(w => w.replaces === old.user_id);
-  await say(ctx, fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner);
+  await say(ctx, fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner(name(old)));
 }
 
 /** The cancel confirm card (only the staff member who asked sees it), or why it can't be cancelled. */
-function cancelCard(g: Giveaway | string) {
+function cancelCard(core: GiveawaysCore, g: Giveaway | string) {
   if (typeof g === "string") return privately(g);
   if (g.status === "cancelled") return privately(TEXT.wasCancelled(g.number));
-  return g.status === "ended" ? privately(TEXT.cancelEnded(g.number)) : confirmCard(g);
+  return g.status === "ended" ? privately(TEXT.cancelEnded(g.number, core.command("reroll"))) : confirmCard(g);
 }
 
 /** `cancel [giveaway]`, and the start reply's Cancel it (`giveaways:ask-cancel:<n>`). */
-export async function cancelCommand(event: CommandEvent, ctx: Ctx, guild: string): Promise<void> {
-  await ctx.reply(cancelCard(await named(event, ctx, guild, "running")));
+export async function cancelCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysCore, guild: string): Promise<void> {
+  await ctx.reply(cancelCard(core, await named(event, ctx, guild, "running")));
 }
 
-export async function askCancel(ctx: Ctx, guild: string, number: number): Promise<void> {
-  await ctx.reply(cancelCard((await getGiveaway(ctx, guild, number)) ?? TEXT.noSuch(number)));
+export async function askCancel(ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
+  await ctx.reply(cancelCard(core, (await getGiveaway(ctx, guild, number)) ?? TEXT.noSuch(number)));
 }
 
 /** The confirm card's Cancel giveaway, pressed (allowed during an unfinished round 1: its retry then stops). */
 export async function confirmCancel(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const g = await getGiveaway(ctx, guild, number);
-  const refused = !g ? TEXT.noSuch(number) : g.status === "cancelled" ? TEXT.wasCancelled(number) : g.status === "ended" ? TEXT.cancelEnded(number) : null;
+  const refused = !g ? TEXT.noSuch(number) : g.status === "cancelled" ? TEXT.wasCancelled(number) : g.status === "ended" ? TEXT.cancelEnded(number, core.command("reroll")) : null;
   if (g && !refused) await cancelGiveaway(ctx, core, g, await core.settings(guild), event.user.name);
   const done = card({ text: refused ?? TEXT.isCancelled(number) });
   if (event.message) await ctx.discord.edit(event.message.id, done);
   else await ctx.reply({ ...done, ephemeral: true });
 }
 
-/** 30 days after the end: its entries go (rerolls end), with older ones a lost purge left, and year-old records. */
+/** 30 days after the end, its entries go (and rerolls with them). The daily sweep (index.ts) repairs lost ones. */
 export async function purgeTimer(ctx: Ctx, guild: string, number: number): Promise<void> {
-  const now = Date.now();
-  await purge(ctx, guild, number, now - ENTRIES_KEPT_MS, now - RECORDS_KEPT_MS);
+  await purgeEntries(ctx, { guild_id: guild, number });
 }

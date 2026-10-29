@@ -61,11 +61,13 @@ export async function leaveClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
 }
 
 /**
- * The post's entry count after a change: edited at once when it was last edited REFRESH_MS ago or more (or still shows
- * no entries), else once by a `refresh` timer at that time (`sooner`: more presses never push it later).
+ * The post's entry count after a change: edited at once when it was last edited REFRESH_MS ago or more (or shows no
+ * entries yet, its first), else once by a `refresh` timer at that time (`sooner`: more presses never push it later).
+ * An edit Discord refused counts as one tried (`shown_at` moves), so a rush doesn't retry it on every press.
  */
 async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
-  if (g.shown_entries > 0 && now - g.shown_at < REFRESH_MS) {
+  const tried = g.shown_entries > 0 || g.shown_at > g.starts_at;
+  if (tried && now - g.shown_at < REFRESH_MS) {
     await core.timers.set({ guild: g.guild_id, kind: "refresh", key: String(g.number), when: new Date(g.shown_at + REFRESH_MS), sooner: true });
     return;
   }
@@ -74,7 +76,9 @@ async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Giveaway
 
 async function editRunning(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
   const edited = await editPost(ctx, core, g, runningPost(g, s));
+  // A refused edit backs off as a done one does (the next Join within REFRESH_MS sets the refresh timer).
   if (edited === "ok") await updateGiveaway(ctx, g, { shown_entries: g.entries, shown_at: now });
+  if (edited === "failed") await updateGiveaway(ctx, g, { shown_at: now });
   // Its post was deleted: that cancels it.
   if (edited === "gone") await cancelGiveaway(ctx, core, g, s, null);
 }
@@ -100,5 +104,5 @@ export async function listCommand(ctx: Ctx, core: GiveawaysCore, guild: string):
   const now = Date.now();
   const { running, ended, names } = await listGiveaways(ctx, guild, now - LIST_ENDED_MS, LIST_RUNNING, LIST_ENDED);
   for (const g of running) await healIfStuck(core, g, now);
-  await ctx.reply(listCard(running, ended, names));
+  await ctx.reply(listCard(running, ended, names, core.command("start")));
 }

@@ -8,6 +8,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { drawPeople, generator, pickFrom } from "../templates/lib/giveaways/draw.ts";
+import { csvCell } from "../templates/lib/giveaways/log.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -172,25 +173,30 @@ test("start posts one giveaway with one timer, at its end as a date; Join, Join 
   } finally { rig.close(); }
 });
 
-// Dates and times come with core's typed-time parser (lib/core/when.ts): giveaways' when.ts reads lengths of time
-// until it switches to it (its README says how).
-const coreParser = existsSync(new URL("../templates/lib/core/when.ts", import.meta.url));
-test("a date and time: in UTC with no zone set, in New York's once the server picks it; one that has passed", { skip: skip || (!coreParser && "core's when.ts isn't in this branch yet"), timeout: 120_000 }, async () => {
+test("dates and times (core's parser): UTC with no zone set, New York's once picked; tomorrow 6pm; passed, too far, a month as a number", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   try {
     // 2 and 3.
-    const passed = await rig.command("giveaway start", { prize: "Nitro", duration: "2020-01-01 10:00" });
-    assert.match(said(passed), /^That time has passed\.$/);
+    const refusals: Array<[string, RegExp]> = [
+      ["2020-01-01 10:00", /^That time has passed\.$/],
+      ["400d", /^A giveaway runs 60 days at most\.$/],
+      ["11/12", /^Write the month as a word/],
+      ["every day 9am", /^I can't read "every day 9am" as a time\./],
+    ];
+    for (const [duration, refusal] of refusals) assert.match(said(await rig.command("giveaway start", { prize: "Nitro", duration })), refusal, duration);
     const day = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10);
     await start(rig, { duration: `${day} 18:00` });
     assert.equal(giveaway(rig, 1).ends_at, Date.parse(`${day}T18:00:00Z`));
+    const tomorrow = new Date(Date.now() + DAY).toISOString().slice(0, 10);
+    const { run } = await start(rig, { duration: "tomorrow 6pm" });
+    assert.equal(giveaway(rig, 2).ends_at, Date.parse(`${tomorrow}T18:00:00Z`));
+    assert.match(said(run), new RegExp(`It ends <t:${Date.parse(`${tomorrow}T18:00:00Z`) / 1000}:R>`));
     setGeneral(rig, { timezone: "America/New_York" });
     await start(rig, { duration: `${day} 18:00` });
-    const offset = Date.parse(`${day}T18:00:00Z`) - Number(giveaway(rig, 2).ends_at);
+    const offset = Date.parse(`${day}T18:00:00Z`) - Number(giveaway(rig, 3).ends_at);
     assert.ok(offset === -4 * 3_600_000 || offset === -5 * 3_600_000, String(offset));
   } finally { rig.close(); }
 });
-
 test("times, options and limits: bad times, lengths of time, staff only, 25 at once, a channel that refuses", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   try {
@@ -536,7 +542,7 @@ test("the end always finishes, once: self-heal, a resumed step, the retry first,
       assert.equal(giveaway(h).tries, run);
     }
     assert.equal(timers(h).find(t => t.kind === "end"), undefined);
-    assert.match(String(h.query<{ detail: string }>("select detail from core_problems where purpose = 'draw-1'")[0]?.detail), /^Giveaway #1 couldn't finish\. The bot's logs say why\. Run giveaway end 1 to try again\.$/);
+    assert.match(String(h.query<{ detail: string }>("select detail from core_problems where purpose = 'draw-1'")[0]?.detail), /^Giveaway #1 couldn't finish\. The bot's logs say why\. Run \/end giveaway:1 to try again\.$/);
     const again = await h.command("giveaway end", { giveaway: 1 });
     assert.match(said(again), /Giveaway #1 is ending/);
     assert.equal(giveaway(h).tries, 1);
@@ -551,7 +557,7 @@ test("reroll and Results: a new winner in place of one, shown publicly and in Re
     const { post } = await start(rig);
     // 22. Bo and Cy in; Bo is made the winner (Cy only waits), then rerolled.
     for (const user of [bo, cy]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
-    assert.match(said(await rig.command("giveaway reroll", { giveaway: 1, member: IDS.bo })), /^Giveaway #1 hasn't ended yet\. End it first with giveaway end\.$/);
+    assert.match(said(await rig.command("giveaway reroll", { giveaway: 1, member: IDS.bo })), /^Giveaway #1 hasn't ended yet\. End it first with \/end\.$/);
     rig.exec("update giveaways_entries set entered_at = entered_at + 86400000 where user_id = ?", IDS.cy);
     await rig.command("giveaway end");
     rig.exec("update giveaways_entries set entered_at = entered_at - 86400000 where user_id = ?", IDS.cy);
@@ -635,7 +641,7 @@ test("cancel: the confirm card and its button, the start reply's Cancel it; a de
     const done = await start(rig);
     ok(await rig.click("giveaways:join:3", { messageId: done.post, user: bo }));
     await rig.command("giveaway end");
-    assert.match(said(await rig.command("giveaway cancel", { giveaway: 3 })), /^Giveaway #3 has ended already\. To change a winner, use giveaway reroll\.$/);
+    assert.match(said(await rig.command("giveaway cancel", { giveaway: 3 })), /^Giveaway #3 has ended already\. To change a winner, use \/reroll\.$/);
   } finally { rig.close(); }
 });
 
@@ -871,4 +877,189 @@ test("Ping a role in a bot that can read roles (welcome's `roles`): a role nobod
     const fine = await rig.click(String(page2.customId), { messageId: rig.lastMessageId(again), values: ["giveaways"] });
     assert.doesNotMatch(said(fine), /can't be pinged|only if anyone may mention/);
   } finally { rig.close(); }
+});
+
+// Critic round 1: each blocker and should-fix, as the server would meet it.
+
+test("a member read Discord slowed down at the draw decides nothing: Bo, who lost the role, doesn't win, and the draw goes on 30 s later", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    rig.roles.set(IDS.bo, new Set([IDS.roleA]));
+    const { post } = await start(rig, { role: IDS.roleA, duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    rig.roles.set(IDS.bo, new Set());
+    rig.refusals.set("fetchMember", "slow down: camel allows 200 Discord actions per 10 seconds");
+    const busy = await rig.command("giveaway end");
+    assert.match(said(busy), /^Giveaway #1 is ending\. The winners will be announced in a minute\.$/m);
+    assert.deepEqual(winners(rig), [], "nothing saved for Bo");
+    assert.equal(giveaway(rig).step, "draw");
+    assert.equal(giveaway(rig).tries, 0, "being slowed down is no failure");
+    assert.ok(Math.abs(timers(rig).find(t => t.kind === "end")!.due - (Date.now() + 30_000)) < 5_000);
+    assert.equal(sends(busy).length, 0);
+    // Discord answers again: Bo is skipped for the role he lost, and nobody wins.
+    rig.refusals.delete("fetchMember");
+    await fireUntil(rig, ended(rig));
+    assert.deepEqual(winners(rig).map(w => [w.user_id, w.status, w.reason]), [[IDS.bo, "skipped", "role"]]);
+    // Another error reading someone still keeps them ("unchecked").
+    const second = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:2", { messageId: second.post, user: cy }));
+    setGiveaways(rig, { logChannel: IDS.levels, blockedRoles: [IDS.roleC] });
+    rig.refusals.set(`fetchMember:${IDS.cy}`, "Discord GET /guilds/1/members/2 failed: 403 (50001) Missing Access");
+    const kept = await rig.command("giveaway end", { giveaway: 2 });
+    assert.deepEqual(winners(rig, 2).map(w => [w.status, w.reason]), [["won", "unchecked"]]);
+    assert.match(sentText(kept), /Couldn't check Cy's roles, so they were kept\./);
+  } finally { rig.close(); }
+});
+
+test("a deleted role: the draw stops after 50 skips, nobody could win, and the staff log names the role in words (no role ping anywhere)", { skip, timeout: 180_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels, pingRole: IDS.roleC });
+    const { run, post } = await start(rig, { role: IDS.roleA });
+    // 60 entrants who had the role when they joined (an hour ago); the role is gone now, so nobody has it.
+    for (let n = 0; n < 60; n++) {
+      rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, 1, ?, ?, 1, ?)", IDS.guildA, `30000000000000${String(1000 + n)}`, `M${n}`, Date.now() - 3_600_000);
+    }
+    rig.exec("update giveaways_giveaways set entries = 60, tickets = 60");
+    const runs = [await rig.command("giveaway end"), ...(await fireUntil(rig, ended(rig)))];
+    const drawn = winners(rig);
+    assert.equal(drawn.length, 50);
+    assert.ok(drawn.every(w => w.status === "skipped" && w.reason === "role"));
+    const all = runs.flatMap(r => r.actions);
+    const postEdit = all.filter(action => action.type === "edit" && action.messageId === post).pop()!;
+    assert.match(textOf("message" in postEdit ? postEdit.message : null), /Nobody who entered could win\. Press Results to see why\./);
+    const logged = textOf(all.filter(action => action.type === "send" && action.channel === IDS.levels).map(action => ("message" in action ? action.message : null)));
+    assert.match(logged, /Check that the giveaway's role still exists\./);
+    assert.match(logged, /Skipped M\d+, who no longer had the giveaway's role\./);
+    // Every send but the start's ping line names roles in words: a role mention in a send pings it.
+    const sent = [...sends(run), ...all.filter(action => action.type === "send")].map(action => textOf("message" in action ? action.message : null));
+    assert.deepEqual(sent.flatMap(text => text.match(/<@&\d+>/g) ?? []), [`<@&${IDS.roleC}>`]);
+    // The ended post keeps no ping line.
+    assert.doesNotMatch(textOf("message" in postEdit ? postEdit.message : null), /<@&400000000000000003>/);
+  } finally { rig.close(); }
+});
+
+test("a reroll with nobody else who can win: the winner stays, said plainly; unknown skip reasons get a plain line", { skip, timeout: 120_000 }, async () => {
+  // A rule of camel-builder's own in `eligible`: Ada (the owner) can't win, with a reason log.ts doesn't know.
+  const noOwner: Array<[string, string, string]> = [["rules.ts", "  if (!member) return { status: \"skipped\", reason: \"left\", joined_at: null };", `  if (!member) return { status: "skipped", reason: "left", joined_at: null };\n  if (user === "${IDS.ada}") return { status: "skipped", reason: "owner", joined_at: member.joinedAt };`]];
+  const rig = await TemplateRig.start(await files([], noOwner), pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const { post } = await start(rig);
+    for (const user of [bo, { id: IDS.ada, name: "Ada" }]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
+    // Ada's entry counts only for the reroll (after the end at the first draw, then moved back): Bo wins the end.
+    rig.exec("update giveaways_entries set entered_at = entered_at + ? where user_id = ?", DAY, IDS.ada);
+    await rig.command("giveaway end");
+    rig.exec("update giveaways_entries set entered_at = entered_at - ? where user_id = ?", 2 * DAY, IDS.ada);
+    assert.deepEqual(winners(rig).map(w => [w.user_id, w.status]), [[IDS.bo, "won"]]);
+    // Rerolling Bo: Ada is all that's left and can't win, so Bo keeps it, on the post and in the reply.
+    const reroll = await rig.command("giveaway reroll", { member: IDS.bo });
+    assert.match(said(reroll), /^Nobody else who entered could win, so Bo keeps the prize\.$/m);
+    assert.match(sentText(reroll), /🔁 Ada redrew giveaway #1\. Nobody else who entered could win, so Bo keeps the prize\./);
+    assert.match(sentText(reroll), /Skipped Ada, who couldn't win this one\./);
+    assert.deepEqual(winners(rig).map(w => [w.user_id, w.status]), [[IDS.bo, "won"], [IDS.ada, "skipped"]]);
+    assert.match(textOf(edits(reroll).find(edit => edit.type === "edit" && edit.messageId === post)!.message), /🏆 Won by <@300000000000000002>\./);
+    assert.equal(sends(reroll).filter(send => send.type === "send" && send.channel === IDS.general).length, 0, "no announcement");
+    // Too new to be here (Time in the server raised since they joined) has its own line.
+    const second = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:2", { messageId: second.post, user: cy }));
+    setGiveaways(rig, { logChannel: IDS.levels, memberAge: 60 * DAY });
+    assert.match(sentText(await rig.command("giveaway end", { giveaway: 2 })), /Skipped Cy, who joined the server too recently\./);
+  } finally { rig.close(); }
+});
+
+test("copy names commands as they're typed: /end alone, /giveaway end beside another module", { skip, timeout: 180_000 }, async () => {
+  for (const [also, prefix] of [[[], "/"], [["leveling"], "/giveaway "]] as const) {
+    const rig = await TemplateRig.start(await files([...also]), pool);
+    try {
+      assert.match(said(await rig.command("giveaway list")), new RegExp(`^No giveaways are running\\. Staff start one with ${prefix}start\\.$`, "m"));
+      const { post } = await start(rig);
+      assert.match(said(await rig.command("giveaway reroll", { giveaway: 1 })), new RegExp(`End it first with ${prefix}end\\.$`, "m"));
+      ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+      await rig.command("giveaway end");
+      assert.match(said(await rig.command("giveaway cancel", { giveaway: 1 })), new RegExp(`To change a winner, use ${prefix}reroll\\.$`, "m"));
+    } finally { rig.close(); }
+  }
+});
+
+test("the README's recipes as camel-builder would follow them: Manage Server only, and extra entries per role", { skip, timeout: 180_000 }, async () => {
+  // Only Manage Server: `requires` on all four staff commands, and the one isStaff line dropped.
+  const required: Array<[string, string, string]> = ["Start a giveaway", "End a giveaway now and draw", "Draw a new winner in place of one", "Stop a giveaway with no winners"]
+    .map(what => ["index.ts", `description: "Staff: ${what}", ephemeral: true,`, `description: "${what}", ephemeral: true, requires: ["manageServer"],`]);
+  required.push(["index.ts", "    if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));\n", ""]);
+  const made = await files([], required);
+  const checked = await checkBot(made, { pool });
+  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  const rig = await TemplateRig.start(made, pool);
+  try {
+    for (const name of ["start", "end", "reroll", "cancel"]) {
+      assert.equal((await rig.command(`giveaway ${name}`, { prize: "x", duration: "1d" }, { user: bo })).outcome.reason, "refused", name);
+    }
+    assert.match(said(await rig.command("giveaway start", { prize: "x", duration: "1d" }, { user: bo, permissions: ["manageServer"] })), /Posted giveaway #1/);
+  } finally { rig.close(); }
+
+  // Extra entries per role: the map, read in ticketsFor and in needsMember (so a Join reads the member).
+  const perRole: Array<[string, string, string]> = [
+    ["config.ts", `export const PRIZE_TYPE = "prize";`, `export const PRIZE_TYPE = "prize";\nexport const EXTRA_BY_ROLE: Readonly<Record<string, number>> = { "${IDS.roleB}": 4 };`],
+    ["rules.ts", `import { TEXT } from "./config.ts";`, `import { EXTRA_BY_ROLE, TEXT } from "./config.ts";`],
+    ["rules.ts", "  return 1 + (hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0);", "  return 1 + Math.max(hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0, ...roles.map(role => EXTRA_BY_ROLE[role] ?? 0));"],
+    ["rules.ts", "s.blockedRoles.length || s.bonusRoles.length);", "s.blockedRoles.length || s.bonusRoles.length || Object.keys(EXTRA_BY_ROLE).length);"],
+  ];
+  const extra = await TemplateRig.start(await files([], perRole), pool);
+  try {
+    extra.roles.set(IDS.bo, new Set([IDS.roleB]));
+    const { post } = await start(extra);
+    assert.match(said(await extra.click("giveaways:join:1", { messageId: post, user: bo })), /You have 5 entries, thanks to your roles\./);
+  } finally { extra.close(); }
+});
+
+test("the entries file can't carry a formula; DMs Discord slowed down are tried again, not called closed", { skip, timeout: 120_000 }, async () => {
+  assert.equal(csvCell("=HYPERLINK(\"http://x\")"), `"'=HYPERLINK(""http://x"")"`);
+  assert.deepEqual(["+1", "-2", "@here", "Ada", "a,b"].map(csvCell), ["'+1", "'-2", "'@here", "Ada", '"a,b"']);
+  const dm = await TemplateRig.start(await files([], [["config.ts", "export const GIVEAWAYS_DM: boolean = false;", "export const GIVEAWAYS_DM: boolean = true;"]]), pool);
+  try {
+    setSettings(dm, "giveaways", { logChannel: IDS.levels });
+    const { post } = await start(dm);
+    ok(await dm.click("giveaways:join:1", { messageId: post, user: bo }));
+    await dm.command("giveaway end");
+    dm.refusals.set("dm", "Discord POST /users/@me/channels failed: 503 Service Unavailable");
+    const runs = await fireUntil(dm, () => dm.query<{ tries: number }>("select tries from core_queue where module = 'giveaways'").length === 0 || dm.runs.length > 40);
+    assert.ok(!runs.some(run => /Couldn't DM/.test(sentText(run))), "not called closed");
+    dm.refusals.set("dm", "Discord POST /users/@me/channels failed: 403 (50007) Cannot send messages to this user");
+    dm.exec("update core_queue set not_before = 0");
+    const closed = await fireUntil(dm, () => dm.query("select * from core_queue where module = 'giveaways'").length === 0);
+    assert.match(textOf(closed.flatMap(sends).map(send => send.message)), /Couldn't DM Bo\. Their DMs are closed\./);
+  } finally { dm.close(); }
+});
+
+test("tidying and switches: an edit refused backs off; the daily sweep keeps numbers going; ROLE_PINGS off pings nobody", { skip, timeout: 180_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const { post } = await start(rig);
+    rig.refusals.set(`edit:${post}`, "Discord PATCH /channels/1/messages/2 failed: 403 (50013) Missing Permissions");
+    const before = Number(giveaway(rig).shown_at);
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    assert.ok(Number(giveaway(rig).shown_at) > before - 1 && Number(giveaway(rig).shown_entries) === 0, "shown_at moved, the count not");
+    const cyJoin = await rig.click("giveaways:join:1", { messageId: post, user: cy });
+    assert.equal(edits(cyJoin).length, 0, "the next Join waits for the refresh");
+    rig.refusals.delete(`edit:${post}`);
+    await rig.command("giveaway end");
+    await start(rig);
+    // A year on: the daily sweep deletes both, but keeps the newest, so the next is #3, not #1 again.
+    rig.exec("update giveaways_giveaways set status = 'ended', ends_at = ?", Date.now() - 400 * DAY);
+    ok((await rig.schedule("core:sweep"))!);
+    assert.deepEqual(rig.query("select number from giveaways_giveaways"), [{ number: 2 }]);
+    assert.deepEqual(rig.query("select * from giveaways_entries"), []);
+    assert.deepEqual(rig.query("select * from giveaways_winners"), []);
+    assert.match(said(await rig.command("giveaway start", { prize: "x", duration: "1d" })), /Posted giveaway #3/);
+  } finally { rig.close(); }
+  const off = await TemplateRig.start(await files([], [["config.ts", "export const ROLE_PINGS: boolean = true;", "export const ROLE_PINGS: boolean = false;"]]), pool);
+  try {
+    assert.equal(off.version.manifest.mentionRoles, undefined);
+    setGiveaways(off, { pingRole: IDS.roleC });
+    const { run } = await start(off);
+    assert.doesNotMatch(textOf(sends(run)[0]!.message), /<@&/);
+    assert.doesNotMatch(said(run), /To ping a role/);
+  } finally { off.close(); }
 });

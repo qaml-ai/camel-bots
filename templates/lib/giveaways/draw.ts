@@ -39,17 +39,20 @@ export interface Pool<P> { tickets(): Promise<number>; pick(x: number): Promise<
  * Draw until `need` have won, going on from where an earlier run stopped: `saved` people drawn so far in this round,
  * `won` of them winners. One random number per person drawn, so a resumed round skips `saved` of them first and then
  * picks exactly what an uncut run would. `decide` checks and saves each person drawn (true: they won), and takes
- * them out of the pool; `stop` says the run must stop now (time is short). True when the round is drawn (enough won,
- * or nobody is left), false when it stopped.
+ * them out of the pool; null when it couldn't decide (Discord said wait): nothing is saved and the run stops, so the
+ * next run draws the same person again. `stop` says the run must stop now (time is short). True when the round is
+ * drawn (enough won, or nobody is left), false when it stopped.
  */
-export async function drawPeople<P>(random: () => number, saved: number, won: number, need: number, pool: Pool<P>, decide: (person: P) => Promise<boolean>, stop: () => boolean): Promise<boolean> {
+export async function drawPeople<P>(random: () => number, saved: number, won: number, need: number, pool: Pool<P>, decide: (person: P) => Promise<boolean | null>, stop: () => boolean): Promise<boolean> {
   for (let skip = 0; skip < saved; skip++) random();
   for (let wins = won; wins < need;) {
     if (stop()) return false;
     const tickets = await pool.tickets();
     const person = tickets > 0 ? await pool.pick(Math.floor(random() * tickets)) : null;
     if (!person) return true;
-    if (await decide(person)) wins++;
+    const decided = await decide(person);
+    if (decided === null) return false;
+    if (decided) wins++;
   }
   return true;
 }

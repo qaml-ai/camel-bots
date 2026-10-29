@@ -3,7 +3,7 @@
 // before anything else; with tickets in the bot it then opens a prize ticket through tickets' own seam (`tickets:open`,
 // tickets.md 5.9), never its files. Every claim tells the host, in the staff log or else the giveaway's channel.
 import type { Ctx, InteractionEvent } from "camel-bots";
-import { channelMention, errorText, escapeMarkdown, privately, userMention, type Job } from "../core/index.ts";
+import { channelMention, escapeMarkdown, isBusy, privately, userMention, type Job } from "../core/index.ts";
 import { AUTO_REDRAWS, LOG, PRIZE_TYPE, RETRY_MS, TEXT } from "./config.ts";
 import type { GiveawaysCore } from "./settings.ts";
 import { getGiveaway, markClaimed, poolTickets, winnersOf, type Giveaway, type Winner } from "./store.ts";
@@ -81,8 +81,9 @@ export async function dmJob(job: Job, ctx: Ctx, core: GiveawaysCore): Promise<vo
   try {
     await ctx.discord.dm(user, { content: [TEXT.dmWon(escapeMarkdown(g.prize), escapeMarkdown(server)), how.text, TEXT.dmLink(postLink(g))].join("\n"), components: how.row ? [how.row] : [] });
   } catch (error) {
-    // A cap reached: the queue tries again. Closed DMs: the staff log says so (the announcement pinged them anyway).
-    if (/slow down|rate.?limit/i.test(errorText(error))) throw error;
+    // Discord or camel said wait (a cap, a 5xx): the queue tries again. Closed DMs: the staff log says so (the
+    // announcement pinged them anyway).
+    if (isBusy(error)) throw error;
     await staffLog(core, job.guild, s, [LOG.dmClosed(escapeMarkdown(name))]);
   }
 }

@@ -1,8 +1,8 @@
 // Who may enter, and who may win: the same rules at Join (checkJoin) and again for each person drawn (eligible), plus
 // the entries each person gets (ticketsFor). Account age is free (read from the user id); the other rules read the
 // member once (fetchMember needs no manifest flag), and only when a rule or extra entries need it.
-import type { GuildMember } from "camel-bots";
-import { errorText, hasAnyRole, roleMention } from "../core/index.ts";
+import type { Ctx, GuildMember } from "camel-bots";
+import { errorText, hasAnyRole, isBusy, roleMention } from "../core/index.ts";
 import { TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import type { Giveaway } from "./store.ts";
@@ -14,12 +14,17 @@ export const accountMadeAt = (user: string) => Number(BigInt(user) >> 22n) + 1_4
 /** A rule someone's member doesn't meet: a role that can't enter, the giveaway's role missing, too new here, too low a level. */
 type Failed = "blocked" | "role" | "new" | "level";
 
-/** Their entries: 1, plus the Extra entries setting with any of the extra-entry roles. Change per-role amounts here. */
+/**
+ * Their entries: 1, plus the Extra entries setting with any of the extra-entry roles. For amounts per role, change this,
+ * `needsMember` below (so a Join reads the member when only your roles give extras) and the post's Extra entries line
+ * (`runningPost` in views.ts).
+ */
 export function ticketsFor(roles: readonly string[], s: GiveawaySettings): number {
   return 1 + (hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0);
 }
 
-const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);
+/** Whether a Join must read the member (a rule or extra entries need their roles or join date). */
+const needsMember =(g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);
 
 /** Their level through leveling's registry (no XP yet is level 0). */
 async function levelOf(core: GiveawaysCore, guild: string, user: string): Promise<number> {
@@ -61,14 +66,17 @@ export interface Outcome { status: "won" | "skipped"; reason: string; joined_at:
 
 /**
  * A person drawn, checked again: left the server, now blocked, the giveaway's role gone, too new or too low a level
- * means skipped. A Discord error reading them keeps them ("unchecked"): nobody is skipped over the bot's own failure.
- * Account age was checked when they joined and doesn't change. Change who may win (no repeat winners, no staff) here.
+ * means skipped. "busy" when Discord or camel said wait (a rate cap): nothing is decided, and the draw goes on later.
+ * Any other error reading them keeps them ("unchecked"): nobody is skipped over the bot's own failure. Account age was
+ * checked when they joined and doesn't change. Change who may win here (no staff: `core.isStaff`; no repeat winners:
+ * a query of `giveaways_winners` with `ctx`), with a reason of your own (log.ts's skipLine words it).
  */
-export async function eligible(core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, user: string): Promise<Outcome> {
+export async function eligible(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, user: string): Promise<Outcome | "busy"> {
   let member: GuildMember | null;
   try {
     member = await core.member(g.guild_id, user);
   } catch (error) {
+    if (isBusy(error)) return "busy";
     core.log(`couldn't read ${user} at giveaway #${g.number}'s draw, kept: ${errorText(error)}`);
     return { status: "won", reason: "unchecked", joined_at: null };
   }

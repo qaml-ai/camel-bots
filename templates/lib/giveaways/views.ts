@@ -26,7 +26,7 @@ const button = (customId: string, look: { label: string; emoji?: string }, style
 /** The current winners: those who won and kept it (claimed or not). */
 export const current = (winners: readonly Winner[]) => winners.filter(w => w.status === "won" || w.status === "claimed");
 
-/** The ping role's mention above the card (it pings only in the first send: edits don't ping). */
+/** The ping role's mention above the running post (it pings only in the first send: edits don't ping). */
 function withPing(g: Giveaway, message: LayoutMessage): LayoutMessage {
   return g.ping_role ? { ...message, layout: [{ type: "text", content: roleMention(g.ping_role) }, ...message.layout] } : message;
 }
@@ -61,9 +61,9 @@ export const hasRoleLines = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role
 /** The ended post: when, the current winners (after a redraw, the new ones), a late note, and Results. */
 export function endedPost(g: Giveaway, winners: readonly Winner[]): LayoutMessage {
   const won = current(winners).map(w => userMention(w.user_id));
-  const at = g.ended_at ?? g.ends_at;
-  const when = g.ended_by ? TEXT.endedEarly(escapeMarkdown(g.ended_by), at, g.entries) : TEXT.endedAt(at, g.entries);
-  return withPing(g, card({
+  // When entries closed: the end time, or the moment staff ended it early.
+  const when = g.ended_by ? TEXT.endedEarly(escapeMarkdown(g.ended_by), g.ends_at, g.entries) : TEXT.endedAt(g.ends_at, g.entries);
+  return card({
     color: COLORS.good,
     text: [
       heading(g),
@@ -72,7 +72,7 @@ export function endedPost(g: Giveaway, winners: readonly Winner[]): LayoutMessag
     ],
     rows: [button(`giveaways:results:${g.number}`, BUTTONS.results, "secondary")],
     footer: TEXT.footer(g.number),
-  }));
+  });
 }
 
 export function cancelledPost(g: Giveaway): LayoutMessage {
@@ -132,13 +132,14 @@ export function resultsCard(g: Giveaway, winners: readonly Winner[], mine: numbe
   return card({ title: TEXT.resultsTitle(g.number), text: lines.filter(Boolean).join("\n"), ephemeral: true });
 }
 
-export function listCard(running: readonly Giveaway[], ended: readonly Giveaway[], names: ReadonlyArray<{ number: number; name: string }>): LayoutMessage {
-  if (!running.length && !ended.length) return card({ title: TEXT.listTitle, text: TEXT.listEmpty, ephemeral: true });
+/** `start`: the start command as people type it (core.command), for the empty list's hint. */
+export function listCard(running: readonly Giveaway[], ended: readonly Giveaway[], names: ReadonlyArray<{ number: number; name: string }>, start: string): LayoutMessage {
+  if (!running.length && !ended.length) return card({ title: TEXT.listTitle, text: TEXT.listEmpty(start), ephemeral: true });
   const runningLines = running.map(g => TEXT.listRunning(g.number, prizeOf(g), channelMention(g.channel_id), g.ends_at, g.entries, postLink(g)));
   const endedLines = ended.map(g => TEXT.listEnded(g.number, prizeOf(g), names.filter(w => w.number === g.number).map(w => escapeMarkdown(w.name)), postLink(g)));
   return card({
     title: TEXT.listTitle, ephemeral: true,
-    text: [runningLines.length ? runningLines.join("\n") : TEXT.listEmpty, endedLines.length ? [TEXT.listEndedHeading, ...endedLines].join("\n") : ""],
+    text: [runningLines.length ? runningLines.join("\n") : TEXT.listEmpty(start), endedLines.length ? [TEXT.listEndedHeading, ...endedLines].join("\n") : ""],
   });
 }
 

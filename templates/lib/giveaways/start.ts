@@ -3,7 +3,7 @@
 // timestamp, which shows in the staff member's own zone, so a mistake shows before anyone enters.
 import type { CommandEvent, Ctx } from "camel-bots";
 import { channelMention, escapeMarkdown, fitText, privately } from "../core/index.ts";
-import { LEVEL_RULE, LOG, MAX_ABOUT, MAX_DURATION, MAX_LEVEL, MAX_PRIZE, MAX_RUNNING, MAX_WINNERS, MIN_DURATION, TEXT } from "./config.ts";
+import { LEVEL_RULE, LOG, ROLE_PINGS, MAX_ABOUT, MAX_DURATION, MAX_LEVEL, MAX_PRIZE, MAX_RUNNING, MAX_WINNERS, MIN_DURATION, TEXT } from "./config.ts";
 import type { GiveawaysCore } from "./settings.ts";
 import { insertGiveaway, numbers, type Giveaway } from "./store.ts";
 import { newSeed } from "./draw.ts";
@@ -14,10 +14,16 @@ import { hasRoleLines, lengthWords, runningPost, startedReply } from "./views.ts
 
 /** When a typed `duration` ends ("3d", "2h", a date and time), or the sentence that says why it can't. */
 export function readEnd(typed: string, now: number, zone: string): { at: number } | { refused: string } {
-  // A bare number could be minutes or days: ask for the unit.
+  // A bare number could be minutes or days (the parser would read it as a clock time): ask for the unit.
   if (/^\d+(\.\d+)?$/.test(typed)) return { refused: TEXT.bareNumber };
   const when = readWhen(typed, now, zone);
-  if ("error" in when || when.repeat) return { refused: TEXT.unreadable(fitText(typed, 100)) };
+  if ("error" in when) {
+    if (when.error === "past") return { refused: TEXT.passed };
+    if (when.error === "far") return { refused: TEXT.tooLong(lengthWords(MAX_DURATION)) };
+    // "Write the month as a word…": the parser's own words say how to fix it.
+    return { refused: when.error === "month" ? when.text : TEXT.unreadable(fitText(typed, 100)) };
+  }
+  if (when.repeat) return { refused: TEXT.unreadable(fitText(typed, 100)) };
   if (when.at <= now) return { refused: TEXT.passed };
   if (when.at - now < MIN_DURATION) return { refused: TEXT.tooShort(lengthWords(MIN_DURATION)) };
   if (when.at - now > MAX_DURATION) return { refused: TEXT.tooLong(lengthWords(MAX_DURATION)) };
@@ -56,7 +62,7 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
   const channel = option("channel") || s.channel || event.channel;
   const g: Giveaway = {
     guild_id: guild, number: count.next, channel_id: channel, message_id: "", host_id: event.user.id, host_name: event.user.name,
-    prize: options.prize, about: options.about, winners: options.winners, role_id: options.role, level: options.level ?? 0, ping_role: s.pingRole,
+    prize: options.prize, about: options.about, winners: options.winners, role_id: options.role, level: options.level ?? 0, ping_role: ROLE_PINGS ? s.pingRole : null,
     status: "running", starts_at: now, ends_at: end.at, ended_at: null, ended_by: "", late_ms: 0, entries: 0, tickets: 0,
     shown_entries: 0, shown_at: now, seed: newSeed(), round: 0, step: "", tries: 0, redraws: 0, round_by: "",
   };
@@ -69,5 +75,5 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
   await core.timers.set({ guild, kind: "end", key: String(g.number), when: new Date(g.ends_at) });
   if (hasRoleLines(g, s)) await editPost(ctx, core, g, runningPost(g, s));
   await staffLog(core, guild, s, [LOG.started(escapeMarkdown(event.user.name), g.number, channelMention(channel), escapeMarkdown(g.prize), g.winners, g.ends_at)]);
-  await ctx.reply(startedReply(g, g.number === 1 && !s.pingRole));
+  await ctx.reply(startedReply(g, ROLE_PINGS && g.number === 1 && !s.pingRole));
 }

@@ -14,19 +14,26 @@ the tickets module), a role ping and a staff log come with it. The spec is docs/
   else by one `refresh` timer at most every 10 seconds.
 - **The end** (`finish.ts`, `runRound`): every draw is a round (1 is the end; a reroll or an unclaimed prize starts
   the next), run in saved steps: draw, post, commit, announce, log. Each run sets its retry first (the `end` timer, 2
-  minutes on), stops early when the event is short of time (and goes on 2 s later), and after 5 failed runs stops and
-  shows `Giveaway #n couldn't finish…` in /settings (`giveaway end n` tries again). The draw is seeded (`draw.ts`),
-  so a run that has to be redone names the same winners. Entries made after the end time never count; a late draw
-  says so on the post.
+  minutes on), stops early when the event is short of time (and goes on 2 s later) or Discord says wait while it reads
+  someone drawn (30 s later, nothing decided for them), and after 5 failed runs stops and shows `Giveaway #n couldn't
+  finish…` in /settings (`/end giveaway:n` tries again). The draw is seeded (`draw.ts`), so a run that has to be
+  redone names the same winners. Entries made after the end time never count; a late draw says so on the post.
 - **The draw** is weighted by entries, nobody twice, and each person drawn is checked again (left the server, lost
   the role, now blocked, too new, below the level): skipped ones are kept, so they're never drawn again and Results
-  counts them. A Discord error reading someone keeps them, and the log says so.
+  counts them. After 50 skips in one round it stops (a deleted role would skip everyone). Another Discord error
+  reading someone keeps them, and the log says so. A reroll that finds nobody else who can win leaves the old winner.
 - **Claims** (`claim.ts`): with a claim window, winners press Claim in time or a new winner is drawn, 3 times at
   most. With tickets in the bot, the button opens a prize ticket through `tickets:open` (type `prize`).
-- **Ping a role** (setting): the start's post pings that role, as its first line. The bot can only ping roles the
-  server lets anyone mention (manifest `mentionRoles`), and the Giveaways page of /settings says so when it can't
-  tell or the role isn't mentionable. Since `mentionRoles` holds for the whole bot, the post's first send leaves the
-  rules' role mentions out, and an edit (which never pings) adds them.
+- **Ping a role** (setting, with `ROLE_PINGS` in `config.ts`): the start's post pings that role, as its first line. The
+  bot can only ping roles the server lets anyone mention (manifest `mentionRoles`), and the Giveaways page of
+  /settings says so when it can't tell or the role isn't mentionable. Since `mentionRoles` holds for the whole bot,
+  every other message names roles in words (the staff log says "the giveaway's role"), and the post's first send
+  leaves the rules' role mentions out: an edit, which never pings, adds them.
+- **Copy that names a command** uses `core.command(...)`, so it reads `/end` in a bot of giveaways alone and
+  `/giveaway end` once the bot has more.
+- **Tidying**: each giveaway's entries go 30 days after its end (its `purge` timer, which ends rerolls). The daily
+  sweep (`sweep` in index.ts) catches entries a lost purge left, and deletes giveaways and draws a year old, keeping
+  each server's newest so numbers never start over.
 
 ## Commands (group `giveaway`, all private)
 
@@ -53,27 +60,25 @@ can't enter, Roles with extra entries and how many (1), Time to claim a prize (0
 | The words: the post, the replies, the announcement, the log | `TEXT` and `LOG` in `config.ts` (servers change the Winner message in /settings) |
 | The look of the post, the announcement, Results, the list | `views.ts` |
 | The Join button's label and emoji | `BUTTONS` in `config.ts` |
-| Only Manage Server can start | `COMMANDS` in `index.ts`: add `requires: ["manageServer"]` to `start` (and the others), and drop the `core.isStaff` check in `command` |
+| Only Manage Server can run giveaways | `COMMANDS` in `index.ts`: add `requires: ["manageServer"]` to all four staff commands (`start`, `end`, `reroll` and `cancel`), then drop the `core.isStaff` line in `command`, which guards all four at once. Their descriptions can lose "Staff:" (Discord hides them from members) |
 | DM the winners | `GIVEAWAYS_DM = true` in `config.ts` (adds `messages: true`, so servers are asked for Manage Messages) |
 | Give winners a role, coins or an item | `onWin` in `prizes.ts` (it says how). A role needs `roles: true` in the manifest and the bot's role above it |
 | Entries that cost coins | `joinClick` in `enter.ts`, before `addEntry`: emit `economy:charge` and enter only on `ok` |
 | A prize ticket for every winner, without pressing | `onWin` in `prizes.ts`: emit `tickets:open` as `claim.ts` does, with `answer: false` |
 | A level to enter | `LEVEL_RULE = true` in `config.ts` (needs leveling in the bot) |
-| Different extra entries per role | `ticketsFor` in `rules.ts`, with a map of role to extra in `config.ts` |
-| Who may win (no repeat winners, no staff) | `eligible` in `rules.ts` |
-| Ping a role when one starts | The Ping a role setting. The role must let anyone mention it |
+| Different extra entries per role | A map of role to extra in `config.ts`, read in `ticketsFor` in `rules.ts`. Also add the map's roles to `needsMember` there (or a Join won't read the member when only they give extras), and show them in the post's Extra entries line (`runningPost` in `views.ts`) |
+| Who may win (no repeat winners, no staff) | `eligible` in `rules.ts`: it has `ctx` (query `giveaways_winners` for recent wins) and `core` (`core.isStaff(guild, user, member.roles)`). Return `{ status: "skipped", reason: "<yours>" }`; the staff log gives an unknown reason a plain line (`skipLine` in `log.ts`) |
+| Ping a role when one starts | The Ping a role setting. The role must let anyone mention it. `ROLE_PINGS = false` in `config.ts` takes it away |
 | Extend a giveaway or fix its prize | A new `edit` command reusing `readEnd` in `start.ts`; setting the `end` timer again moves it |
-| Limits (winners, how long, how many at once, the refresh, redraws, tries) | The constants at the top of `config.ts` |
+| Limits (winners, how long, how many at once, the refresh, redraws, tries, skips) | The constants at the top of `config.ts` |
 
 ## Typed times
 
-`start`'s `duration` is read by `readWhen` in `when.ts`: a stand-in that reads lengths of time only ("30m", "2h",
-"3d", "1h 30m", "1 hour", "in 2 days"). Core's typed-time parser (`lib/core/when.ts`, events.md §8.2) has the same
-shape and adds dates and times in the server's zone ("2026-12-01 18:00"). **To switch** once it exists, make
-`when.ts` re-export it as `readWhen` (`export { <its name> as readWhen } from "../core/when.ts";`, or a one-line
-wrapper if its arguments come in another order). `readEnd` in `start.ts` uses only `at`, refuses a repeat, and shows
-its own sentences, so nothing else changes. The date test in tests/templates-giveaways.test.ts runs once core's
-`when.ts` is there.
+`start`'s `duration` is read by core's typed-time parser (`parseWhen` in `lib/core/when.ts`, re-exported as
+`readWhen` by `when.ts`) in the server's time zone: "30m", "2h", "3d", "1h 30m", "in 2 days", "tomorrow 6pm",
+"fri 8pm", "2026-12-01 18:00". `readEnd` in `start.ts` turns what it answers into giveaways' words: a bare number asks
+for a unit, a time that passed or one too far ahead gets its sentence, a month written as a number gets the parser's
+own advice, a repeat ("every day") and anything else unreadable get "I can't read …". Change those there.
 
 ## For other modules
 

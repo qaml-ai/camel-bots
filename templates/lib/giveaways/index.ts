@@ -3,9 +3,9 @@
 // costs this module nothing. README.md says what to change where.
 import type { Command } from "camel-bots";
 import { defineModule, idParts, privately, roleMention } from "../core/index.ts";
-import { GIVEAWAYS_DM, LEVEL_RULE, TEXT } from "./config.ts";
+import { ENTRIES_KEPT_MS, GIVEAWAYS_DM, LEVEL_RULE, RECORDS_KEPT_MS, ROLE_PINGS, TEXT } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, numbers } from "./store.ts";
+import { MIGRATIONS, numbers, sweepOld } from "./store.ts";
 import { startCommand } from "./start.ts";
 import { joinClick, leaveClick, listCommand, refreshTimer, resultsClick } from "./enter.ts";
 import { askCancel, cancelCommand, confirmCancel, endCommand, purgeTimer, rerollCommand, runRound } from "./finish.ts";
@@ -43,10 +43,11 @@ export default defineModule({
   settings: SETTINGS,
   staff: true,
   timezone: true,
-  // `mentionRoles`: the start pings the Ping a role setting's role (only roles the server lets anyone mention). It holds
-  // for the whole bot, so public sends keep other role mentions out of first sends (views.ts, runningPost).
-  // GIVEAWAYS_DM adds `messages` (servers are asked for Manage Messages).
-  manifest: { mentionRoles: true, ...(GIVEAWAYS_DM ? { messages: true } : {}), commands: COMMANDS },
+  // ROLE_PINGS adds `mentionRoles`: the start pings the Ping a role setting's role (only roles the server lets anyone
+  // mention). It holds for the whole bot, so sends name other roles in words, and the post's first send leaves its
+  // rules' role mentions out (views.ts, runningPost). GIVEAWAYS_DM adds `messages` (servers are asked for Manage Messages).
+  manifest: { ...(ROLE_PINGS ? { mentionRoles: true } : {}), ...(GIVEAWAYS_DM ? { messages: true } : {}), commands: COMMANDS },
+  hidden: () => (ROLE_PINGS ? [] : ["pingRole"]),
 
   async command(event, ctx, core) {
     const guild = event.guild;
@@ -56,7 +57,7 @@ export default defineModule({
     if (event.name === "start") return startCommand(event, ctx, core, guild);
     if (event.name === "end") return endCommand(event, ctx, core, guild);
     if (event.name === "reroll") return rerollCommand(event, ctx, core, guild);
-    if (event.name === "cancel") return cancelCommand(event, ctx, guild);
+    if (event.name === "cancel") return cancelCommand(event, ctx, core, guild);
   },
 
   async interaction(event, ctx, core) {
@@ -70,7 +71,7 @@ export default defineModule({
     if (action === "results") return resultsClick(event, ctx, guild, number);
     if (action === "claim") return claimClick(event, ctx, core, guild, number);
     // Cancel it and Cancel giveaway sit only on private replies to a staff command, which only that staff member sees.
-    if (action === "ask-cancel") return askCancel(ctx, guild, number);
+    if (action === "ask-cancel") return askCancel(ctx, core, guild, number);
     if (action === "cancel") return confirmCancel(event, ctx, core, guild, number);
   },
 
@@ -80,6 +81,12 @@ export default defineModule({
     else if (timer.kind === "refresh") await refreshTimer(ctx, core, timer.guild, number);
     else if (timer.kind === "claim") await claimTimer(ctx, core, timer.guild, number, round ?? 1, timer.due);
     else if (timer.kind === "purge") await purgeTimer(ctx, timer.guild, number);
+  },
+
+  // Daily, across servers: entries a lost purge left, and year-old giveaways and draws (each server's newest kept).
+  async sweep(sweep, ctx) {
+    const now = Date.now();
+    if (sweep.daily) await sweepOld(ctx, now - ENTRIES_KEPT_MS, now - RECORDS_KEPT_MS);
   },
 
   async job(job, ctx, core) {

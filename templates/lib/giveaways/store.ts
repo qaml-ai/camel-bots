@@ -139,14 +139,24 @@ export async function dropEntriesAndDraws(ctx: Ctx, g: Ref): Promise<void> {
   await ctx.sql.exec("delete from giveaways_winners where guild_id = ? and number = ?", g.guild_id, g.number);
 }
 
+/** The purge timer: this giveaway's entries, 30 days after its end. */
+export async function purgeEntries(ctx: Ctx, g: Ref): Promise<void> {
+  await ctx.sql.exec("delete from giveaways_entries where guild_id = ? and number = ?", g.guild_id, g.number);
+}
+
 /**
- * The purge: this giveaway's entries, any of the server's from giveaways that ended before `entriesBefore` (a lost
- * purge repaired), and the server's giveaways and draws that ended before `recordsBefore`.
+ * The daily sweep, across servers: entries of giveaways that ended before `entriesBefore` (a lost purge repaired), and
+ * draws and giveaways that ended before `recordsBefore`, each server's newest giveaway kept so numbers never start over.
  */
-export async function purge(ctx: Ctx, guild: string, number: number, entriesBefore: number, recordsBefore: number): Promise<void> {
-  await ctx.sql.exec("delete from giveaways_entries where guild_id = ? and (number = ? or number in (select number from giveaways_giveaways where guild_id = ? and status <> 'running' and ends_at < ?))", guild, number, guild, entriesBefore);
-  await ctx.sql.exec("delete from giveaways_winners where guild_id = ? and number in (select number from giveaways_giveaways where guild_id = ? and status <> 'running' and ends_at < ?)", guild, guild, recordsBefore);
-  await ctx.sql.exec("delete from giveaways_giveaways where guild_id = ? and status <> 'running' and ends_at < ?", guild, recordsBefore);
+export async function sweepOld(ctx: Ctx, entriesBefore: number, recordsBefore: number): Promise<void> {
+  await ctx.sql.exec("delete from giveaways_entries where exists (select 1 from giveaways_giveaways g where g.guild_id = giveaways_entries.guild_id and g.number = giveaways_entries.number and g.status <> 'running' and g.ends_at < ?)", entriesBefore);
+  await ctx.sql.exec("delete from giveaways_winners where exists (select 1 from giveaways_giveaways g where g.guild_id = giveaways_winners.guild_id and g.number = giveaways_winners.number and g.status <> 'running' and g.ends_at < ?)", recordsBefore);
+  await ctx.sql.exec("delete from giveaways_giveaways where status <> 'running' and ends_at < ? and number < (select max(number) from giveaways_giveaways m where m.guild_id = giveaways_giveaways.guild_id)", recordsBefore);
+}
+
+/** A reroll that found nobody: the winners it was to replace get back what they had (won, or claimed). */
+export async function restoreWinners(ctx: Ctx, g: Ref, round: number): Promise<void> {
+  await ctx.sql.exec("update giveaways_winners set status = case when claimed_at is null then 'won' else 'claimed' end where guild_id = ? and number = ? and out_round = ? and status = 'replaced'", g.guild_id, g.number, round);
 }
 
 /** Running giveaways, soonest end first, and ones that ended since `since`, newest first, with their winners' names. */
