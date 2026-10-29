@@ -13,6 +13,8 @@ export const PICTURES: boolean = true;
 export const WEB: boolean = true;
 /** It answers other camel bots that talk to it (one bot per character, chatting together). Camel stops chains at 3. */
 export const HEAR_BOTS: boolean = false;
+/** Once a server picks chat channels, it hears nothing elsewhere there: no answers, names or join-ins (DMs still work). */
+export const ONLY_CHAT_CHANNELS: boolean = false;
 /** With welcome in the bot: it adds one line in its voice under each welcome card (welcome:welcomed). */
 export const WELCOMES: boolean = false;
 

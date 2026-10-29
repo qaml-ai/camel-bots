@@ -110,7 +110,8 @@ export default defineModule({
   on: {
     // voice-character saves and forgets notes about the person who asked, with these rules (memory.ts).
     "character:remember": (data, ctx, core) => saveNote(ctx, core, data.guild, data.user, data.name, data.text),
-    "character:forget": (data, ctx) => forgetNotes(ctx, data.guild, data.user, data.contains),
+    // No `contains`: all of theirs here. A blank one forgets nothing.
+    "character:forget": (data, ctx) => (data.contains !== undefined && !data.contains.trim() ? 0 : forgetNotes(ctx, data.guild, data.user, data.contains)),
     // With WELCOMES: one line in its voice under welcome's card (never during a raid).
     "welcome:welcomed": async (data, ctx, core) => {
       if (!WELCOMES || (await core.raid.get(data.guild))) return;

@@ -1,29 +1,37 @@
 // Sending turns, one at a time per conversation. While a turn runs (`busy_turn`), what comes for it waits in
-// character_pending; when the turn's `agent` event comes, everything that waited goes in one turn, answered together.
-// When all 4 of the bot's turns are busy, a channel's message waits too (a `drain` timer, and the next turn that ends,
-// try again; after 2 minutes it's dropped with a line), and a DM is asked to send again. Before a send, a conversation
-// over FRESH_DAYS old (or FRESH_START_TURNS turns) starts over; at 900 agents the least recently used one is reset.
+// character_pending; when the turn's `agent` event comes, everything that waited goes in one turn (the newest 20),
+// answered together. When all 4 of the bot's turns are busy, a channel's message waits too (a `drain` timer, and the
+// next turn that ends, try again; after 2 minutes it's dropped with a line), and a DM is asked to send again. Before a
+// send, a conversation over FRESH_DAYS old, past FRESH_START_TURNS turns, or with a changed persona starts over; at 900
+// agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { errorText, fillTemplate, fitText, timestamp } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
+import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, dropPending, findConvo, jsonOf, linesOf, listPending, nextMidnight, oldestWaiting, peopleRows,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, jsonOf, linesOf, listPending, oldestWaiting, peopleRows,
   recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
-import { clean, contentLine, contextLines, linesBefore, saidText, type Flags, type Heard } from "./turn.ts";
+import { clean, contentLine, contextLines, hash, linesBefore, saidText, type Flags, type Heard } from "./turn.ts";
 
 export const AGENT = "character";
 /** A turn's busy mark older than this counts as free (camel ends a turn after 90 seconds). */
 const STALE_MS = 3 * MINUTE;
+/** The most a turn answers at once: the newest of what waited. */
+const BATCH_MAX = 20;
+/** The agent's instructions, hashed: a conversation started with others starts over (a persona changed in a release). */
+const PERSONA = hash(INSTRUCTIONS);
 const REST_KEY = "character:rest";
+/** How long it rests when the AI allowance is used up, before it tries again. */
+const REST_MS = HOUR;
 
 export type Kind = "reply" | "batch" | "chime" | "starter" | "say" | "welcome";
 /** Where a turn's answer streams: as the event's reply (from an agent event, a new message in its channel), or into a channel. */
 export type Stream = true | { channel: string };
-export type Sent = { result: "sent" | "queued" | "resting" | "refused"; text?: string };
+export type Sent = { result: "sent" | "queued" | "resting" | "refused"; text?: string; until?: number };
 
 /** A conversation as a turn is sent in it, and how to say a short line there (a reply, or a post in its channel). */
 export interface Place { guild: string; convo: Convo; settings: CharacterSettings; tell(text: string): Promise<void> }
@@ -33,14 +41,17 @@ export const isBusy = (convo: Convo, now: number) => convo.busy_turn !== null &&
 /** How a line is said where there is no message to reply to: posted in the conversation's channel. */
 export const postIn = (core: CharacterCore, convo: Convo) => async (text: string) => { await core.post({ guild: convo.guild_id, channel: convo.channel_id, purpose: "chat" }, text); };
 
-// The AI allowance used up: it rests until midnight UTC (kv, read only when an AI call is about to happen).
+// The AI allowance used up: it rests an hour, then tries again (kv, read only when an AI call is about to happen).
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
   const until = await ctx.kv.get<number>(REST_KEY);
   return typeof until === "number" && until > now ? until : null;
 }
 
-export const markRest = (ctx: Ctx, now: number) => ctx.kv.set(REST_KEY, nextMidnight(now));
+export async function markRest(ctx: Ctx, now: number): Promise<number> {
+  await ctx.kv.set(REST_KEY, now + REST_MS);
+  return now + REST_MS;
+}
 
 /** A limit's line once per conversation a day (`limits_told`, written first), else 💤 at most once a minute when `react`. */
 export async function limitLine(ctx: Ctx, place: Place, what: string, text: string, react: boolean, now: number): Promise<void> {
@@ -48,11 +59,12 @@ export async function limitLine(ctx: Ctx, place: Place, what: string, text: stri
   const told = jsonOf<Record<string, string | number>>(convo.limits_told, {});
   const first = told[what] !== utcDay(now);
   const zzz = !first && react && (convo.last_react_at ?? 0) <= now - MINUTE;
+  if (!first && !zzz) return;
   if (first) convo.limits_told = JSON.stringify({ ...told, [what]: utcDay(now) });
-  if (zzz) convo.last_react_at = now;
+  else convo.last_react_at = now;
   await saveConvo(ctx, convo);
   if (first) await place.tell(text);
-  else if (zzz) await ctx.discord.react("💤");
+  else await ctx.discord.react("💤");
 }
 
 export const restLine = (ctx: Ctx, place: Place, now: number, until: number, react: boolean) =>
@@ -84,10 +96,16 @@ interface Turn {
 export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn): Promise<Sent> {
   const { guild, convo, settings } = place;
   const now = Date.now();
-  const said = [...turn.waiting.map(row => jsonOf<Heard>(row.heard, { id: null, user: null, text: "", images: [], audio: [], flags: null, at: row.at })), ...turn.fresh];
-  if (!(await decideFlags(ctx, guild, settings, said))) return sendFailed(ctx, core, place, turn, "budget", now);
+  const empty: Heard = { id: null, user: null, text: "", images: [], audio: [], flags: null, at: now };
+  const said = [...turn.waiting.map(row => jsonOf<Heard>(row.heard, empty)), ...turn.fresh].slice(-BATCH_MAX);
+  await decideFlags(ctx, guild, settings, said);
+  // What it changes in the row before the send, put back if the send fails.
+  const before = { told: convo.told, hush_until: convo.hush_until };
   // A new agent, or one too old: this turn starts the conversation over, so it is told everything again.
-  const restart = !convo.has_agent ? "new" : convo.turns >= FRESH_START_TURNS ? `${FRESH_START_TURNS} turns` : now - convo.started_at > FRESH_DAYS * DAY ? `${FRESH_DAYS} days` : "";
+  const restart = !convo.has_agent ? "new"
+    : convo.persona !== null && convo.persona !== PERSONA ? "a new persona"
+    : convo.turns >= FRESH_START_TURNS ? `${FRESH_START_TURNS} turns`
+    : now - convo.started_at > FRESH_DAYS * DAY ? `${FRESH_DAYS} days` : "";
   if (restart) convo.told = "{}";
   const speakers = [...new Map(said.flatMap(heard => (heard.user ? [[heard.user.id, heard.user] as const] : []))).values()];
   const known = turn.known ?? [];
@@ -97,14 +115,11 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const ids = new Set(said.flatMap(heard => (heard.id ? [heard.id] : [])));
   // What was said just before, where it didn't see everything (not in DMs or chat channels).
   if (guild && turn.kind === "reply" && !settings.chatChannels.includes(convo.channel_id)) lines.push(...linesBefore(convo, ids, now, true));
-  const crisis: string[] = [];
+  const crisis = crisisIn(said);
   for (const heard of said) {
     if (!heard.user || !heard.flags) continue;
     const name = clean(heard.user.name, 80);
-    if (heard.flags.crisis > DECIDE.crisis) {
-      lines.push(fillTemplate(BOT.safety, { name }));
-      crisis.push(heard.user.id);
-    }
+    if (crisis.includes(heard.user.id)) lines.push(fillTemplate(BOT.safety, { name }));
     if (guild && heard.flags.hush > DECIDE.hush) {
       lines.push(fillTemplate(BOT.hush, { name }));
       convo.hush_until = now + DAY;
@@ -131,10 +146,11 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
     }
     started = await agent.send(text, options);
   } catch (error) {
-    return sendFailed(ctx, core, place, turn, sendError(error), now, error);
+    Object.assign(convo, before);
+    return sendFailed(ctx, core, place, turn, crisis, error, now);
   }
   Object.assign(convo, {
-    busy_turn: started.turn, busy_at: now, has_agent: 1, used_at: now, turns: restart ? 1 : convo.turns + 1,
+    busy_turn: started.turn, busy_at: now, has_agent: 1, used_at: now, turns: restart ? 1 : convo.turns + 1, persona: PERSONA,
     started_at: restart ? now : convo.started_at, seen_id: [...ids].pop() ?? convo.seen_id,
     last_addressed_at: speakers.length ? now : convo.last_addressed_at,
   });
@@ -144,6 +160,9 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   return { result: "sent" };
 }
 
+/** Who in a turn may be in crisis (the check above its line). */
+const crisisIn = (said: readonly Heard[]) => [...new Set(said.filter(heard => heard.user && (heard.flags?.crisis ?? 0) > DECIDE.crisis).map(heard => heard.user!.id))];
+
 /** Why a send failed, by camel's words (its errors have no code yet: README.md, "Platform gaps"). */
 function sendError(error: unknown): "budget" | "turns" | "refused" | "failed" {
   const said = errorText(error);
@@ -152,8 +171,9 @@ function sendError(error: unknown): "budget" | "turns" | "refused" | "failed" {
   return /isn't added|can't (post|see|send)|permission|no channel to stream/i.test(said) ? "refused" : "failed";
 }
 
-async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn, why: ReturnType<typeof sendError>, now: number, error?: unknown): Promise<Sent> {
+async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn, crisis: string[], error: unknown, now: number): Promise<Sent> {
   const { guild, convo } = place;
+  const why = sendError(error);
   const chime = turn.kind === "chime";
   if (why === "turns" && guild && !chime && (turn.waiting[0]?.at ?? now) > now - 2 * MINUTE) {
     // All of the bot's turns are busy: a channel's messages wait (the drain timer and the next turn's end try again).
@@ -162,10 +182,12 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
     return { result: "queued" };
   }
   if (turn.waiting.length) await dropPending(ctx, guild, convo.key, turn.waiting[turn.waiting.length - 1]!.id);
+  // No answer is coming: someone who may be in crisis still gets the helpline.
+  await crisisLine(core, guild, crisis, place.tell);
   if (why === "budget") {
-    await markRest(ctx, now);
-    if (!chime) await restLine(ctx, place, now, nextMidnight(now), false);
-    return { result: "resting" };
+    const until = await markRest(ctx, now);
+    if (!chime) await restLine(ctx, place, now, until, false);
+    return { result: "resting", until };
   }
   if (chime) return { result: "refused" };
   if (why === "refused") return { result: "refused", text: errorText(error) };
@@ -215,10 +237,13 @@ export async function nouls(ctx: Ctx, state: DecisionState, questions: Record<st
 
 export const flagsOf = (answers: Nouls): Flags => ({ crisis: answers.crisis ?? 0, picture: answers.picture ?? 0, hush: answers.hush ?? 0 });
 
-/** Ask the checks for what is undecided. False when the AI allowance ran out (then it rests). A failure counts as "no". */
-async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings, said: Heard[]): Promise<boolean> {
+/**
+ * Ask the checks for what is undecided. A failure (ctx.decide has its own allowance) answers without them: the
+ * character's own safety rules still hold.
+ */
+async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings, said: Heard[]): Promise<void> {
   const open = said.filter(heard => heard.user && !heard.flags);
-  if (!open.length) return true;
+  if (!open.length) return;
   const questions = checksFor(guild, settings);
   const items = open.map(heard => ({ state: { from: heard.user!.name, text: clean(heard.text, 2000) }, questions }));
   try {
@@ -226,28 +251,36 @@ async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings,
       : (await ctx.decide({ items })).results.map(result => noulsOf(result.answers ?? {}));
     open.forEach((heard, index) => { heard.flags = flagsOf(answers[index] ?? {}); });
   } catch (error) {
-    if (/budget/i.test(errorText(error))) return false;
     console.warn(`[character] the checks failed, answered without them: ${errorText(error)}`);
     for (const heard of open) heard.flags = flagsOf({});
   }
-  return true;
 }
 
-// The `agent` event: a turn ended. Note what it answered (for follow-ups), post a join-in or the crisis line, free the
-// conversation, then send what waited there, and the conversation that waited longest for room.
+/** Only the crisis check, for a message a limit would otherwise stop (it goes through when it may be one). 0 on failure. */
+export async function crisisCheck(ctx: Ctx, heard: Heard): Promise<number> {
+  if (heard.flags) return heard.flags.crisis;
+  const answers = await nouls(ctx, { from: heard.user?.name ?? "", text: clean(heard.text, 2000) }, { crisis: CHECKS.crisis }).catch(() => ({} as Nouls));
+  heard.flags = flagsOf(answers);
+  return heard.flags.crisis;
+}
+
+// The `agent` event: a turn ended (handled once). Note what it answered (for follow-ups), post a join-in or the crisis
+// line, free the conversation, then send what waited there, and the conversation that waited longest for room.
 
 export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore): Promise<void> {
   const data = event.data;
-  const convo = await findConvo(ctx, data.guild ?? event.guild ?? "", event.agent.key);
-  if (!convo) return;
+  const guild = data.guild ?? event.guild ?? "";
+  const convo = await findConvo(ctx, guild, event.agent.key);
+  if (!convo || !(await claimTurn(ctx, guild, event.turn))) return;
   const now = Date.now();
   if (convo.busy_turn === event.turn) Object.assign(convo, { busy_turn: null, busy_at: null });
   if (event.phase === "done") {
     if (data.kind === "chime") await postJoinIn(core, convo, event, now);
     else if (data.to && event.text) Object.assign(convo, { last_reply: fitText(event.text, 300), last_reply_at: now, last_reply_to: JSON.stringify(data.to.split(",")) });
-    if (data.crisis) await crisisLine(core, convo, data.crisis.split(","));
   } else if (event.error?.code === "budget") await markRest(ctx, now);
   else core.log(`a turn in ${convo.key} ended with ${event.error?.code}: ${event.error?.message}`);
+  // After the answer, or instead of one that never came.
+  if (data.crisis) await crisisLine(core, guild, data.crisis.split(","), postIn(core, convo));
   await saveConvo(ctx, convo);
   if (!isBusy(convo, now)) await sendWaiting(ctx, core, convo, event.channel === convo.channel_id ? true : { channel: convo.channel_id });
   const other = await oldestWaiting(ctx, convo.key, now - STALE_MS);
@@ -287,12 +320,12 @@ async function postJoinIn(core: CharacterCore, convo: Convo, event: AgentEvent, 
   if (!posted.ok && posted.problem !== "busy") convo.chime_gap = JOIN_IN.maxGapMinutes;
 }
 
-/** The helpline line after an answer that stepped out of character, once per person an hour, where the answer went. */
-async function crisisLine(core: CharacterCore, convo: Convo, people: string[]): Promise<void> {
+/** The helpline line, once per person an hour, where they wrote (their DM in a DM; never a DM for a channel). */
+export async function crisisLine(core: CharacterCore, guild: string, people: readonly string[], tell: (text: string) => Promise<void>): Promise<void> {
   let due = false;
-  for (const user of people) if ((await core.cooldown(convo.guild_id, user, "crisis", HOUR)) === 0) due = true;
+  for (const user of people) if ((await core.cooldown(guild, user, "crisis", HOUR)) === 0) due = true;
   if (!due) return;
-  await postIn(core, convo)(SAY.crisis);
+  await tell(SAY.crisis);
   core.log("crisis line sent");
 }
 

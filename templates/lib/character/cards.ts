@@ -6,7 +6,7 @@ import { DM_CHAT, FAN_MADE, NAME_ANYWHERE, PICTURES } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore } from "./settings.ts";
-import { forgetEverywhere, forgetNotes, notesOf, setMemoryOff, type Note } from "./memory.ts";
+import { forgetNotes, notesOf, setMemoryOff, type Note } from "./memory.ts";
 import { DAY, loadConvo, saveConvo, type Person } from "./store.ts";
 import { AGENT } from "./converse.ts";
 
@@ -27,7 +27,8 @@ export async function memoriesCard(ctx: Ctx, core: CharacterCore, guild: string,
   const [person] = await ctx.sql.query<Person>("select * from character_people where guild_id = ? and user_id = ?", guild, user);
   const body = notesList(notes, guild);
   // A long date in each reader's own language ("October 3, 2026").
-  const talked = person ? fillTemplate(SAY.memTalked, { days: plural(person.days, "day"), date: `<t:${Math.floor(person.first_at / 1000)}:D>` }) : "";
+  const date = person ? `<t:${Math.floor(person.first_at / 1000)}:D>` : "";
+  const talked = !person ? "" : person.days > 1 ? fillTemplate(SAY.memTalked, { days: plural(person.days, "day"), date }) : fillTemplate(SAY.memFirstDay, { date });
   const pick: Row | null = notes.length ? {
     type: "row", components: [{
       type: "select", customId: ID.forget, placeholder: SAY.forgetOne,
@@ -36,7 +37,7 @@ export async function memoriesCard(ctx: Ctx, core: CharacterCore, guild: string,
   } : null;
   const buttons: Row = {
     type: "row", components: [
-      button(ID.all, SAY.forgetAll, "danger"),
+      ...(notes.length ? [button(ID.all, SAY.forgetAll, "danger")] : []),
       person?.memory_off ? button(ID.on, SAY.rememberAgain) : button(ID.off, SAY.stopRemembering),
       ...(guild ? [] : [button(ID.restart, SAY.startOver)]),
     ],
@@ -70,11 +71,9 @@ export async function memoriesClick(event: InteractionEvent, ctx: Ctx, core: Cha
     return;
   }
   if (id === ID.allYes) {
-    if (guild) await forgetNotes(ctx, guild, user);
-    else {
-      await forgetEverywhere(ctx, user);
-      await startOver(ctx, "", `d:${user}`, event.channel);
-    }
+    // In DMs, every place's notes, and the DM conversation starts over.
+    await forgetNotes(ctx, guild || null, user);
+    if (!guild) await startOver(ctx, "", `d:${user}`, event.channel);
     await show(event, ctx, card({ text: guild ? SAY.allDone : SAY.allDoneDm, color: COLORS.good, ephemeral: true }));
     return;
   }

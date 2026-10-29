@@ -22,8 +22,9 @@ export const SAY = {
   // The memories card
   memTitle: "What I remember about you",
   memTalked: "We've talked on {days} since {date}.",
+  memFirstDay: "We first talked {date}.",
   memFooter: `Only you can see this list. I use it when I talk with you in this server. I forget our conversations after 30 days, but these notes stay until you clear them. ${MEMORIES_OWNER_LINE}`,
-  memDmFooter: `Only you can see this list. I use DM notes only here, never in a server. ${MEMORIES_OWNER_LINE}`,
+  memDmFooter: `Only you can see this list. Here in our DMs I use all of it. In a server I use only what you told me there, never our DM notes. ${MEMORIES_OWNER_LINE}`,
   memNone: "Nothing yet. Tell me about yourself, and I'll remember the important things.",
   memServerOff: "This server has turned my memory off, so I don't keep notes here.",
   memFromDms: "From our DMs",

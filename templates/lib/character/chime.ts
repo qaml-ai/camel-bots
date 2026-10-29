@@ -42,12 +42,15 @@ export async function joinIn(event: MessageEvent, ctx: Ctx, core: CharacterCore,
   const rule = JOIN_IN[settings.joinIn];
   if ((convo.quiet_until ?? 0) > now || (convo.hush_until ?? 0) > now || isBusy(convo, now)) return;
   if ((convo.last_addressed_at ?? 0) < now - JOIN_IN.addressedHours * HOUR) return;
+  // Not right after its own turn here: it just spoke.
+  if (convo.has_agent && convo.used_at > now - JOIN_IN.answeredMinutes * MINUTE) return;
   const gap = chimeGap(convo, rule.gapMinutes);
   if (convo.chime_at !== null && convo.chime_at > now - gap * MINUTE) return;
   if (!lively(convo, event.message.content, now) || !rollPasses(event.message.id)) return;
   if (await core.raid.get(guild)) return;
-  const [today] = await ctx.sql.query<{ chimes: number }>("select chimes from character_servers where guild_id = ? and day = ?", guild, utcDay(now));
-  if ((today?.chimes ?? 0) >= rule.perDay || (await restingUntil(ctx, now))) return;
+  // The day's join-ins, and Replies a day: a server that used its replies hears no join-ins either.
+  const [today] = await ctx.sql.query<{ chimes: number; replies: number }>("select chimes, replies from character_servers where guild_id = ? and day = ?", guild, utcDay(now));
+  if ((today?.chimes ?? 0) >= rule.perDay || (today?.replies ?? 0) >= settings.dailyReplies || (await restingUntil(ctx, now))) return;
 
   const lines = linesOf(convo).filter(([, , , at]) => at > now - 15 * MINUTE).map(([, name, text]) => `${name}: ${text}`);
   const answers = await nouls(ctx, { character: CHARACTER.oneLine, lines }, QUESTIONS).catch(() => null);

@@ -4,12 +4,12 @@
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
 import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
-import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, PER_PERSON, STARTER } from "./config.ts";
+import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
-import { HOUR, MINUTE, convoKey, countPerson, countServer, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
-import { answer, checksFor, flagsOf, limitLine, markRest, nouls, restLine, restingUntil, type Place } from "./converse.ts";
+import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { answer, checksFor, crisisCheck, crisisLine, flagsOf, limitLine, nouls, restLine, restingUntil, type Place } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
 
@@ -30,13 +30,17 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   const guild = event.guild ?? "";
   const settings = await core.settings(guild);
   if (guild && settings.quietChannels.includes(event.channel)) return;
+  // With ONLY_CHAT_CHANNELS, a server that picked chat channels hears it nowhere else.
+  if (guild && ONLY_CHAT_CHANNELS && settings.chatChannels.length && !settings.chatChannels.includes(event.channel)) return;
   const now = Date.now();
   const convo = await noteMessage(ctx, guild, convoKey(event.guild, event.channel, event.user.id), event.channel,
     [message.id, event.user.name, clean(message.content, 200), now], message.mentionsBot);
   const place: Place = { guild, convo, settings, tell: async text => { await ctx.reply(text); } };
   const heard = heardOf(event, now);
   const quieted = (convo.quiet_until ?? 0) > now;
-  const chat = guild !== "" && !quieted && settings.chatChannels.includes(event.channel) && !forSomeoneElse(event);
+  // Hushed, a chat channel too gets answers only for what is said to it, as its hush line promised.
+  const hushed = (convo.hush_until ?? 0) > now;
+  const chat = guild !== "" && !quieted && !hushed && settings.chatChannels.includes(event.channel) && !forSomeoneElse(event);
   if (message.mentionsBot || chat) return reply(event, ctx, core, place, heard, false);
   const named = NAME_ANYWHERE && NAME.test(message.content);
   if (named || (FOLLOW_UPS && !quieted && followsUp(event, convo, now))) return judge(event, ctx, core, place, heard, named);
@@ -75,14 +79,20 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
     ...(lastReply ? { last_message: lastReply } : {}),
     message: { from: event.user.name, text: clean(heard.text, 2000) },
   };
-  const answers = await nouls(ctx, state, { to_it: TO_IT, ...checksFor(guild, settings) }).catch(async (error: unknown) => {
-    if (/budget/i.test(String(error))) await markRest(ctx, heard.at);
-    return null;
-  });
+  // Can't decide (ctx.decide's own allowance, a failure): it stays out of it this time.
+  const answers = await nouls(ctx, state, { to_it: TO_IT, ...checksFor(guild, settings) }).catch(() => null);
   if (!answers) return;
   const toIt = answers.to_it ?? 0;
-  if (named ? toIt >= DECIDE.name : toIt > DECIDE.followUp) {
-    await reply(event, ctx, core, place, { ...heard, flags: flagsOf(answers) }, true);
+  const flags = flagsOf(answers);
+  // Said to it, or (whoever it was said to) someone who may be in crisis: answered.
+  if ((named ? toIt >= DECIDE.name : toIt > DECIDE.followUp) || flags.crisis > DECIDE.crisis) {
+    await reply(event, ctx, core, place, { ...heard, flags }, true);
+    return;
+  }
+  // A complaint about it ("mochi talks way too much"): it stays out of this channel's conversations for a day.
+  if (guild && flags.hush > DECIDE.hush) {
+    convo.hush_until = heard.at + DAY;
+    await saveConvo(ctx, convo);
     return;
   }
   if (!named || (convo.last_react_at ?? 0) > heard.at - 10 * MINUTE) return;
@@ -91,28 +101,35 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   await ctx.discord.react(CHARACTER.emoji);
 }
 
-/** A message it will answer: the allowance, the person's and the server's limits, then the turn. */
+/**
+ * A message it will answer: the allowance, the server's and the person's limits, then the turn. A message a limit
+ * would stop is asked the crisis check first: one that may be a crisis goes through (resting: it gets the helpline).
+ */
 async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, restChecked: boolean): Promise<void> {
   const { guild, settings } = place;
   const now = heard.at;
+  const addressed = event.message.mentionsBot;
   const until = restChecked ? null : await restingUntil(ctx, now);
-  if (until) return restLine(ctx, place, now, until, event.message.mentionsBot);
-  const person = await countPerson(ctx, guild, event.user.id, now);
-  const name = escapeMarkdown(event.user.name);
-  if (person.hour_count > PER_PERSON.hour) {
-    if (person.hour_count === PER_PERSON.hour + 1) await ctx.reply(fillTemplate(SAY.hourBreak, { name, time: timestamp(person.hour_at + HOUR) }));
-    return;
-  }
-  if (person.day_count > PER_PERSON.day) {
-    if (person.day_count === PER_PERSON.day + 1) await ctx.reply(fillTemplate(SAY.dayBreak, { name, time: timestamp(nextMidnight(now)) }));
+  if (until) {
+    if ((await crisisCheck(ctx, heard)) > DECIDE.crisis) await crisisLine(core, guild, [event.user.id], place.tell);
+    else await restLine(ctx, place, now, until, addressed);
     return;
   }
   const server = await countServer(ctx, guild, now, 1, 0);
-  if (server.replies > settings.dailyReplies) {
-    return limitLine(ctx, place, "cap", fillTemplate(SAY.serverBreak, { time: timestamp(nextMidnight(now)) }), event.message.mentionsBot, now);
+  const capped = server.replies > settings.dailyReplies;
+  // A server at its cap counts nobody more (one query fewer for each message past it).
+  const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
+  const stop = !person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
+  if (stop && (await crisisCheck(ctx, heard)) <= DECIDE.crisis) {
+    // Each limit's line goes out once: the server's once per channel a day (then 💤), a person's as they pass it.
+    const name = escapeMarkdown(event.user.name);
+    if (!person) await limitLine(ctx, place, "cap", fillTemplate(SAY.serverBreak, { time: timestamp(nextMidnight(now)) }), addressed, now);
+    else if (stop === "hour" && person.hour_count === PER_PERSON.hour + 1) await ctx.reply(fillTemplate(SAY.hourBreak, { name, time: timestamp(person.hour_at + HOUR) }));
+    else if (stop === "day" && person.day_count === PER_PERSON.day + 1) await ctx.reply(fillTemplate(SAY.dayBreak, { name, time: timestamp(nextMidnight(now)) }));
+    return;
   }
   if (guild) await armStarter(core, ctx, guild, settings, server, now);
-  await answer(ctx, core, place, heard, true, "reply", person);
+  await answer(ctx, core, place, heard, true, "reply", person ?? undefined);
 }
 
 /** The starter's timer, every few hours, while it has a chat channel and Starts conversations is on. */

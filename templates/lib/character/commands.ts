@@ -44,6 +44,8 @@ export async function command(event: CommandEvent, ctx: Ctx, core: CharacterCore
     const choice = QUIET_FOR[String(event.options.for)];
     const convo = await loadConvo(ctx, guild, `c:${channel}`, channel);
     convo.quiet_until = choice ? Date.now() + choice.ms : null;
+    // "Join in again now" lifts a member's hush too.
+    if (!choice) convo.hush_until = null;
     await saveConvo(ctx, convo);
     await answer(choice ? fillTemplate(SAY.quieted, { for: choice.words }) : SAY.unquieted);
   } else if (event.name === "say") {

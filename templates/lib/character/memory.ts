@@ -20,6 +20,20 @@ export function notesOf(ctx: Ctx, guild: string | null, user: string): Promise<N
     : ctx.sql.query<Note>("select guild_id, id, text, at from character_notes where guild_id = ? and user_id = ? order by id desc limit ?", guild, user, NOTE_LIMITS.perPerson);
 }
 
+/**
+ * The notes it may use in their DMs, newest first: from every place, but not a server that turned Memory off (its
+ * memory_off_at, kept by settingsChanged) nor a place where they pressed Stop remembering me.
+ */
+export function notesForDms(ctx: Ctx, user: string, limit: number): Promise<Note[]> {
+  return ctx.sql.query<Note>(
+    `select n.guild_id, n.id, n.text, n.at from character_notes n where n.user_id = ?
+and not exists (select 1 from character_servers s where s.guild_id = n.guild_id and s.memory_off_at is not null)
+and not exists (select 1 from character_people p where p.guild_id = n.guild_id and p.user_id = n.user_id and p.memory_off = 1)
+order by n.at desc, n.id desc limit ?`,
+    user, limit,
+  );
+}
+
 /** Why notes may not be kept about them here (the server's Memory, then their own choice), or null when they may. */
 export async function whyNoMemory(ctx: Ctx, core: CharacterCore, guild: string, user: string, name = "This person"): Promise<string | null> {
   if (guild && !(await core.settings(guild)).memory) return "This server has memory turned off.";
@@ -39,9 +53,10 @@ export async function saveNote(ctx: Ctx, core: CharacterCore, guild: string, use
   const note = fitText(text.replace(/[⟦⟧]/g, "").replace(/\s+/g, " ").trim(), NOTE_LIMITS.characters);
   if (!note) return { saved: false, why: "That note is empty." };
   await ctx.sql.exec(
-    `insert into character_notes (guild_id, user_id, id, text, at) select ?, ?, coalesce(max(id), 0) + 1, ?, ? from character_notes where guild_id = ? and user_id = ?
-and not exists (select 1 from character_notes where guild_id = ? and user_id = ? and lower(text) = lower(?))`,
-    guild, user, note, Date.now(), guild, user, guild, user, note,
+    `insert into character_notes (guild_id, user_id, id, text, at)
+select ?, ?, (select coalesce(max(id), 0) + 1 from character_notes where guild_id = ? and user_id = ?), ?, ?
+where not exists (select 1 from character_notes where guild_id = ? and user_id = ? and lower(text) = lower(?))`,
+    guild, user, guild, user, note, Date.now(), guild, user, note,
   );
   await ctx.sql.exec(
     "delete from character_notes where guild_id = ? and user_id = ? and id <= (select id from character_notes where guild_id = ? and user_id = ? order by id desc limit 1 offset ?)",
@@ -51,20 +66,17 @@ and not exists (select 1 from character_notes where guild_id = ? and user_id = ?
   return { saved: true };
 }
 
-/** Forget their notes here: one (`id`), those containing `contains`, or all. How many went. */
-export async function forgetNotes(ctx: Ctx, guild: string, user: string, contains?: string, id?: number): Promise<number> {
+/**
+ * Forget their notes in one place (or, `guild` null, every place): one (`id`), those containing `contains`, or (both
+ * left out) all. How many went.
+ */
+export async function forgetNotes(ctx: Ctx, guild: string | null, user: string, contains?: string, id?: number): Promise<number> {
   const { changes } = await ctx.sql.exec(
-    "delete from character_notes where guild_id = ? and user_id = ? and (? is null or id = ?) and instr(lower(text), ?) > 0",
-    guild, user, id ?? null, id ?? null, contains?.trim().toLowerCase() ?? "",
+    "delete from character_notes where user_id = ? and guild_id = coalesce(?, guild_id) and (? is null or id = ?) and instr(lower(text), ?) > 0",
+    user, guild, id ?? null, id ?? null, contains?.trim().toLowerCase() ?? "",
   );
   if (changes) await bumpNotes(ctx, guild, user);
   return changes;
-}
-
-/** Forget everything about them in every place (Forget everything, in their DMs). */
-export async function forgetEverywhere(ctx: Ctx, user: string): Promise<void> {
-  await ctx.sql.exec("delete from character_notes where user_id = ?", user);
-  await bumpNotes(ctx, null, user);
 }
 
 /** Stop (or start again) keeping and using notes about them here. */
@@ -111,7 +123,8 @@ export const TOOLS: Record<"remember_note" | "forget_note" | "recall_notes", Too
       if ("error" in who) return who;
       const words = args.all === true ? "" : String(args.note ?? "").trim();
       if (args.all !== true && words.length < 3) return { error: "Give the note's words, or all: true." };
-      return { forgotten: await forgetNotes(ctx, call.guild ?? "", who.id, words) };
+      // In DMs, what they told it anywhere (the DM uses it all); in a server, only there.
+      return { forgotten: await forgetNotes(ctx, call.guild, who.id, words) };
     },
   },
   recall_notes: {
@@ -124,7 +137,8 @@ export const TOOLS: Record<"remember_note" | "forget_note" | "recall_notes", Too
       if ("error" in who) return { server, ...who };
       const why = await whyNoMemory(ctx, core, guild, who.id, who.name);
       // In DMs, what they said anywhere; in a server, only there.
-      return { person: who.name, notes: why ? [] : (await notesOf(ctx, guild || null, who.id)).map(note => note.text), server, ...(why ? { why } : {}) };
+      const notes = why ? [] : guild ? await notesOf(ctx, guild, who.id) : await notesForDms(ctx, who.id, NOTE_LIMITS.perPerson);
+      return { person: who.name, notes: notes.map(note => note.text), server, ...(why ? { why } : {}) };
     },
   },
 };

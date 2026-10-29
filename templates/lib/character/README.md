@@ -25,7 +25,14 @@ ends, answered together by name. When all 4 of the bot's turns are busy, a chann
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer (once per person
-an hour, where they wrote). "mochi, stop butting in" hushes the channel for a day: no join-ins or starters there.
+an hour, where they wrote). A message that may be a crisis is never stopped: it is answered whoever it was said to,
+past every limit (a message a limit would stop is asked the crisis check alone first), and when no answer can come
+(resting, a turn that fails or never starts) the helpline line goes anyway. "mochi, stop butting in" (or "mochi talks
+too much" said to others) hushes the channel for a day: no join-ins or starters there, and in a chat channel it answers
+only what is said to it.
+
+When the bot's AI allowance is used up it rests an hour, then tries again. A failing `ctx.decide` (it has an allowance
+of its own) never rests it: it answers without the checks, or stays out of a name or follow-up it couldn't judge.
 
 **Joining in** happens only with Joining in on, outside chat channels, where someone talked to it in the last day, at
 most once per channel per gap (60 minutes for Rarely, doubled after each one nobody answered, up to 8 hours), 6 a day
@@ -61,8 +68,10 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 
 | They ask | Change |
 |---|---|
-| "Make it a pirate / my OC / a grumpy wizard" | `persona.ts` only: name, names, oneLine, personality, speech, 3-5 example lines, emoji, appearance, spoken. Tell them `chat restart` in busy channels for a clean start. |
+| "Make it a pirate / my OC / a grumpy wizard" | `persona.ts` only: name, names, oneLine, personality, speech, 3-5 example lines, emoji, appearance, spoken. After the release each conversation starts over at its next turn (its instructions changed); notes stay. |
+| "Longer (or shorter) replies" | `persona.ts`: `length` ("A full paragraph, like an old storyteller."). |
 | "Answer every message in #chat" | Nothing in code: they pick it under /settings → Chat channels. |
+| "Only talk in its own channel" | `config.ts`: `ONLY_CHAT_CHANNELS = true`. Once a server picks chat channels, it hears nothing elsewhere there (DMs still work). |
 | "Talk in voice too" | Add the voice-character template (it re-exports `CHARACTER` and includes `SHARED_RULES`). |
 | "Only answer when @mentioned" | `config.ts`: `NAME_ANYWHERE = false`, `FOLLOW_UPS = false`, `JOIN_IN_DEFAULT = "off"`. A name that is a common word ("Sam") should have `NAME_ANYWHERE` off. |
 | "More (or less) chatty" | `config.ts`: `JOIN_IN_DEFAULT`, `JOIN_IN` (gaps, a day's cap, thresholds), `STARTER`; `settings.ts` for the starter's default. |
@@ -82,8 +91,8 @@ switch those off in code; the memories and intro cards, `cards.ts`; the decision
 
 - **#4, joining in**: `JOIN_IN_DEFAULT = "rarely"`, at most 6 a day per server (`JOIN_IN.rarely.perDay`).
 - **#11, franchise characters**: only when the owner asks for one by name. Set `FAN_MADE` to where it's from: it calls
-  itself fan-made and draws that world only as emoji art. Never make the character a real private person, and never a
-  picture of one (its instructions say so).
+  itself fan-made and draws that world only as emoji art. Whatever the persona, it never makes pictures of characters
+  from games, shows or anime (emoji art instead), nor of a real private person; never make the character one.
 - **Adult content**: out entirely. `CONTENT_LEVELS` has Kid-friendly and Teen, and nothing more.
 - **Reply cap**: `DAILY_REPLIES = 800` a day per server.
 - **The memories card** says "The bot's owner can see what the bot keeps." (`MEMORIES_OWNER_LINE`).
@@ -97,8 +106,10 @@ starter; Memory turned off), `character_turns` (who spoke in a turn, for the too
 at the end of `MIGRATIONS`.
 
 **What it keeps, and for how long** (the hourly and daily sweep): a channel's last 6 lines for 15 minutes; waiting
-messages an hour; its last answer and who spoke in a turn a day; notes until the person clears them (or 30 days after
-the server turned Memory off, or a year after they last talked there). camelRun keeps a conversation's history until
+messages an hour; who spoke in a turn until it ends (a day at most); its last answer a day; notes until the person
+clears them (or 30 days after the server turned Memory off, or a year after they last talked there). In DMs it uses a
+person's notes from every place, but not from a server that turned Memory off or where they pressed Stop remembering
+me; in a server, only that server's. camelRun keeps a conversation's history until
 its fresh start after 30 days, a restart, or 30 days idle. The bot's owner can read the bot's database.
 
 ## For other modules
@@ -126,6 +137,7 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
 - **No help channels in the help desk's api**: a channel picked as both a help channel and a chat channel is answered
   as a chat channel for what the help desk doesn't STOP. The Chat channels help says to keep them apart.
 - **The bot's own avatar isn't known to code**: the intro card is text only.
+- **A command's text option has no length limit** in the SDK: `chat say` cuts `what` to 500 characters in code.
 
 ## Notes
 

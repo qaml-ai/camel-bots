@@ -8,6 +8,7 @@ import { PICTURES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import type { CharacterSettings } from "./settings.ts";
 import { HOUR, MINUTE, jsonOf, linesOf, type Convo, type Person } from "./store.ts";
+import { notesForDms } from "./memory.ts";
 
 /** One thing said in a turn: a person's message, or (`user` null) a bot line from say(). */
 export interface Heard {
@@ -28,7 +29,8 @@ export const clean = (text: string, max: number) => fitText(text.replace(/⟦/g,
 /** "3 Oct": a date the character reads. */
 const shortDate = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
-function hash(text: string): number {
+/** A short hash of a text (FNV-1a): whether it changed. */
+export function hash(text: string): number {
   let value = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 0x01000193);
   return value >>> 0;
@@ -66,11 +68,10 @@ export async function contextLines(ctx: Ctx, convo: Convo, settings: CharacterSe
   return lines;
 }
 
-/** People's notes, newest first: in a server, that server's; in DMs, one person's from every place. */
-function recentNotes(ctx: Ctx, guild: string, users: readonly string[]): Promise<Array<{ user_id: string; text: string }>> {
-  return guild
-    ? ctx.sql.query("select user_id, text from character_notes where guild_id = ? and user_id in (select value from json_each(?)) order by id desc", guild, JSON.stringify(users))
-    : ctx.sql.query("select user_id, text from character_notes where user_id = ? order by at desc, id desc limit 10", users[0]!);
+/** People's notes, newest first: in a server, that server's; in DMs, one person's from every place memory is on. */
+async function recentNotes(ctx: Ctx, guild: string, users: readonly string[]): Promise<Array<{ user_id: string; text: string }>> {
+  if (!guild) return (await notesForDms(ctx, users[0]!, 10)).map(note => ({ user_id: users[0]!, text: note.text }));
+  return ctx.sql.query("select user_id, text from character_notes where guild_id = ? and user_id in (select value from json_each(?)) order by id desc", guild, JSON.stringify(users));
 }
 
 /** The channel's lines from the last 15 minutes (6 at most), without this turn's; `unseen`: only those it wasn't given. */
@@ -80,10 +81,14 @@ export function linesBefore(convo: Convo, exclude: ReadonlySet<string>, now: num
   return recent.length ? [fillTemplate(BOT.before, { lines: recent.slice(-6).map(([, name, text]) => `${clean(name, 80)}: ${text}`).join(" / ") })] : [];
 }
 
-/** What people (and bot lines) said, under the ⟦bot⟧ lines: one person's message as it is, several by name. */
+/**
+ * What people (and bot lines) said, under the ⟦bot⟧ lines: one person's message as it is, several by name, the newest
+ * kept when they pass 6,000 characters.
+ */
 export function saidText(said: readonly Heard[]): string {
   const people = said.filter(heard => heard.user);
   if (said.length === 1 && people.length === 1) return clean(said[0]!.text, 2000);
   const parts = said.map(heard => (heard.user ? `${clean(heard.user.name, 80)}: ${clean(heard.text, 2000)}` : heard.text));
-  return fitText([...(people.length > 1 ? [BOT.batch] : []), ...parts].join("\n"), 6000);
+  while (parts.length > 1 && parts.join("\n").length > 6000) parts.shift();
+  return [...(people.length > 1 ? [BOT.batch] : []), ...parts].join("\n");
 }

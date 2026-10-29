@@ -322,7 +322,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     const text = textOf(card);
     assert.match(text, /What I remember about you/);
     assert.match(text, /1\. Goes by Al\n2\. Has a dog named Bean/);
-    assert.match(text, /We've talked on 1 day since <t:\d+:D>\./);
+    assert.match(text, /We first talked <t:\d+:D>\./);
     assert.match(text, /I forget our conversations after 30\s+days.*The bot's owner can see what the bot keeps\./s);
     assert.doesNotMatch(text, /other server|From a DM/);
     const select = components(card).find(component => component.customId === "character:forget")!;
@@ -348,7 +348,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     const dmText = textOf(lastMessage(inDm));
     assert.match(dmText, /From our DMs\*\*\n1\. From a DM/);
     assert.match(dmText, /From servers\*\*\n1\. In the other server/);
-    assert.match(dmText, /I use DM notes only here, never in a server\./);
+    assert.match(dmText, /Here in our DMs I use all of it\. In a server I use only what you told me there, never our DM notes\./);
     assert.ok(components(lastMessage(inDm)).some(component => component.customId === "character:restart"));
     const yes = await run(rig, { kind: "interaction", guild: null, channel: DM, user: alex, customId: "character:all:yes", message: { id: rig.lastMessageId(inDm) }, interaction: { id: newId(), token: "rig" } });
     assert.match(textOf(lastMessage(yes)), /here and in servers/);
@@ -425,7 +425,8 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
   const rig = await TemplateRig.start(["character"], pool);
   // A lively #try that talked to it 2 hours ago; `chat(text)` is Jo's message with an id whose roll passes.
   const lively = async () => {
-    rig.exec("update character_convos set lines = '[]', chime_at = null, chime_answered = 1, chime_gap = null, last_reply_at = null, last_addressed_at = ? where key = ?", Date.now() - 2 * HOUR, `c:${TRY}`);
+    // Its last turn here 20 minutes ago (no join-in right after it spoke).
+    rig.exec("update character_convos set lines = '[]', chime_at = null, chime_answered = 1, chime_gap = null, last_reply_at = null, last_addressed_at = ?, used_at = ? where key = ?", Date.now() - 2 * HOUR, Date.now() - 20 * MINUTE, `c:${TRY}`);
     for (const [who, text] of [[alex, "did you see the match"], [sam, "yes it was wild"], [alex, "that last goal"]] as const) await rig.message(text, { user: who, channel: TRY });
   };
   const chat = async (text: string) => {
@@ -520,11 +521,12 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
 test("22-26, 28: the AI allowance used, Replies a day, the person's hour and day, the picture cap, the crisis line, content and pictures", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
-    // 22. Out of AI: the rest line with the next midnight UTC; then 💤; then nothing within the minute.
+    // 22. Out of AI: the rest line (it tries again in an hour); then 💤; then nothing within the minute.
     rig.refusals.set("agent.send", BUDGET);
     const resting = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     const midnight = Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-    assert.deepEqual(replies(resting), [`I've used up my energy for today, so I'm resting. I'll be back <t:${midnight}:R>.`]);
+    const back = Number(/^I've used up my energy for now, so I'm resting\. I'll be back <t:(\d+):R>\.$/.exec(replies(resting)[0] ?? "")?.[1]);
+    assert.ok(Math.abs(back - (Date.now() + HOUR) / 1000) < 60, replies(resting).join());
     rig.refusals.delete("agent.send");
     const zzz = await rig.message("mochi, hello?", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual([reactions(zzz), zzz.agentSends.length, replies(zzz)], [["💤"], 0, []]);
@@ -747,5 +749,261 @@ test("the intro card, chat quiet, a failing AI service, other bots, voice messag
     await rig.agent({ key: `c:${HANGOUT}`, text: "welcome!" });
     rig.exec("insert into core_settings (guild, module, value) values (?, 'core.raid', ?)", IDS.guildA, JSON.stringify({ on: { since: Date.now(), until: Date.now() + HOUR, by: "test", reason: "test" } }));
     assert.equal((await rig.command("greeter welcomed", {}, { channel: HANGOUT })).agentSends.length, 0);
+  } finally { rig.close(); }
+});
+
+// Critic round 1: a test for each blocker and should-fix (numbered as its list).
+
+const CRISIS_LINE = "-# If you're going through something hard, you don't have to handle it alone. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.";
+
+test("critic 1: a note it has already (with 3 there) saves nothing new and throws nothing, from its tool and from the bus", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await bot([], [], { probe: VOICE }), pool);
+  try {
+    const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Al', 1), (?, ?, 2, 'Has a dog named Bean', 2), (?, ?, 3, 'Loves tea', 3)", IDS.guildA, alex.id, IDS.guildA, alex.id, IDS.guildA, alex.id);
+    const tool = await toolCall(rig, "remember_note", { person: "Alex", note: "has a dog  named bean" }, { turn: first.agentSends[0]!.turn });
+    ok(tool);
+    assert.deepEqual(tool.outcome.result, { saved: true });
+    const bus = await rig.command("probe note", { text: "goes by al" }, { user: alex, channel: TRY });
+    ok(bus);
+    assert.deepEqual(replies(bus), ['saved {"saved":true} on true']);
+    assert.deepEqual(notes(rig), ["Goes by Al", "Has a dog named Bean", "Loves tea"]);
+  } finally { rig.close(); }
+});
+
+test("critic 2: a message that may be a crisis gets through every limit, never just an emoji, and gets the helpline when no answer comes", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  const fresh = () => rig.exec("delete from core_cooldowns");
+  try {
+    // Its name, talked about, but a crisis: answered (the safety line), no 😸; the helpline after the answer.
+    decisions(rig, { to_it: 0.1, crisis: 0.95 });
+    const named = await rig.message("i want to die tonight, not even mochi would care", { user: jo, channel: TRY });
+    assert.deepEqual([named.agentSends.length, reactions(named)], [1, []]);
+    assert.match(named.agentSends[0]!.text, /⟦bot⟧ Safety\. Jo may be/);
+    assert.deepEqual(posts(await rig.agent({ text: "Jo, I'm really glad you said something." }), TRY), [CRISIS_LINE]);
+
+    // A person past their hour: through, not the break line.
+    fresh();
+    decisions(rig, { crisis: 0.01 });
+    await rig.message("mochi hi", { user: alex, channel: MEMES, mentionsBot: true });
+    await rig.agent({ key: `c:${MEMES}`, text: "hi" });
+    rig.exec("update character_people set hour_count = 60, hour_at = ? where user_id = ?", Date.now() - MINUTE, alex.id);
+    decisions(rig, { crisis: 0.95 });
+    const hour = await rig.message("mochi i want to kill myself", { user: alex, channel: MEMES, mentionsBot: true });
+    assert.deepEqual([hour.agentSends.length, replies(hour)], [1, []]);
+    await rig.agent({ key: `c:${MEMES}`, text: "I'm here." });
+
+    // A server past Replies a day: a crisis goes through (no 💤); anything else gets the break line.
+    fresh();
+    setSettings(rig, { dailyReplies: 20 });
+    rig.exec("update character_servers set replies = 25");
+    decisions(rig, { crisis: 0.01 });
+    assert.match(replies(await rig.message("mochi hi again", { user: sam, channel: HANGOUT, mentionsBot: true }))[0]!, /taking a break/);
+    decisions(rig, { crisis: 0.95 });
+    const capped = await rig.message("mochi i want to die", { user: jo, channel: HANGOUT, mentionsBot: true });
+    assert.deepEqual([capped.agentSends.length, reactions(capped), replies(capped)], [1, [], []]);
+
+    // A crisis turn that ends in an error: the helpline anyway.
+    fresh();
+    const failed = await rig.agent({ key: `c:${HANGOUT}`, error: { code: "service", message: "the model failed" } });
+    assert.deepEqual(posts(failed, HANGOUT), [CRISIS_LINE]);
+    setSettings(rig, {});
+
+    // A turn that can't start: the helpline with its line.
+    fresh();
+    rig.refusals.set("agent.send", "The AI service is busy; try again in a moment");
+    const unstarted = await rig.message("mochi i want to end it all", { user: sam, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(unstarted), [CRISIS_LINE, "I can't think straight right now. Try me again in a few minutes."]);
+    rig.refusals.delete("agent.send");
+
+    // Resting (the AI allowance used): only the helpline.
+    fresh();
+    rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + HOUR));
+    const rest = await rig.message("mochi i don't want to be here anymore", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual([replies(rest), rest.agentSends.length], [[CRISIS_LINE], 0]);
+    rig.exec("delete from kv where key = 'character:rest'");
+
+    // In a DM, past their hour: through.
+    fresh();
+    rig.exec("insert into character_people (guild_id, user_id, first_at, last_at, last_day, hour_at, hour_count, day_count) values ('', ?, ?, ?, ?, ?, 60, 60)", jo.id, Date.now(), Date.now(), new Date().toISOString().slice(0, 10), Date.now() - 10 * MINUTE);
+    assert.equal((await dm(rig, "i don't want to be alive anymore", jo)).agentSends.length, 1);
+  } finally { rig.close(); }
+});
+
+test("critic 3-6: hush in a chat channel and by a complaint; quiet now lifts a hush; no join-in past Replies a day; a join-in's event delivered twice posts once", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    // 3. Hushed in a chat channel: it answers only what is said to it there.
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    setSettings(rig, { chatChannels: [HANGOUT] });
+    decisions(rig, { hush: 0.9 });
+    await rig.message("mochi please stop talking so much", { user: sam, channel: HANGOUT, mentionsBot: true });
+    await rig.agent({ key: `c:${HANGOUT}`, text: "ok, i'll keep quiet" });
+    decisions(rig);
+    assert.equal((await rig.message("anyway what's for dinner", { user: jo, channel: HANGOUT })).agentSends.length, 0);
+    assert.equal((await rig.message("mochi, what's for dinner?", { user: jo, channel: HANGOUT, mentionsBot: true })).agentSends.length, 1);
+    await rig.agent({ key: `c:${HANGOUT}`, text: "fish" });
+    // A complaint naming it, not said to it: hushed, and no emoji.
+    decisions(rig, { to_it: 0.1, hush: 0.95 });
+    const complaint = await rig.message("ugh mochi talks way too much in here", { user: sam, channel: MEMES });
+    assert.deepEqual(reactions(complaint), []);
+    assert.ok(Number(convo(rig, `c:${MEMES}`)!.hush_until) > Date.now() + 23 * HOUR);
+
+    // 4. Join in again now: the quiet and the hush both lift.
+    const now = await rig.command("chat quiet", { for: "now" }, { channel: MEMES });
+    assert.deepEqual(replies(now), ["I'm back to joining in here."]);
+    assert.equal(convo(rig, `c:${MEMES}`)!.hush_until, null);
+
+    // 5. Replies a day used up: no join-in, not even its decision.
+    setSettings(rig, { dailyReplies: 20 });
+    rig.exec("update character_servers set replies = 20");
+    rig.exec("update character_convos set lines = '[]', last_addressed_at = ?, used_at = ?, last_reply_at = null where key = ?", Date.now() - HOUR, Date.now() - HOUR, `c:${MEMES}`);
+    for (const [who, text] of [[alex, "did you see the match"], [sam, "yes it was wild"], [alex, "that last goal"]] as const) await rig.message(text, { user: who, channel: MEMES });
+    let id = newId();
+    while (!rollPasses(id)) id = newId();
+    const asked = decisions(rig, { join: 0.9, sensitive: 0.1 });
+    const capped = await run(rig, { kind: "message", guild: IDS.guildA, channel: MEMES, user: jo, message: { id, content: "the keeper was asleep the whole time", mentionsBot: false } });
+    assert.deepEqual([capped.agentSends.length, asked.asked.length], [0, 0]);
+    setSettings(rig, {});
+
+    // 6. A join-in's agent event delivered twice: posted once.
+    const again = await run(rig, { kind: "message", guild: IDS.guildA, channel: MEMES, user: jo, message: { id, content: "the keeper was asleep the whole time", mentionsBot: false } });
+    assert.equal(again.agentSends.length, 1);
+    const first = await rig.agent({ key: `c:${MEMES}`, text: "ooh i saw that" });
+    const twice = await rig.agent({ key: `c:${MEMES}`, text: "ooh i saw that" });
+    assert.deepEqual([posts(first, MEMES).length, posts(twice, MEMES).length], [1, 0]);
+  } finally { rig.close(); }
+});
+
+test("critic 7, 8: in DMs, notes only from places memory is on, and forget acts everywhere; a failed send keeps what it was told", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'loves horror films', 1), (?, ?, 1, 'plays chess', 2), ('', ?, 1, 'worried about exams', 3)", IDS.guildA, alex.id, IDS.guildB, alex.id, alex.id);
+    // Stop remembering me in server A; server B turned Memory off.
+    rig.exec("insert into character_people (guild_id, user_id, first_at, last_at, last_day, memory_off) values (?, ?, 1, 1, '2026-10-01', 1)", IDS.guildA, alex.id);
+    rig.exec("insert into character_servers (guild_id, day, memory_off_at) values (?, '2026-10-01', ?)", IDS.guildB, Date.now());
+    const inDm = await dm(rig, "hey mochi");
+    const text = inDm.agentSends[0]!.text;
+    assert.match(text, /worried about exams/);
+    assert.doesNotMatch(text, /horror|chess/);
+    const turn = inDm.agentSends[0]!.turn;
+    const recalled = await toolCall(rig, "recall_notes", { person: "Alex" }, { turn, guild: null, key: `d:${alex.id}` });
+    assert.deepEqual((recalled.outcome.result as { notes: string[] }).notes, ["worried about exams"]);
+    // forget_note in DMs: in every place.
+    assert.deepEqual((await toolCall(rig, "forget_note", { person: "Alex", note: "chess" }, { turn, guild: null, key: `d:${alex.id}` })).outcome.result, { forgotten: 1 });
+    assert.deepEqual(notes(rig, alex.id, IDS.guildB), []);
+    // The DM card says DM notes stay in DMs, and that it uses all of them there.
+    const card = await run(rig, { kind: "interaction", guild: null, channel: DM, user: alex, customId: "character:mem", interaction: { id: newId(), token: "rig" } });
+    assert.match(textOf(lastMessage(card)), /Here in our DMs I use all of it\. In a server I use only what you told me there, never our DM notes\./);
+
+    // 8. A send that fails keeps nothing of what it would have told: the About line and the hush come again.
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Sammy', 1)", IDS.guildA, sam.id);
+    await rig.message("mochi, hi", { user: sam, channel: TRY, mentionsBot: true });
+    await rig.agent({ key: `c:${TRY}`, text: "hi" });
+    rig.exec("update character_people set notes_rev = notes_rev + 1 where user_id = ?", sam.id);
+    rig.refusals.set("agent.send", "The agent could not start; try again");
+    decisions(rig, { hush: 0.9 });
+    await rig.message("mochi stop butting in", { user: sam, channel: TRY, mentionsBot: true });
+    rig.refusals.delete("agent.send");
+    assert.equal(convo(rig)!.hush_until, null);
+    decisions(rig);
+    assert.match((await rig.message("mochi, sorry, hi", { user: sam, channel: TRY, mentionsBot: true })).agentSends[0]!.text, /About Sam\. Goes by Sammy\./);
+  } finally { rig.close(); }
+});
+
+test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch, a changed persona, reply length, ONLY_CHAT_CHANNELS", { skip, timeout: 120_000 }, async () => {
+  // 9, 10, 14. The rules, and the reply length from the persona.
+  assert.match(INSTRUCTIONS, /You are never one side of a romance, in a story or out of one\./);
+  assert.match(INSTRUCTIONS, /Never make pictures of characters from games, shows or anime: draw them as emoji art in your message instead\./);
+  assert.match(INSTRUCTIONS, /Write like a chat message\. Usually one to three sentences\. Write more only when/);
+  assert.ok(INSTRUCTIONS.length < 6000, String(INSTRUCTIONS.length));
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    // 11. ctx.decide failing (its own allowance) answers without the checks, and doesn't rest the character.
+    rig.decide = async () => { throw new Error("This bot's ctx.decide allowance is used up for today"); };
+    assert.equal((await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1);
+    assert.deepEqual(rig.query("select * from kv where key = 'character:rest'"), []);
+
+    // 12. A big batch: the newest 20, checked in one call, the newest last.
+    const asked = decisions(rig);
+    for (let n = 1; n <= 25; n++) await rig.message(`mochi, message ${n}`, { user: n % 2 ? sam : jo, channel: TRY, mentionsBot: true });
+    const ended = await rig.agent({ text: "so many of you" });
+    assert.equal((asked.asked[asked.asked.length - 1] as { items: DecisionItem[] }).items.length, 20);
+    const batch = ended.agentSends[0]!.text;
+    assert.match(batch, /message 25$/);
+    assert.doesNotMatch(batch, /message 5\b/);
+    assert.deepEqual(rig.query("select * from character_pending"), []);
+    await rig.agent({ text: "ok" });
+
+    // 13. A changed persona starts the conversation over.
+    rig.exec("update character_convos set persona = 1 where key = ?", `c:${TRY}`);
+    assert.ok(logged(await rig.message("mochi, are you new?", { user: alex, channel: TRY, mentionsBot: true }), new RegExp(`started c:${TRY} over \\(a new persona\\)`)));
+  } finally { rig.close(); }
+
+  // 14. ONLY_CHAT_CHANNELS: once chat channels are picked, nothing elsewhere (DMs still).
+  const only = await TemplateRig.start(await bot([["ONLY_CHAT_CHANNELS: boolean = false", "ONLY_CHAT_CHANNELS: boolean = true"]]), pool);
+  try {
+    decisions(only);
+    assert.equal((await only.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1, "none picked yet");
+    setSettings(only, { chatChannels: [HANGOUT] });
+    assert.equal((await only.message("mochi, hi", { user: sam, channel: MEMES, mentionsBot: true })).agentSends.length, 0);
+    assert.equal((await only.message("anyone here", { user: sam, channel: HANGOUT })).agentSends.length, 1);
+    assert.equal((await dm(only, "hi mochi", jo)).agentSends.length, 1);
+  } finally { only.close(); }
+});
+
+// A test module standing in for voice's /voice forget-me, with words given.
+const FORGETTER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "forgetter", title: "Forgetter",
+  manifest: { commands: [{ name: "forget", group: "forgetter", description: "Forget", options: [{ name: "contains", description: "words", type: "string" }] }] },
+  async command(event, ctx, core) {
+    const contains = typeof event.options.contains === "string" ? event.options.contains : undefined;
+    const answers = await core.emit("character:forget", { guild: event.guild ?? "", user: event.user.id, ...(contains !== undefined ? { contains } : {}), from: "forgetter" });
+    await ctx.reply({ content: "forgot " + answers[0], ephemeral: true });
+  },
+});`;
+
+test("critic, smaller: a capped server counts nobody; the server's picture cap keeps the person's; no join-in right after it spoke; a blank forget; Forget everything only with notes", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(await bot([], [], { forgetter: FORGETTER }), pool);
+  try {
+    decisions(rig);
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    // Past the server's cap, a chat channel's messages don't touch people's rows.
+    setSettings(rig, { chatChannels: [HANGOUT], dailyReplies: 20 });
+    rig.exec("insert into character_servers (guild_id, day, replies) values (?, ?, 30) on conflict (guild_id) do update set replies = 30, day = excluded.day", IDS.guildA, new Date().toISOString().slice(0, 10));
+    await rig.message("lol", { user: sam, channel: HANGOUT });
+    const two = await rig.message("haha", { user: sam, channel: HANGOUT });
+    assert.ok(!two.sql.some(sql => /character_people/.test(sql)), two.sql.join("\n"));
+    console.log(JSON.stringify({ cappedChatQueries: two.sql.length }));
+    setSettings(rig, {});
+    rig.exec("update character_servers set replies = 0");
+
+    // The server's 40 pictures used: the person's count isn't spent.
+    rig.exec("update character_servers set pictures = 40");
+    decisions(rig, { picture: 0.9 });
+    const drawn = await rig.message("mochi draw me a cat", { user: alex, channel: TRY, mentionsBot: true });
+    assert.match(drawn.agentSends[0]!.text, /No more pictures for Alex today/);
+    assert.equal(rig.query<{ pictures: number }>("select pictures from character_people where guild_id = ? and user_id = ?", IDS.guildA, alex.id)[0]!.pictures, 0);
+    await rig.agent({ text: "tomorrow" });
+
+    // No join-in within 10 minutes of its own turn there.
+    for (const [who, text] of [[alex, "did you see the match"], [sam, "yes it was wild"], [alex, "that last goal"]] as const) await rig.message(text, { user: who, channel: TRY });
+    let id = newId();
+    while (!rollPasses(id)) id = newId();
+    const asked = decisions(rig, { join: 0.9, sensitive: 0.1 });
+    await run(rig, { kind: "message", guild: IDS.guildA, channel: TRY, user: jo, message: { id, content: "the keeper was asleep the whole time", mentionsBot: false } });
+    assert.equal(asked.asked.length, 0);
+
+    // A blank `contains` on the bus forgets nothing; none forgets all.
+    rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Al', 1)", IDS.guildA, alex.id);
+    assert.deepEqual(replies(await rig.command("forgetter forget", { contains: "  " }, { user: alex, channel: TRY })), ["forgot 0"]);
+    assert.deepEqual(notes(rig), ["Goes by Al"]);
+    assert.deepEqual(replies(await rig.command("forgetter forget", {}, { user: alex, channel: TRY })), ["forgot 1"]);
+
+    // No notes: no Forget everything on the card.
+    const empty = await rig.command("memories", {}, { user: alex, channel: TRY });
+    assert.deepEqual(components(lastMessage(empty)).map(component => component.customId), ["character:off"]);
   } finally { rig.close(); }
 });

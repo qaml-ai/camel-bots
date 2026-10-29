@@ -13,7 +13,7 @@ busy_turn text, busy_at integer, lines text not null default '[]', seen_id text,
 last_reply text, last_reply_at integer, last_reply_to text, last_human_at integer, last_addressed_at integer, last_react_at integer,
 chime_at integer, chime_gap integer, chime_answered integer not null default 1, starter_at integer, starter_answered integer not null default 1,
 quiet_until integer, hush_until integer, limits_told text not null default '{}', has_agent integer not null default 0, used_at integer not null,
-primary key (guild_id, key))`,
+persona integer, primary key (guild_id, key))`,
   // What waits for its conversation's turn to end: `heard` is turn.ts's Heard (a message, or a bot line from say()).
   "create table if not exists character_pending (guild_id text not null, key text not null, id integer not null, heard text not null, at integer not null, primary key (guild_id, key, id))",
   // A person per place: days talked, memory off, notes_rev (their notes changed), and today's counts.
@@ -53,6 +53,8 @@ export interface Convo {
   last_human_at: number | null; last_addressed_at: number | null; last_react_at: number | null;
   chime_at: number | null; chime_gap: number | null; chime_answered: number; starter_at: number | null; starter_answered: number;
   quiet_until: number | null; hush_until: number | null; limits_told: string; has_agent: number; used_at: number;
+  /** A hash of the instructions its agent has: a persona changed since starts the conversation over. */
+  persona: number | null;
 }
 
 /** A conversation's key (its agent's too): a channel or thread everyone shares, or one person's DMs. */
@@ -93,10 +95,10 @@ export async function saveConvo(ctx: Ctx, c: Convo): Promise<void> {
   await ctx.sql.exec(
     `update character_convos set started_at = ?, turns = ?, told = ?, busy_turn = ?, busy_at = ?, seen_id = ?, last_reply = ?, last_reply_at = ?,
 last_reply_to = ?, last_addressed_at = ?, last_react_at = ?, chime_at = ?, chime_gap = ?, chime_answered = ?, starter_at = ?, starter_answered = ?,
-quiet_until = ?, hush_until = ?, limits_told = ?, has_agent = ?, used_at = ? where guild_id = ? and key = ?`,
+quiet_until = ?, hush_until = ?, limits_told = ?, has_agent = ?, used_at = ?, persona = ? where guild_id = ? and key = ?`,
     c.started_at, c.turns, c.told, c.busy_turn, c.busy_at, c.seen_id, c.last_reply, c.last_reply_at, c.last_reply_to, c.last_addressed_at,
     c.last_react_at, c.chime_at, c.chime_gap, c.chime_answered, c.starter_at, c.starter_answered, c.quiet_until, c.hush_until, c.limits_told,
-    c.has_agent, c.used_at, c.guild_id, c.key,
+    c.has_agent, c.used_at, c.persona, c.guild_id, c.key,
   );
 }
 
@@ -141,7 +143,11 @@ pictures = case when day = excluded.day then pictures else 0 end, day = excluded
 export async function takePicture(ctx: Ctx, guild: string, user: string, now: number, caps: { person: number; server: number }): Promise<boolean> {
   const day = utcDay(now);
   const person = await ctx.sql.exec("update character_people set pictures = pictures + 1 where guild_id = ? and user_id = ? and last_day = ? and pictures < ?", guild, user, day, caps.person);
-  return person.changes > 0 && (await ctx.sql.exec("update character_servers set pictures = pictures + 1 where guild_id = ? and day = ? and pictures < ?", guild, day, caps.server)).changes > 0;
+  if (!person.changes) return false;
+  if ((await ctx.sql.exec("update character_servers set pictures = pictures + 1 where guild_id = ? and day = ? and pictures < ?", guild, day, caps.server)).changes) return true;
+  // The server had its share: the person keeps theirs.
+  await ctx.sql.exec("update character_people set pictures = pictures - 1 where guild_id = ? and user_id = ?", guild, user);
+  return false;
 }
 
 export async function setStarterNext(ctx: Ctx, guild: string, at: number | null): Promise<void> {
@@ -180,6 +186,11 @@ where p.guild_id <> '' and p.key <> ? and (c.busy_turn is null or c.busy_at < ?)
 /** Who spoke in a turn (for the tools: notes only about them), and who that was. */
 export async function recordTurn(ctx: Ctx, guild: string, turn: string, key: string, speakers: ReadonlyArray<{ id: string; name: string }>): Promise<void> {
   await ctx.sql.exec("insert into character_turns (guild_id, turn, key, speakers, at) values (?, ?, ?, ?, ?) on conflict do nothing", guild, turn, key, JSON.stringify(speakers), Date.now());
+}
+
+/** A turn's end, handled once: false when its agent event came before (camel delivers at least once). */
+export async function claimTurn(ctx: Ctx, guild: string, turn: string): Promise<boolean> {
+  return (await ctx.sql.query("delete from character_turns where guild_id = ? and turn = ? returning turn", guild, turn)).length > 0;
 }
 
 export async function turnSpeakers(ctx: Ctx, guild: string, turn: string): Promise<Array<{ id: string; name: string }> | null> {
