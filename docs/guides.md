@@ -239,6 +239,11 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Tickets
 
+A ticket is a private thread in the bot's channel (`createThread`; one asked for in a thread is made in its
+channel) or a private channel (`createChannel` with `members`, `roles`, `permissions`);
+`editThread(id, { archived, locked })` closes a thread. With `roles: true` too, `addMember`, `removeMember` and
+`setPermissions` change a made channel's people later.
+
 - A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
   reaches its `message` handler. That is how a ticket reads plain messages.
 - Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
@@ -508,3 +513,40 @@ Limits: 20 subscriptions per bot, 100 per owner; reads 30 per owner a minute; a 
 30 days (1000 a feed): an item reappearing after that may be sent again. HTTPS only, public addresses only, up to 3
 redirects. A site that answers HTML or 403 is a failure (`read` throws): it blocks the platform; ask for an
 accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.
+
+## Module example
+
+```ts
+import type { Bot, Manifest, Tools } from "camel-bots";
+export const manifest = {
+  commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }],
+  schedules: [{ name: "daily", every: "0 9 * * *" }], // cron in UTC, or ms (60000 at least)
+} satisfies Manifest;
+export default {
+  async message(event, ctx) {}, async command(event, ctx) {}, async interaction(event, ctx) {}, async schedule(event, ctx) {},
+} satisfies Bot;
+```
+
+## Agent example
+
+```ts
+export const manifest = {
+  agents: { support: { instructions: "You are Acme's support agent.", builtins: ["web"], tools: ["lookup_order"] } },
+  messageEvents: "addressed",
+} satisfies Manifest;
+export const tools = {
+  lookup_order: { description: "Find an order", input: { type: "object", properties: { order: { type: "string" } } }, async run(args, ctx, call) {} },
+} satisfies Tools;
+export default {
+  async message(event, ctx) {
+    await ctx.agent(event.channel).send(event.message.content, { stream: true });
+  },
+} satisfies Bot;
+```
+
+## Storage calls
+
+- `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
+- `ctx.sql.query(sql, ...params)` → rows.
+- `ctx.sql.transaction(async sql => ...)`: a throw rolls it back.
+- `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.

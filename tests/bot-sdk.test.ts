@@ -238,7 +238,7 @@ test("layout messages typecheck, and the SDK catches mixing them with content, a
 });
 
 test("the builder's example module typechecks as it is", async () => {
-  const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
+  const docs = readFileSync(new URL("../docs/guides.md", import.meta.url), "utf8");
   const example = /```ts\n(import type \{ Bot, Manifest, Tools \}[\s\S]*?)```/.exec(docs)![1];
   assert.deepEqual(await typecheck({ "bot.ts": example }), []);
 });
