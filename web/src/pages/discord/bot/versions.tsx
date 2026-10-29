@@ -4,6 +4,7 @@ import { useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { commandText } from "@/lib/commands";
+import { liveVersion, notPublished } from "@/lib/release-state";
 import { cn } from "@/lib/utils";
 import { usePending, useRelease, useRollback } from "../../bot/use-publish";
 import { useConfirmFocus } from "./confirm-focus";
@@ -30,6 +31,8 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   const question = useId();
   if (versions.isPending) return <Skeleton className="h-40 rounded-xl" />;
   const list = versions.data ?? [];
+  // The bot's record and its versions are separate reads: the newer says what's live (lib/release-state.ts).
+  const live = liveVersion(bot, list);
   if (!list.length)
     return (
       <p className="rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
@@ -37,8 +40,8 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
       </p>
     );
   const action = (version: Version) => {
-    if (bot.releasedVersion === null || version.released) return null;
-    if (bot.releasedVersion !== null && version.version > bot.releasedVersion)
+    if (live === null || version.version === live) return null;
+    if (notPublished(version, live))
       return (
         <Button variant="blurple" className={small} disabled={release.isPending} onClick={() => release.mutate({ version: version.version })}>
           Publish
@@ -86,16 +89,17 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   return (
     <ol aria-label="Versions" className="rounded-xl border bg-card">
       {list.map((version) => {
-        const newer = bot.releasedVersion !== null && version.version > bot.releasedVersion;
+        const isLive = version.version === live;
+        const newer = notPublished(version, live);
         // The live version's commands share the app with its Discord Activity entry point, which camel keeps.
-        const kept = version.released && bot.app?.entryPoint ? ["Discord Activity entry point (kept)"] : [];
+        const kept = isLive && bot.app?.entryPoint ? ["Discord Activity entry point (kept)"] : [];
         const commands = [...version.manifest.commands.map((command) => commandText(bot, command)), ...kept].join(", ");
         return (
-          <li key={version.version} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5 text-sm first:border-t-0", version.released && "bg-success/[0.06]")}>
+          <li key={version.version} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5 text-sm first:border-t-0", isLive && "bg-success/[0.06]")}>
             <div className="grid min-w-0 flex-1 gap-0.5">
               <div>
                 <b className="font-semibold text-dc-strong">Version {version.version}</b>
-                {version.released ? <Tag live>Live</Tag> : null}
+                {isLive ? <Tag live>Live</Tag> : null}
                 {newer ? <Tag>Not published</Tag> : null}
               </div>
               <span className="text-[13px] text-muted-foreground">

@@ -1,19 +1,33 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type Version } from "@/api";
 import { errorText, keys, useVersions } from "@/api/queries";
+import { botBehind, pendingChanges, versionsBehind } from "@/lib/release-state";
 
-/** What publishing would change: versions newer than the live one (a release that didn't go out), and the draft when it changed. */
+/**
+ * What publishing would change: versions newer than the live one (a release that didn't go out), and the draft when it
+ * changed (lib/release-state.ts). The bot and its versions are read again when one is behind the other (another tab
+ * published), so the two agree without a reload.
+ */
 export function usePending(bot: Bot): number {
+  const client = useQueryClient();
   const versions = useVersions(bot.id);
-  const newer = versions.data?.filter((version) => bot.releasedVersion !== null && version.version > bot.releasedVersion).length ?? 0;
-  return bot.draftChanged ? Math.max(newer, 1) : newer;
+  const stale = botBehind(bot, versions.data) ? "bot" : versionsBehind(bot, versions.data) ? "versions" : null;
+  useEffect(() => {
+    if (stale === "bot") {
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+    } else if (stale === "versions") void client.invalidateQueries({ queryKey: keys.versions(bot.id) });
+  }, [client, bot.id, stale, bot.releasedVersion]);
+  return pendingChanges(bot, versions.data);
 }
 
 /** A release or rollback changed the bot, its versions, and (a rollback) its code: refetch them. */
 function invalidateReleased(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: keys.bot(id) });
   void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+  void client.invalidateQueries({ queryKey: keys.versions(id) });
 }
 
 /** Roll back to a version: a new version made from its code, which the builder's code becomes too. */
