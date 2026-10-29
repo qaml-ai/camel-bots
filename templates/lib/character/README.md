@@ -42,7 +42,10 @@ When a send fails with the day's budget ("today's AI budget" in camel's words) i
 tries again quietly every hour: its line ("I've used up my energy for today…") goes once per conversation a day, then
 💤 for the person who talked to it. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
 `ctx.decide` never rests it by itself: it answers without the picture and hush checks, or stays out of a name or
-follow-up it couldn't judge.
+follow-up it couldn't judge. When camel says to wait instead (`isBusy`: a rate limit, a backlog), a turn that asks
+the checks waits for them in `character_pending` and the 15-second `drain` timer asks again, for 2 minutes (then it goes
+without them); a crisis by words doesn't wait. A send told to wait is kept the same way. A name or follow-up that
+`ctx.decide` couldn't judge isn't kept: nothing says it was for the character.
 
 **Joining in** happens only with Joining in on, outside chat channels, where someone talked to it in the last day, at
 most once per channel per gap (60 minutes for Rarely, doubled after each one nobody answered, up to 8 hours), 6 a day

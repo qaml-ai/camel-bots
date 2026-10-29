@@ -171,7 +171,7 @@ test("blocker 1, decideFlags: decide throwing (the whole call, or one item) answ
     fresh(rig);
     rig.decide = async request => {
       if (!("items" in request)) return { answers: { crisis: { type: "noul", noul: 0.01 } } } as never;
-      return { results: request.items.map((item, index) => (index === 0 ? { error: "timed out" } : { answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul", noul: 0.01 }])) })) } as never;
+      return { results: request.items.map((item, index) => (index === 0 ? { error: { message: "timed out" } } : { answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul", noul: 0.01 }])) })) } as never;
     };
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, ich will sterben", { user: sam, channel: TRY, mentionsBot: true });
@@ -623,6 +623,66 @@ test("the daily sweep removes notes saved through the bus for someone who never 
     const swept = await rig.schedule("core:sweep");
     assert.equal(swept.outcome.ok, true, swept.outcome.error);
     assert.deepEqual(rig.query<{ text: string }>("select text from character_notes order by text").map(row => row.text), ["saved by voice last week", "told to mochi a year ago, seen yesterday"]);
+  } finally { rig.close(); }
+});
+
+// ---- A busy answer ("slow down", "try it again later") is a reason to try again, never a "no" or "unchecked".
+
+const SLOW = "slow down: this bot used its AI decisions for this minute";
+
+test("ctx.decide told to slow down: a channel's message waits and goes with its checks a moment later; a crisis by words doesn't wait; after 2 minutes it goes unchecked; a DM is asked to send again", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.decide = async () => { throw new Error(SLOW); };
+    const waits = await rig.message("mochi, draw me a cat", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.equal(rig.query("select * from character_pending").length, 1);
+    // Asked again when the drain timer comes, now that decide answers: the picture check runs and counts.
+    decisions(rig, { picture: 0.9 });
+    const later = await rig.alarm();
+    assert.equal(later?.agentSends.length, 1);
+    assert.match(later!.agentSends[0]!.text, /draw me a cat/);
+    assert.equal(rig.query<{ pictures: number }>("select pictures from character_people where user_id = ?", alex.id)[0]!.pictures, 1);
+    assert.deepEqual(rig.query("select * from character_pending"), []);
+    await rig.agent({ key: `c:${TRY}`, text: "here" });
+
+    // Someone whose words may be a crisis is answered now.
+    rig.decide = async () => { throw new Error(SLOW); };
+    const crisis = await rig.message("mochi, i want to die", { user: sam, channel: TRY, mentionsBot: true });
+    assert.equal(crisis.agentSends.length, 1);
+    assert.match(crisis.agentSends[0]!.text, /Safety\. Sam may be/);
+    await rig.agent({ key: `c:${TRY}`, text: "i'm here" });
+
+    // Still told to wait after 2 minutes: it goes without the checks.
+    await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    rig.exec("update character_pending set at = at - ?", 3 * MINUTE);
+    const unchecked = await rig.alarm();
+    assert.equal(unchecked?.agentSends.length, 1);
+    assert.deepEqual(rig.query("select * from character_pending"), []);
+
+    // A DM can't wait for a timer: it is asked to send again.
+    const inDm = await dm(rig, "hey mochi", alex);
+    assert.deepEqual(did(inDm), { replies: ["I'm talking with a lot of people right now. Send that again in a minute?"], posts: [], reactions: [], sends: 0 });
+  } finally { rig.close(); }
+});
+
+test("a send told to slow down waits and tries again like a send with all turns busy, instead of 'I can't think straight'", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    rig.refusals.set("agent.send", "slow down: this bot started too many turns this minute");
+    const waits = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(did(waits), { replies: [], posts: [], reactions: [], sends: 0 });
+    assert.equal(rig.query("select * from character_pending").length, 1);
+    rig.refusals.delete("agent.send");
+    assert.equal((await rig.alarm())?.agentSends.length, 1);
+    await rig.agent({ key: `c:${TRY}`, text: "hi" });
+    // A DM is asked to send again, in the words for a busy bot.
+    rig.refusals.set("agent.send", "slow down: this bot started too many turns this minute");
+    assert.deepEqual(replies(await dm(rig, "hey mochi", jo)), ["I'm talking with a lot of people right now. Send that again in a minute?"]);
+    // A crisis whose turn is told to wait still gets the helpline now.
+    fresh(rig);
+    decisions(rig, { crisis: 0.95 });
+    assert.deepEqual(replies(await rig.message("mochi, i want to end it all", { user: sam, channel: TRY, mentionsBot: true })), [CRISIS_LINE]);
   } finally { rig.close(); }
 });
 

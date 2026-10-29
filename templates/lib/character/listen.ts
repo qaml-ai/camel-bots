@@ -83,7 +83,8 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
     ...(lastReply ? { last_message: lastReply } : {}),
     message: { from: event.user.name, text: clean(heard.text, 2000) },
   };
-  // Can't decide (the AI budget ran out, or a failure): it stays out of it this time, unless CRISIS_WORDS says it may be one.
+  // Can't decide (the AI budget ran out, a failure, or told to wait): it stays out of it this time, unless CRISIS_WORDS
+  // says it may be one. Nothing says the message was for it, so it isn't kept to try again (a message to it always is).
   const answers = await nouls(ctx, state, { to_it: TO_IT, ...checksFor(guild, settings) }).catch(() => null);
   if (!answers) {
     if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis) await reply(event, ctx, core, place, heard, true);

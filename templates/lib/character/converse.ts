@@ -5,7 +5,7 @@
 // send, a conversation over FRESH_DAYS old, past FRESH_START_TURNS turns, or with a changed persona starts over; at 900
 // agents the least recently used one is reset. Whatever goes wrong, a message that may be a crisis gets the helpline.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
-import { errorText, fillTemplate, fitText, timestamp } from "../core/index.ts";
+import { errorText, fillTemplate, fitText, isBusy, timestamp } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
@@ -109,7 +109,11 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
   const older = all.slice(0, -BATCH_MAX);
   await crisisChecks(ctx, older);
   const said = [...older.filter(heard => (heard.flags?.crisis ?? 0) > DECIDE.crisis), ...all.slice(-BATCH_MAX)];
-  await decideFlags(ctx, guild, settings, said);
+  // ctx.decide told to wait (and nobody may be in crisis): a channel's messages wait for the checks, a DM is asked again.
+  const waitable = mayWait(place, turn, now);
+  if (await decideFlags(ctx, guild, settings, said, waitable || guild === "")) {
+    return waitable ? waitForRoom(ctx, core, place, turn) : sendFailed(ctx, core, place, turn, [], "later", null, now);
+  }
   // What it changes in the row before the send, put back if the send fails.
   const before = { told: convo.told, hush_until: convo.hush_until };
   // A new agent, or one too old: this turn starts the conversation over, so it is told everything again.
@@ -167,7 +171,7 @@ export async function sendTurn(ctx: Ctx, core: CharacterCore, place: Place, turn
     // Nothing was said: what it would have told, the hush and the day's pictures go back as they were.
     Object.assign(convo, before);
     for (const user of pictured) await givePicture(ctx, guild, user, now);
-    return sendFailed(ctx, core, place, turn, crisis, error, now);
+    return sendFailed(ctx, core, place, turn, crisis, sendError(error), error, now);
   }
   Object.assign(convo, {
     busy_turn: started.turn, busy_at: now, has_agent: 1, used_at: now, turns: restart ? 1 : convo.turns + 1, persona: PERSONA,
@@ -199,22 +203,32 @@ function turnText(content: string, context: readonly string[], checks: readonly 
 const DAY_BUDGET = /today's AI budget/i;
 
 /** Why a send failed, by camel's words (its errors have no code yet: README.md, "Platform gaps"). */
-function sendError(error: unknown): "budget" | "turns" | "refused" | "failed" {
+function sendError(error: unknown): "budget" | "later" | "refused" | "failed" {
   const said = errorText(error);
   if (DAY_BUDGET.test(said)) return "budget";
-  if (/turns running/i.test(said)) return "turns";
+  // All of the bot's turns are busy, or camel said wait (a rate limit, a backlog's fail-fast): try again in a moment.
+  if (/turns running/i.test(said) || isBusy(error)) return "later";
   return /isn't added|can't (post|see|send)|permission|no channel to stream/i.test(said) ? "refused" : "failed";
 }
 
-async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn, crisis: string[], error: unknown, now: number): Promise<Sent> {
+/** Whether a turn may still wait for room or for its checks: a channel's (a DM can't), not a join-in, for 2 minutes at most. */
+const mayWait = (place: Place, turn: Turn, now: number) => place.guild !== "" && turn.kind !== "chime" && (turn.waiting[0]?.at ?? now) > now - 2 * MINUTE;
+
+/** A channel's messages that have to wait (all turns busy, camel said wait): kept, and the drain timer and the next turn's end try again. */
+async function waitForRoom(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn): Promise<Sent> {
   const { guild, convo } = place;
-  const why = sendError(error);
+  for (const heard of turn.fresh) await addPending(ctx, guild, convo.key, heard);
+  await core.timers.set({ guild, kind: "drain", key: convo.key, when: 15_000, sooner: true });
+  return { result: "queued" };
+}
+
+async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Turn, crisis: string[], why: ReturnType<typeof sendError>, error: unknown, now: number): Promise<Sent> {
+  const { guild, convo } = place;
   const chime = turn.kind === "chime";
-  if (why === "turns" && guild && !chime && (turn.waiting[0]?.at ?? now) > now - 2 * MINUTE) {
-    // All of the bot's turns are busy: a channel's messages wait (the drain timer and the next turn's end try again).
-    for (const heard of turn.fresh) await addPending(ctx, guild, convo.key, heard);
-    await core.timers.set({ guild, kind: "drain", key: convo.key, when: 15_000, sooner: true });
-    return { result: "queued" };
+  if (why === "later" && mayWait(place, turn, now)) {
+    // Someone who may be in crisis doesn't wait for the answer to have the helpline (it goes once an hour).
+    await crisisLine(core, guild, crisis, place.tell);
+    return waitForRoom(ctx, core, place, turn);
   }
   if (turn.waiting.length) await dropPending(ctx, guild, convo.key, turn.waiting[turn.waiting.length - 1]!.id);
   // No answer is coming: someone who may be in crisis still gets the helpline.
@@ -229,7 +243,7 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   if (chime) return { result: "refused" };
   if (why === "refused") return { result: "refused", text: errorText(error) };
   // Waited 2 minutes for room, a DM that can't wait, or camel's AI failing as the turn starts.
-  const line = why === "turns" ? (guild ? SAY.lostTrack : SAY.dmBusy) : SAY.cantThink;
+  const line = why === "later" ? (guild ? SAY.lostTrack : SAY.dmBusy) : SAY.cantThink;
   if (why === "failed") {
     console.warn(`[character] couldn't start a turn in ${convo.key}: ${errorText(error)}`);
     const told = jsonOf<Record<string, string | number>>(convo.limits_told, {});
@@ -281,21 +295,32 @@ const stateOf = (heard: Heard) => ({ from: heard.user?.name ?? "", text: clean(h
 
 /**
  * Ask the checks for what is undecided, in one call. When ctx.decide fails (it is billed to the bot's AI budget today,
- * so a used-up day fails it too), CRISIS_WORDS stands in for the crisis check, and the others answer "no".
+ * so a used-up day fails it too), CRISIS_WORDS stands in for the crisis check, and the others answer "no". When it
+ * said to wait (`isBusy`), the others aren't "no": with `mayDefer` and nobody who may be in crisis, nothing is set and
+ * the answer is true, so the turn waits and asks again.
  */
-async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings, said: Heard[]): Promise<void> {
+async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings, said: Heard[], mayDefer: boolean): Promise<boolean> {
   const open = said.filter(heard => heard.user && !heard.flags);
-  if (!open.length) return;
+  if (!open.length) return false;
   const questions = checksFor(guild, settings);
+  let answers: Array<Nouls | null>;
+  let busy = false;
   try {
-    const answers = open.length === 1 ? [await nouls(ctx, stateOf(open[0]!), questions)]
-      : (await ctx.decide({ items: open.map(heard => ({ state: stateOf(heard), questions })) })).results.map(result => (result.answers ? noulsOf(result.answers) : null));
-    // An item that failed alone: CRISIS_WORDS for it.
-    open.forEach((heard, index) => { heard.flags = answers[index] ? flagsOf(answers[index]) : wordsOnly(heard); });
+    answers = open.length === 1 ? [await nouls(ctx, stateOf(open[0]!), questions)]
+      : (await ctx.decide({ items: open.map(heard => ({ state: stateOf(heard), questions })) })).results.map(result => {
+        busy ||= isBusy(result.error?.message);
+        return result.answers ? noulsOf(result.answers) : null;
+      });
   } catch (error) {
     console.warn(`[character] the checks failed, answered without them: ${errorText(error)}`);
-    for (const heard of open) heard.flags = wordsOnly(heard);
+    answers = open.map(() => null);
+    busy = isBusy(error);
   }
+  // An item without an answer (it failed alone, or all did): CRISIS_WORDS for it.
+  const flags = open.map((heard, index) => (answers[index] ? flagsOf(answers[index]!) : wordsOnly(heard)));
+  if (busy && mayDefer && flags.every(each => each.crisis <= DECIDE.crisis)) return true;
+  open.forEach((heard, index) => { heard.flags = flags[index]!; });
+  return false;
 }
 
 /**
