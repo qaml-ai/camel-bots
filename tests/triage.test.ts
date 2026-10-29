@@ -884,6 +884,11 @@ test("30 feature reports in 3 themes from 12 people: three issues, each person c
   assert.deepEqual({ did: back.data.did, issue: back.data.issue }, { did: "reopen", issue: voice.number });
   assert.equal(w.github.issues.size, 3);
   assert.ok(voice.body.includes(`Requested by ${voices.length + 2} people.`));
+  // A theme asking to connect an outside service is labelled integration by its key; no other theme is.
+  const twitch = await w.call("upsert_issue", { key: "feature:integration-twitch", title: "Twitch live alerts", body: "Asked for.", requesters: ["300000000000000197"] }, { run: "run-6" });
+  assert.equal(twitch.data.did, "open");
+  assert.deepEqual(w.github.issues.get(twitch.data.issue)!.labels, ["triage", "feature-request", "integration"]);
+  assert.ok(!voice.labels.includes("integration"));
 });
 
 test("tick: a run is started only when there is something new to decide, once per change", async () => {

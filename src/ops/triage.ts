@@ -117,7 +117,7 @@ export const TRIAGE_LIMITS: Readonly<TriageLimits> = {
 };
 
 /** Every label the tools may put on an issue; `triage` is on each one. */
-export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "product-signal", "quiet", "feature-request", "severity-critical", "needs-reply", "flapping"] as const;
+export const TRIAGE_LABELS = ["triage", "platform-fault", "user-code", "funnel", "product-signal", "quiet", "feature-request", "integration", "severity-critical", "needs-reply", "flapping"] as const;
 /**
  * Labels a person puts on an issue to say its problem is by design: camel-triage then files and reopens nothing for it
  * until the label is removed (triage_issues.held_label, read from GitHub by list_problems). Made in the repository
@@ -156,6 +156,8 @@ export const READ_TOOLS = ["findings", "health", "reports", "errors", "events_ho
 const KEY = /^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,199}$/;
 /** Keys that need no finding: a feature-request theme, or one report. */
 const FREE_KEY = /^(?:feature|report):[a-z0-9][a-z0-9-]{0,80}$/;
+/** A feature theme asking to connect an outside service, one per service: labelled integration, the demand list for native integrations. */
+const INTEGRATION_KEY = /^feature:integration-[a-z0-9]/;
 const REQUESTER = /^[A-Za-z0-9_]{1,40}$/;
 const MAX_TITLE = 160;
 const MAX_BODY = 12_000;
@@ -1010,7 +1012,7 @@ export class Triage {
     const severity = free ? null : problem!.critical ? "critical" : "warn";
     const unknown = (args.labels ?? []).filter(label => !(TRIAGE_LABELS as readonly string[]).includes(label));
     if (unknown.length) throw new Refused(`labels: only ${TRIAGE_LABELS.join(", ")} (not ${unknown.map(label => JSON.stringify(label.slice(0, 40))).join(", ")})`);
-    const labels = [...new Set(["triage", classLabel(kind, problem?.check), ...(severity === "critical" ? ["severity-critical"] : []), ...(args.labels ?? [])])];
+    const labels = [...new Set(["triage", classLabel(kind, problem?.check), ...(severity === "critical" ? ["severity-critical"] : []), ...(INTEGRATION_KEY.test(key) ? ["integration"] : []), ...(args.labels ?? [])])];
     const asked = [...new Set(args.requesters ?? [])];
     if (asked.some(id => !REQUESTER.test(id))) throw new Refused("requesters: internal user ids as the reports tool gives them (user_id), nothing else");
     const title = oneLine(runnable(args.title), MAX_TITLE).replace(/\s*\(\d+\)$/, "");
