@@ -76,7 +76,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
 | moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
-| tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). Critic r2: no blockers, ship after S1-S9 (busy errors after a Discord change). **Fix r2 running** (Sonnet) | Opus ship review (S1 closely), then merge |
+| tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | r2 fixed, S1-S9 (c08c9b82). **Ship review running** (Opus, S1 closely) | Merge on ship |
 | character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
