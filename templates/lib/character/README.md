@@ -31,9 +31,12 @@ control character 7), and clears the older ones with them: a raid of long messag
 jam the conversation, a crisis message included.
 
 **A message that waits.** The turn's end reads only the newest of what waited and clears the older ones unread, so in a
-raid a message queued behind a running turn may never be checked. So it is read by words (`crisis.ts`) when it arrives,
-and one that may be a crisis gets the helpline line at once, as normal text, once an hour (the turn's end then adds none).
-The AI is not asked for each message that waits; the turn that sends it checks it as usual.
+raid a message queued behind a running turn may never be checked. So when it arrives, one that has crisis words (`crisis.ts`),
+or that the AI already flagged (its name in the middle of a message), is asked the crisis check: the AI decides, and the words
+decide only when the AI is told to wait or refuses. One that is a crisis gets the helpline line at once, as normal text, once
+an hour (the turn's end then adds none). A joke that has the words ("lol i want to die this boss is impossible") gets none when
+the AI says it is no crisis. The AI is not asked for a message with no crisis words, and its answer for the others is kept with
+the waiting message, so the turn that sends it doesn't ask again.
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey

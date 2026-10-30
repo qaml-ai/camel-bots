@@ -475,6 +475,8 @@ test("should-fix 4, the overflow, with a crisis by words: it is not deferred; th
     const people = [sam, alex, { id: "300000000000000005", name: "Dan" }];
     const texts = ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)];
     for (const [index, text] of texts.entries()) await rig.message(text, { user: index === 1 ? jo : people[index % 3]!, channel: HANGOUT });
+    // A message with crisis words that waits keeps the crisis check it was asked on arrival: this case is about the turn's own checks.
+    rig.exec("update character_pending set heard = json_set(heard, '$.flags', null)");
     rig.decide = async () => { throw new Error(DECIDE_SLOW); };
     const sent = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
     assert.equal(sent.agentSends.length, 1, "a crisis does not wait");

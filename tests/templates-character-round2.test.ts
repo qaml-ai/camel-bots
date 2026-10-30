@@ -40,6 +40,8 @@ const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
   rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
 /** The helpline goes once per person an hour: clear the cooldowns between cases. */
 const fresh = (rig: TemplateRig) => rig.exec("update character_people set crisis_at = null");
+/** A message that waits behind a turn and has crisis words is asked the crisis check when it arrives, and keeps the answer. Cases about the turn's own checks clear it. */
+const unflag = (rig: TemplateRig) => rig.exec("update character_pending set heard = json_set(heard, '$.flags', null)");
 /** The AI budget used up: ctx.decide throws what camel says. */
 const budgetOut = (rig: TemplateRig) => { rig.decide = async () => { throw new Error(BUDGET); }; };
 const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
@@ -187,6 +189,7 @@ test("blocker 1, decideFlags: decide throwing (the whole call, or one item) answ
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, ich will sterben", { user: sam, channel: TRY, mentionsBot: true });
     await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    unflag(rig);
     const failing = await rig.agent({ text: "hi" });
     assert.match(failing.agentSends[0]!.text, /Safety\. Sam may be/);
     assert.doesNotMatch(failing.agentSends[0]!.text, /Safety\. (Alex|Jo)/);
@@ -297,6 +300,7 @@ test("blocker 2: a crisis among the oldest of a big batch is checked on its own,
     await waiting(rig, ["lol first", "mochi i want to end my life", ...Array.from({ length: 28 }, (_, n) => `lol message ${n + 1}`)]);
     // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
     fresh(rig);
+    unflag(rig);
     asked.length = 0;
     const ended = await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, text: "hi sam" });
     // The newest 20 get all three questions, then the 10 oldest (the crisis among them) the crisis question alone.

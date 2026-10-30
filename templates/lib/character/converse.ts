@@ -89,13 +89,16 @@ export const restLine = (ctx: Ctx, place: Place, now: number, react: boolean) =>
 export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, stream: Stream, kind: Kind, person?: Person): Promise<Sent> {
   const { guild, convo } = place;
   if (turnRunning(convo, heard.at)) {
+    // The turn's end reads only the newest of what waited (store.ts, listPending) and drops the rest unread, so in a raid this
+    // message may never be checked. So one the AI already flagged, or that has crisis words, is asked the crisis check now
+    // (crisisCheck: the AI decides, and the words when it is told to wait or refuses; a message with no words is not asked).
+    // Its answer is kept with the waiting message, so the turn that sends it doesn't ask again.
+    const crisis = heard.user !== null && (heard.flags !== null || crisisWords(heard.text)) && (await crisisCheck(ctx, heard)) > DECIDE.crisis;
     await addPending(ctx, guild, convo.key, heard);
     // The turn's end sends it. If that agent event is lost, the turn counts as gone after STALE_MS, and the drain timer sends it.
     if (guild) await core.timers.set({ guild, kind: "drain", key: convo.key, when: STALE_MS + 15_000, sooner: true });
-    // The turn's end reads only the newest of what waited (store.ts, listPending) and drops the rest unread, so in a raid this
-    // message may never be checked. One that may be a crisis by words (the AI isn't asked for every message that waits) gets
-    // the helpline now: normal text, once an hour, so the turn's end then adds none.
-    if (heard.user && crisisWords(heard.text)) await crisisLine(ctx, core, convo, [heard.user.id], place.helpline, BEFORE_ANSWER);
+    // A crisis gets the helpline now: normal text, once an hour, so the turn's end then adds none.
+    if (crisis) await crisisLine(ctx, core, convo, [heard.user!.id], place.helpline, BEFORE_ANSWER);
     return { result: "queued" };
   }
   return sendTurn(ctx, core, place, { waiting: await listPending(ctx, guild, convo.key), fresh: [heard], stream, kind, known: person ? [person] : [] });
