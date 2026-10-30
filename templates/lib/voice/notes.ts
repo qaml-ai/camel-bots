@@ -9,6 +9,7 @@ import { callIn, isBudget } from "./calls.ts";
 import { LINES_MS, NOTES_AFTER_MS, NOTES_CHARS, SUMMARY_FRESH_MS } from "./config.ts";
 import { NOTES, nextMidnight } from "./copy.ts";
 import type { VoiceCore } from "./settings.ts";
+import { getCall } from "./store.ts";
 
 export const NOTES_TIMER = "notes";
 
@@ -18,19 +19,19 @@ const PROMPT = "You write short notes of a Discord voice call from its transcrip
   'decided: what people agreed on. toDo: what someone said they would do, each with who ("Ana: book the room"). ' +
   "Leave a list empty when nothing fits it. Only what was said: no guesses, no advice.";
 
-/** A call's summary as kept: its card's parts, and the last line it covers (a later line means it's written again). */
+/** A call record's summary as kept: its card's parts, and the last line it covers (a later line means it's written again). */
 interface Summary { channel_id: string; ended_at: number; people: number; minutes: number; sections: string; posted: number; written_at: number }
 
 /**
  * One thing said, kept (by when they stopped speaking, so the same speech delivered twice is kept once), and the
- * summary's timer moved to NOTES_AFTER_MS after it (the call's start is its key).
+ * summary's timer moved to NOTES_AFTER_MS after it (when the call record started is its key).
  */
-export async function keepLine(ctx: Ctx, core: VoiceCore, event: SpeechEvent, since: number): Promise<void> {
+export async function keepLine(ctx: Ctx, core: VoiceCore, event: SpeechEvent, started: number): Promise<void> {
   await ctx.sql.exec(
-    "insert into voice_lines (guild_id, at, user_id, call_since, name, channel_id, text) values (?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
-    event.guild, event.at, event.user.id, since, event.user.name, event.channel, fitText(event.text, 2_000),
+    "insert into voice_lines (guild_id, at, user_id, started, name, channel_id, text) values (?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
+    event.guild, event.at, event.user.id, started, event.user.name, event.channel, fitText(event.text, 2_000),
   );
-  await core.timers.set({ guild: event.guild, kind: NOTES_TIMER, key: String(since), when: NOTES_AFTER_MS });
+  await core.timers.set({ guild: event.guild, kind: NOTES_TIMER, key: String(started), when: NOTES_AFTER_MS });
 }
 
 /** Every line and summary in a server: notes turned off, or `voice forget`. */
@@ -48,12 +49,12 @@ export async function dropLinesOf(ctx: Ctx, guild: string, user: string): Promis
  * A call's summary: the one kept when no line came after it or it was written in the last SUMMARY_FRESH_MS (several
  * people asking mid-call), else written now (it throws when the day's AI budget is used).
  */
-async function summaryOf(ctx: Ctx, guild: string, since: number): Promise<Summary | null> {
+async function summaryOf(ctx: Ctx, guild: string, started: number): Promise<Summary | null> {
   const newest = await ctx.sql.query<{ at: number; user_id: string; name: string; text: string; channel_id: string }>(
-    "select at, user_id, name, text, channel_id from voice_lines where guild_id = ? and call_since = ? order by at desc limit 2000", guild, since);
+    "select at, user_id, name, text, channel_id from voice_lines where guild_id = ? and started = ? order by at desc limit 2000", guild, started);
   const last = newest[0];
   if (!last) return null;
-  const [kept] = await ctx.sql.query<Summary>("select * from voice_summaries where guild_id = ? and call_since = ?", guild, since);
+  const [kept] = await ctx.sql.query<Summary>("select * from voice_summaries where guild_id = ? and started = ?", guild, started);
   if (kept && (kept.ended_at >= last.at || Date.now() - kept.written_at < SUMMARY_FRESH_MS)) return kept;
   // The newest NOTES_CHARS of what was said, oldest first.
   const lines: typeof newest = [];
@@ -70,10 +71,10 @@ async function summaryOf(ctx: Ctx, guild: string, since: number): Promise<Summar
     sections: JSON.stringify(sectionsOf(answer)), written_at: Date.now(),
   };
   await ctx.sql.exec(
-    `insert into voice_summaries (guild_id, call_since, channel_id, ended_at, people, minutes, sections, posted, written_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     on conflict (guild_id, call_since) do update set ended_at = excluded.ended_at, people = excluded.people, minutes = excluded.minutes, sections = excluded.sections,
+    `insert into voice_summaries (guild_id, started, channel_id, ended_at, people, minutes, sections, posted, written_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id, started) do update set ended_at = excluded.ended_at, people = excluded.people, minutes = excluded.minutes, sections = excluded.sections,
        written_at = excluded.written_at`,
-    guild, since, summary.channel_id, summary.ended_at, summary.people, summary.minutes, summary.sections, summary.posted, summary.written_at,
+    guild, started, summary.channel_id, summary.ended_at, summary.people, summary.minutes, summary.sections, summary.posted, summary.written_at,
   );
   return summary;
 }
@@ -87,35 +88,43 @@ function sectionsOf(answer: { text: string; json?: unknown }): string[] {
   return sections.length ? sections : [fitText(answer.text.trim(), 1_000) || NOTES.nothing];
 }
 
-function notesCard(summary: Summary, since: number, ephemeral: boolean): LayoutMessage {
+function notesCard(summary: Summary, started: number, ephemeral: boolean): LayoutMessage {
   return card({
     title: NOTES.title(summary.channel_id), ephemeral, footer: NOTES.footer,
-    text: [NOTES.when(since, summary.ended_at, summary.people, summary.minutes || null), ...(JSON.parse(summary.sections) as string[])],
+    text: [NOTES.when(started, summary.ended_at, summary.people, summary.minutes || null), ...(JSON.parse(summary.sections) as string[])],
   });
+}
+
+/** Whether the call record that started at `started` is still the one going on: camel is in its channel, in the call it began in. */
+async function stillGoing(ctx: Ctx, guild: string, started: number): Promise<boolean> {
+  const stored = await getCall(ctx, guild);
+  if (stored?.started !== started || !stored.since) return false;
+  const live = await callIn(ctx, guild);
+  return live?.channel === stored.channel_id && live.since === stored.since;
 }
 
 /** NOTES_AFTER_MS after a call's last speech: still going, look again later; over, post its notes where staff chose. */
 export async function notesTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promise<void> {
   const { guild, key } = timer;
-  const since = Number(key);
+  const started = Number(key);
   const again = (when: number | Date) => core.timers.set({ guild, kind: NOTES_TIMER, key, when });
   const settings = await core.settings(guild);
   if (!settings.notes || !settings.notesChannel) return;
-  if ((await callIn(ctx, guild))?.since === since) return again(NOTES_AFTER_MS);
+  if (await stillGoing(ctx, guild, started)) return again(NOTES_AFTER_MS);
   let summary: Summary | null;
   try {
-    summary = await summaryOf(ctx, guild, since);
+    summary = await summaryOf(ctx, guild, started);
   } catch (error) {
     // The day's AI budget is used: just after it starts again.
     if (isBudget(error)) return again(new Date(nextMidnight() + 5 * 60_000));
     throw error;
   }
   if (!summary || summary.posted) return;
-  await ctx.sql.exec("update voice_summaries set posted = 1 where guild_id = ? and call_since = ?", guild, since);
-  const sent = await core.post({ guild, channel: settings.notesChannel, purpose: "notes" }, notesCard(summary, since, false));
+  await ctx.sql.exec("update voice_summaries set posted = 1 where guild_id = ? and started = ?", guild, started);
+  const sent = await core.post({ guild, channel: settings.notesChannel, purpose: "notes" }, notesCard(summary, started, false));
   // Discord or camel said wait: try again in a minute.
   if (!sent.ok && sent.problem === "busy") {
-    await ctx.sql.exec("update voice_summaries set posted = 0 where guild_id = ? and call_since = ?", guild, since);
+    await ctx.sql.exec("update voice_summaries set posted = 0 where guild_id = ? and started = ?", guild, started);
     await again(60_000);
   }
 }
@@ -123,13 +132,13 @@ export async function notesTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
 /** `voice notes`: the latest call's notes, for someone who spoke in it. */
 export async function notesCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   if (!(await core.settings(guild)).notes) return ctx.reply(privately(NOTES.off));
-  const [latest] = await ctx.sql.query<{ since: number | null }>("select max(call_since) as since from voice_lines where guild_id = ? and at >= ?", guild, Date.now() - LINES_MS);
-  if (!latest?.since) return ctx.reply(privately(NOTES.none));
-  const spoke = await ctx.sql.query("select 1 from voice_lines where guild_id = ? and call_since = ? and user_id = ? limit 1", guild, latest.since, event.user.id);
+  const [latest] = await ctx.sql.query<{ started: number | null }>("select max(started) as started from voice_lines where guild_id = ? and at >= ?", guild, Date.now() - LINES_MS);
+  if (!latest?.started) return ctx.reply(privately(NOTES.none));
+  const spoke = await ctx.sql.query("select 1 from voice_lines where guild_id = ? and started = ? and user_id = ? limit 1", guild, latest.started, event.user.id);
   if (!spoke.length) return ctx.reply(privately(NOTES.notThere));
   try {
-    const summary = await summaryOf(ctx, guild, latest.since);
-    return ctx.reply(summary ? notesCard(summary, latest.since, true) : privately(NOTES.none));
+    const summary = await summaryOf(ctx, guild, latest.started);
+    return ctx.reply(summary ? notesCard(summary, latest.started, true) : privately(NOTES.none));
   } catch (error) {
     if (!isBudget(error)) throw error;
     return ctx.reply(privately(NOTES.later()));

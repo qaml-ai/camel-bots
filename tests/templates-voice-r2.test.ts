@@ -432,5 +432,46 @@ test("N1, a quiet timer left from an earlier call doesn't send a new silent call
   } finally { rig.close(); }
 });
 
+// ---- S6. After a move, two calls share camel's `since`: the notes are by when each record started.
+
+test("S6, a move keeps camel's call start but starts a new record: the new channel's notes never hold what was said in the other, and the old one's are written when it moves", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  const prompts: string[] = [];
+  rig.ai = async request => { prompts.push(String(request.prompt)); return { text: "", json: { cameUp: ["stuff"], decided: [], toDo: [] } }; };
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true, notesChannel: IDS.general });
+    const start = Date.now() - 30 * MINUTE;
+    inCall(rig, IDS.lounge, start);
+    ok(await rig.speech("mochi hi, this is the friends' private chat, my secret is x", { user: ada }));
+    // camel moved to the gaming channel, and keeps when the call began.
+    rig.calls.set(IDS.guildA, { channel: GAMING, speaks: true, since: start });
+    rig.inVoice.set(IDS.bo, GAMING);
+    const moved = await rig.speech("mochi hello from the gaming channel", { user: bo, channel: GAMING });
+    ok(moved);
+    assert.deepEqual(replies(moved).filter(text => /keeping notes/.test(text)).length, 1, "the new channel's chat is told about notes too");
+    const records = rig.query<{ started: number; channel_id: string; name: string }>("select started, channel_id, name from voice_lines order by at");
+    assert.equal(records.length, 2);
+    assert.notEqual(records[0]!.started, records[1]!.started, "two records");
+    // Bo's notes, mid-call: Ada's words are not in what the model reads.
+    const mine = await rig.command("voice notes", {}, { user: bo });
+    ok(mine);
+    assert.equal(prompts.length, 1);
+    assert.ok(!prompts[0]!.includes("secret") && prompts[0]!.includes("gaming channel"), prompts[0]);
+    // Ada's call (the first record) is over once it moved: its timer posts its notes, Bo's goes on waiting.
+    const timers = rig.query<{ key: string }>("select key from core_timers where module = 'voice' and kind = 'notes' order by key");
+    assert.equal(timers.length, 2);
+    rig.exec("update core_timers set due = ? where module = 'voice' and kind = 'notes' and key = ?", Date.now() - 1, String(records[0]!.started));
+    rig.exec("update core_timers set due = ? where module = 'voice' and kind = 'notes' and key = ?", Date.now() + 10 * MINUTE, String(records[1]!.started));
+    rig.alarms.set("core:timer", Date.now());
+    const posted = (await rig.alarm())!;
+    ok(posted);
+    assert.equal(sends(posted, IDS.general).length, 1);
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[1]!.includes("secret") && !prompts[1]!.includes("gaming channel"), prompts[1]);
+    assert.match(textOf(sends(posted, IDS.general)[0]!.args[1]), /<#200000000000000021>/);
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
 void [setVoice, bo, quietRow];

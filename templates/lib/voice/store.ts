@@ -2,24 +2,26 @@
 //
 // - voice_people: who spoke lately (no words), and who is tuned out (`ignored` 1: they asked, 2: a moderator).
 // - voice_calls: the server's call, one row the next call overwrites (hint_at outlives it); `since` 0 is no call.
-//   `outbox`: posts a tool left for the call's chat (JSON), sent on its next speech.
+//   `since` is camel's (a move keeps it); `started` is when this record began (a move starts a new one). Call notes are
+//   by `started`, so one channel's notes never hold what was said in another. `outbox`: posts a tool left for the
+//   call's chat (JSON), sent on its next speech.
 // - voice_chats: text chats with an agent conversation (`voice forget` resets them).
-// - voice_notes (memory.ts), voice_game (scores.ts), voice_lines and voice_summaries (notes.ts).
+// - voice_notes (memory.ts), voice_game (scores.ts), voice_lines and voice_summaries (notes.ts, by `started`).
 import type { Ctx, Message } from "camel-bots";
 import { IGNORE_MAX, LINES_MS, OUTBOX_MAX, OUTBOX_MS, PEOPLE_MS, QUIET_CALL_MS, SAVED_NOTES_MS } from "./config.ts";
 
 export const MIGRATIONS = [
   "create table if not exists voice_people (guild_id text not null, user_id text not null, name text not null default '', spoke_at integer not null default 0, ignored integer not null default 0, ignored_at integer not null default 0, crisis_at integer not null default 0, primary key (guild_id, user_id))",
-  "create table if not exists voice_calls (guild_id text primary key not null, channel_id text not null, since integer not null default 0, last_speech_at integer not null default 0, last_addressed_at integer not null default 0, hint_at integer not null default 0, notes_line_since integer not null default 0, outbox text not null default '')",
+  "create table if not exists voice_calls (guild_id text primary key not null, channel_id text not null, since integer not null default 0, last_speech_at integer not null default 0, last_addressed_at integer not null default 0, hint_at integer not null default 0, notes_line_started integer not null default 0, outbox text not null default '', started integer not null default 0)",
   "create table if not exists voice_notes (guild_id text not null, user_id text not null, id integer not null, text text not null, at integer not null, primary key (guild_id, user_id, id))",
   "create table if not exists voice_game (guild_id text primary key not null, name text not null, channel_id text not null, started_at integer not null, scores text not null)",
-  "create table if not exists voice_lines (guild_id text not null, at integer not null, user_id text not null, call_since integer not null, name text not null, channel_id text not null, text text not null, primary key (guild_id, at, user_id))",
-  "create index if not exists voice_lines_call on voice_lines (guild_id, call_since)",
-  "create table if not exists voice_summaries (guild_id text not null, call_since integer not null, channel_id text not null, ended_at integer not null, people integer not null, minutes integer not null default 0, sections text not null, posted integer not null default 0, written_at integer not null default 0, primary key (guild_id, call_since))",
+  "create table if not exists voice_lines (guild_id text not null, at integer not null, user_id text not null, started integer not null, name text not null, channel_id text not null, text text not null, primary key (guild_id, at, user_id))",
+  "create index if not exists voice_lines_call on voice_lines (guild_id, started)",
+  "create table if not exists voice_summaries (guild_id text not null, started integer not null, channel_id text not null, ended_at integer not null, people integer not null, minutes integer not null default 0, sections text not null, posted integer not null default 0, written_at integer not null default 0, primary key (guild_id, started))",
   "create table if not exists voice_chats (guild_id text not null, channel_id text not null, primary key (guild_id, channel_id))",
 ];
 
-export interface CallRow { channel_id: string; since: number; last_speech_at: number; last_addressed_at: number; hint_at: number; notes_line_since: number; outbox: string }
+export interface CallRow { channel_id: string; since: number; started: number; last_speech_at: number; last_addressed_at: number; hint_at: number; notes_line_started: number; outbox: string }
 type Post = { channel: string; message: Message; at: number };
 
 /** Someone spoke: their name and time kept, unless they're tuned out. Whether they are, and their last crisis line. */
@@ -57,11 +59,11 @@ export async function getCall(ctx: Ctx, guild: string): Promise<CallRow | null> 
 /** A call starting (`since`: camel's), or one going on after a quiet spell: the row as it is now. */
 export async function saveCall(ctx: Ctx, guild: string, call: Omit<CallRow, "hint_at" | "outbox">): Promise<CallRow> {
   const [row] = await ctx.sql.query<CallRow>(
-    `insert into voice_calls (guild_id, channel_id, since, last_speech_at, last_addressed_at, notes_line_since) values (?, ?, ?, ?, ?, ?)
-     on conflict (guild_id) do update set channel_id = excluded.channel_id, since = excluded.since, last_speech_at = excluded.last_speech_at,
-       last_addressed_at = excluded.last_addressed_at, notes_line_since = excluded.notes_line_since
+    `insert into voice_calls (guild_id, channel_id, since, started, last_speech_at, last_addressed_at, notes_line_started) values (?, ?, ?, ?, ?, ?, ?)
+     on conflict (guild_id) do update set channel_id = excluded.channel_id, since = excluded.since, started = excluded.started, last_speech_at = excluded.last_speech_at,
+       last_addressed_at = excluded.last_addressed_at, notes_line_started = excluded.notes_line_started
      returning *`,
-    guild, call.channel_id, call.since, call.last_speech_at, call.last_addressed_at, call.notes_line_since,
+    guild, call.channel_id, call.since, call.started, call.last_speech_at, call.last_addressed_at, call.notes_line_started,
   );
   return row!;
 }

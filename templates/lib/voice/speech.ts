@@ -35,9 +35,9 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
 
   // The how-to line at a call's start, and the notes line at the start of every call while notes are on: one message.
   const hint = isNew && settings.hint && now - row.hint_at >= HINT_EVERY_MS;
-  const notesLine = settings.notes && row.notes_line_since !== row.since;
+  const notesLine = settings.notes && row.notes_line_started !== row.started;
   if (hint || notesLine) {
-    await ctx.sql.exec("update voice_calls set hint_at = ?, notes_line_since = ? where guild_id = ?", hint ? now : row.hint_at, notesLine ? row.since : row.notes_line_since, guild);
+    await ctx.sql.exec("update voice_calls set hint_at = ?, notes_line_started = ? where guild_id = ?", hint ? now : row.hint_at, notesLine ? row.started : row.notes_line_started, guild);
     const words = commandWords(core);
     await ctx.reply([hint ? CALL.hint(words) : "", notesLine ? CALL.notes(words) : ""].filter(Boolean).join("\n"));
   }
@@ -55,7 +55,7 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
     }
   }
   if (person.ignored) return;
-  if (settings.notes) await keepLine(ctx, core, event, row.since);
+  if (settings.notes) await keepLine(ctx, core, event, row.started);
   if (event.addressed && mayBeCrisis(event.text) && now - person.crisis_at >= CRISIS_EVERY_MS && await isCrisis(ctx, event.text)) {
     // The line first: if it can't be posted, the next thing they say tries again.
     await ctx.reply(CALL.crisis);
@@ -67,8 +67,9 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
 
 /**
  * The call's row after a quiet spell or in another channel, as camel says: null when it isn't in this channel (it
- * left, or moved); the same call going on (camel's `since` unchanged); or a new record, which starts its quiet clock
- * now (camel's `since` outlives a move), cleans up, and passes the server's ignore list to the call.
+ * left, or moved); the same call going on (camel's `since` unchanged, in the same channel); or a new record, `started`
+ * now (camel's `since` outlives a move, `started` does not), which starts its quiet clock, cleans up, and passes the
+ * server's ignore list to the call.
  */
 async function startOrResume(event: SpeechEvent, ctx: Ctx, core: VoiceCore, idleLeave: number, now: number): Promise<{ row: CallRow; isNew: boolean } | null> {
   const { guild, channel } = event;
@@ -77,8 +78,8 @@ async function startOrResume(event: SpeechEvent, ctx: Ctx, core: VoiceCore, idle
   const stored = await getCall(ctx, guild);
   const going = stored?.since === live.since && stored.channel_id === channel ? stored : null;
   const row = await saveCall(ctx, guild, {
-    channel_id: channel, since: live.since, last_speech_at: now, last_addressed_at: event.addressed || !going ? now : going.last_addressed_at,
-    notes_line_since: going?.notes_line_since ?? 0,
+    channel_id: channel, since: live.since, started: going?.started ?? now, last_speech_at: now,
+    last_addressed_at: event.addressed || !going ? now : going.last_addressed_at, notes_line_started: going?.notes_line_started ?? 0,
   });
   if (!going) {
     await cleanUp(ctx, guild, now);

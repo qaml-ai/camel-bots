@@ -481,7 +481,9 @@ test("24-25. Call notes: lines kept while on, the summary 10 minutes after the l
     ok(last);
     assert.equal(rig.query("select * from voice_lines").length, 3);
     const [timer] = rig.query<{ key: string; due: number }>("select key, due from core_timers where module = 'voice' and kind = 'notes'");
-    assert.equal(timer?.key, String(since));
+    // Keyed by when the call's record started (its first speech), not camel's call start (a move keeps that).
+    assert.equal(timer?.key, String(callRow(rig)?.started));
+    assert.ok(Math.abs(Number(timer?.key) - Date.now()) < 5_000);
     assert.ok(Math.abs(timer!.due - (Date.now() + 10 * MINUTE)) < 5_000, "10 minutes after the last speech");
     // The call goes on: set again.
     ok((await rig.alarm())!);
