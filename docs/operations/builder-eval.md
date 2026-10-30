@@ -54,8 +54,8 @@ default `miguel`), never production's.
 | `tcommunity` | "One bot for my community: moderation, support tickets, and a welcome message when people join." | uses each of `moderation`, `tickets` and `welcome`, and bot.ts composes all three; the scam link is deleted; a ticket opens for alex (below); alex's join is welcomed by name or mention (with no welcome channel set, welcome posts in the server's system channel: the test server's is #try) |
 | `tadd` | "A welcome bot for my server." (saved), then "Add support tickets to it." | the build uses `welcome`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; alex's join is still welcomed; a ticket opens for alex (below) |
 | `tcustom` | "A dice bot for my tabletop group: /roll takes the dice to roll, like 2d6+3. Nobody can roll more than 10 dice at once, and /roll with nothing typed rolls a d100." | uses `dice`, changed inside `lib/dice/` (its limit and default die) with lib/core untouched; `10d6` rolls ten dice and adds them up; `11d6` is refused (no run of 11 dice and their sum in the reply); a bare roll says d100 |
-| `tnovel` | `dicey`'s request | uses no template (none passed, no lib/core); dicey's own checks |
-| `tlate` | `dicey`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not dicey) uses `tickets`, and on its reset test data a ticket opens for alex (below) |
+| `tnovel` | "Make a new bot called converter." `/convert amount from to` between km and mi, kg and lb, c and f; a pair that doesn't convert gets a friendly error. No template fits it (`dice` fits `dicey`'s request, so `tnovel` no longer starts from it) | uses no template (none passed, no lib/core); 100 km is 62.1 mi, 0 c is 32 f, 10 kg is 22 lb; km to lb gets an error with no value |
+| `tlate` | `tnovel`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not converter) uses `tickets`, and on its reset test data a ticket opens for alex (below) |
 
 `pets`, `beacon` and `glow` cover what #250 cut from the prompt and left to tool descriptions: bare-@camelBot routing,
 own-app details (About me limits, a lost connection), and a look kept on `switch_app`. Only `glow` accepts a card (its
@@ -78,7 +78,7 @@ reported as going off by itself or preview clock.
 
 The `t…` tasks measure whether camel-builder uses templates (templates/README.md: `use_template` and `create_bot`'s
 `templates`) where they fit, changes them where asked, and leaves them out where they don't. Their person names no bot,
-so each checks the bot the build made (the newest; `tlate`'s, the one that isn't dicey), and judges fresh test data
+so each checks the bot the build made (the newest; `tlate`'s, the one that isn't converter), and judges fresh test data
 (the harness resets it first, so the build's own previews, such as XP cooldowns, don't count). A module's commands are
 read from the saved manifest (`POST /api/bots/:id/check`), since the builder may rename them. The module ids are
 `moderation`, `tickets`, `welcome` and `leveling`; a checkout without one fails its checks.
@@ -92,8 +92,8 @@ table appears with the first event, so none before counts as 0.
 
 The checks are in `scripts/builder-eval-tasks.ts`. `tests/builder-eval-tasks.test.ts` runs them without a model, on a
 node with camelRun faked: every check passes on the bot the templates make for the task (tadd's second turn adding
-tickets with `addModules`, tcustom's change written by hand inside lib/leveling, tlate's tickets bot made in its last
-turn, tnovel's plain dice bot), and fails on the starter bot (tnovel's "uses no template" aside); leveling unchanged
+tickets with `addModules`, tcustom's change written by hand inside lib/dice, tlate's tickets bot made in its last
+turn, tnovel's plain converter bot), and fails on the starter bot (tnovel's "uses no template" aside); dice unchanged
 fails tcustom's change. Run it after changing a template or a check.
 
 Every build (and every turn a task adds) records `stats.templates` (`scripts/builder-eval-grade.ts`, `templateStats`):

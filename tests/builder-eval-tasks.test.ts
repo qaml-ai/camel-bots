@@ -139,28 +139,28 @@ async function customDice(): Promise<Record<string, string>> {
   };
 }
 
-/** A dice bot as dicey's prompt asks, written plainly (no templates). */
-const DICE_BOT = `import type { Bot, Manifest } from "camel-bots";
+/** A unit converter as the converter prompt asks, written plainly (no template fits it). */
+const CONVERTER_BOT = `import type { Bot, Manifest } from "camel-bots";
 export const manifest = {
-  commands: [
-    { name: "roll", description: "Roll dice", options: [{ name: "dice", description: "Like 2d6", type: "string" }] },
-    { name: "coin", description: "Flip a coin" },
-  ],
+  commands: [{ name: "convert", description: "Convert a unit", options: [
+    { name: "amount", description: "How much", type: "number", required: true },
+    { name: "from", description: "km, mi, kg, lb, c or f", type: "string", required: true },
+    { name: "to", description: "km, mi, kg, lb, c or f", type: "string", required: true },
+  ] }],
 } satisfies Manifest;
+const WAYS: Record<string, (amount: number) => number> = {
+  "km>mi": amount => amount * 0.621371, "mi>km": amount => amount / 0.621371, "kg>lb": amount => amount * 2.20462, "lb>kg": amount => amount / 2.20462,
+  "c>f": amount => amount * 9 / 5 + 32, "f>c": amount => (amount - 32) * 5 / 9,
+};
 export default {
   async command(event, ctx) {
-    if (event.name === "coin") {
-      await ctx.reply(Math.random() < 0.5 ? "Heads!" : "Tails!");
+    const from = String(event.options.from).toLowerCase(), to = String(event.options.to).toLowerCase(), amount = Number(event.options.amount);
+    const way = WAYS[from + ">" + to];
+    if (!way) {
+      await ctx.reply("I can't turn " + from + " into " + to + ". I know km and mi, kg and lb, c and f.");
       return;
     }
-    const match = /^(\\d{1,3})d(\\d{1,4})$/.exec(String(event.options.dice ?? "1d6").trim().toLowerCase());
-    const count = Number(match?.[1] ?? 0), sides = Number(match?.[2] ?? 0);
-    if (!match || count < 1 || count > 100 || sides < 2) {
-      await ctx.reply("Try something like 2d6: 1 to 100 dice of 2 sides or more.");
-      return;
-    }
-    const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides));
-    await ctx.reply(rolls.join(" + ") + " = " + rolls.reduce((sum, roll) => sum + roll, 0) + " in total");
+    await ctx.reply(amount + " " + from + " = " + Math.round(way(amount) * 10) / 10 + " " + to);
   },
 } satisfies Bot;
 `;
@@ -209,15 +209,15 @@ test("tcustom: dice with the change written inside lib/dice passes; dice as it c
   fails("tcustom", await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), STARTER), stats(STARTER, []))));
 });
 
-test("tnovel: a plain dice bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
-  const dice = { "bot.ts": DICE_BOT };
-  passes("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), dice), stats(dice, []))));
+test("tnovel: a plain converter bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
+  const plain = { "bot.ts": CONVERTER_BOT };
+  passes("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), plain), stats(plain, []))));
   fails("tnovel", await tasks.tnovel!.check(ctxFor(cookie, await makeBot(cookie, named("tnovel"), STARTER), stats(STARTER, []))), ["uses no template"]);
 });
 
 test("tlate: a tickets bot made in the last turn passes; a starter bot made there fails", { skip, timeout: 180_000 }, async () => {
   for (const [variant, files, passed] of [["templates", (await assembleTemplate(["tickets"])).files, ["tickets"]], ["starter", STARTER, []]] as const) {
-    const dice = await makeBot(cookie, named("tlate"), { "bot.ts": DICE_BOT });
+    const first = await makeBot(cookie, named("tlate"), { "bot.ts": CONVERTER_BOT });
     let turns = 0;
     const turn: Ctx["turn"] = async (_text, options) => {
       if (++turns < 4) return { reply: "", facts: {}, templates: null, bot: null };
@@ -226,7 +226,7 @@ test("tlate: a tickets bot made in the last turn passes; a starter bot made ther
       if (variant === "templates") await checksClean(cookie, second, files);
       return { reply: "", facts: {}, templates: stats(files, [...passed]), bot: { id: second, name: "tickets" } };
     };
-    const checks = await tasks.tlate!.check(ctxFor(cookie, dice, stats({ "bot.ts": DICE_BOT }, []), turn));
+    const checks = await tasks.tlate!.check(ctxFor(cookie, first, stats({ "bot.ts": CONVERTER_BOT }, []), turn));
     assert.equal(turns, 4);
     if (variant === "templates") passes("tlate", checks);
     else fails("tlate", checks);

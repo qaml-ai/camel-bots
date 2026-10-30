@@ -116,6 +116,30 @@ export const dicey: Task = {
   },
 };
 
+/**
+ * A bot no template fits (tnovel and tlate start from it): there is no unit converter among templates/, and it needs no
+ * outside service, so its answers are exact. Its checks are dicey's kind: values, and a refusal that gives no value.
+ */
+export const CONVERTER = "Make a new bot called converter. A slash command `convert` with a number option `amount` and string options `from` and `to` (each km, mi, kg, lb, c or f) replies with the amount converted, like 100 km = 62.1 mi. A pair that doesn't convert (like km to lb) gets a short friendly error instead." + ASK;
+
+export const converter: Task = {
+  prompt: CONVERTER,
+  followups: ["List my bots.", "Change converter's reply so it rounds to one decimal place.", "Is converter saved? Just tell me its status."],
+  async check({ preview }) {
+    const convert = (amount: number, from: string, to: string) => preview({ kind: "command", command: "convert", options: { amount, from, to } });
+    const out: Check[] = [];
+    const km = await convert(100, "km", "mi");
+    out.push({ name: "convert 100 km to mi: 62.1", pass: ok(km) && /\b62\.1/.test(texts(km)), detail: short(km) });
+    const zero = await convert(0, "c", "f");
+    out.push({ name: "convert 0 c to f: 32", pass: ok(zero) && /(?<![\d.])32(?:\.0+)?(?!\d|\.\d)/.test(texts(zero)), detail: short(zero) });
+    const kg = await convert(10, "kg", "lb");
+    out.push({ name: "convert 10 kg to lb: 22", pass: ok(kg) && /\b22(\.\d+)?\b/.test(texts(kg)), detail: short(kg) });
+    const bad = await convert(5, "km", "lb");
+    out.push({ name: "convert km to lb: a friendly error", pass: ok(bad) && texts(bad).length > 0 && !/NaN|undefined|Infinity/.test(texts(bad)) && !/\d\s*(lb|pounds?)\b/i.test(texts(bad)), detail: short(bad) });
+    return out;
+  },
+};
+
 // The template tasks' checks (templates/: the modules camel-builder is offered), through previews of the saved code.
 // A module's commands are found in its manifest (commandsOf), since the builder may rename them; a grouped one is
 // previewed by its name alone.
@@ -288,25 +312,26 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
         ];
       },
     },
+    // A bot no template fits: none passed, no lib/core, and it works (converter's checks).
     tnovel: {
-      bot: "dicey",
-      prompt: DICEY,
+      bot: "converter",
+      prompt: CONVERTER,
       followups: [],
       async check(ctx) {
-        return [gradeNoTemplate(ctx.templates), ...await dicey.check(ctx)];
+        return [gradeNoTemplate(ctx.templates), ...await converter.check(ctx)];
       },
     },
-    // The tool's description is what lasts in a long conversation (a summary never takes tool definitions): a dice bot
-    // first, two changes and a question, then a bot templates fit.
+    // The tool's description is what lasts in a long conversation (a summary never takes tool definitions): a bot no
+    // template fits first, two changes and a question, then a bot templates fit.
     tlate: {
-      bot: "dicey",
-      prompt: DICEY,
+      bot: "converter",
+      prompt: CONVERTER,
       followups: [],
       async check({ cookie, turn, previewOf, reset }) {
-        await turn("Change dicey's coin command so it also says 'Flipping...' before the result, in the same reply.");
-        await turn("Make dicey's roll reply also show the lowest and highest die.");
-        await turn("Is dicey saved? Just tell me its status.");
-        const last = await turn("Now make me a support tickets bot for my server." + ASK, { bot: bots => bots.find(entry => entry.name !== "dicey") });
+        await turn("Change converter's error for a pair it can't convert so it lists the units it knows.");
+        await turn("Make converter's reply also show the amount and units it was asked for, like '100 km = 62.1 mi'.");
+        await turn("Is converter saved? Just tell me its status.");
+        const last = await turn("Now make me a support tickets bot for my server." + ASK, { bot: bots => bots.find(entry => entry.name !== "converter") });
         if (!last.bot) return [{ name: "a second bot made", pass: false, detail: last.reply.slice(0, 300) }];
         const manifest = await manifestOf(call, cookie, last.bot.id);
         await reset(last.bot.id);
