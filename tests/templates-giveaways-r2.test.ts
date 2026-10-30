@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { generator } from "../templates/lib/giveaways/draw.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -155,5 +156,126 @@ test("N3 the Cancel buttons check for staff: a member sending their ids is refus
     assert.ok(confirm.actions.some(action => "message" in action && components(action.message).some(item => item.customId === "giveaways:cancel:1")));
     assert.match(said(await rig.click("giveaways:cancel:1")), /Giveaway #1 is cancelled\./);
     assert.equal(giveaway(rig).status, "cancelled");
+  } finally { rig.close(); }
+});
+
+// The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
+// of those left (user id order), and a resumed or fresh run with the same key picks the same.
+const SEED = "89abcdef0123456789abcdef01234567";
+const person = (n: number) => ({ id: `30000000000000${String(1000 + n)}`, name: `M${n}` });
+function drawOrder(people: readonly string[], round: number, count: number): string[] {
+  const random = generator(SEED, round);
+  const left = [...people].sort();
+  const out: string[] = [];
+  while (out.length < count && left.length) out.push(left.splice(Math.floor(random() * left.length), 1)[0]!);
+  return out;
+}
+/** A giveaway for people who must have roleA, with `count` entrants from an hour ago and the draw key set to SEED. */
+async function crowd(rig: TemplateRig, count: number, options: Record<string, string | number> = {}): Promise<string> {
+  const { post } = await start(rig, { duration: "3d", role: IDS.roleA, ...options });
+  rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) select ?, 1, '30000000000000' || (1000 + value), 'M' || value, 1, ? from (with recursive c(value) as (select 0 union all select value + 1 from c where value < ?) select value from c)", IDS.guildA, Date.now() - 3_600_000, count - 1);
+  rig.exec("update giveaways_giveaways set entries = ?, tickets = ?, seed = ?", count, count, SEED);
+  return post;
+}
+const everyone = (count: number) => Array.from({ length: count }, (_, n) => person(n).id);
+
+test("S4 skips are counted in a row, not in all: 1000 entrants, 34 of them eligible, 3 winners, and all 3 are found", { skip, timeout: 240_000 }, async () => {
+  const entrants = everyone(1000);
+  const eligible = new Set(entrants.filter((_, n) => n % 30 === 0));
+  // The premise: more than the old cap of 50 skips come before the third winner, and never 200 in a row.
+  const order = drawOrder(entrants, 1, 600);
+  const expected: string[] = [];
+  let run = 0, longest = 0, skipsBefore = 0;
+  for (const id of order) {
+    if (expected.length === 3) break;
+    if (eligible.has(id)) { expected.push(id); run = 0; } else { run++; skipsBefore++; longest = Math.max(longest, run); }
+  }
+  assert.equal(expected.length, 3);
+  assert.ok(skipsBefore > 50 && longest < 200, `the seed's draw: ${skipsBefore} skips in all, ${longest} in a row`);
+
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const post = await crowd(rig, 1000, { winners: 3 });
+    for (const id of eligible) rig.roles.set(id, new Set([IDS.roleA]));
+    const runs = [await rig.command("giveaway end"), ...(await fireUntil(rig, ended(rig)))];
+    const drawn = winners(rig);
+    assert.deepEqual(drawn.filter(w => w.status === "won").map(w => w.user_id).sort(), [...expected].sort());
+    assert.equal(drawn.filter(w => w.status === "skipped").length, skipsBefore, "everyone skipped on the way is kept");
+    const shown = runs.flatMap(edits).filter(edit => edit.type === "edit" && edit.messageId === post).pop()!;
+    assert.match(textOf("message" in shown ? shown.message : null), /🏆 Won by <@\d+>, <@\d+> and <@\d+>\./);
+    const told = textOf(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).map(send => send.message));
+    assert.doesNotMatch(told, /stopped|Only \d+ could win/);
+    assert.doesNotMatch(textOf(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.levels).map(send => send.message)), /stopped after/);
+  } finally { rig.close(); }
+});
+
+test("S4 a draw that stops at 200 skips in a row says so, never 'nobody could win', and /reroll draws on from the people never drawn", { skip, timeout: 240_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const post = await crowd(rig, 250);
+    // Nobody has the role (it was deleted): the draw stops after 200 in a row, with 50 never drawn.
+    const end = await rig.command("giveaway end");
+    const runs = [end, ...(await fireUntil(rig, ended(rig)))];
+    assert.equal(winners(rig).length, 200);
+    assert.ok(winners(rig).every(w => w.status === "skipped"));
+    assert.equal(giveaway(rig).status, "ended");
+    const shown = runs.flatMap(edits).filter(edit => edit.type === "edit" && edit.messageId === post).pop()!;
+    assert.match(textOf("message" in shown ? shown.message : null), /The draw stopped before it found a winner\. Staff can draw again\./);
+    const told = textOf(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).map(send => send.message));
+    assert.match(told, /The draw for \*\*Nitro\*\* stopped before it found a winner\. Staff can draw again\./);
+    const logged = textOf(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.levels).map(send => send.message));
+    assert.match(logged, /⚠️ The draw for giveaway #1 stopped after 200 people in a row who couldn't win\. Check who can enter, then use \/reroll to draw again\./);
+    for (const text of [textOf("message" in shown ? shown.message : null), told, logged]) assert.doesNotMatch(text, /Nobody who entered/);
+    assert.ok(logged.indexOf("stopped after") < logged.indexOf("Skipped M"), "the stop is above the skips, which a long log cuts");
+    assert.match(said(end), /^Giveaway #1 ended, but the draw stopped early\. It found no winner\. To draw more, use \/reroll\.$/m);
+
+    // The role is back for the 50 never drawn: /reroll draws for the empty place, from them only.
+    const drawn = new Set(winners(rig).map(w => w.user_id));
+    const rest = everyone(250).filter(id => !drawn.has(id));
+    assert.equal(rest.length, 50);
+    for (const id of rest) rig.roles.set(id, new Set([IDS.roleA]));
+    const reroll = await rig.command("giveaway reroll");
+    const winner = drawOrder(rest, 2, 1)[0]!;
+    assert.match(said(reroll), new RegExp(`^Drew <@${winner}> for the empty place\\.$`, "m"));
+    assert.deepEqual(winners(rig).filter(w => w.status === "won").map(w => [w.user_id, w.round]), [[winner, 2]]);
+    const redone = textOf(reroll.actions.filter(action => action.type === "edit" && action.messageId === post).map(action => ("message" in action ? action.message : null)));
+    assert.match(redone, new RegExp(`🏆 Won by <@${winner}>\\.`));
+    assert.match(sentText(reroll), new RegExp(`🎉 Congratulations <@${winner}>! You won \\*\\*Nitro\\*\\*\\.`));
+    assert.doesNotMatch(sentText(reroll), /in place of/);
+    assert.match(textOf(reroll.actions.filter(action => action.type === "send" && action.channel === IDS.levels).map(action => ("message" in action ? action.message : null))), /🔁 Ada drew again for giveaway #1\. M\d+ won\./);
+    // Nobody is left empty now: a plain /reroll replaces the one winner.
+    assert.match(said(await rig.command("giveaway reroll")), /^Drew <@\d+> in place of M\d+\.$/m);
+  } finally { rig.close(); }
+});
+
+test("S4 a draw that stops after finding some: the announcement says it stopped early, and /reroll fills the empty place", { skip, timeout: 240_000 }, async () => {
+  const entrants = everyone(250);
+  const order = drawOrder(entrants, 1, 250);
+  const first = order[5]!;
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    await crowd(rig, 250, { winners: 2 });
+    rig.roles.set(first, new Set([IDS.roleA]));
+    const end = await rig.command("giveaway end");
+    const runs = [end, ...(await fireUntil(rig, ended(rig)))];
+    // The 5 skipped before the winner, and the 200 in a row after him: his win started the count again.
+    assert.deepEqual(winners(rig).map(w => w.status), [...Array(5).fill("skipped"), "won", ...Array(200).fill("skipped")]);
+    const told = textOf(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).map(send => send.message));
+    assert.match(told, new RegExp(`Congratulations <@${first}>`));
+    assert.match(told, /The draw stopped early, so there is 1 winner instead of 2\. Staff can draw the rest\./);
+    assert.doesNotMatch(told, /Only 1 could win/);
+    assert.match(said(end), new RegExp(`^Giveaway #1 ended, but the draw stopped early\\. Won by <@${first}>\\. To draw more, use /reroll\\.$`, "m"));
+
+    const rest = entrants.filter(id => !winners(rig).some(w => w.user_id === id));
+    for (const id of rest) rig.roles.set(id, new Set([IDS.roleA]));
+    const reroll = await rig.command("giveaway reroll");
+    const second = drawOrder(rest, 2, 1)[0]!;
+    assert.match(said(reroll), new RegExp(`^Drew <@${second}> for the empty place\\.$`, "m"));
+    assert.deepEqual(winners(rig).filter(w => w.status === "won").map(w => w.user_id).sort(), [first, second].sort());
+    assert.match(sentText(reroll), new RegExp(`Congratulations <@${second}>`));
+    assert.doesNotMatch(sentText(reroll), /instead of 2|in place of/);
   } finally { rig.close(); }
 });

@@ -38,10 +38,11 @@ function newWinnerLine(g: Giveaway, w: Winner, now: number): string | null {
 }
 
 /**
- * A round's lines: round 1's end (with the late note), or a redraw's (staff's reroll has `round_by`); then what staff
- * must check (a role gone, new winners), then each skip, last, as a long log is cut at the end.
+ * A round's lines: round 1's end (with the late note), or a redraw's (staff's reroll has `round_by`; one with no one
+ * replaced drew for the empty places); then `stop` (the draw hit its skip cap, already worded), what staff must check
+ * (a role gone, new winners), then each skip, last, as a long log is cut at the end.
  */
-export function roundLines(g: Giveaway, s: GiveawaySettings, winners: readonly Winner[], now: number): string[] {
+export function roundLines(g: Giveaway, s: GiveawaySettings, winners: readonly Winner[], now: number, stop: string | null = null): string[] {
   const drawn = winners.filter(w => w.round === g.round);
   const news = drawn.filter(w => w.status === "won" || w.status === "claimed");
   const olds = winners.filter(w => w.out_round === g.round).map(name);
@@ -50,8 +51,10 @@ export function roundLines(g: Giveaway, s: GiveawaySettings, winners: readonly W
     lines.push(LOG.ended(g.number, g.entries, current(winners).map(name)));
     if (g.entries > CSV_ROWS) lines.push(LOG.firstOf(CSV_ROWS, g.entries));
     if (g.late_ms > LATE_NOTE_MS) lines.push(LOG.late(g.number, formatDuration(g.late_ms)));
-  } else if (g.round_by) lines.push(LOG.redrew(escapeMarkdown(g.round_by), g.number, news.map(name), olds));
+  } else if (g.round_by && !olds.length) lines.push(LOG.drewFree(escapeMarkdown(g.round_by), g.number, news.map(name)));
+  else if (g.round_by) lines.push(LOG.redrew(escapeMarkdown(g.round_by), g.number, news.map(name), olds));
   else lines.push(news.length ? LOG.unclaimed(olds, g.number, lengthWords(s.claimTime), news.map(name)) : LOG.nobodyLeft(olds, g.number));
+  if (stop) lines.push(stop);
   if (g.role_id && !news.length && drawn.some(w => w.reason === "role")) lines.push(LOG.roleGone);
   for (const w of news) lines.push(newWinnerLine(g, w, now) ?? "");
   for (const w of drawn) lines.push(skipLine(g, w) ?? "");

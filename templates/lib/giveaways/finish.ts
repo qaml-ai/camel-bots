@@ -44,7 +44,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
     }
     if (g.step === "post") {
       if (timeIsShort(core)) return later(core, g);
-      const edited = await editPost(ctx, core, g, endedPost(g, await winnersOf(ctx, g)));
+      const drawn = await winnersOf(ctx, g);
+      const edited = await editPost(ctx, core, g, endedPost(g, drawn, await stoppedAtCap(ctx, g, drawn)));
       // A deleted post before round 1 commits cancels the giveaway (deleting it is how many people cancel one).
       if (edited === "gone" && g.round === 1) {
         await cancelGiveaway(ctx, core, g, s, null);
@@ -63,7 +64,8 @@ export async function runRound(ctx: Ctx, core: GiveawaysCore, guild: string, num
     if (timeIsShort(core)) return later(core, g);
     const winners = await winnersOf(ctx, g);
     const file = g.round === 1 && s.logChannel ? await entriesFile(ctx, g) : undefined;
-    const logged = await staffLog(core, guild, s, roundLines(g, s, winners, Date.now()), file);
+    const stop = (await stoppedAtCap(ctx, g, winners)) ? LOG.stopped(number, MAX_SKIPS, core.command("reroll")) : null;
+    const logged = await staffLog(core, guild, s, roundLines(g, s, winners, Date.now(), stop), file);
     if (logged && !logged.ok && logged.problem === "busy") return "later";
     await updateGiveaway(ctx, g, { step: "", tries: 0 });
     await core.timers.cancel(endTimer(g));
@@ -105,10 +107,32 @@ async function failed(ctx: Ctx, core: GiveawaysCore, g: Giveaway, error: unknown
   return "stopped";
 }
 
+/** The skips since the round's last win, in the order they were drawn (the round's `drawn` rows, as winnersOf gives them). */
+function skipsInARow(drawn: readonly Winner[]): number {
+  let run = 0;
+  while (run < drawn.length && drawn[drawn.length - 1 - run]!.status === "skipped") run++;
+  return run;
+}
+
 /**
- * Draw people one by one, checking each, each outcome saved as it's found. After MAX_SKIPS skips in a round the pool
- * counts as empty (a deleted role would skip everyone). "short": it stopped short of time; "busy": Discord said wait
- * while reading someone, so nothing was saved for them.
+ * Whether a round's draw stopped at the skip cap (MAX_SKIPS in a row) with people still never drawn, so that "nobody
+ * could win" isn't true. Its post, announcement and log say it stopped, and `reroll` draws on.
+ */
+export async function stoppedAtCap(ctx: Ctx, g: Giveaway, winners: readonly Winner[]): Promise<boolean> {
+  return skipsInARow(winners.filter(w => w.round === g.round)) >= MAX_SKIPS && (await poolTickets(ctx, g)) > 0;
+}
+
+/** How many a round draws: round 1, all the places; a redraw, one for each winner it replaces, else (a reroll) the empty places. */
+function placesToDraw(g: Giveaway, winners: readonly Winner[], olds: readonly Winner[]): number {
+  if (g.round === 1) return g.winners;
+  if (olds.length) return olds.length;
+  return Math.max(0, g.winners - current(winners.filter(w => w.round < g.round)).length);
+}
+
+/**
+ * Draw people one by one, checking each, each outcome saved as it's found. After MAX_SKIPS skips in a row the pool
+ * counts as empty (a deleted role would skip everyone), and a win starts the count again. "short": it stopped short of
+ * time; "busy": Discord said wait while reading someone, so nothing was saved for them.
  */
 async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings): Promise<"drawn" | "short" | "busy"> {
   const winners = await winnersOf(ctx, g);
@@ -116,9 +140,9 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
   const olds = winners.filter(w => w.out_round === g.round);
   // Whom the next winners replace, in order (a redraw): those no winner of this round replaced yet.
   const free = olds.filter(old => !drawn.some(w => w.replaces === old.user_id)).map(old => old.user_id);
-  const need = g.round === 1 ? g.winners : olds.length;
+  const need = placesToDraw(g, winners, olds);
   let won = drawn.filter(w => w.status !== "skipped").length;
-  let skips = drawn.length - won;
+  let skips = skipsInARow(drawn);
   let busy = false;
   const done = await drawPeople(generator(g.seed, g.round), drawn.length, won, need,
     { tickets: async () => (skips >= MAX_SKIPS ? 0 : poolTickets(ctx, g)), pick: x => pickEntry(ctx, g, x) },
@@ -129,8 +153,10 @@ async function drawStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawayS
         return null;
       }
       await saveDrawn(ctx, g, person, outcome, outcome.status === "won" ? free.shift() ?? null : null);
-      if (outcome.status === "won") won++;
-      else skips++;
+      if (outcome.status === "won") {
+        won++;
+        skips = 0;
+      } else skips++;
       return outcome.status === "won";
     },
     () => timeIsShort(core));
@@ -175,8 +201,10 @@ async function announceStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Givea
   const olds = winners.filter(w => w.out_round === g.round);
   // A redraw with nobody new to draw announces nothing: the staff log says so.
   if (g.round > 1 && !news.length) return "ok";
-  const redraw = g.round > 1 ? { olds: olds.map(name), why: g.round_by ? "reroll" as const : "claim" as const } : null;
-  const sent = await core.post({ guild: g.guild_id, channel: g.channel_id, purpose: "winners" }, announcement(g, s, news, redraw, core.module("tickets") !== null));
+  // A reroll that replaced no one drew for empty places: it reads like round 1's announcement.
+  const redraw = g.round > 1 && olds.length ? { olds: olds.map(name), why: g.round_by ? "reroll" as const : "claim" as const } : null;
+  const count = { have: current(winners).length, stopped: await stoppedAtCap(ctx, g, winners) };
+  const sent = await core.post({ guild: g.guild_id, channel: g.channel_id, purpose: "winners" }, announcement(g, s, news, redraw, core.module("tickets") !== null, count));
   return !sent.ok && sent.problem === "busy" ? "busy" : "ok";
 }
 
@@ -237,7 +265,9 @@ export async function endCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysC
   const after = (await getGiveaway(ctx, guild, g.number))!;
   if (after.status === "cancelled") return say(ctx, TEXT.wasCancelled(g.number));
   if (ran !== "done") return say(ctx, TEXT.ending(g.number));
-  const won = current(await winnersOf(ctx, g)).map(w => userMention(w.user_id));
+  const drawn = await winnersOf(ctx, g);
+  const won = current(drawn).map(w => userMention(w.user_id));
+  if (await stoppedAtCap(ctx, after, drawn)) return say(ctx, TEXT.endedStopped(g.number, won, core.command("reroll")));
   await say(ctx, won.length ? TEXT.endedWon(g.number, won) : after.entries ? TEXT.endedNobodyCould(g.number) : TEXT.endedNobody(g.number));
 }
 
@@ -252,7 +282,10 @@ export async function startRedraw(ctx: Ctx, core: GiveawaysCore, g: Giveaway, ol
   return runRound(ctx, core, g.guild_id, g.number);
 }
 
-/** `reroll [giveaway] [member]`: one new winner, drawn at random, in place of one. */
+/**
+ * `reroll [giveaway] [member]`: one new winner, drawn at random, in place of one. With no member, and places still
+ * empty (the draw found fewer than asked, or stopped at its skip cap), it draws for the empty places instead.
+ */
 export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysCore, guild: string): Promise<void> {
   const g = await named(event, ctx, guild, "ended");
   if (typeof g === "string") return say(ctx, g);
@@ -261,13 +294,26 @@ export async function rerollCommand(event: CommandEvent, ctx: Ctx, core: Giveawa
   if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return say(ctx, TEXT.cleared(g.number, lengthWords(ENTRIES_KEPT_MS)));
   const winners = current(await winnersOf(ctx, g));
   const member = typeof event.options.member === "string" ? event.options.member : null;
+  if (member && !winners.some(w => w.user_id === member)) return say(ctx, TEXT.didntWin(escapeMarkdown(event.resolved?.users?.[member]?.name ?? "That member"), g.number));
+  if (!member && winners.length < g.winners) return rerollEmptyPlaces(ctx, core, g, event.user.name);
   const old = member ? winners.find(w => w.user_id === member) : winners.length === 1 ? winners[0] : undefined;
-  if (member && !old) return say(ctx, TEXT.didntWin(escapeMarkdown(event.resolved?.users?.[member]?.name ?? "That member"), g.number));
-  if (!old) return say(ctx, winners.length ? TEXT.pickOne(g.number, winners.length) : TEXT.noWinnerToReplace(g.number));
+  if (!old) return say(ctx, TEXT.pickOne(g.number, winners.length));
   if (!(await poolTickets(ctx, g))) return say(ctx, TEXT.nobodyNew);
   if ((await startRedraw(ctx, core, g, [old.user_id], "replaced", event.user.name)) !== "done") return say(ctx, TEXT.drawingNew(g.number));
   const fresh = (await winnersOf(ctx, g)).find(w => w.replaces === old.user_id);
   await say(ctx, fresh ? TEXT.drew(userMention(fresh.user_id), name(old)) : TEXT.noNewWinner(name(old)));
+}
+
+/** A reroll with no member where places are empty: draw for them from the people never drawn. */
+async function rerollEmptyPlaces(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by: string): Promise<void> {
+  if (!g.entries) return say(ctx, TEXT.noWinnerToReplace(g.number));
+  if (!(await poolTickets(ctx, g))) return say(ctx, TEXT.nobodyNew);
+  if ((await startRedraw(ctx, core, g, [], "replaced", by)) !== "done") return say(ctx, TEXT.drawingNew(g.number));
+  const after = (await getGiveaway(ctx, g.guild_id, g.number))!;
+  const drawn = await winnersOf(ctx, g);
+  const fresh = drawn.filter(w => w.round === after.round && w.status === "won").map(w => userMention(w.user_id));
+  const more = (await stoppedAtCap(ctx, after, drawn)) ? ` ${TEXT.drawMore(core.command("reroll"))}` : "";
+  await say(ctx, `${fresh.length ? TEXT.drewFree(fresh) : TEXT.nobodyElse}${more}`);
 }
 
 /** The cancel confirm card (only the staff member who asked sees it), or why it can't be cancelled. */

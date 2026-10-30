@@ -40,8 +40,12 @@ export const SHORT_RETRY_MS = 2_000;
 export const BUSY_RETRY_MS = 30_000;
 /** A draw stops and goes on later when the event has less than this left. */
 export const SHORT_RUN_MS = 10_000;
-/** People skipped in one round before it stops drawing (a deleted role would make everyone skip). */
-export const MAX_SKIPS = 50;
+/**
+ * People skipped in a row, in one round, before it stops drawing (a deleted role would make everyone skip). Each win
+ * starts the count again, so a rule only a few entrants meet still finds them. A stopped draw says so in the staff log,
+ * and `reroll` draws on from the people never drawn.
+ */
+export const MAX_SKIPS = 200;
 /** Entries are deleted this long after the end, which ends rerolls; giveaways and winners after RECORDS_KEPT_MS. */
 export const ENTRIES_KEPT_MS = 30 * DAY;
 export const RECORDS_KEPT_MS = 365 * DAY;
@@ -133,11 +137,13 @@ export const TEXT = {
   wonBy: (mentions: string[]) => `🏆 Won by ${joinList(mentions)}.`,
   nobodyEntered: "Nobody entered, so nobody won.",
   nobodyCould: "Nobody who entered could win. Press Results to see why.",
+  drawStopped: "The draw stopped before it found a winner. Staff can draw again.",
   lateNote: (late: string) => `-# The bot couldn't run when this was due, so the draw was ${late} late. Entries closed on time.`,
   cancelledPost: "This giveaway was cancelled. Nobody won.",
 
   // the announcement
   fewer: (could: number, asked: number) => `Only ${could} could win, so there ${could === 1 ? "is 1 winner" : `are ${could} winners`} instead of ${asked}.`,
+  fewerStopped: (found: number, asked: number) => `The draw stopped early, so there ${found === 1 ? "is 1 winner" : `are ${found} winners`} instead of ${asked}. Staff can draw the rest.`,
   claimWithin: (time: string) => `Press **Claim** within ${time} to get your prize, or a new winner is drawn.`,
   pressForTicket: "Press **Get your prize** to open a ticket with the staff.",
   inTouch: (host: string) => `${host} will be in touch about your prize.`,
@@ -145,6 +151,7 @@ export const TEXT = {
   announceFooter: (n: number, link: string, people: number) => `[Giveaway #${n}](<${link}>) · ${people} entered`,
   noWinnerEntered: (prize: string) => `Nobody entered the giveaway for **${prize}**, so there's no winner.`,
   noWinnerCould: (prize: string) => `Nobody who entered the giveaway for **${prize}** could win, so there's no winner.`,
+  noWinnerStopped: (prize: string) => `The draw for **${prize}** stopped before it found a winner. Staff can draw again.`,
   redrawn: (mentions: string[], prize: string, olds: string[]) => `🎉 Congratulations ${joinList(mentions)}! You won **${prize}** in place of ${joinList(olds)}.`,
   staffDrew: "Staff drew a new winner.",
   didntClaim: (olds: string[]) => `${joinList(olds)} didn't claim it in time.`,
@@ -185,6 +192,7 @@ export const TEXT = {
   endedWon: (n: number, mentions: string[]) => `Giveaway #${n} ended. Won by ${joinList(mentions)}.`,
   endedNobody: (n: number) => `Giveaway #${n} ended. Nobody entered.`,
   endedNobodyCould: (n: number) => `Giveaway #${n} ended. Nobody who entered could win.`,
+  endedStopped: (n: number, mentions: string[], reroll: string) => `Giveaway #${n} ended, but the draw stopped early. ${mentions.length ? `Won by ${joinList(mentions)}.` : "It found no winner."} To draw more, use /${reroll}.`,
   ending: (n: number) => `Giveaway #${n} is ending. The winners will be announced in a minute.`,
   noRunning: "There's no running giveaway.",
   noEnded: "No giveaway has ended yet.",
@@ -194,6 +202,9 @@ export const TEXT = {
   drew: (mention: string, old: string) => `Drew ${mention} in place of ${old}.`,
   drawingNew: (n: number) => `Drawing a new winner for giveaway #${n}. They'll be announced in a minute.`,
   noNewWinner: (old: string) => `Nobody else who entered could win, so ${old} keeps the prize.`,
+  drewFree: (mentions: string[]) => `Drew ${joinList(mentions)} for the empty ${mentions.length === 1 ? "place" : "places"}.`,
+  nobodyElse: "Nobody else who entered could win.",
+  drawMore: (reroll: string) => `The draw stopped early. To draw more, use /${reroll}.`,
   notEnded: (n: number, end: string) => `Giveaway #${n} hasn't ended yet. End it first with /${end}.`,
   stillBeing: (n: number) => `Giveaway #${n} is still being drawn. Try again in a minute.`,
   didntWin: (name: string, n: number) => `${name} didn't win giveaway #${n}.`,
@@ -238,6 +249,8 @@ export const LOG = {
   newWinner: (name: string, n: number, account: string | null, joined: string | null) =>
     `⚠️ ${name} won giveaway #${n}.${account ? ` Their Discord account is ${account} old.` : ""}${joined ? ` They joined the server ${joined} ago.` : ""} Check before handing out the prize.`,
   redrew: (staff: string, n: number, news: string[], olds: string[]) => `🔁 ${staff} redrew giveaway #${n}. ${news.length ? `${joinList(news)} replaces ${joinList(olds)}.` : `Nobody else who entered could win, so ${joinList(olds)} keeps the prize.`}`,
+  drewFree: (staff: string, n: number, news: string[]) => `🔁 ${staff} drew again for giveaway #${n}. ${news.length ? `${joinList(news)} won.` : "Nobody else who entered could win."}`,
+  stopped: (n: number, skips: number, reroll: string) => `⚠️ The draw for giveaway #${n} stopped after ${plural(skips, "person", "people")} in a row who couldn't win. Check who can enter, then use /${reroll} to draw again.`,
   unclaimed: (olds: string[], n: number, time: string, news: string[]) => `⏰ ${joinList(olds)} didn't claim giveaway #${n} in ${time}. ${joinList(news)} ${news.length === 1 ? "was" : "were"} drawn instead.`,
   nobodyClaimed: (n: number, draws: number) => `Nobody claimed giveaway #${n} after ${draws} draws.`,
   nobodyLeft: (olds: string[], n: number) => `${joinList(olds)} didn't claim giveaway #${n} in time, and there's nobody left to draw.`,

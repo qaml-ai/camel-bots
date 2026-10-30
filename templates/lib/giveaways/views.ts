@@ -58,8 +58,11 @@ export function runningPost(g: Giveaway, s: GiveawaySettings, roleLines = true):
 /** Whether the post mentions roles in its rules (then the first send leaves them out, and an edit adds them). */
 export const hasRoleLines = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || s.blockedRoles.length || s.bonusRoles.length);
 
-/** The ended post: when, the current winners (after a redraw, the new ones), a late note, and Results. */
-export function endedPost(g: Giveaway, winners: readonly Winner[]): LayoutMessage {
+/**
+ * The ended post: when, the current winners (after a redraw, the new ones), a late note, and Results. `stopped`: the
+ * draw hit its skip cap (MAX_SKIPS) with people left, so "nobody could win" would be untrue.
+ */
+export function endedPost(g: Giveaway, winners: readonly Winner[], stopped = false): LayoutMessage {
   const won = current(winners).map(w => userMention(w.user_id));
   // When entries closed: the end time, or the moment staff ended it early.
   const when = g.ended_by ? TEXT.endedEarly(escapeMarkdown(g.ended_by), g.ends_at, g.entries) : TEXT.endedAt(g.ends_at, g.entries);
@@ -67,7 +70,7 @@ export function endedPost(g: Giveaway, winners: readonly Winner[]): LayoutMessag
     color: COLORS.good,
     text: [
       heading(g),
-      [when, won.length ? TEXT.wonBy(won) : g.entries ? TEXT.nobodyCould : TEXT.nobodyEntered].join("\n"),
+      [when, won.length ? TEXT.wonBy(won) : stopped ? TEXT.drawStopped : g.entries ? TEXT.nobodyCould : TEXT.nobodyEntered].join("\n"),
       g.late_ms > LATE_NOTE_MS ? TEXT.lateNote(formatDuration(g.late_ms)) : "",
     ],
     rows: [button(`giveaways:results:${g.number}`, BUTTONS.results, "secondary")],
@@ -94,19 +97,21 @@ export function prizeLine(g: Giveaway, s: GiveawaySettings, tickets: boolean, in
 /**
  * A round's announcement, a new message so the pings land: round 1's winners (or why nobody won), or a redraw's new
  * winners in place of the old ones. `olds`: whom a redraw replaced; `why`: staff's reroll or an unclaimed prize.
+ * `have`: all the standing winners after this round, and `stopped`: the draw hit its skip cap with people left.
  */
-export function announcement(g: Giveaway, s: GiveawaySettings, news: readonly Winner[], redraw: { olds: string[]; why: "reroll" | "claim" } | null, tickets: boolean): LayoutMessage {
+export function announcement(g: Giveaway, s: GiveawaySettings, news: readonly Winner[], redraw: { olds: string[]; why: "reroll" | "claim" } | null, tickets: boolean, count: { have: number; stopped: boolean }): LayoutMessage {
   const mentions = news.map(w => userMention(w.user_id));
   const late = g.round === 1 && g.late_ms > LATE_NOTE_MS ? TEXT.sorry : "";
   const footer = TEXT.announceFooter(g.number, postLink(g), g.entries);
   if (!mentions.length) {
-    return card({ color: COLORS.good, text: [g.entries ? TEXT.noWinnerCould(prizeOf(g)) : TEXT.noWinnerEntered(prizeOf(g)), late], footer });
+    const why = count.stopped ? TEXT.noWinnerStopped(prizeOf(g)) : g.entries ? TEXT.noWinnerCould(prizeOf(g)) : TEXT.noWinnerEntered(prizeOf(g));
+    return card({ color: COLORS.good, text: [why, late], footer });
   }
   const prize = prizeLine(g, s, tickets);
   const opening = redraw
     ? [TEXT.redrawn(mentions, prizeOf(g), redraw.olds), redraw.why === "reroll" ? TEXT.staffDrew : TEXT.didntClaim(redraw.olds)].join(" ")
     : fillTemplate(s.message, { winners: joinList(mentions), prize: prizeOf(g), host: escapeMarkdown(g.host_name) });
-  const fewer = !redraw && mentions.length < g.winners ? TEXT.fewer(mentions.length, g.winners) : "";
+  const fewer = !redraw && count.have < g.winners ? (count.stopped ? TEXT.fewerStopped : TEXT.fewer)(count.have, g.winners) : "";
   return card({ color: COLORS.good, text: [opening, fewer, prize.text, late], rows: [prize.row], footer });
 }
 

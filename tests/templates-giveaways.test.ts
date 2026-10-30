@@ -919,7 +919,7 @@ test("a member read Discord slowed down at the draw decides nothing: Bo, who los
   } finally { rig.close(); }
 });
 
-test("a deleted role: the draw stops after 50 skips, nobody could win, and the staff log names the role in words (no role ping anywhere)", { skip, timeout: 180_000 }, async () => {
+test("a deleted role: everyone entered is skipped, nobody could win, and the staff log names the role in words (no role ping anywhere)", { skip, timeout: 180_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   try {
     setGiveaways(rig, { logChannel: IDS.levels, pingRole: IDS.roleC });
@@ -930,8 +930,9 @@ test("a deleted role: the draw stops after 50 skips, nobody could win, and the s
     }
     rig.exec("update giveaways_giveaways set entries = 60, tickets = 60");
     const runs = [await rig.command("giveaway end"), ...(await fireUntil(rig, ended(rig)))];
+    // Everyone entered was drawn and skipped, so "nobody could win" is true (the skip cap, 200 in a row, isn't reached).
     const drawn = winners(rig);
-    assert.equal(drawn.length, 50);
+    assert.equal(drawn.length, 60);
     assert.ok(drawn.every(w => w.status === "skipped" && w.reason === "role"));
     const all = runs.flatMap(r => r.actions);
     const postEdit = all.filter(action => action.type === "edit" && action.messageId === post).pop()!;

@@ -109,8 +109,13 @@ export async function winnersOf(ctx: Ctx, g: Ref): Promise<Winner[]> {
   return ctx.sql.query<Winner>("select * from giveaways_winners where guild_id = ? and number = ? order by round, drawn_at, user_id", g.guild_id, g.number);
 }
 
+/**
+ * Save someone drawn. `drawn_at` is the time, but never earlier than the one drawn before (1 ms later at least), so
+ * `winnersOf`'s order is the exact order of the draw: the skip cap counts skips in a row by it.
+ */
 export async function saveDrawn(ctx: Ctx, g: Giveaway, person: { user_id: string; name: string }, o: { status: string; reason: string; joined_at: number | null }, replaces: string | null): Promise<void> {
-  await ctx.sql.exec("insert into giveaways_winners (guild_id, number, user_id, name, round, status, reason, replaces, joined_at, drawn_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", g.guild_id, g.number, person.user_id, person.name, g.round, o.status, o.reason, replaces, o.joined_at, Date.now());
+  await ctx.sql.exec("insert into giveaways_winners (guild_id, number, user_id, name, round, status, reason, replaces, joined_at, drawn_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, max(?, (select coalesce(max(drawn_at), 0) + 1 from giveaways_winners where guild_id = ? and number = ?)))",
+    g.guild_id, g.number, person.user_id, person.name, g.round, o.status, o.reason, replaces, o.joined_at, Date.now(), g.guild_id, g.number);
 }
 
 /** Take winners out for round `round`: a reroll's `replaced`, an unclaimed prize's `expired`. */
