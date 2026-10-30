@@ -1,9 +1,11 @@
 // The name check, before a name is broadcast on a card: a pattern first (links, invites, @everyone, "nitro"), free;
 // then one ctx.decide for all the names of a card (a group is one call; a wave names nobody, so it needs none). When
-// the AI budget is used up, ctx.decide throws and the pattern alone decides. Avatars aren't checked (ctx.decide reads
-// text): that is why group cards show at most GALLERY_MAX of them and wave cards none.
+// the AI budget is used up, ctx.decide throws and the pattern alone decides. When camel says wait (its 429, an item
+// that failed), the answer is "busy": the card waits and asks again, and only after NAMES_BUSY_MS does the pattern
+// decide alone. Avatars aren't checked (ctx.decide reads text): that is why group cards show at most GALLERY_MAX of
+// them and wave cards none.
 import type { Ctx, Questions } from "camel-bots";
-import { escapeMarkdown, fitText } from "../core/index.ts";
+import { escapeMarkdown, fitText, isBusy } from "../core/index.ts";
 import { NAME_LINE } from "./config.ts";
 
 const NAME_CHECK = {
@@ -25,19 +27,27 @@ export function looksLikeAd(name: string): boolean {
   return AD.test(name);
 }
 
-/** Which of these names to leave out of a card (true: hidden). `named`: staff already said this one is fine. */
-export async function hiddenNames(ctx: Ctx, people: ReadonlyArray<{ name: string; named?: boolean }>): Promise<boolean[]> {
+/**
+ * Which of these names to leave out of a card (true: hidden), or "busy" when camel said wait and the AI hasn't looked at
+ * them yet. `named`: staff already said this one is fine. `patternOnly`: the AI isn't asked (it has been busy too long).
+ */
+export async function hiddenNames(ctx: Ctx, people: ReadonlyArray<{ name: string; named?: boolean }>, patternOnly = false): Promise<boolean[] | "busy"> {
   const hidden = people.map(person => !person.named && AD.test(person.name));
   const ask = people.map((person, index) => ({ person, index })).filter(({ person, index }) => !person.named && !hidden[index] && !BLANK.test(person.name));
-  if (!ask.length) return hidden;
+  if (!ask.length || patternOnly) return hidden;
   try {
     const { results } = await ctx.decide({ items: ask.map(({ person }) => ({ state: fitText(person.name, 100), questions: NAME_CHECK })) });
-    results.forEach((result, at) => {
-      if (result.answers && result.answers.unfit.noul >= NAME_LINE) hidden[ask[at]!.index] = true;
+    let waiting = false;
+    ask.forEach(({ index }, at) => {
+      const answers = results[at]?.answers;
+      if (!answers) waiting = true;
+      else if (answers.unfit.noul >= NAME_LINE) hidden[index] = true;
     });
+    return waiting ? "busy" : hidden;
   } catch (error) {
-    // The AI budget used up, or no answer in time: the pattern alone decides.
+    if (isBusy(error)) return "busy";
+    // The AI budget used up, or a request it refused: the pattern alone decides.
     console.warn(`[welcome] the name check had no answer, so names were checked by the pattern only: ${error instanceof Error ? error.message : String(error)}`);
+    return hidden;
   }
-  return hidden;
 }

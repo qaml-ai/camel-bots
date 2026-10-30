@@ -3,13 +3,14 @@
 // your roles, and the roles command: every menu they may use, a step each). A press is one fetchMember, the role
 // change (two for a swap) and one edit; nothing is queued, so the picker always shows what they really have.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, fitText, formatNumber, isBusy, roleMention } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, fitMessage, fitText, formatNumber, isBusy, roleMention } from "../core/index.ts";
 import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
 import { answer, box, button, row, say, text } from "./cards.ts";
 import { changeRole, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
+import { orLater } from "./later.ts";
 
 /** "🔴 **Red**". */
 export const roleText = (role: MenuRole) => `${role.emoji ? `${role.emoji} ` : ""}**${escapeMarkdown(role.name)}**`;
@@ -131,15 +132,22 @@ async function notDone(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, r
   return fillTemplate(giving ? COPY.cantGive : COPY.cantTake, { role: roleText(role) });
 }
 
-/** A posted menu brought up to date (one edit); a message that's gone marks the menu "post it again". */
-export async function refreshPosted(ctx: Ctx, core: WelcomeCore, guild: string, id: number): Promise<void> {
+/** A posted menu brought up to date (one edit); a message that's gone marks the menu "post it again". Throws when Discord says wait. */
+export async function redrawPosted(ctx: Ctx, core: WelcomeCore, guild: string, id: number): Promise<void> {
   const menu = await getMenu(ctx, guild, id);
   if (!menu?.message || !menu.channel) return;
   try {
-    await ctx.discord.edit(menu.message, postedMenu(menu), menu.channel);
+    const message = postedMenu(menu);
+    await ctx.discord.edit(menu.message, fitMessage(message) ?? message, menu.channel);
     if (menu.stale) await saveMenu(ctx, guild, id, { ...menu, stale: false });
   } catch (error) {
+    if (isBusy(error)) throw error;
     core.log(`a posted role menu couldn't be edited: ${errorText(error)}`);
-    if (!isBusy(error)) await saveMenu(ctx, guild, id, { ...menu, stale: true });
+    await saveMenu(ctx, guild, id, { ...menu, stale: true });
   }
+}
+
+/** A posted menu brought up to date now, or in RETRY_MS when Discord or camel says wait (a `menu` timer). */
+export async function refreshPosted(ctx: Ctx, core: WelcomeCore, guild: string, id: number): Promise<void> {
+  await orLater(core, guild, "menu", String(id), () => redrawPosted(ctx, core, guild, id));
 }

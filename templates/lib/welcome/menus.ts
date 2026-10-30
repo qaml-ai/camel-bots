@@ -11,6 +11,7 @@ import { box, button, defaults, row, text } from "./cards.ts";
 import { checkPicks, colorAbove, staffSounding } from "./roles.ts";
 import { postedMenu, refreshPosted, ruleLine } from "./picker.ts";
 import { refreshStart } from "./start.ts";
+import { takeDown } from "./later.ts";
 
 /** "How many", as the mode select offers it: value → [mode, the number for "upto", label, short label]. */
 const MODES: Record<string, [MenuMode, number, string, string]> = {
@@ -124,7 +125,7 @@ export async function menuClick(event: InteractionEvent, ctx: Ctx, core: Welcome
   if (action === "delete") return menuPanel(ctx, guild, menu, event.channel, "Delete this menu? Members keep the roles they picked.", true);
   if (action === "confirm") {
     await saveMenu(ctx, guild, menuId, null);
-    if (menu.message && menu.channel) await ctx.discord.delete(menu.message, menu.channel).catch(() => undefined);
+    if (menu.message && menu.channel) await takeDown(ctx, core, guild, menu.message, menu.channel);
     await refreshStart(ctx, core, guild);
     return menuList(ctx, guild, "Deleted. Members keep the roles they picked.");
   }
@@ -196,6 +197,6 @@ async function postMenu(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, 
   if (!sent.ok) return `I couldn't post it here. ${sent.text}`;
   await saveMenu(ctx, guild, menu.id, { ...menu, channel: here, message: sent.id, stale: false });
   if (!menu.message || !menu.channel) return "Posted.";
-  await ctx.discord.delete(menu.message, menu.channel).catch(() => undefined);
+  await takeDown(ctx, core, guild, menu.message, menu.channel);
   return menu.channel === here ? "Posted." : `Posted. I removed the old one from ${channelMention(menu.channel)}.`;
 }

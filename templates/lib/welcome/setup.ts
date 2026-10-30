@@ -165,7 +165,7 @@ async function saveNotes(event: InteractionEvent, ctx: Ctx, core: WelcomeCore): 
   return "Saved.";
 }
 
-/** Send a test: the real card for the staff member in the welcome channel, deleted after a minute (a `test` timer). */
+/** Send a test: the real card for the staff member in the welcome channel, deleted after a minute (a `delete` timer). */
 async function sendTest(ctx: Ctx, core: WelcomeCore, guild: string, staff: Staff): Promise<string> {
   const settings = await core.settings(guild);
   const server = await ctx.discord.getServer(guild);
@@ -179,6 +179,6 @@ async function sendTest(ctx: Ctx, core: WelcomeCore, guild: string, staff: Staff
     return `I couldn't send it. ${posted.text}`;
   }
   await setState(ctx, guild, { postProblem: null });
-  await core.timers.set({ guild, kind: "test", key: posted.id, when: 60_000, data: { channel } });
+  await core.timers.set({ guild, kind: "delete", key: posted.id, when: 60_000, data: { channel } });
   return `Sent a test to ${channelMention(channel)}. It goes away in a minute.`;
 }

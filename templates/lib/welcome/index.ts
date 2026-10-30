@@ -7,17 +7,18 @@ import { defineModule, plural, privately, timestamp } from "../core/index.ts";
 import { COPY, REJOIN_MS, ROLE_PINGS, WELCOME_DM } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, allStates, getJoin, getState, listMenus, setState, sweepOld } from "./store.ts";
-import { flush, welcome } from "./batch.ts";
-import { delayedRoles, dmJob, memberJoined, memberLeft, raidEnded, welcomeWhen } from "./join.ts";
+import { flush, syncCard, welcome } from "./batch.ts";
+import { byeTimer, delayedRoles, dmJob, memberJoined, memberLeft, raidEnded, welcomeWhen } from "./join.ts";
 import { postLog, welcomeByName } from "./log.ts";
 import { hiTimer, sayHi } from "./hi.ts";
 import { agree, rulesClick, rulesPanel, showRules } from "./rules.ts";
-import { press, tour } from "./picker.ts";
+import { press, redrawPosted, tour } from "./picker.ts";
 import { menuClick, menuList, newMenu } from "./menus.ts";
 import { checkPicks, roleJob } from "./roles.ts";
 import { NO_JOINS, pingProblem, saveGuide, setupClick, setupPanel } from "./setup.ts";
-import { refreshStart } from "./start.ts";
+import { redrawStart, refreshStart } from "./start.ts";
 import { answer, say } from "./cards.ts";
+import { deleteMessage } from "./later.ts";
 
 const COMMANDS: Command[] = [
   { name: "setup", group: "welcome", description: "Set up welcomes, rules and the Start here card", requires: ["manageServer"], ephemeral: true },
@@ -112,18 +113,25 @@ export default defineModule({
     }
   },
 
+  // Timers by kind. One that throws a wait (Discord or camel said it) is run again by core in a moment, with what it wrote
+  // undone, so each does its Discord work last. See later.ts.
   async timer(timer, ctx, core) {
-    if (timer.kind === "flush") await flush(ctx, core, timer.guild);
-    else if (timer.kind === "log") await postLog(ctx, core, timer.guild);
-    else if (timer.kind === "hi") await hiTimer(ctx, core, timer.guild, timer.key);
-    else if (timer.kind === "role") await delayedRoles(ctx, core, timer.guild, timer.key);
-    // Setup's Send a test goes away after a minute.
-    else if (timer.kind === "test") await ctx.discord.delete(timer.key, (timer.data as { channel?: string } | null)?.channel).catch(() => undefined);
+    const { guild, key } = timer;
+    if (timer.kind === "flush") await flush(ctx, core, guild);
+    else if (timer.kind === "log") await postLog(ctx, core, guild);
+    else if (timer.kind === "hi") await hiTimer(ctx, core, guild, key);
+    else if (timer.kind === "role") await delayedRoles(ctx, core, guild, key);
+    else if (timer.kind === "card") await syncCard(ctx, core, guild, key);
+    else if (timer.kind === "bye") await byeTimer(ctx, core, timer);
+    else if (timer.kind === "start") await redrawStart(ctx, core, guild);
+    else if (timer.kind === "menu") await redrawPosted(ctx, core, guild, Number(key));
+    // A message goes away: setup's Send a test after a minute, or an old card or menu that couldn't be deleted at once.
+    else if (timer.kind === "delete") await deleteMessage(ctx, core, key, (timer.data as { channel?: string } | null)?.channel);
   },
 
   async job(job, ctx, core) {
     if (job.kind === "role") await roleJob(job, ctx, core);
-    else if (job.kind === "dm") await dmJob(job, ctx);
+    else if (job.kind === "dm") await dmJob(job, ctx, core);
   },
 
   on: {

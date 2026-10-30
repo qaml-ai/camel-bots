@@ -2,18 +2,24 @@
 // roles (now, delayed, queued, or held in a raid), the welcome (batch.ts) when Welcome them says so, a DM (with
 // WELCOME_DM), a join log line. A leave: off their card if they stayed under QUICK_LEAVE_MS, else a goodbye (when on);
 // the steady count goes down by one. Also the role delay's timer, the end of a raid, and the DM job.
+//
+// A join or leave is never run again, so neither throws a wait (isBusy): what Discord or camel can't do now is a timer
+// (later.ts), and what is written stays. A goodbye names only someone a welcome card showed, or an old member.
 import type { Ctx, MemberEvent } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, formatNumber, isBusy, timestamp, userMention, type Job } from "../core/index.ts";
-import { QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
+import { errorText, escapeMarkdown, fillTemplate, formatNumber, isBusy, timestamp, userMention, type Job, type Timer } from "../core/index.ts";
+import { BYE_LATE_MS, QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
-import { getJoin, getState, markLeft, saveJoin, setRoles, takeHeldRoles, writeState, type Person } from "./store.ts";
-import { takeOffCard, welcome, welcomeChannel } from "./batch.ts";
+import { getJoin, getState, markLeft, saveJoin, setRoles, takeHeldRoles, writeState, type Join, type Person } from "./store.ts";
+import { syncCard, welcome, welcomeChannel } from "./batch.ts";
 import { giveRoles } from "./roles.ts";
 import { howLong, joinedLine, logLine } from "./log.ts";
-import { shownName } from "./names.ts";
+import { looksLikeAd, shownName } from "./names.ts";
+import { orLater } from "./later.ts";
 
-/** A DM to send, as a queued job's data. */
-type DmJob = { user: string; text: string };
+/** A DM to send, as a queued job's data: its words are made when it goes, from the server as it is then. */
+type DmJob = { user: string; name: string };
+/** A goodbye to say: the name as it is shown, the steady count then, and when it was meant to go. */
+type Bye = { name: string; count: number; at: number };
 
 /** When to welcome, as it works out here: with verification in the bot, it is what lets people in. */
 export function welcomeWhen(when: When, verifies: boolean): "join" | "rules" | "verified" {
@@ -40,8 +46,9 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
     await logLine(ctx, core, guild, settings, "back", person.id, `📥 ${userMention(person.id)} came back.${left} No second welcome.`);
     return;
   }
+  // The state is read again: the roles may have noted a problem in it.
   const number = when === "join" ? await welcome(ctx, core, guild, person, now, { join: before }) : null;
-  if (WELCOME_DM && settings.dm) await welcomeDm(ctx, core, guild, settings, person);
+  if (WELCOME_DM && settings.dm) await welcomeDm(ctx, core, guild, person);
   const { kind, line } = joinedLine(person.id, number);
   await logLine(ctx, core, guild, settings, kind, person.id, line);
 }
@@ -82,37 +89,65 @@ export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore
   const stayed = join && join.left_at === null ? now - join.joined_at : null;
   const quick = stayed !== null && stayed < QUICK_LEAVE_MS;
   await markLeft(ctx, guild, user, now);
-  if (quick && join?.card_id) await takeOffCard(ctx, core, guild, user, join.card_id);
+  // Off their card, if this stay's welcome is on one (a rejoiner's old card is from their first stay, and stays).
+  const card = join?.card_id;
+  if (quick && card && (join.welcomed_at ?? 0) >= join.joined_at) await orLater(core, guild, "card", card, () => syncCard(ctx, core, guild, card));
   const settings = await core.settings(guild);
   const state = await getState(ctx, guild);
   // The steady count goes down for someone it counted (on a card, or here from before), not for someone still waiting.
   const counted = join === null || (join.state !== "waiting" && join.state !== "quiet");
   const count = Math.max(0, state.count - (counted ? 1 : 0));
   if (count !== state.count) await writeState(ctx, guild, state, { count });
-  const name = shownName(event.user.name);
   const quiet = state.waveUntil > now || (await core.raid.get(guild)) !== null;
-  if (settings.goodbye && !quick && !quiet && join?.state !== "hidden") {
-    const server = await ctx.discord.getServer(guild);
-    const words = fillTemplate(settings.goodbyeMessage, { name, count: formatNumber(count || server.members), server: escapeMarkdown(server.name) });
-    await core.post({ guild, channel: settings.goodbyeChannel ?? welcomeChannel(settings, server), purpose: "goodbye" }, words);
+  const name = byeName(join, event.user.name);
+  if (settings.goodbye && !quick && !quiet && name !== null) {
+    const bye: Bye = { name, count, at: now };
+    await orLater(core, guild, "bye", user, () => sayGoodbye(ctx, core, guild, bye), bye);
   }
-  await logLine(ctx, core, guild, settings, "left", user, `📤 **${name}** left${stayed === null ? "" : ` after ${howLong(stayed)}`}.`);
+  await logLine(ctx, core, guild, settings, "left", user, `📤 **${shownName(event.user.name)}** left${stayed === null ? "" : ` after ${howLong(stayed)}`}.`);
+}
+
+/**
+ * The name a goodbye may say: one a welcome card showed (it was checked), or an old member's when it is no link or invite.
+ * Not someone still waiting in a batch, waiting for the rules or verification, welcomed in a wave or a raid (no card) or
+ * hidden: nobody has checked their name. null for them.
+ */
+function byeName(join: Join | null, name: string): string | null {
+  const checked = join === null ? name : join.state === "welcomed" && join.card_id ? join.name : null;
+  return checked === null || looksLikeAd(checked) ? null : shownName(checked);
+}
+
+/** The goodbye, in the goodbye channel. Throws when Discord says wait (the `bye` timer runs it again). */
+async function sayGoodbye(ctx: Ctx, core: WelcomeCore, guild: string, bye: Bye): Promise<void> {
+  const settings = await core.settings(guild);
+  if (!settings.goodbye) return;
+  const server = await ctx.discord.getServer(guild);
+  const words = fillTemplate(settings.goodbyeMessage, { name: bye.name, count: formatNumber(bye.count || server.members), server: escapeMarkdown(server.name) });
+  const posted = await core.post({ guild, channel: settings.goodbyeChannel ?? welcomeChannel(settings, server), purpose: "goodbye" }, words);
+  if (!posted.ok && posted.problem === "busy") throw new Error(`try it again later: ${posted.text}`);
+}
+
+/** The `bye` timer: a goodbye that waited for Discord, unless it has waited too long to be worth saying. */
+export async function byeTimer(ctx: Ctx, core: WelcomeCore, timer: Timer): Promise<void> {
+  const bye = timer.data as Bye | null;
+  if (bye && Date.now() - bye.at < BYE_LATE_MS) await sayGoodbye(ctx, core, timer.guild, bye);
 }
 
 /** The welcome DM (WELCOME_DM and the server's setting; never in a raid or wave): now, or the DM lane when it's busy. */
-async function welcomeDm(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings, person: Person): Promise<void> {
+async function welcomeDm(ctx: Ctx, core: WelcomeCore, guild: string, person: Person): Promise<void> {
   const state = await getState(ctx, guild);
   if (state.waveUntil > Date.now() || (await core.raid.get(guild))) return;
-  const server = await ctx.discord.getServer(guild);
-  const words = fillTemplate(settings.dmMessage, { name: shownName(person.name), server: escapeMarkdown(server.name), count: formatNumber(state.count || server.members) });
-  const job: DmJob = { user: person.id, text: words };
-  if ((await core.queue.pending(guild, "dm")) > 0 || (await sendDm(ctx, job)) === "busy") await core.queue.add(guild, "dm", [job], "dm");
+  const job: DmJob = { user: person.id, name: person.name };
+  if ((await core.queue.pending(guild, "dm")) > 0 || (await sendDm(ctx, core, guild, job)) === "busy") await core.queue.add(guild, "dm", [job], "dm");
 }
 
-/** A DM: closed DMs are only logged (nothing waits on it). Discord limiting how fast a bot opens DMs is a wait too. */
-async function sendDm(ctx: Ctx, job: DmJob): Promise<"done" | "busy"> {
+/** A DM, made from the server as it is: closed DMs are only logged (nothing waits on it). Discord limiting how fast a bot opens DMs is a wait too. */
+async function sendDm(ctx: Ctx, core: WelcomeCore, guild: string, job: DmJob): Promise<"done" | "busy"> {
+  const settings = await core.settings(guild);
+  const state = await getState(ctx, guild);
   try {
-    await ctx.discord.dm(job.user, job.text);
+    const server = await ctx.discord.getServer(guild);
+    await ctx.discord.dm(job.user, fillTemplate(settings.dmMessage, { name: shownName(job.name), server: escapeMarkdown(server.name), count: formatNumber(state.count || server.members) }));
   } catch (error) {
     if (isBusy(error) || /limiting how fast/i.test(errorText(error))) return "busy";
     console.log(`[welcome] the welcome DM to ${job.user} wasn't sent: ${errorText(error)}`);
@@ -121,6 +156,6 @@ async function sendDm(ctx: Ctx, job: DmJob): Promise<"done" | "busy"> {
 }
 
 /** A queued DM. A cap reached throws, so the queue waits a minute and tries again. */
-export async function dmJob(job: Job, ctx: Ctx): Promise<void> {
-  if ((await sendDm(ctx, job.data as DmJob)) === "busy") throw new Error("slow down: the DM cap");
+export async function dmJob(job: Job, ctx: Ctx, core: WelcomeCore): Promise<void> {
+  if ((await sendDm(ctx, core, job.guild, job.data as DmJob)) === "busy") throw new Error("slow down: the DM cap");
 }

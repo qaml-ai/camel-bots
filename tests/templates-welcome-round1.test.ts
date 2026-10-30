@@ -150,3 +150,497 @@ test("every kind of wait queues a role change: a 5xx, a timeout, a failed fetch,
     assert.equal(stateOf(rig).roleProblem, IDS.roleA);
   } finally { rig.close(); }
 });
+
+// ---- Helpers for the tests below ----
+
+const START = "200000000000000042", LOBBY = "200000000000000043";
+/** A name check that answers `unfit` with this probability, and records the names it was asked about. */
+function names(rig: TemplateRig, mode: { is: "busy" | "item" | "budget" | number }): string[] {
+  const asked: string[] = [];
+  rig.decide = (async (request: { items: Array<{ state: string }> }) => {
+    asked.push(...request.items.map(item => item.state));
+    if (mode.is === "busy") throw new Error(AI_BUSY);
+    if (mode.is === "budget") throw new Error("the AI budget is used up for today");
+    if (mode.is === "item") return { results: request.items.map(() => ({ error: { message: "one of them failed" } })) };
+    return { results: request.items.map(() => ({ answers: { unfit: { type: "noul", noul: mode.is } } })) };
+  }) as typeof rig.decide;
+  return asked;
+}
+/** Let every timer come due, as often as it takes (a retry sets a new one), until none is left. */
+async function settle(rig: TemplateRig, rounds = 8): Promise<void> {
+  for (let at = 0; at < rounds; at++) {
+    if (!rig.query<{ n: number }>("select count(*) as n from core_timers")[0]!.n) return;
+    rig.exec("update core_timers set due = ?", Date.now() - 1);
+    rig.alarms.set("core:timer", Date.now());
+    await rig.alarm();
+  }
+}
+/** Every card welcome has put in the welcome channel, across all runs so far. */
+const cards = (rig: TemplateRig) => rig.runs.flatMap(run => sentIds(run, WELCOME));
+const cardTexts = (rig: TemplateRig) => rig.runs.flatMap(run => sent(run, WELCOME)).map(textOf);
+const roleHeld = (rig: TemplateRig, user: string, role: string) => rig.roles.get(user)?.has(role) === true;
+const post = async (rig: TemplateRig, menu: { panel: string; id: string }) => {
+  const run = await rig.click(`welcome:mb:${menu.id}:post`, { messageId: menu.panel });
+  ok(run);
+  return { id: sentIds(run, IDS.general)[0]!, run };
+};
+async function newMenu(rig: TemplateRig, preset: string): Promise<{ panel: string; id: string; run: Run }> {
+  const list = await rig.command("welcome menu");
+  const panel = lastReplyId(list)!.id;
+  const run = await rig.click("welcome:mn:new", { messageId: panel, values: [preset] });
+  ok(run);
+  const id = String(components(lastMessage(run)).find(found => String(found.customId).endsWith(":roles"))!.customId).split(":")[2]!;
+  return { panel, id, run };
+}
+
+// ---- B2: a busy name check ----
+
+test("B2: when camel says wait, a name isn't posted unchecked: the card waits and asks again; a budget error, or ten minutes of waiting, leaves it to the pattern", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  const mode: { is: "busy" | "item" | "budget" | number } = { is: "busy" };
+  const asked = names(rig, mode);
+  try {
+    const rude = who(2, "Rude Name");
+    const first = await rig.member("join", { user: rude });
+    ok(first);
+    assert.deepEqual(sent(first, WELCOME), [], "no card yet, so no name is posted");
+    assert.equal(joinRow(rig, rude.id)!.state, "waiting");
+    assert.ok(Math.abs(timers(rig, "flush")[0]!.due - (Date.now() + 30_000)) < 5_000, "asks again in 30 s");
+    assert.ok(stateOf(rig).namesBusySince > 0);
+    assert.equal(asked.length, 1);
+
+    // One name's check failing is a wait too (its own error, no answers).
+    mode.is = "item";
+    assert.deepEqual(sent(await fire(rig, "flush"), WELCOME), []);
+    assert.equal(joinRow(rig, rude.id)!.state, "waiting");
+
+    // Camel answers: unfit, so the card says "Welcome!" and names nobody.
+    mode.is = 0.95;
+    const done = await fire(rig, "flush");
+    const card = textOf(sent(done, WELCOME)[0]);
+    assert.match(card, /## Welcome!/);
+    assert.doesNotMatch(card, /Rude Name/);
+    assert.equal(joinRow(rig, rude.id)!.state, "hidden");
+    assert.equal(stateOf(rig).namesBusySince, 0);
+    assert.equal(cards(rig).length, 1, "one card in all");
+
+    // A group waits as one: nobody on it is named until all are checked.
+    quiet(rig);
+    mode.is = "busy";
+    const group = [who(3, "Ann"), who(4, "Bob")];
+    for (const person of group) await rig.member("join", { user: person });
+    assert.equal(cards(rig).length, 1);
+    mode.is = 0.01;
+    const pair = textOf(sent(await fire(rig, "flush"), WELCOME)[0]);
+    assert.match(pair, /## Welcome, everyone!\nHi <@300000000000000203> and <@300000000000000204>/);
+    assert.equal(cards(rig).length, 2);
+
+    // Camel busy for ten minutes: the pattern alone decides, as with no budget.
+    quiet(rig);
+    patchState(rig, { namesBusySince: Date.now() - 11 * 60_000 });
+    mode.is = "busy";
+    const before = asked.length;
+    const late = textOf(sent(await rig.member("join", { user: who(5, "Dee") }), WELCOME)[0]);
+    assert.match(late, /## Welcome, Dee!/);
+    assert.equal(asked.length, before, "not asked again");
+    assert.equal(stateOf(rig).namesBusySince, 0);
+
+    // A budget error is not a wait: the pattern decides at once.
+    quiet(rig);
+    mode.is = "budget";
+    assert.match(textOf(sent(await rig.member("join", { user: who(6, "Eve") }), WELCOME)[0]), /## Welcome, Eve!/);
+    assert.equal(stateOf(rig).namesBusySince, 0);
+
+    // A pattern ad is hidden without asking.
+    quiet(rig);
+    mode.is = "busy";
+    const ad = await rig.member("join", { user: who(7, "join discord.gg/abc") });
+    assert.match(textOf(sent(ad, WELCOME)[0]), /## Welcome!\nWelcome to \*\*Server A\*\*, new member!/);
+  } finally { rig.close(); }
+});
+
+// ---- B3: a join, a flush and I agree end with the person welcomed once, by a checked name, with one card ----
+
+type Step = { step: string; holds: boolean; on(rig: TemplateRig, mode: { is: "busy" | number }): void; off(rig: TemplateRig, mode: { is: "busy" | number }): void };
+const STEPS: Step[] = [
+  { step: "the server read", holds: true, on: rig => rig.refusals.set("getServer", BACKLOG), off: rig => rig.refusals.delete("getServer") },
+  { step: "the name check", holds: true, on: (_, mode) => { mode.is = "busy"; }, off: (_, mode) => { mode.is = 0.01; } },
+  { step: "the post", holds: true, on: rig => rig.refuse.set(WELCOME, SLOW), off: rig => rig.refuse.delete(WELCOME) },
+  { step: "the role", holds: false, on: rig => rig.refuseRoles.set(IDS.roleA, SLOW), off: rig => rig.refuseRoles.delete(IDS.roleA) },
+  { step: "the join log's post", holds: false, on: rig => rig.refuse.set(LOG, SLOW), off: rig => rig.refuse.delete(LOG) },
+];
+
+for (const { step, holds, on, off } of STEPS) {
+  test(`B3: Discord or camel waiting at ${step} of a join, a flush and I agree: welcomed once, by a checked name, with one card`, { skip, timeout: 60_000 }, async () => {
+    // A join in a quiet spell.
+    const rig = await open();
+    const mode: { is: "busy" | number } = { is: 0.01 };
+    const asked = names(rig, mode);
+    try {
+      setWelcome(rig, { autoRoles: [IDS.roleA], logChannel: LOG });
+      on(rig, mode);
+      const run = await rig.member("join", { user: cy });
+      ok(run);
+      assert.ok(joinRow(rig, cy.id), "the join is kept");
+      off(rig, mode);
+      await settle(rig);
+      assert.equal(cards(rig).length, 1, "one card");
+      assert.match(cardTexts(rig)[0]!, /## Welcome, Cy!/);
+      assert.ok(asked.includes("Cy"), "the name was checked");
+      assert.equal(roleHeld(rig, cy.id, IDS.roleA), true, "the role");
+      const row = joinRow(rig, cy.id)!;
+      assert.equal(row.state, "welcomed");
+      assert.ok(row.card_id);
+      assert.equal(rig.query("select * from welcome_cards").length, 1);
+      assert.equal(rig.query("select * from welcome_log").length, 0, "the join log has nothing left to say");
+      const logged = rig.runs.flatMap(found => sent(found, LOG)).map(textOf).join("\n");
+      assert.equal(logged.match(new RegExp(`<@${cy.id}> joined`, "g"))?.length, 1, "one line in the join log");
+    } finally { rig.close(); }
+
+    // A batch whose flush timer meets the wait.
+    const batch = await open();
+    const batchMode: { is: "busy" | number } = { is: 0.01 };
+    const batchAsked = names(batch, batchMode);
+    try {
+      setWelcome(batch, { logChannel: LOG });
+      busyBatch(batch);
+      for (const person of [who(11, "Dee"), who(12, "Eve")]) ok(await batch.member("join", { user: person }));
+      on(batch, batchMode);
+      ok(await fire(batch, "flush"));
+      assert.equal(joinRow(batch, who(11, "").id)!.state, holds ? "waiting" : "welcomed");
+      off(batch, batchMode);
+      await settle(batch);
+      assert.equal(cards(batch).length, 1, "one card for both");
+      assert.match(cardTexts(batch)[0]!, /## Welcome, everyone!/);
+      assert.ok(batchAsked.includes("Dee") && batchAsked.includes("Eve"));
+      assert.equal(batch.query("select * from welcome_joins where state = 'welcomed'").length, 2);
+    } finally { batch.close(); }
+
+    // I agree, when Welcome them waits for the rules.
+    const agree = await open();
+    const agreeMode: { is: "busy" | number } = { is: 0.01 };
+    const agreeAsked = names(agree, agreeMode);
+    try {
+      setWelcome(agree, { when: "rules", agreeRole: IDS.roleA, logChannel: LOG });
+      patchState(agree, { rules: ["Be kind."] });
+      assert.deepEqual(sent(await agree.member("join", { user: cy }), WELCOME), []);
+      world.joinedAt.set(cy.id, Date.now());
+      const shown = await agree.click("welcome:rules", { user: cy });
+      const rulesId = lastReplyId(shown)!.id;
+      on(agree, agreeMode);
+      const pressed = await agree.click("welcome:agree", { messageId: rulesId, user: cy });
+      ok(pressed);
+      assert.ok(joinRow(agree, cy.id), "the press is kept");
+      off(agree, agreeMode);
+      await settle(agree);
+      assert.equal(cards(agree).length, 1, "one card");
+      assert.match(cardTexts(agree)[0]!, /## Welcome, Cy!/);
+      assert.ok(agreeAsked.includes("Cy"));
+      assert.equal(roleHeld(agree, cy.id, IDS.roleA), true);
+      const again = await agree.click("welcome:agree", { messageId: rulesId, user: cy });
+      assert.match(textOf(lastMessage(again)), /You've already agreed\. Thanks!/);
+      assert.equal(cards(agree).length, 1, "pressing again adds no card");
+    } finally { agree.close(); }
+  });
+}
+
+test("B3: a wait on the very first read of I agree (the member) changes nothing, and the next press works", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { when: "rules", agreeRole: IDS.roleA });
+    patchState(rig, { rules: ["Be kind."] });
+    world.joinedAt.set(cy.id, Date.now());
+    const shown = await rig.click("welcome:rules", { user: cy });
+    const rulesId = lastReplyId(shown)!.id;
+    rig.refusals.set("fetchMember", BACKLOG);
+    await rig.click("welcome:agree", { messageId: rulesId, user: cy });
+    assert.equal(roleHeld(rig, cy.id, IDS.roleA), false);
+    assert.equal(joinRow(rig, cy.id), undefined);
+    rig.refusals.delete("fetchMember");
+    const second = await rig.click("welcome:agree", { messageId: rulesId, user: cy });
+    assert.match(textOf(lastMessage(second)), /Thanks for agreeing! 🎉 You now have/);
+    assert.equal(cards(rig).length, 1);
+  } finally { rig.close(); }
+});
+
+test("B3: the DM waits for Discord, or camel, in the queue", { skip, timeout: 60_000 }, async () => {
+  const files = await withConfig({ "export const WELCOME_DM: boolean = false;": "export const WELCOME_DM: boolean = true;" });
+  for (const refused of ["getServer", "dm"]) {
+    const rig = await open(files);
+    try {
+      setWelcome(rig, { dm: true });
+      // The card needs the server too, so the DM's wait is the second read of it: the first goes through.
+      rig.refusals.set(refused, BACKLOG);
+      const run = await rig.member("join", { user: cy });
+      ok(run);
+      if (refused === "dm") assert.equal(cards(rig).length, 1);
+      assert.equal(rig.query<{ n: number }>("select count(*) as n from core_queue where kind = 'dm'")[0]!.n, 1, `a DM job waits when ${refused} is busy`);
+      rig.refusals.delete(refused);
+      await settle(rig);
+      assert.equal(rig.query<{ n: number }>("select count(*) as n from core_queue")[0]!.n, 0, "the DM went");
+      const sentDm = rig.runs.flatMap(found => called(found, "dm")).length;
+      assert.ok(sentDm >= 1);
+    } finally { rig.close(); }
+  }
+});
+
+// ---- B3: a leave, and S3: edits and deletes that wait ----
+
+test("B3, S3: a leave never throws a wait: the leaver stays left, and the card and the goodbye are tried again", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { goodbye: true });
+    // A quick leaver on a single card, with the delete waiting.
+    const card = sentIds(await rig.member("join", { user: cy }), WELCOME)[0]!;
+    rig.refusals.set("delete", BACKLOG);
+    const gone = await rig.member("leave", { user: cy });
+    ok(gone);
+    assert.ok(joinRow(rig, cy.id)!.left_at);
+    assert.equal(rig.query("select * from welcome_cards where message_id = ?", card).length, 1, "the card is kept until it is deleted");
+    assert.equal(timers(rig, "card")[0]?.key, card);
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "card")), [card]);
+    assert.equal(rig.query("select * from welcome_cards where message_id = ?", card).length, 0);
+    assert.deepEqual(timers(rig, "card"), []);
+
+    // A group card drawn again for the rest, with the server read waiting: the same.
+    busyBatch(rig);
+    const trio = [who(21, "Ann"), who(22, "Bob"), who(23, "Dee")];
+    for (const person of trio) await rig.member("join", { user: person });
+    const group = sentIds(await fire(rig, "flush"), WELCOME)[0]!;
+    rig.refusals.set("getServer", BACKLOG);
+    ok(await rig.member("leave", { user: trio[2]! }));
+    assert.equal(timers(rig, "card")[0]?.key, group);
+    rig.refusals.delete("getServer");
+    const redrawn = await fire(rig, "card");
+    const edit = called(redrawn, "edit").find(found => found.args[1] === group);
+    assert.ok(edit && !textOf(edit.args[2]).includes(trio[2]!.id) && textOf(edit.args[2]).includes(trio[0]!.id));
+    // Run again by mistake, it finds the card as it should be and does nothing.
+    rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('welcome', ?, 'card', ?, ?, null, 0)", A, group, Date.now() - 1);
+    rig.alarms.set("core:timer", Date.now());
+    const twice = await rig.alarm();
+    assert.deepEqual([...called(twice!, "edit"), ...called(twice!, "delete")], []);
+  } finally { rig.close(); }
+});
+
+test("B3, S4: a goodbye waits for Discord and is said once, and only for someone a card named", { skip, timeout: 60_000 }, async () => {
+  for (const refused of [{ getServer: BACKLOG }, { "send:200000000000000041": SLOW }] as Array<Record<string, string>>) {
+    const rig = await open();
+    try {
+      setWelcome(rig, { goodbye: true });
+      await rig.member("join", { user: cy });
+      rig.exec("update welcome_joins set joined_at = ?, welcomed_at = ? where user_id = ?", Date.now() - 2 * DAY, Date.now() - 2 * DAY, cy.id);
+      for (const [method, said] of Object.entries(refused)) rig.refusals.set(method, said);
+      const left = await rig.member("leave", { user: cy });
+      ok(left);
+      assert.ok(joinRow(rig, cy.id)!.left_at, "markLeft stays");
+      const posted = cards(rig).length;
+      assert.equal(posted, 1, "only the welcome card so far");
+      assert.equal(timers(rig, "bye").length, 1);
+      for (const method of Object.keys(refused)) rig.refusals.delete(method);
+      const later = await fire(rig, "bye");
+      assert.deepEqual(sent(later, WELCOME), [`**Cy** left. We're ${stateOf(rig).count} now.`]);
+      assert.equal(cards(rig).length, posted + 1, "said once");
+      assert.deepEqual(timers(rig, "bye"), []);
+    } finally { rig.close(); }
+  }
+});
+
+test("S4: no goodbye for a name nobody checked: waiting in a batch, waiting for rules, welcomed in a wave or a raid, hidden; an old member's passes a link check", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { goodbye: true });
+    world.members = 20_000;
+    names(rig, { is: 0.99 });
+    const spam = who(7, "Buy followers cheap");
+    patchState(rig, { lastCard: Date.now() - 60_000, count: 20_000 });
+    await rig.member("join", { user: spam });
+    assert.equal(joinRow(rig, spam.id)!.state, "waiting");
+    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 11 * 60_000, spam.id);
+    assert.deepEqual(sent(await rig.member("leave", { user: spam }), WELCOME), [], "waiting in a big server's batch");
+
+    // Welcomed in a wave (no card): no goodbye, even after two days.
+    quiet(rig);
+    patchState(rig, { waveUntil: Date.now() + 5 * 60_000 });
+    const raider = who(8, "Buy followers cheap");
+    await rig.member("join", { user: raider });
+    await fire(rig, "flush");
+    assert.equal(joinRow(rig, raider.id)!.state, "welcomed");
+    assert.equal(joinRow(rig, raider.id)!.card_id, null);
+    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 2 * DAY, raider.id);
+    patchState(rig, { waveUntil: 0 });
+    assert.deepEqual(sent(await rig.member("leave", { user: raider }), WELCOME), [], "welcomed in a wave");
+
+    // Waiting for the rules ("quiet"), and a name left out ("hidden").
+    setWelcome(rig, { when: "rules" });
+    const quietOne = who(9, "Quiet One");
+    await rig.member("join", { user: quietOne });
+    assert.equal(joinRow(rig, quietOne.id)!.state, "quiet");
+    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 2 * DAY, quietOne.id);
+    assert.deepEqual(sent(await rig.member("leave", { user: quietOne }), WELCOME), []);
+    setWelcome(rig, { when: "auto" });
+    quiet(rig);
+    patchState(rig, { count: 0 });
+    world.members = 300;
+    const hidden = who(10, "join discord.gg/abc");
+    await rig.member("join", { user: hidden });
+    assert.equal(joinRow(rig, hidden.id)!.state, "hidden");
+    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 2 * DAY, hidden.id);
+    assert.deepEqual(sent(await rig.member("leave", { user: hidden }), WELCOME), []);
+
+    // An old member (no row) with a link for a name gets none; one without gets the goodbye.
+    assert.deepEqual(sent(await rig.member("leave", { user: who(11, "www.spam.example") }), WELCOME), []);
+    assert.equal(sent(await rig.member("leave", { user: who(12, "Old Timer") }), WELCOME).length, 1);
+  } finally { rig.close(); }
+});
+
+test("S3: a Say hi whose edit waits is shown later by the hi timer", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const card = sentIds(await rig.member("join", { user: cy }), WELCOME)[0]!;
+    rig.refusals.set("edit", SLOW);
+    const hi = await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: bo });
+    ok(hi);
+    assert.match(textOf(lastMessage(hi)), /You said hi to Cy\. 👋/);
+    assert.equal(timers(rig, "hi")[0]?.key, card, "a timer shows it");
+    rig.refusals.delete("edit");
+    const later = await fire(rig, "hi");
+    const [edit] = called(later, "edit");
+    assert.match(textOf(edit!.args[2]), /👋 Bo said hi\./);
+    assert.deepEqual(timers(rig, "hi"), []);
+  } finally { rig.close(); }
+});
+
+test("S3: the test card goes even when Discord waits (core runs the timer again), and an old Start here card or menu message is deleted later", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const setup = await rig.command("welcome setup", {}, { channel: START });
+    const id = lastReplyId(setup)!.id;
+    const tested = await rig.click("welcome:su:test", { messageId: id });
+    const testCard = sentIds(tested, WELCOME)[0]!;
+    rig.refusals.set("delete", SLOW);
+    const waited = await fire(rig, "delete");
+    ok(waited);
+    assert.equal(timers(rig, "delete").length, 1, "the timer is still there");
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "delete")), [testCard]);
+    assert.deepEqual(timers(rig, "delete"), []);
+
+    // Posting the Start here card again, with the old one's delete waiting: the old one goes later.
+    const first = sentIds(await rig.click("welcome:su:start", { messageId: id, channel: START }), START)[0]!;
+    rig.refusals.set("delete", BACKLOG);
+    const second = await rig.click("welcome:su:start", { messageId: id, channel: LOBBY });
+    ok(second);
+    assert.equal(sent(second, LOBBY).length, 1);
+    assert.equal(timers(rig, "delete")[0]?.key, first);
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "delete")), [first]);
+
+    // A posted menu that is deleted: the same.
+    const menu = await newMenu(rig, "colors");
+    const posted = await post(rig, menu);
+    await rig.click(`welcome:mb:${menu.id}:delete`, { messageId: menu.panel });
+    rig.refusals.set("delete", SLOW);
+    ok(await rig.click(`welcome:mb:${menu.id}:confirm`, { messageId: menu.panel }));
+    assert.equal(rig.query("select * from welcome_menus where menu_id = ?", Number(menu.id)).length, 0);
+    assert.equal(timers(rig, "delete")[0]?.key, posted.id);
+    rig.refusals.delete("delete");
+    assert.deepEqual(deleted(await fire(rig, "delete")), [posted.id]);
+
+    // Posting a menu somewhere else: the old message goes later.
+    const more = await newMenu(rig, "pings");
+    const there = await post(rig, more);
+    rig.refusals.set("delete", SLOW);
+    const moved = await rig.click(`welcome:mb:${more.id}:post`, { messageId: more.panel, channel: LOBBY });
+    ok(moved);
+    assert.equal(timers(rig, "delete")[0]?.key, there.id);
+  } finally { rig.close(); }
+});
+
+test("S3: a Start here card or a posted menu whose edit waits is edited later", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const setup = await rig.command("welcome setup", {}, { channel: START });
+    const id = lastReplyId(setup)!.id;
+    const startId = sentIds(await rig.click("welcome:su:start", { messageId: id, channel: START }), START)[0]!;
+    const menu = await newMenu(rig, "colors");
+    const posted = await post(rig, menu);
+    rig.refusals.set(`edit:${startId}`, SLOW);
+    rig.refusals.set(`edit:${posted.id}`, SLOW);
+    await rig.click("welcome:su:rules", { messageId: id, channel: START });
+    // The rule is saved; the card shows it later.
+    const ruled = await rig.click("welcome:ru:common", { messageId: id, channel: START });
+    assert.equal(stateOf(rig).rules.length, 7);
+    ok(ruled);
+    assert.equal(timers(rig, "start")[0]?.key, A);
+    // The menu's roles changed: the posted message too.
+    const red = (JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data).roles as Array<{ id: string }>)[0]!;
+    ok(await rig.click(`welcome:mb:${menu.id}:roles`, { messageId: menu.panel, values: [red.id] }));
+    assert.equal(timers(rig, "menu")[0]?.key, menu.id);
+    rig.refusals.delete(`edit:${startId}`);
+    rig.refusals.delete(`edit:${posted.id}`);
+    const later = await fire(rig, "start", "menu");
+    const edits = called(later, "edit").map(found => found.args[1]);
+    assert.ok(edits.includes(startId), "the Start here card");
+    assert.ok(edits.includes(posted.id), "the posted menu");
+    assert.deepEqual([...timers(rig, "start"), ...timers(rig, "menu")], []);
+  } finally { rig.close(); }
+});
+
+// ---- S5: a rejoiner's quick leave ----
+
+test("S5: a rejoiner who leaves within 10 minutes keeps the card from their first stay", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const card = sentIds(await rig.member("join", { user: cy }), WELCOME)[0]!;
+    await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: bo });
+    rig.exec("update welcome_joins set joined_at = ?, welcomed_at = ? where user_id = ?", Date.now() - 2 * DAY, Date.now() - 2 * DAY, cy.id);
+    await rig.member("leave", { user: cy });
+    await rig.member("join", { user: cy });
+    const gone = await rig.member("leave", { user: cy });
+    assert.deepEqual(deleted(gone), [], "the 2-day-old card stays");
+    assert.equal(rig.query("select * from welcome_cards where message_id = ?", card).length, 1);
+    // A quick leave within the stay a card was posted in still takes it down.
+    quiet(rig);
+    const dee = who(31, "Dee");
+    const second = sentIds(await rig.member("join", { user: dee }), WELCOME)[0]!;
+    assert.deepEqual(deleted(await rig.member("leave", { user: dee })), [second]);
+  } finally { rig.close(); }
+});
+
+// ---- S9: the member number ----
+
+test("S9: day one in a 20-member server says #20, never repeats, and a by-name welcome or a card-less welcome is counted once", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    world.members = 20;
+    const first = await rig.member("join", { user: cy });
+    assert.match(textOf(sent(first, WELCOME)[0]), /-# You're member #20\./);
+    quiet(rig);
+    const second = await rig.member("join", { user: who(41, "Dee") });
+    assert.match(textOf(sent(second, WELCOME)[0]), /-# You're member #21\./, "the estimate hasn't moved, the number has");
+    assert.equal(stateOf(rig).count, 21);
+
+    // Welcome them by name: the person was counted on their first card.
+    quiet(rig);
+    names(rig, { is: 0.99 });
+    const rude = who(42, "Rude Name");
+    await rig.member("join", { user: rude });
+    assert.equal(stateOf(rig).count, 22);
+    names(rig, { is: 0.01 });
+    quiet(rig);
+    rig.exec("update welcome_joins set state = 'hidden' where user_id = ?", rude.id);
+    const logId = "900000000000000999";
+    const byName = await rig.click(`welcome:log:name:${rude.id}`, { messageId: logId, channel: LOG });
+    ok(byName);
+    assert.equal(stateOf(rig).count, 22, "not counted again");
+
+    // No welcome channel: they are welcomed without a card, but still counted, so their leave takes one off.
+    world.systemChannel = null;
+    quiet(rig);
+    await rig.member("join", { user: who(43, "Eve") });
+    assert.equal(stateOf(rig).count, 23);
+    await rig.member("leave", { user: who(43, "Eve") });
+    assert.equal(stateOf(rig).count, 22);
+  } finally { rig.close(); }
+});

@@ -101,6 +101,8 @@ export interface State {
   batchDue: number | null;
   /** Until when every card is a wave card. */
   waveUntil: number;
+  /** Since when camel has said wait to the name check (0: it hasn't), so a card doesn't wait on it for ever. */
+  namesBusySince: number;
   lastWave: { at: number; n: number } | null;
   lastLog: number;
   logDue: number | null;
@@ -116,7 +118,7 @@ export interface State {
   notes: Record<string, { name: string; note: string }>;
 }
 const EMPTY: State = {
-  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, lastWave: null, lastLog: 0, logDue: null, start: null, joins: "", joinsCheckedAt: 0,
+  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, namesBusySince: 0, lastWave: null, lastLog: 0, logDue: null, start: null, joins: "", joinsCheckedAt: 0,
   postProblem: null, roleProblem: null, rules: [], notes: {},
 };
 

@@ -167,7 +167,7 @@ async function open(from: string[] | Record<string, string>): Promise<TemplateRi
   return rig;
 }
 
-/** A join (Cy by default), with Server A's member count as Discord would estimate it. */
+/** A join (Cy by default). `world.members` is Discord's count with the joiner in it: a card never shows less than the last number plus one. */
 const join = (rig: TemplateRig, person: Who = cy, guild = A) => rig.member("join", { user: person, guild });
 const leave = (rig: TemplateRig, person: Who = cy, guild = A) => rig.member("leave", { user: person, guild });
 const avatar = (person: Who) => `https://cdn.discordapp.com/embed/avatars/${Number(person.id.slice(-1)) % 5}.png`;
@@ -226,7 +226,7 @@ test("a join: the card in the system channel (1), apps get their roles only (2),
     assert.match(text, /Hi <@300000000000000003>, make yourself at home in \*\*Server A\*\*\. We're glad you're here!/);
     assert.match(json(card), new RegExp(`"thumbnail","url":"${avatar(cy).replace(/\./g, "\\.")}"`));
     assert.ok(components(card).some(found => found.customId === "welcome:hi" && found.label === "Say hi"));
-    assert.match(text, /-# You're member #301\./);
+    assert.match(text, /-# You're member #300\./);
     assert.deepEqual(roleCalls(first), [], "no role");
     assert.equal(called(first, "dm").length, 0, "no DM");
     console.log(JSON.stringify({ queriesPerJoin: { quietSpell: first.sql.length, discordCalls: first.calls.map(call => call.method) } }));
@@ -270,17 +270,17 @@ test("a delay before join roles (5), the steady count (18), milestones (19), a c
     assert.deepEqual(roleCalls(await fire(rig, "role")), []);
     setWelcome(rig, { autoRoles: [], roleDelay: 0 });
 
-    // 18: Discord's estimate stays at 50 across two joins: #51, then #52.
+    // 18: Discord's estimate stays at 60 across two joins (it counts the first): #60, then #61.
     const counted = await open(["welcome"]);
     try {
-      world.members = 50;
-      assert.match(textOf(sent(await join(counted, ann), WELCOME)[0]), /You're member #51\./);
+      world.members = 60;
+      assert.match(textOf(sent(await join(counted, ann), WELCOME)[0]), /You're member #60\./);
       quiet(counted);
-      assert.match(textOf(sent(await join(counted, dee), WELCOME)[0]), /You're member #52\./);
-      // 19: an estimate of 99 makes the next card #100.
+      assert.match(textOf(sent(await join(counted, dee), WELCOME)[0]), /You're member #61\./);
+      // 19: an estimate of 100 makes the next card #100.
       quiet(counted);
       patchState(counted, { count: 0 });
-      world.members = 99;
+      world.members = 100;
       assert.match(textOf(sent(await join(counted, eve), WELCOME)[0]), /-# 🎉 You're member #100! That's a milestone\./);
     } finally { counted.close(); }
 
@@ -457,9 +457,14 @@ test("leaving: a quick leaver's single card is deleted, no goodbye (12); a group
     assert.deepEqual(roleCalls(back), [`addRole ${eve.id} ${MEMBER}`]);
     assert.deepEqual(sent(back, WELCOME), []);
     assert.match(sent(await fire(rig, "log"), LOG).map(textOf).join("\n"), new RegExp(`📥 <@${eve.id}> came back\\. They left <t:\\d+:R>\\. No second welcome\\.`));
+    // A rejoiner gets no goodbye (their new name was never checked); someone on a card does, in the goodbye channel.
+    assert.deepEqual(sent(await leave(rig, eve)), []);
     setWelcome(rig, { goodbyeChannel: BYE });
-    rig.exec("update welcome_joins set joined_at = ? where user_id = ?", Date.now() - 2 * DAY, eve.id);
-    assert.equal(sent(await leave(rig, eve), BYE).length, 1);
+    quiet(rig);
+    const fay = who(30, "Fay");
+    await join(rig, fay);
+    rig.exec("update welcome_joins set joined_at = ?, welcomed_at = ? where user_id = ?", Date.now() - 2 * DAY, Date.now() - 2 * DAY, fay.id);
+    assert.equal(sent(await leave(rig, fay), BYE).length, 1);
   } finally { rig.close(); }
 });
 
@@ -570,7 +575,7 @@ test("Say hi edits the card's foot (28), and quick presses share one edit (29)",
     assert.match(reply(hi), /You said hi to Cy\. 👋/);
     const [[id, message]] = edited(hi);
     assert.equal(id, card);
-    assert.match(textOf(message), /-# You're member #301\. 👋 Bo said hi\.$/);
+    assert.match(textOf(message), /-# You're member #300\. 👋 Bo said hi\.$/);
     assert.match(reply(await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: bo })), /You already said hi to Cy\./);
     assert.match(reply(await rig.click("welcome:hi", { messageId: card, channel: WELCOME, user: cy })), /This is your welcome! Say hello in the chat when you're ready\./);
 
@@ -854,7 +859,7 @@ test("setup: the preview and checklist (53), Send a test (54), joins that don't 
     assert.match(textOf(sent(tested, WELCOME)[0]), /## Welcome, Ada![\s\S]*-# A test from the welcome setup\./);
     assert.match(reply(tested), /> Sent a test to <#200000000000000041>\. It goes away in a minute\./);
     const testId = sentIds(tested, WELCOME)[0]!;
-    assert.deepEqual(deleted(await fire(rig, "test")), [testId]);
+    assert.deepEqual(deleted(await fire(rig, "delete")), [testId]);
     rig.refuse.set(WELCOME, "the bot's Discord app lacks the Send Messages permission here (Missing Permissions)");
     const refused = await rig.click("welcome:su:test", { messageId: id });
     assert.match(reply(refused), /I couldn't send it\. The bot can't post in <#200000000000000041>/);
@@ -945,7 +950,7 @@ test("servers A and B never mix: menus, rules, notes, counts, cards, batches and
     const other = await join(rig, ann, B);
     const card = sent(other, WELCOME)[0];
     assert.match(textOf(card), /## Welcome, Ann!\nHi <@300000000000000101>, make yourself at home in \*\*Server B\*\*/);
-    assert.match(textOf(card), /You're member #301\./, "B's own count");
+    assert.match(textOf(card), /You're member #300\./, "B's own count");
     assert.doesNotMatch(json(card), /A's note|welcome:rules|welcome:tour/);
     assert.equal(stateOf(rig, B).batchDue ?? null, null);
     assert.equal(rig.query("select * from welcome_log where guild_id = ?", B).length, 0);

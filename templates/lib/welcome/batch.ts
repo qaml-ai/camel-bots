@@ -3,14 +3,19 @@
 // of "the last card + BATCH" and "now + GATHER_MS", set by its first person and never moved, so a stream of joins
 // can't push it back. The flush is one card: single, group (2-9) or wave (10 or more, in a raid, or right after a
 // wave). Events run one at a time per bot, so the batch needs no lock. A raid costs one post a batch and no AI.
+//
+// Discord or camel saying wait (isBusy) never loses anyone. Before the post the batch is held and due again in RETRY_MS
+// (nobody is marked welcomed, and no name is posted that wasn't checked); a post that waits puts everyone back. A join
+// or I agree that flushes is part of an event that is never run again, so flush never throws a wait.
 import type { Ctx, ServerInfo } from "camel-bots";
-import { fillTemplate, formatNumber, userMention } from "../core/index.ts";
-import { BATCH_BY_SIZE, GATHER_MS, RAID_WAVE_CARDS, REJOIN_MS, WAVE_LINE, WAVE_QUIET_MS } from "./config.ts";
+import { fillTemplate, formatNumber, isBusy, userMention } from "../core/index.ts";
+import { BATCH_BY_SIZE, GATHER_MS, NAMES_BUSY_MS, RAID_WAVE_CARDS, REJOIN_MS, RETRY_MS, WAVE_LINE, WAVE_QUIET_MS } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
 import { cardPeople, getCard, getJoin, getState, markWelcomed, saveCard, setCardOf, setWaiting, waitingPeople, writeState, type Join, type Person, type State } from "./store.ts";
 import { cardBase, footText, groupCard, singleCard, waveCard, withFoot, type Face } from "./cards.ts";
 import { hiddenNames } from "./names.ts";
 import { logLine } from "./log.ts";
+import { unlessBusy } from "./later.ts";
 
 /** The most often a card goes out, for a server of `count` members. */
 export const batchMs = (count: number) => (BATCH_BY_SIZE.find(([below]) => count < below) ?? BATCH_BY_SIZE[BATCH_BY_SIZE.length - 1]!)[1];
@@ -43,9 +48,16 @@ export async function welcome(ctx: Ctx, core: WelcomeCore, guild: string, person
   return state.count ? state.count + state.waiting + 1 : null;
 }
 
+/** Discord or camel said wait before anything was posted: nobody is marked welcomed, and the batch is due again in RETRY_MS. */
+async function holdBatch(ctx: Ctx, core: WelcomeCore, guild: string, state: State, now: number, change: Partial<State> = {}): Promise<null> {
+  await writeState(ctx, guild, state, { ...change, batchDue: now + RETRY_MS });
+  await core.timers.set({ guild, kind: "flush", key: guild, when: RETRY_MS });
+  return null;
+}
+
 /**
  * The batch is due (its `flush` timer, or a quiet spell's join, which passes the state it read): one card for everyone
- * waiting. Safe to run twice.
+ * waiting. Safe to run twice. Reads first (the server, the name check), then writes, then posts.
  */
 export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: State & { waiting: number }): Promise<number | null> {
   const { waiting: n, ...state } = read ?? (await getState(ctx, guild));
@@ -54,22 +66,27 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
     return null;
   }
   const settings = await core.settings(guild);
-  const server = await ctx.discord.getServer(guild);
-  const raid = await core.raid.get(guild);
   const now = Date.now();
+  const server = await ctx.discord.getServer(guild).catch(error => { if (isBusy(error)) return null; throw error; });
+  if (!server) return holdBatch(ctx, core, guild, state, now);
+  const raid = await core.raid.get(guild);
   const channel = welcomeChannel(settings, server);
   const wave = raid !== null || state.waveUntil > now || n >= WAVE_LINE;
-  // Discord's estimate can lag or count bots: a card never shows less than the last number shown plus one.
-  const count = Math.max(server.members, state.count) + n;
   if (!channel || (raid && !RAID_WAVE_CARDS)) {
     await markWelcomed(ctx, guild, now, []);
-    await writeState(ctx, guild, state, { batchDue: null });
+    await writeState(ctx, guild, state, { batchDue: null, count: Math.max(server.members, state.count + n) });
     if (!channel) await core.problem(guild, "welcome", `There's no welcome channel. Pick one with /${core.command("setup")}.`);
     return null;
   }
   const base = await cardBase(ctx, guild, settings, server, state);
   const people = wave ? [] : await waitingPeople(ctx, guild, WAVE_LINE);
-  const hidden = settings.checkNames ? await hiddenNames(ctx, people.map(join => ({ name: join.name, named: join.named === 1 }))) : [];
+  const patternOnly = state.namesBusySince > 0 && now - state.namesBusySince >= NAMES_BUSY_MS;
+  const hidden = settings.checkNames ? await hiddenNames(ctx, people.map(join => ({ name: join.name, named: join.named === 1 })), patternOnly) : [];
+  if (hidden === "busy") return holdBatch(ctx, core, guild, state, now, { namesBusySince: state.namesBusySince || now });
+  // The member number: Discord's estimate can lag or already count the joiners, so a card never shows less than the last
+  // number plus the people it counts for the first time (staff's Welcome them by name was counted on their first card).
+  const fresh = wave ? n : people.filter(join => join.named !== 1).length;
+  const count = Math.max(server.members, state.count + fresh);
   const faces = people.map((join, index): Face => ({ ...faceOf(join), hidden: hidden[index] === true }));
   const drawn = wave ? null : faces.length === 1 ? singleCard(base, faces[0]!, count) : groupCard(base, faces, count);
 
@@ -77,16 +94,17 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
   await markWelcomed(ctx, guild, now, faces.filter(face => face.hidden).map(face => face.id));
   const posted = await core.post({ guild, channel, purpose: "welcome" }, drawn?.message ?? waveCard(base, n, count));
   if (!posted.ok) {
-    // Discord said wait: back into the batch, 30 s on. Refused (not added there, no permission): they stay welcomed,
+    // Discord said wait: back into the batch, RETRY_MS on. Refused (not added there, no permission): they stay welcomed,
     // so nobody gets a late card, and the next join tries at once (and post() stops after 3 refusals).
-    const busy = posted.problem === "busy";
-    if (busy) await setCardOf(ctx, guild, now, null);
-    await writeState(ctx, guild, state, busy ? { batchDue: now + 30_000 } : { batchDue: null, postProblem: posted.text });
-    if (busy) await core.timers.set({ guild, kind: "flush", key: guild, when: 30_000 });
+    if (posted.problem === "busy") {
+      await setCardOf(ctx, guild, now, null);
+      return holdBatch(ctx, core, guild, state, now, { namesBusySince: 0 });
+    }
+    await writeState(ctx, guild, state, { batchDue: null, postProblem: posted.text });
     return null;
   }
   await writeState(ctx, guild, state, {
-    count, lastCard: now, batchDue: null, postProblem: null,
+    count, lastCard: now, batchDue: null, postProblem: null, namesBusySince: 0,
     ...(n >= WAVE_LINE ? { waveUntil: now + WAVE_QUIET_MS } : {}), ...(wave ? { lastWave: { at: now, n } } : {}),
   });
   if (!drawn) {
@@ -109,22 +127,24 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
 const faceOf = (join: Join): Face => ({ id: join.user_id, name: join.name, avatar: join.avatar, hidden: join.state === "hidden" });
 
 /**
- * Someone left soon after joining: off their card. A single card is deleted; a group card is drawn again for the rest
- * (deleted when nobody is left). A wave card names nobody, so it stays.
+ * Bring a posted card in line with who is still on it (people who left come off): a single card is deleted, a group card
+ * is drawn again for the rest (deleted when nobody is left). A wave card names nobody, so it stays. Throws when Discord
+ * says wait, with the card as it was: a leave runs this through `orLater` (a `card` timer runs it again). Safe to run
+ * twice, as it compares the card's people with the database's.
  */
-export async function takeOffCard(ctx: Ctx, core: WelcomeCore, guild: string, user: string, id: string): Promise<void> {
+export async function syncCard(ctx: Ctx, core: WelcomeCore, guild: string, id: string): Promise<void> {
   const card = await getCard(ctx, guild, id);
   if (!card) return;
-  const rest = (await cardPeople(ctx, guild, id)).filter(join => join.user_id !== user).map(faceOf);
+  const rest = (await cardPeople(ctx, guild, id)).map(faceOf);
+  if (rest.map(face => face.id).join() === card.users.join()) return;
   if (!rest.length) {
+    await unlessBusy(core, "couldn't delete a welcome card", () => ctx.discord.delete(id, card.channel));
     await saveCard(ctx, guild, id, null);
-    await ctx.discord.delete(id, card.channel).catch(error => core.log(`couldn't delete a welcome card: ${String(error)}`));
     return;
   }
   const base = await cardBase(ctx, guild, await core.settings(guild), await ctx.discord.getServer(guild));
   const drawn = rest.length === 1 ? singleCard(base, rest[0]!, card.count) : groupCard(base, rest, card.count);
   const layout = JSON.stringify(drawn.message);
+  await unlessBusy(core, "couldn't edit a welcome card", () => ctx.discord.edit(id, withFoot(layout, footText(drawn.foot, card.hi.map(([, name]) => name))), card.channel));
   await saveCard(ctx, guild, id, { ...card, kind: rest.length === 1 ? "single" : "group", users: rest.map(face => face.id), foot: drawn.foot, layout });
-  await ctx.discord.edit(id, withFoot(layout, footText(drawn.foot, card.hi.map(([, name]) => name))), card.channel)
-    .catch(error => core.log(`couldn't edit a welcome card: ${String(error)}`));
 }

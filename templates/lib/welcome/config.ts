@@ -49,6 +49,12 @@ export const REJOIN_MS = 7 * DAY;
 export const GALLERY_MAX = 4;
 /** The name check hides a name the AI is at least this sure is rude or an ad. */
 export const NAME_LINE = 0.8;
+/** When Discord or camel says wait, what it was doing is tried again after this long. */
+export const RETRY_MS = 30_000;
+/** A card waits this long for the name check while camel says wait; past it the pattern alone decides (as with no AI budget). */
+export const NAMES_BUSY_MS = 10 * MINUTE;
+/** A goodbye that has waited this long for Discord is dropped. */
+export const BYE_LATE_MS = 10 * MINUTE;
 /** Say hi edits a card at most once in this long; presses in between share the next edit. */
 export const HI_EDIT_GAP_MS = 5_000;
 /** A role menu press: one per member in this long, and this many a minute. */
