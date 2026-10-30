@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { PREVIEW_EVERYONE, PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import type { BotEvent, BotHost, DecisionItem } from "../src/types.ts";
 import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
@@ -45,14 +45,8 @@ host.fetchMember = async function (this: unknown, ...args: unknown[]) {
   const until = TIMED_OUT.get(String(args[1]));
   return until ? { ...member, timedOutUntil: until } : member;
 };
-// The preview host takes whoever an event is from for the owner in memberPermissions (its first person): here only
-// Ada owns the server, and the others have @everyone's permissions and their roles'.
-host.memberPermissions = async function (this: { rolesOf(user: string): string[] }, ...args: unknown[]) {
-  const user = String(args[1]);
-  if (user === IDS.ada) return ["administrator", "manageServer", "manageMessages", "kick", "ban", "timeout"];
-  const held = this.rolesOf(user);
-  return [...new Set([...PREVIEW_EVERYONE, ...PREVIEW_ROLES.filter(role => held.includes(role.id)).flatMap(role => role.permissions)])];
-};
+// memberPermissions is the preview host's own: only Ada (the harness's owner) has every permission, the others have
+// @everyone's and their roles' (it once took whoever an event was from for the owner, and this rig hid that).
 test.afterEach(() => { NSFW.clear(); TIMED_OUT.clear(); });
 
 let serial = 0;

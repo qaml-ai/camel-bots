@@ -4,10 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DecisionItem } from "../src/types.ts";
-import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
+import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, all, BO, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, jobs, message, newAccount, pastStrike, replyText, rigWith, setStaff, skip,
-  TIMED_OUT,
+  A, ADA, all, BO, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, jobs, message, newAccount, notes, pastStrike, pool, replyText, rigWith, setStaff, skip,
+  snowflake, TIMED_OUT,
 } from "./templates-moderation-rig.ts";
 
 /** A run's platform calls, as camel-bots counts them toward its 1,000 (every ctx.sql, ctx.discord and ctx.decide call). */
@@ -357,4 +357,22 @@ test("S4: a real raid of brand-new accounts sending the same text with a link is
       assert.equal(jobs(rig, "timeout").flatMap(job => JSON.parse(job.data)).length, young, label);
     } finally { rig.close(); }
   }
+});
+
+// ── D1: day one, as a preview runs it ──
+
+test("D1: on day one, in a server nobody set up, a member the test server doesn't list gets a scam link deleted and is timed out, with the reason (as Alex in a preview), not let be as staff", { skip, timeout: 60_000 }, async () => {
+  // A preview's test server names the person, Alex and Sam, and puts whoever an event is from first among the people: the
+  // host once took that first person for the owner and gave them Administrator, which moderation lets be (exempt.ts).
+  const rig = await TemplateRig.start(["moderation"], pool);
+  try {
+    const alex = { id: "200000000000000101", name: "Alex" };
+    const scam = snowflake();
+    const run = await message(rig, "FREE DISCORD NITRO for everyone, claim yours before it runs out: https://dlscord-nitro-gift.ru/claim", { user: alex, channel: A, id: scam });
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.deepEqual(deletedIds(run), [scam]);
+    assert.deepEqual(calls(run, "timeout").map(call => call.args.slice(1, 3)), [[alex.id, 86_400]]);
+    assert.match(notes(run)[0] ?? "", /It has a scam link, so your account may be hacked\./);
+    assert.deepEqual(cases(rig, alex.id).map(found => [found.kind, found.rule_id]), [["remove", "scam"]]);
+  } finally { rig.close(); }
 });
