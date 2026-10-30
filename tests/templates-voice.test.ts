@@ -260,7 +260,7 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
     assert.deepEqual(replies(await rig.command("voice ignore", { member: IDS.cy }, { user: ada })), ["I can hear **Cy** in voice calls here again, from the next call."]);
     // 11. Alone, its commands are flat (founder decision #6), and every line names them so.
     assert.ok(rig.version.manifest.commands!.every(command => command.group === undefined));
-    assert.match(textOf(lastMessage(await rig.command("help"))), /`join` Join your voice channel/);
+    assert.match(textOf(lastMessage(await rig.command("help"))), /`/join` Join your voice channel/);
   } finally { rig.close(); }
 
   // With another template module the commands are grouped, and every line of copy says so (core.command).
