@@ -274,6 +274,8 @@ export class Dispatcher {
   private readonly delivering = new Map<string, Promise<Dispatched>>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
+  /** When each bot's backlogged turn was last logged. */
+  private readonly backloggedLogged = new Map<string, number>();
   /** Each bot's events in the order they arrived, up to its turn queue (bot-order.ts): the inbox takes their places. */
   readonly order = new BotOrder();
   /** ctx.games.status, live and preview: one cache and one set of rate limits for the node. */
@@ -595,6 +597,11 @@ export class Dispatcher {
     // changed are added once they are committed.
     let worked = false;
     const working = <T>(call: Promise<T>): Promise<T> => call.then(value => { worked = true; return value; });
+    let aiFetchMs = 0;
+    const timed = <T>(call: Promise<T>): Promise<T> => {
+      const started = performance.now();
+      return working(call).finally(() => { aiFetchMs += performance.now() - started; });
+    };
     const host: BotHost = {
       discord,
       ...(this.options.webhooks ? { webhooks: {
@@ -606,11 +613,11 @@ export class Dispatcher {
       sql: database.sql,
       games: { status: query => working(this.gameStatus(event.bot, query)) },
       feeds: this.feeds.host(event.bot),
-      fetch: (url, init) => working(outbound.fetch(event.bot, url, init)),
-      ai: (request, options) => working(ai.run(event.bot, request, options)),
-      transcribe: (audio, options) => working(ai.transcribe(event.bot, audio, options)),
-      images: { generate: (request, options) => working(ai.image(event.bot, request, options)) },
-      decide: (request, options) => working(ai.decide(event.bot, request, options)),
+      fetch: (url, init) => timed(outbound.fetch(event.bot, url, init)),
+      ai: (request, options) => timed(ai.run(event.bot, request, options)),
+      transcribe: (audio, options) => timed(ai.transcribe(event.bot, audio, options)),
+      images: { generate: (request, options) => timed(ai.image(event.bot, request, options)) },
+      decide: (request, options) => timed(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data)),
         at: (name, when, data) => working(schedules.at(event.bot, name, when, data)),
@@ -633,6 +640,7 @@ export class Dispatcher {
     const turn = database.beginEvent(eventLane(event));
     place?.go();
     await turn;
+    const turnStarted = performance.now();
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
@@ -673,6 +681,7 @@ export class Dispatcher {
         outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }
     } else database.abortEvent();
+    this.noteBackloggedTurn(event, outcome, database.backlog, performance.now() - turnStarted, discord.spent, aiFetchMs);
     // The handler failed, or its writes were not saved: they are gone, and its delivery is recorded alone, so it is not
     // run again.
     if (!outcome.ok && delivery) {
@@ -700,6 +709,21 @@ export class Dispatcher {
     this.waitLogged.set(event.bot, now);
     for (const [bot, at] of this.waitLogged) if (now - at >= 60_000) this.waitLogged.delete(bot);
     console.log(JSON.stringify({ type: "event_turn_wait", bot: event.bot, kind: event.kind, waitMs, ahead }));
+  }
+
+  /** A turn of a backlogged bot, logged once a minute per bot at most: where its time went (ops: what holds a bot's turn in a flood). */
+  private noteBackloggedTurn(event: BotEvent, outcome: EventOutcome, backlog: number, turnMs: number, spent: DiscordBotHost["spent"], aiFetchMs: number) {
+    if (backlog < BACKLOGGED) return;
+    const now = Date.now();
+    if (now - (this.backloggedLogged.get(event.bot) ?? 0) < 60_000) return;
+    this.backloggedLogged.set(event.bot, now);
+    for (const [bot, at] of this.backloggedLogged) if (now - at >= 60_000) this.backloggedLogged.delete(bot);
+    console.log(JSON.stringify({
+      type: "event_turn_backlogged", bot: event.bot, kind: event.kind, ok: outcome.ok, ...(!outcome.ok ? { reason: outcome.reason } : {}), backlog,
+      turnMs: Math.round(turnMs), handlerMs: Math.round(outcome.wallMs), ...(outcome.cpuMs !== undefined ? { cpuMs: Math.round(outcome.cpuMs) } : {}),
+      discordCalls: spent.calls, discordMs: Math.round(spent.ms), discordSentMs: Math.round(spent.sentMs), slowestRoute: spent.slowestRoute,
+      slowestMs: Math.round(spent.slowestMs), limiterMs: Math.round(spent.limiterMs), aiFetchMs: Math.round(aiFetchMs),
+    }));
   }
 
   /**

@@ -28,7 +28,7 @@ import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import type { SafetyLimits } from "../shared/safety-limits.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
-import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest } from "./rest.ts";
+import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest, type RequestOptions } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { AUTHORIZE_DATA_MAX, AuthorizationError, type BotAuthorizations } from "./authorizations.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
@@ -314,13 +314,23 @@ export class DiscordBotHost implements DiscordHost {
   #answered = false;
   /** See `acted`. */
   #acted = false;
+  /** See `spent`. */
+  readonly #spent: DiscordBotHost["spent"] = { calls: 0, ms: 0, sentMs: 0, slowestRoute: null, slowestMs: 0, limiterMs: 0 };
+  /** Counts each of the event's Discord requests in `spent`. */
+  readonly #observe: NonNullable<RequestOptions["observe"]> = call => {
+    this.#spent.calls++;
+    this.#spent.ms += call.ms;
+    this.#spent.sentMs += call.sentMs;
+    if (this.#spent.slowestRoute === null || call.ms > this.#spent.slowestMs) {
+      this.#spent.slowestRoute = call.route;
+      this.#spent.slowestMs = call.ms;
+    }
+  };
 
   constructor(options: DiscordHostOptions) {
     // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
     const waitBy = options.deadline === undefined ? undefined : options.deadline - WAIT_ROOM_MS;
-    this.#rest = options.rateWaitMs || waitBy !== undefined
-      ? options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy !== undefined ? { waitBy } : {}) })
-      : options.rest;
+    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy !== undefined ? { waitBy } : {}), observe: this.#observe });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -372,6 +382,11 @@ export class DiscordBotHost implements DiscordHost {
     return this.#acted;
   }
 
+  /** Where the event's Discord time went so far, for the dispatcher's log line (no ids of people, no content). */
+  get spent(): { calls: number; ms: number; sentMs: number; slowestRoute: string | null; slowestMs: number; limiterMs: number } {
+    return { ...this.#spent };
+  }
+
   /** Whether the ack was a deferred message ("thinking…") that a reply should replace, rather than a silent ack. */
   get #deferredMessage(): boolean {
     return this.#event.kind === "command" || (this.#event.kind === "interaction" && !this.#event.message);
@@ -418,7 +433,9 @@ export class DiscordBotHost implements DiscordHost {
    */
   async #roomToCreate(): Promise<void> {
     const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
-    await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())));
+    const started = performance.now();
+    try { await this.#createLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs()))); }
+    finally { this.#spent.limiterMs += performance.now() - started; }
   }
 
   /**
@@ -595,7 +612,7 @@ export class DiscordBotHost implements DiscordHost {
   async #persona(channel: Snowflake): Promise<Persona | null> {
     if (!this.#personas) return null;
     const guild = channel === this.#event.channel ? this.#event.guild : () => this.#guildOf(channel).catch(() => null);
-    return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"));
+    return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"), this.#observe);
   }
 
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
@@ -638,7 +655,7 @@ export class DiscordBotHost implements DiscordHost {
       if (persona) {
         // A reaction's message may be a bot's (the app's, or a webhook's): only a message's or an edit's author is named.
         const author = e.kind === "reaction" ? null : e.user.id;
-        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e));
+        const id = await this.#personas!.send(persona, asPersonaReply(payload, replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e), this.#observe);
         if (id) { this.#acted = true; return { id }; }
       }
       const sent = await this.#dmPost(dmUser, e.channel, this.#pings(payload, e.channel), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
@@ -697,7 +714,7 @@ export class DiscordBotHost implements DiscordHost {
     const nonce = this.#nonce();
     const persona = await this.#persona(target);
     if (persona) {
-      const id = await this.#personas!.send(persona, payload, files, nonce.nonce, sendDepth(this.#event));
+      const id = await this.#personas!.send(persona, payload, files, nonce.nonce, sendDepth(this.#event), this.#observe);
       if (id) { this.#acted = true; return { id }; }
     }
     const dmUser = this.#inDm(target) ? this.#dmUser() : null;
@@ -729,7 +746,7 @@ export class DiscordBotHost implements DiscordHost {
     const patch = async (body: Omit<DiscordMessagePayload, "files">) => {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
       if (componentMessage) await this.#viaHook("edit", () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body, ...uploading(files) }));
-      else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files);
+      else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files, this.#observe);
       else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body, ...uploading(files) });
     };
     try {
@@ -758,7 +775,7 @@ export class DiscordBotHost implements DiscordHost {
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
     try {
       if (componentMessage) await this.#viaHook("delete", () => this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false }));
-      else if (webhook) await this.#personas!.delete(webhook, target, messageId);
+      else if (webhook) await this.#personas!.delete(webhook, target, messageId, this.#observe);
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
       this.#acted = true;
     } catch (error) {
@@ -1444,7 +1461,9 @@ export class DiscordBotHost implements DiscordHost {
     const own = await this.#ownLimits();
     if (!own?.queue) return this.#moderationLimiter.take(this.#bot, own?.moderationPerMinute);
     const left = this.#deadline === null ? 0 : this.#deadline - Date.now() - 5_000;
-    await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute);
+    const started = performance.now();
+    try { await this.#moderationLimiter.wait(this.#bot, Math.max(0, Math.min(left, this.#rateWaitMs())), own.moderationPerMinute); }
+    finally { this.#spent.limiterMs += performance.now() - started; }
   }
 
   /**
