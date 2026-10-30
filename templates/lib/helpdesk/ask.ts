@@ -3,7 +3,7 @@
 // most messages before any query or AI. Then the slow path: limits, the conversation, one ctx.decide (check.ts), and
 // what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
 import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
-import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
+import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
@@ -230,7 +230,20 @@ async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: Helpdes
     // Discord busy: the alert goes in 30 s, so the staff are still told.
     told = (await postCard(ctx, core, q.guild, id, "safety", settings)) !== "refused";
   }
-  await say(ctx, core, q, told ? `${COPY.safety} ${COPY.safetyTold}` : COPY.safety);
+  const reply = told ? `${COPY.safety} ${COPY.safetyTold}` : COPY.safety;
+  try {
+    await say(ctx, core, q, reply);
+  } catch (error) {
+    // Discord too busy to reply: the alert and the row stand, and the same words go to them in the channel in 30 s.
+    if (!isBusy(error) || q.private) throw error;
+    await core.timers.set({ guild: q.guild, kind: "safety", key: q.message, when: 30_000, data: { channel: q.channel, user: q.user.id, reply } });
+  }
+}
+
+/** The safety reply Discord was too busy for: sent to the channel now, naming them (busy again, core tries once more). */
+export async function safetyTimer(timer: Timer, ctx: Ctx): Promise<void> {
+  const { channel, user, reply } = timer.data as unknown as { channel: string; user: string; reply: string };
+  await ctx.discord.send(channel, { content: fitText(`${userMention(user)} ${reply}`, 2_000) });
 }
 
 /** A follow-up that says thanks (✅, rated helped) or that the answer didn't help (rated, and the staff offered). */
@@ -279,7 +292,8 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
     await updateQuestion(ctx, q.guild, id, { status: "unsure", answer: said });
     return void (await say(ctx, core, q, said));
   }
-  if (sent === "waiting") await ctx.discord.edit(answerId, COPY.lookingQueued).catch(unlessBusy("placeholder not edited"));
+  // The note about the line is only a nicety: Discord too busy for it must not undo the question and its placeholder.
+  if (sent === "waiting") await ctx.discord.edit(answerId, COPY.lookingQueued).catch(error => console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`));
   else await fallback(ctx, core, q.guild, id);
 }
 

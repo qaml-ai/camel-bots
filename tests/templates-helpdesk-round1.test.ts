@@ -988,4 +988,62 @@ test("C1. a help request Discord was too busy for is posted later, even when the
   } finally { rig.close(); }
 });
 
+test("E4. the safety reply Discord was too busy for still reaches the person, and the alert to the staff stands", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+    decide(rig, { asks: 0.9, danger: 0.93 });
+    rig.refusals.set("reply", "slow down: Discord is rate limiting this bot");
+    const run = await rig.message("i don't want to be here anymore", { user: bo });
+    ok(run);
+    assert.equal(replies(run).length, 0);
+    assert.match(text(sends(run, STAFF)[0]), /## ⚠️ Bo may need help/);
+    assert.equal(lastQuestion(rig).status, "safety");
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'safety'").length, 1);
+    rig.refusals.delete("reply");
+    const sent = await nextTimer(rig, "safety");
+    const [again] = sends(sent, HELP);
+    assert.equal(text(again), `<@${IDS.bo}> I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. I've told the staff, and someone will check on you.`);
+    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'safety'").length, 0);
+  } finally { rig.close(); }
+});
+
+test("E4. Discord too busy for an answer's last edit: the answer stays recorded and a timer shows it 30 s later", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Opening hours", "We're open 9 to 5 UTC.");
+    decide(rig, CHECKED);
+    const run = await rig.message("when are you open?", { user: bo });
+    const placeholder = (replies(run)[0] as { id: string }).id;
+    rig.refusals.set("edit", "slow down: Discord is rate limiting this bot");
+    const ended = await rig.agent({ text: "9 to 5 UTC.\nNotes: 1" });
+    ok(ended);
+    assert.equal(lastQuestion(rig).status, "answered");
+    assert.equal(notes(rig)[0]!.uses, 1);
+    rig.refusals.delete("edit");
+    const shown = await nextTimer(rig, "show");
+    assert.equal((edits(shown)[0] as { messageId: string }).messageId, placeholder);
+    assert.match(text(edits(shown)[0]), /^9 to 5 UTC\.\n-# From the notes\. Opening hours/);
+    assert.deepEqual(components(edits(shown)[0]!.message).map(button => button.customId), ["helpdesk:helped:1", "helpdesk:unhelped:1"]);
+  } finally { rig.close(); }
+});
+
+test("E4. a quiet help channel's placeholder that Discord was too busy to delete is deleted 30 s later", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Refunds", "Refunds take 3 days.");
+    decide(rig, { ...CHECKED, supported: 0.9, refuses: 0.95, best: ["n1", 0.5] });
+    const run = await rig.message("how long do refunds take for gifts?", { user: bo });
+    const placeholder = (replies(run)[0] as { id: string }).id;
+    rig.refusals.set("delete", "slow down: Discord is rate limiting this bot");
+    ok(await rig.agent({ text: "Gifts take a week.\nNotes: 1" }));
+    assert.equal(lastQuestion(rig).status, "unknown");
+    rig.refusals.delete("delete");
+    const gone = await nextTimer(rig, "show");
+    assert.ok(gone.actions.some(action => action.type === "delete" && action.messageId === placeholder));
+  } finally { rig.close(); }
+});
+
 // ---- end ----

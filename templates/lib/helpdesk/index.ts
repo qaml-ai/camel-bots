@@ -5,7 +5,7 @@ import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utcDay } from "./store.ts";
-import { askCommand, onMessage } from "./ask.ts";
+import { askCommand, onMessage, safetyTimer } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
 import { armWeekly, cardClick, cardTimer, weeklySummary } from "./staff.ts";
@@ -105,7 +105,7 @@ export default defineModule({
   agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
 
   timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core)
-    : timer.kind === "import" ? importTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
+    : timer.kind === "import" ? importTimer(timer, ctx, core) : timer.kind === "safety" ? safetyTimer(timer, ctx) : agentTimer(timer, ctx, core)),
 
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
   on: { "tickets:opened": (data, ctx, core) => ticketOpened(data.guild, data.ticket.opener, ctx, core) },

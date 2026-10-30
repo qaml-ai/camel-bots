@@ -7,7 +7,7 @@ import { errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
-import { answerMessage, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
+import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
 export const AGENT_NAME = "helpdesk";
@@ -175,10 +175,22 @@ async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
   await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes, ...(quiet ? { answer_id: "" } : {}) });
   if (note) await bumpNotes(ctx, guild, [note.id], "uses");
   await bumpDay(ctx, guild, note ? { quoted: 1, unsure: why === "stopped" ? 1 : 0 } : { [status]: 1 });
-  if (row.mode === "private" || !row.answer_id) return;
-  if (quiet) await ctx.discord.delete(row.answer_id, row.channel_id).catch(unlessBusy("placeholder not deleted"));
-  else await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id).catch(unlessBusy("answer not edited"));
+  if (row.mode !== "private" && row.answer_id) {
+    await tidy(ctx, core, guild, row, quiet ? { message: row.answer_id, channel: row.channel_id } : null,
+      quiet ? ctx.discord.delete(row.answer_id, row.channel_id) : ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id));
+  }
   if (!note && why !== "failed" && settings.unknownToStaff === "each") await postCard(ctx, core, guild, row.id, "unanswered", settings);
+}
+
+/**
+ * The last Discord step of an answer (its placeholder edited into it, or deleted: `remove`). The row already says what
+ * to show, so Discord too busy for it is no reason to undo the row: a `show` timer does the step again in 30 s.
+ */
+async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, remove: { message: string; channel: string } | null, step: Promise<unknown>): Promise<void> {
+  await step.catch(async error => {
+    if (isBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(remove ? { data: remove } : {}) });
+    else console.warn(`[helpdesk] answer ${row.id} not shown: ${errorText(error)}`);
+  });
 }
 
 /** A question whose turn won't come (an error, the line full): the best note as written, or "I couldn't write…". */
@@ -235,13 +247,13 @@ async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
   }
   await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
   if (ended) return endWithout(ctx, core, guild, row, ended);
-  const shown ={ ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
+  const shown = { ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
   await updateQuestion(ctx, guild, row.id, { status: shown.status, answer: shown.answer, notes: shown.notes, answered_at: Date.now() });
   await bumpNotes(ctx, guild, notes.map(note => note.id), "uses");
   await bumpDay(ctx, guild, { written: 1 });
   if (row.mode === "private" || !row.answer_id) return;
   const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
-  await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id).catch(unlessBusy("answer not edited"));
+  await tidy(ctx, core, guild, row, null, ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id));
 }
 
 /** Send the oldest question waiting in line, across every server: what happened ("none" when none waits). */
@@ -254,9 +266,17 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   return sent;
 }
 
-/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `forget` (a conversation idle 30 minutes), `drain` (the line). */
+/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") return agentOf(ctx, timer.guild, timer.key).reset();
+  if (timer.kind === "show") {
+    // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
+    const remove = timer.data as { message: string; channel: string } | null;
+    if (remove) return void (await ctx.discord.delete(remove.message, remove.channel).catch(unlessBusy("placeholder not deleted")));
+    const shown = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (shown) await refreshAnswer(ctx, timer.guild, shown, staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild)));
+    return;
+  }
   if (timer.kind === "recheck") {
     const waiting = await getQuestion(ctx, timer.guild, Number(timer.key));
     if (waiting?.status === "answering") await showAnswer(ctx, core, timer.guild, waiting, waiting.answer);
