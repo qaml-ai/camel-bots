@@ -16,9 +16,11 @@ import { SAFETY_DEFAULTS } from "../shared/safety-limits.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
-  constructor(message: string) {
+  readonly limit?: "day";
+  constructor(message: string, limit?: "day") {
     super(message);
     this.name = "HostError";
+    if (limit) this.limit = limit;
   }
 }
 

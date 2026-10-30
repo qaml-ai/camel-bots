@@ -262,7 +262,11 @@ export class BotAgents {
       builtins: [...builtins.has("web") ? BUILTINS.web : [], ...builtins.has("images") ? BUILTINS.images : []],
       codeMode: builtins.has("code"),
       fileTools: builtins.has("files"),
-      runLimits: { maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds },
+      runLimits: {
+        maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds,
+        // Omit it when unset so existing bots keep the same definition revision.
+        ...(config.limits?.contextTokens !== undefined ? { contextTokens: config.limits.contextTokens } : {}),
+      },
       mcpServers: tools.length && this.options.publicUrl ? [{
         name: "bot", url: new URL(toolsPath(bot), this.options.publicUrl).toString(), auth: { type: "runtime" as const },
         audience: toolsAudience(tenant, bot, this.options.publicUrl),
@@ -548,7 +552,7 @@ export class BotAgents {
       console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
-      if (creditRefused(error)) throw new HostError(turn.credit.used);
+      if (creditRefused(error)) throw new HostError(turn.credit.used, "day");
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       // camelRun's own words for images it won't take: a link it can't fetch (400), files over its size limits (413).

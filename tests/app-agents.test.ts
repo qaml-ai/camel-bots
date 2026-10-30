@@ -12,6 +12,7 @@ import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { TurnStream, splitMessage } from "../src/app/stream.ts";
+import { dailyLimit } from "../src/app/agents.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { DiscordApps, LocalTokenVault, dmButtonRow } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
@@ -167,15 +168,35 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
   // A spend stop at the turn's own budget is the turn's; short of it, the service's monthly cap.
   assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
-  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget before answering" });
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget before answering", limit: "turn" });
   assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
   // camelRun's end-user credit stopped it at the end of the day's budget, whatever it cost.
   const credit = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", usage: { costUsd: 0.01 } };
-  assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", costUsd: 0.01 });
-  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget; it resets at midnight UTC" });
+  assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", stoppedBy: "day", costUsd: 0.01 });
+  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget; it resets at midnight UTC", limit: "day" });
   assert.equal(turnEnd(record({ code: "aborted" }), 0.25, 1).error!.code, "stopped");
   assert.equal(turnEnd(record({ error: "overloaded" }), 0.25, 1).error!.code, "failed");
   assert.equal(turnEnd({ id: "t", state: "completed", outcome: { error: "lost", uncertain: true } }, 0.25, 1).error!.code, "failed");
+
+  // New camelRun queue refusals are outcome.result, just as mid-run stops are. Words need not match.
+  const refused = { code: "end_user_credit", limit: "end_user", reason: "bucket_limit", error: "credit unavailable" };
+  assert.deepEqual(turnEnd(record(refused), 0.25, 1).error, { code: "budget", limit: "day", message: dailyLimit(1) });
+  const previewUsed = "the preview builder's day is used";
+  assert.deepEqual(turnEnd(record(refused), 0.25, 1, previewUsed).error, { code: "budget", limit: "day", message: previewUsed });
+  // A structured turn stop is authoritative even below the old cost heuristic; the tenant's remains service at it.
+  for (const text of ["", "so far"]) {
+    const end = turnEnd(record({ code: "spend_limit", limit: "run", reply: text, usage: { costUsd: 0.01 } }), 0.25, 1);
+    assert.equal(text ? end.stoppedBy : end.error?.limit, "turn");
+    const day = turnEnd(record({ ...refused, reply: text }), 0.25, 1);
+    assert.equal(text ? day.stoppedBy : day.error?.limit, "day");
+  }
+  for (const limit of ["tenant", "credit"]) {
+    const end = turnEnd(record({ code: "spend_limit", limit, error: "This end user misleading old words", usage: { costUsd: 1 } }), 0.25, 1);
+    assert.equal(end.error?.code, "service");
+    assert.equal(end.error?.limit, undefined);
+  }
+  const legacyDay = turnEnd(record({ error: "This end user has used the allowance" }), 0.25, 1);
+  assert.equal(legacyDay.error?.limit, "day");
 
   const text = new TurnText();
   text.take({ type: "message_start", message: { role: "assistant" } });
@@ -191,6 +212,39 @@ test("how a turn reads: its end from the request's record, its text and status f
   text.snapshot({ messages: [{ role: "assistant", content: [{ type: "text", text: "Earlier" }] }], partial: { role: "assistant", content: [{ type: "text", text: "Now writ" }] } });
   assert.equal(text.text, "Now writ");
   assert.deepEqual(["web_search", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
+});
+
+test("contextTokens reaches the definition only when set; an omitted cap keeps a live definition's body and revision", { skip, timeout: 120_000 }, async () => {
+  const { a, camelRun, version } = await setup();
+  const manifest = version.manifest;
+  const config = manifest.agents!.support!;
+  const key = a.agents.definitionKey(BOT, "support");
+  const definition = camelRun.definitions.get(key)!;
+  // The pre-change runLimits shape: seed an existing live revision, then prepare it with the new code.
+  const legacyBody = { ...definition.body, runLimits: { maxSeconds: 300 } };
+  camelRun.definitions.set(key, { ...definition, revision: 7, body: legacyBody });
+  for (const limits of [config.limits, { ...config.limits, contextTokens: undefined }]) {
+    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
+    const unchanged = camelRun.definitions.get(key)!;
+    assert.equal(JSON.stringify(unchanged.body), JSON.stringify(legacyBody));
+    assert.equal(unchanged.revision, 7, "an unset cap must not churn a live definition's revision");
+    assert.equal(Object.hasOwn(unchanged.body.runLimits, "contextTokens"), false);
+  }
+
+  const capped = { ...manifest, agents: { support: { ...config, limits: { ...config.limits, contextTokens: 30_000 } } } };
+  await a.agents.prepare(BOT, "support", capped);
+  assert.deepEqual(camelRun.definitions.get(key)!.body, { ...legacyBody, runLimits: { maxSeconds: 300, contextTokens: 30_000 } });
+  assert.equal(camelRun.definitions.get(key)!.revision, 8);
+  await a.agents.prepare(BOT, "support", capped);
+  assert.equal(camelRun.definitions.get(key)!.revision, 8, "the same cap keeps its revision");
+
+  await a.agents.prepare(BOT, "support", manifest);
+  assert.equal(JSON.stringify(camelRun.definitions.get(key)!.body), JSON.stringify(legacyBody), "removing the cap restores the legacy definition");
+  for (const limits of [undefined, {}, { contextTokens: 20_000 }]) {
+    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
+    const runLimits = camelRun.definitions.get(key)!.body.runLimits;
+    assert.deepEqual(runLimits, limits?.contextTokens === undefined ? { maxSeconds: 600 } : { maxSeconds: 600, contextTokens: 20_000 });
+  }
 });
 
 test("a support agent turn: streamed into a reply, a bot tool through MCP, the agent handler once, its cost", { skip, timeout: 120_000 }, async () => {

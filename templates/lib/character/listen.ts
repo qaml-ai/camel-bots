@@ -2,7 +2,7 @@
 // address it (its name or prefix first, @mention, a reply to it, a DM), every message in a chat channel (not one meant
 // for someone else), its name anywhere and follow-ups (one ctx.decide each), then the rare join-in. Most messages stop
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
-// ctx.decide shares the bot's AI budget with the agent, so wherever it can't answer the crisis check is CRISIS_WORDS.
+// ctx.decide uses its own allowance, then the bot's budget, so wherever it can't answer the crisis check is CRISIS_WORDS.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, isBusy, timestamp } from "../core/index.ts";
 import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
@@ -138,7 +138,7 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const now = heard.at;
   const addressed = event.message.mentionsBot;
   if (!restChecked && (await restingUntil(ctx, now))) {
-    // Resting: ctx.decide would fail with the same budget, so CRISIS_WORDS decides. A match gets the helpline, never a 💤.
+    // Resting: it keeps using CRISIS_WORDS without asking AI. A match gets the helpline, never a 💤.
     // So does anyone it went to in the last hour (it is sent again when due): they get no 💤 or rest line while it rests.
     if ((await crisisCheck(ctx, heard, false)) > DECIDE.crisis || (await helpedLately(ctx, guild, event.user.id, now))) {
       await crisisLine(ctx, core, place.convo, [event.user.id], place.helpline, NO_ANSWER);

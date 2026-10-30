@@ -36,7 +36,7 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   channel. `messageEvents: "addressed"`, so other messages never reach the bot. 4 queries and one agent send.
 - **Someone in danger** (`safety.ts`, the words in `words.ts`). A line said to it with words that may mean someone will
   hurt themselves or is being hurt (any of five languages) is checked once with `ctx.decide`, and the call's chat gets
-  a helpline line, once an hour a person. The check shares the bot's AI budget, so when it can't answer (the day's
+  a helpline line, once an hour a person. The check uses its own daily allowance, then the bot's AI budget; when it can't answer (the day's
   budget used, camel busy) the words decide: `CRISIS_WORDS` send the line on their own, and `CRISIS_MAYBE` ("I cut
   myself", which chat says in fun) only ask. A typed message is checked the same way before anything that could stop an
   answer (the 3 second cooldown, a raid, text replies off, a DM), and the line goes in place of the rest or busy line. When

@@ -409,6 +409,26 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.startAction(b, "k1", action), null);
   });
 
+  test(`${label}: owner DM reservations are atomic, per bot and owner, and expire after 10 minutes`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, guild, other } = ids();
+    const owner = "300000000000000001";
+    await d.upsertBot({ id: a, name: `n${a}` });
+    await d.upsertBot({ id: b, name: `n${b}` });
+    const raced = await Promise.all([d.claimOwnerDm(a, guild, owner), d.claimOwnerDm(a, guild, owner)]);
+    assert.equal(raced.filter(Boolean).length, 1);
+    assert.equal(await d.claimOwnerDm(a, other, owner), false, "same owner in another server");
+    assert.equal(await d.claimOwnerDm(b, guild, owner), true);
+    assert.equal(await d.claimOwnerDm(a, guild, "300000000000000002"), true);
+    if (d instanceof MemoryBotDirectory) d.actions.get(a)!.get(`owner-dm:${owner}`)!.at = Date.now() - 600_001;
+    else {
+      const restarted = new PgBotDirectory(pg!.db);
+      assert.equal(await restarted.claimOwnerDm(a, guild, owner), false, "survives a new directory instance");
+      await pg!.db.query("update discord_actions set at = now() - interval '10 minutes 1 second' where bot = $1 and key = $2", [a, `owner-dm:${owner}`]);
+    }
+    assert.equal(await d.claimOwnerDm(a, guild, owner), true);
+  });
+
   test(`${label}: the moderation breaker: what a bot destroyed in the window, its trip, and a clean start once it lifts`, { skip: skipped }, async () => {
     const d = make();
     const { a, b, guild } = ids();

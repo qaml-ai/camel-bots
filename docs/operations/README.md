@@ -197,6 +197,7 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | Limit | Default | Where |
 |---|---|---|
 | A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` (production's `app_env`: $1 since paid credits launched, 2026-10-29; $5 before) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told its day's budget is used |
+| A bot's `ctx.decide` a UTC day | $0.25 a bot, `DECIDE_DAILY_USD` | `decide:<id>` under the bot's subject, allowance only (`decide:*` paid limit 0). Then the normal bot wallet; no owner override. Previews and heal replays keep their payer |
 | One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` |
 | A person's camel-builder a UTC day | $1 in production (`BUILDER_DAILY_USD` in `app_env`, since paid credits launched, 2026-10-29; the code's default is $50); and at most 120 messages in 10 minutes | Its previews and drawings count too. Past it their paid credits pay, if they have any. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
 | A person's paid credits a UTC day | No daily limit since 2026-10-30; only the balance bounds it, with `CREDIT_SKUS` | camelRun's `dailyLimit` is `null`; only `builder` and `bot:*` may spend paid credit (`bucketLimits`: each $1,000,000, camelRun's highest, in effect none; every other bucket 0). "Paid credits" below |
@@ -215,10 +216,12 @@ has changed in production, so a mistaken apply is undone by applying the previou
 ### End-user credits
 
 On for everyone since 2026-10-16 18:30 UTC (team first at 17:44; the `END_USER_CREDITS` switch and its staged
-`END_USER_CREDITS_OWNERS` were removed once it held for a week). camelRun's end-user credits keep the two daily budgets
+`END_USER_CREDITS_OWNERS` were removed once it held for a week). camelRun's end-user credits keep the daily budgets
 above, and camel-bots keeps none of its own (src/app/credits.ts): each person is an end user, each bot's AI spends
 from their bucket `bot:<id>` (`AI_DAILY_USD` a day, or their own from `scripts/ops.ts budget`), and camel-builder (its
-turns, workers, drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). camelRun holds credit
+turns, workers, drawings, pictures described, previews' AI) from `builder` (`BUILDER_DAILY_USD`). `ctx.decide` first uses
+`decide:<id>` (`DECIDE_DAILY_USD`, $0.25 by default), then falls back to `bot:<id>` on a credit refusal. Its own
+allowance has no owner override and never spends paid balance. camelRun holds credit
 before every model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run at the line (code
 `end_user_credit`); people see the same words as before. Every bucket not named has $0, so work sent without the right
 bucket is refused, not free; each agent's bucket is set as it is made (scripts/credits-backfill-buckets.ts set it on
@@ -226,7 +229,7 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
 (the watcher's `end_user_credits` alarm is open meanwhile).
 
 - **Every node on the tenant sets its settings**: they are the tenant's, so a dev node on production's tenant with
-  other `AI_DAILY_USD` or `BUILDER_DAILY_USD` would change everyone's allowances as it starts. Dev nodes use their own
+  other `AI_DAILY_USD`, `DECIDE_DAILY_USD` or `BUILDER_DAILY_USD` would change everyone's allowances as it starts. Dev nodes use their own
   tenant.
 - **Roll back**: [staged-rollouts.md](staged-rollouts.md), "Rolling back credits": fix camelRun, or turn its metering
   off (which then bounds nothing but each agent turn's own limit and the tenant's monthly cap).

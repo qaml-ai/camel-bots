@@ -126,7 +126,7 @@ test("7, 8, 9, 11a: brand-new accounts' links; blocked words (and Words never bl
     const mentions = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> <@300000000000000007> hi`, { user: CY, channel: A });
     assert.equal(deletedIds(mentions).length, 1);
     assert.match(notes(mentions)[0]!, /It mentions too many people\. This time it's only a warning/);
-    const everyone = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> @everyone look`, { user: newAccount(400, "Dee"), channel: B });
+    const everyone = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> @everyone look`, { user: newAccount(400, "Dee"), channel: B, mentionsEveryone: true });
     assert.equal(deletedIds(everyone).length, 1, "@everyone counts toward the limit");
 
     asked.length = 0;
@@ -830,5 +830,86 @@ test("camel's safety limits: a timeout refused by the rate is queued and the car
     assert.equal(card.embeds?.[0]?.title, "Unsure · No blocked words");
     assert.match(field(card, "Done"), /camel paused this bot's deletes, bans and kicks until <t:\d+:t>, after more than 500 messages deleted in 10 minutes\. Until then the bot leaves messages up and asks you here\. The owner can raise this/);
     assert.deepEqual(cases(rig, IDS.cy).map(c => c.strikes), [0], "no strike for a message left up");
+  } finally { rig.close(); }
+});
+
+for (const action of ["kick", "ban"] as const) {
+  test(`${action}: check the app's role before the removal DM, including equal roles and only everyone`, { skip, timeout: 60_000 }, async () => {
+    const rig = await rigWith();
+    try {
+      rig.roles.set(IDS.bo, new Set([MODERATOR]));
+      for (const position of [1, 2]) {
+        rig.botRole = { id: "100000000000000010", name: "camel", position };
+        const run = await rig.command(action, { member: IDS.bo, reason: "spam" });
+        ok(run);
+        assert.match(replyText(run), new RegExp(`I can't ${action} <@${IDS.bo}>: their highest role is at or above mine`));
+        assert.match(replyText(run), /Move my role above theirs in Server Settings > Roles\./);
+        assert.deepEqual(calls(run, "dm"), []);
+        assert.deepEqual(calls(run, action), []);
+        assert.deepEqual(cases(rig, IDS.bo), []);
+      }
+      rig.roles.delete(IDS.bo);
+      rig.botRole = null;
+      const noRole = await rig.command(action, { member: IDS.bo, reason: "spam" });
+      assert.deepEqual(calls(noRole, "dm"), []);
+      assert.deepEqual(calls(noRole, action), []);
+      const owner = await rig.command(action, { member: IDS.ada, reason: "spam" }, { user: CY, permissions: [action] });
+      assert.deepEqual(calls(owner, "dm"), []);
+      assert.deepEqual(calls(owner, action), []);
+      // Reads that fail keep the old behavior: Discord decides, after the DM.
+      rig.refusals.set("botRole", "Discord is unavailable");
+      const unavailable = await rig.command(action, { member: IDS.bo, reason: "spam" });
+      ok(unavailable);
+      assert.deepEqual(unavailable.calls.map(call => call.method).filter(method => method === "dm" || method === action), ["dm", action]);
+    } finally { rig.close(); }
+  });
+}
+
+test("strike escalation checks the bot's role before any warning DM or removal job, from staff and automod", { skip, timeout: 60_000 }, async () => {
+  for (const manual of [false, true]) {
+    const rig = await rigWith(["moderation"], { steps: "3 = ban" });
+    try {
+      rig.botRole = null;
+      pastStrike(rig, IDS.bo, 2, 1);
+      pastStrike(rig, IDS.bo, 1, 2);
+      const run = manual ? await rig.command("warn", { member: IDS.bo, reason: "spam" }) : await message(rig, "what a r3tard");
+      ok(run);
+      assert.deepEqual(calls(run, "dm"), []);
+      assert.equal(jobs(rig, "dm").length, 0);
+      assert.equal(jobs(rig, "remove").length, 0);
+      assert.deepEqual(calls(run, "ban"), []);
+      assert.match(manual ? replyText(run) : JSON.stringify(cards(run)), /I can't ban/);
+    } finally { rig.close(); }
+  }
+});
+
+test("a queued strike step checks again before its removal DM when the app's role moved", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "3 = kick" });
+  try {
+    pastStrike(rig, IDS.bo, 2, 1);
+    pastStrike(rig, IDS.bo, 1, 2);
+    await message(rig, "what a r3tard");
+    assert.equal(jobs(rig, "remove").length, 1);
+    rig.exec("delete from core_queue where kind = 'dm'");
+    rig.botRole = null;
+    const run = all(await fireTimers(rig));
+    assert.deepEqual(calls(run, "dm"), []);
+    assert.deepEqual(calls(run, "kick"), []);
+    assert.ok(!cases(rig, IDS.bo).some(c => c.kind === "kick"));
+    assert.match(JSON.stringify(calls(run, "edit")), /I can't kick/);
+  } finally { rig.close(); }
+});
+
+test("raw here and everyone text count toward mass mentions only when Discord says they pinged", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const people = `<@${IDS.ada}> <@${IDS.bo}> <@${IDS.cy}> <@300000000000000004> <@300000000000000005>`;
+    for (const word of ["@here", "@everyone"]) {
+      const text = `${people} ${word} come`;
+      const plain = await rig.message(text, { user: newAccount(450, "Fay"), channel: B });
+      assert.deepEqual(deletedIds(plain), [], "unpinged text is not a sixth mention");
+      const pinged = await rig.message(text, { user: newAccount(450, "Jay"), channel: B, mentionsEveryone: true });
+      assert.equal(deletedIds(pinged).length, 1);
+    }
   } finally { rig.close(); }
 });

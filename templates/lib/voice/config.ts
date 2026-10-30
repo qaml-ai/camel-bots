@@ -34,6 +34,8 @@ export const NOTE_CHARS = 200;
 export const IN_CALL_MS = 15 * MINUTE;
 /** A text reply per person at most this often. */
 export const TEXT_COOLDOWN_MS = 3_000;
+/** Keep look-ups and text replies within 20,000 context tokens by summarizing older messages. */
+export const CONTEXT_TOKENS = 20_000;
 /** post_in_chat once this often per server; a post waiting for the call's next speech is dropped after OUTBOX_MS. */
 export const POST_COOLDOWN_MS = 10_000;
 export const POST_CHARS = 1_500;

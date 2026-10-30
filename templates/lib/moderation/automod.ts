@@ -26,6 +26,7 @@ const EMPTY_LINE = 50;
 /** A message event as the checks read it. */
 function caughtOf(event: MessageEvent): Caught {
   return {
+    mentionsEveryone: event.message.mentionsEveryone,
     id: event.message.id, channel: event.channel, user: { id: event.user.id, name: event.user.name, ...(event.user.avatar ? { avatar: event.user.avatar } : {}) },
     text: event.message.content, files: (event.message.attachments ?? []).map(file => file.name), replyTo: event.message.replyTo ?? "", at: event.at, young: false, first: false,
   };
@@ -94,7 +95,7 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
   const here = young && !options.edit ? await noteNewAccount(ctx, guild, message.user.id, now) : 99;
   message.young = youngerThan(message.user.id, settings.newAccount, now);
   message.first = here <= 5;
-  const facts: Facts = { text: message.text, files: message.files, recent: counts.recent + 1, same: counts.same + 1, brandNew: brandNew(message.user.id, here, now) };
+  const facts: Facts = { mentionsEveryone: message.mentionsEveryone, text: message.text, files: message.files, recent: counts.recent + 1, same: counts.same + 1, brandNew: brandNew(message.user.id, here, now) };
   const rules = rulesHere(server.rules, settings, message.channel);
   let hit: Hit | null = null;
   for (const rule of rules) {

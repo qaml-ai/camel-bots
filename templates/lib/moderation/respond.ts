@@ -20,6 +20,7 @@ import type { ModCore, ModSettings } from "./settings.ts";
 
 /** A message a rule caught, as the response needs it. */
 export interface Caught {
+  mentionsEveryone?: true;
   id: string; channel: string; user: { id: string; name: string; avatar?: string }; text: string; files: string[]; replyTo: string; at: number;
   /** A young account (younger than "New account"), and one of its first messages here. */
   young: boolean; first: boolean;
@@ -132,7 +133,9 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
       }
     }
   }
-  if (step && step.kind !== "timeout") {
+  const blocked = step && step.kind !== "timeout" ? await core.botMayActOn(guild, message.user.id, step.kind) : null;
+  if (blocked) done.push(blocked);
+  if (step && step.kind !== "timeout" && !blocked) {
     await core.queue.add(guild, "remove", [{ user: message.user.id, name: message.user.name, action: step.kind, case: caseId, reason: `${active} strikes. The last one was for breaking the rule ${rule.name}.` }], "moderation");
     done.push(DONE.step(active, step.kind === "kick" ? "kicked" : "banned"));
   }
@@ -141,7 +144,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   const quiet = raided;
   // Protect minors is told to staff alone: the channel gets no note naming it (a wrong call would be a public accusation).
   const noted = plan.delete && rule.id !== "minors" && settings.notice && !quiet && (await notice(ctx, core, guild, hit, plan, timedOutUntil));
-  const dms = settings.dm && !quiet && plan.delete && !plan.warned && (plan.strikes > 0 || plan.timeoutMs > 0) && rule.id !== "minors";
+  const dms = settings.dm && !blocked && !quiet && plan.delete && !plan.warned && (plan.strikes > 0 || plan.timeoutMs > 0) && rule.id !== "minors";
   if (dms) await queueDm(ctx, core, server, settings, caseId, hit, { strikes: active, step, timedOutUntil, steps });
   if (plan.delete || plan.unsure) done.push(DONE.told(Boolean(noted), dms));
   if (options.noCard) {
@@ -271,6 +274,12 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   const strike = await getCase(ctx, guild, data.case);
   if (strike && (strike.status === "undone" || strike.status === "accepted")) {
     if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    return;
+  }
+  const blocked = await core.botMayActOn(guild, data.user, data.action);
+  if (blocked) {
+    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    if (strike) await noteOnCard(ctx, guild, strike.case_id, blocked);
     return;
   }
   if (!data.own && removalsNow(server) >= BREAKER.queuedRemovals) throw new Error("slow down: the bot keeps its kicks and bans under camel's 20 in 10 minutes");

@@ -3,7 +3,7 @@
 // staff member writes, after AI_MAX_ANSWERS answers, or when the day's budget is used. All of it runs in queued jobs,
 // never in a click or the message handler. This is the one place to switch to an agent for a very busy bot.
 import type { Ctx, Questions } from "camel-bots";
-import { channelMention, errorText, fitText, isBusy, type Job } from "../core/index.ts";
+import { channelMention, isDayBudget, errorText, fitText, isBusy, type Job } from "../core/index.ts";
 import { AI_ANSWER_AT, AI_INSTRUCTIONS, AI_MAX_ANSWERS, BURST, BURST_MS, FAQ, TEXT } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getFaq, getState, getTicket, save, saveFaq, saveState, type State, type Ticket } from "./store.ts";
@@ -57,9 +57,9 @@ export async function faqFor(ctx: Ctx, core: TicketsCore, guild: string, questio
 /** An AI call that threw: out of budget turns the AI off in this server until the next UTC day. */
 export async function aiFailed(ctx: Ctx, core: TicketsCore, guild: string, error: unknown): Promise<void> {
   // Camel or Discord said wait: the job runs again later, not as "no AI".
-  if (isBusy(error)) throw error;
+  if (isBusy(error) && !isDayBudget(error)) throw error;
   core.log(`AI: ${errorText(error)}`);
-  if (/budget/i.test(errorText(error))) await saveState(ctx, guild, { ai_off_day: today() });
+  if (isDayBudget(error, /budget/i)) await saveState(ctx, guild, { ai_off_day: today() });
 }
 
 /**

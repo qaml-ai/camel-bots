@@ -8,7 +8,7 @@ import type { EndUser } from "@camelai/run";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
-import { EndUserCredits, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
+import { EndUserCredits, decideBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -35,17 +35,31 @@ after(() => camelRun.close());
 const creditsOf = (options: Partial<ConstructorParameters<typeof EndUserCredits>[0]> = {}) =>
   new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 10, botDailyUsd: 1, triageDailyUsd: 10, ...options });
 const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot])).rows[0]?.usd ?? 0);
+const decideSpent = async (bot: string) => Number((await db.query("select decide_usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot])).rows[0]?.decide_usd ?? 0);
 const quiet = async <T>(work: () => Promise<T>): Promise<T> => {
   const errors = console.error;
   console.error = () => {};
   try { return await work(); } finally { console.error = errors; }
 };
 
+test("decide allowances are independent of owner overrides and cannot spend paid balance", () => {
+  assert.equal(creditsOf().allowances()["decide:*"], 250_000);
+  assert.equal(creditsOf({ decideDailyUsd: 0.4 }).allowances()["decide:*"], 400_000);
+  assert.equal(creditsOf({ decideDailyUsd: 0 }).allowances()["decide:*"], 0);
+  assert.equal(creditsOf({ paid: true }).paidSettings().bucketLimits["decide:*"], 0);
+  assert.equal(decideBucket("Camel_12-bot"), "decide:Camel_12-bot");
+  assert.equal(decideBucket("b".repeat(93)).length, 100);
+  const long = "b".repeat(128);
+  assert.match(decideBucket(long), /^decide:sha256:[a-f0-9]{64}$/);
+  assert.equal(decideBucket(long), decideBucket(long));
+  assert.notEqual(decideBucket(long), decideBucket(long.slice(0, -1)));
+});
+
 test("a node's settings: the allowances from config, people's own bots' budgets, and an operator's off left off", async () => {
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
+  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
   assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
@@ -80,6 +94,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   for (const body of [first, second]) assert.deepEqual([body.subject, body.bucket, body.spendLimit], ["ana", "bot:on-bot", undefined]);
   assert.deepEqual(both.map(result => result.status).sort(), ["fulfilled", "rejected"]);
   const refused = both.find(result => result.status === "rejected") as PromiseRejectedResult;
+  assert.equal(refused.reason.limit, "day");
   assert.match(refused.reason.message, /^This bot has used today's AI budget; it resets at midnight UTC$/);
   const day = () => camelRun.endUser("ana").spent["bot:on-bot"];
   assert.equal(day(), 1_000_000, "charged to the line, never past it");
@@ -100,7 +115,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   const image = await ai.image("other-bot", { prompt: "a camel" });
   assert.ok(image.data.byteLength > 0);
   assert.deepEqual([camelRun.images.at(-1).subject, camelRun.images.at(-1).bucket], ["ana", "bot:other-bot"]);
-  await assert.rejects(quiet(() => ai.image("on-bot", { prompt: "a camel" })), /This bot has used today's AI budget/);
+  await assert.rejects(quiet(() => ai.image("on-bot", { prompt: "a camel" })), { message: dailyLimit(1), limit: "day" });
 
   // A bot with nobody owning it is its own end user.
   await ai.run("orphan-bot", { prompt: "hi" });
@@ -117,7 +132,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   await assert.rejects(ai.run({ bot: "on-bot", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
 });
 
-test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch, its cost on the bot's day; refused once the day is used; previews on camel-builder's; a heal within the attempt", async () => {
+test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wallet, one state or a batch, its cost on the bot's day; refused once the day is used; previews on camel-builder's; a heal within the attempt", async () => {
   await creditsOf().configure();
   await db.query("insert into users (id, name) values ('dee', 'Dee')");
   await db.query("insert into app_bots (bot, owner) values ('mod-bot', 'dee')");
@@ -129,22 +144,33 @@ test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch
     topic: { type: "choice", instructions: "The topic.", criteria: { billing: "payments", other: "" } },
   } satisfies Record<string, DecisionQuestion>;
 
-  // One state: camelRun's strict body (the fake refuses any other field), the bot's bucket, its answers as given.
+  // Decisions still work after the ordinary bot day is spent.
+  camelRun.endUser("dee").spent["bot:mod-bot"] = 1_000_000;
+  // One state: camelRun's strict body (the fake refuses any other field), the decide bucket, its answers as given.
   assert.deepEqual(await ai.decide("mod-bot", { state: "buy spam", questions }, { deadline: Date.now() + 25_000 }), { answers: {
     spam: { type: "noul", noul: 0.97 }, topic: { type: "choice", choice: "billing", confidence: 0.9, probabilities: { billing: 0.9, other: 0.1 } },
   } });
-  assert.deepEqual(camelRun.decisions.at(-1), { state: "buy spam", questions, context: { bot: "mod-bot" }, subject: "dee", bucket: "bot:mod-bot" });
+  assert.deepEqual(camelRun.decisions.at(-1), { state: "buy spam", questions, context: { bot: "mod-bot" }, subject: "dee", bucket: "decide:mod-bot" });
+  assert.deepEqual([await spent("mod-bot"), await decideSpent("mod-bot")], [0.25, 0.25]);
+  camelRun.endUser("dee").spent["bot:mod-bot"] = 0;
   // A batch: results in order; its cost (two states) on the bot's day, camelRun's and the dashboard's.
   const { results } = await ai.decide("mod-bot", { items: [{ state: "hello", questions }, { state: { text: "spam" }, questions }] }) as { results: any[] };
   assert.deepEqual(results.map(result => result.answers.spam.noul), [0.02, 0.97]);
-  assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 750_000);
+  assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 500_000);
   assert.equal(await spent("mod-bot"), 0.75);
+  assert.equal(await decideSpent("mod-bot"), 0.25, "wallet fallback adds only to total cost");
+  assert.equal(camelRun.endUser("dee").spent["decide:mod-bot"], 250_000);
+  assert.deepEqual(camelRun.decisions.slice(-2).map(body => body.bucket), ["decide:mod-bot", "bot:mod-bot"]);
+  const afterFallback = camelRun.decisions.length;
   // A batch item camelRun failed alone is that item's error, the model's name masked.
   camelRun.settings.decisionReply = () => [200, { model: "typesafe/jev-1.14-20261014", results: [{ error: { status: 400, code: "DECISION_REFUSED", message: "OpenRouter refused typesafe/jev-1.14's request" } }], usage: { inputTokens: 0, outputTokens: 0 }, costUsd: 0, ms: 5 }];
   assert.deepEqual(await ai.decide("mod-bot", { items: [{ state: "x", questions }] }), { results: [{ error: { message: "OpenRouter refused the model's request" } }] });
   camelRun.settings.decisionReply = undefined;
+  assert.equal(camelRun.decisions.length, afterFallback + 1, "spent decide allowance is remembered");
+  assert.equal(camelRun.decisions.at(-1).bucket, "bot:mod-bot");
 
   // The day used ($1): refused before anything is asked, in ctx.ai's words.
+  await ai.decide("mod-bot", { state: "x", questions });
   await ai.decide("mod-bot", { state: "x", questions });
   await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget; it resets at midnight UTC$/);
   assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 1_000_000);
@@ -156,13 +182,19 @@ test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch
   assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).bucket], ["dee", "builder"]);
   assert.deepEqual(heard, [0.25]);
   assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = 'dee'")).rows[0]?.usd), 0.25);
-  assert.equal(await spent("mod-bot"), 1);
+  assert.equal(await spent("mod-bot"), 1.25);
   camelRun.endUser("dee").spent.builder = 10_000_000;
   await assert.rejects(quiet(() => ai.decide(preview, { state: "more", questions })), /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up/);
 
   // A heal replay's: no end user, at most what the attempt has left.
   await assert.rejects(quiet(() => ai.decide({ bot: "mod-bot", heal: { left: () => 0.1 } }, { state: "x", questions })), new RegExp(HEAL_BUDGET_USED));
-  assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).maxUsd], [undefined, 0.1]);
+  assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).bucket, camelRun.decisions.at(-1).maxUsd], [undefined, undefined, 0.1]);
+  const healed: number[] = [];
+  await ai.decide({ bot: "mod-bot", heal: { left: () => 1 }, spent: usd => healed.push(usd) }, { state: "x", questions });
+  assert.deepEqual([camelRun.decisions.at(-1).subject, camelRun.decisions.at(-1).bucket], [undefined, undefined]);
+  assert.deepEqual(healed, [0.25]);
+  assert.equal(await spent("mod-bot"), 1.25);
+  assert.equal(await decideSpent("mod-bot"), 0.25, "previews and heals do not spend the bot's decide allowance");
 
   // Its refusals, in words the bot can act on.
   camelRun.settings.decisionReply = () => [400, { error: "questions.topic.criteria has 2 to 255 options", code: "invalid_request" }];
@@ -177,7 +209,72 @@ test("ctx.decide: camelRun's decisions on the bot's bucket, one state or a batch
   await assert.rejects(ai.decide("other-mod", { state: "x", questions }, { deadline: Date.now() + 100 }), { message: DECIDE_TOO_SLOW });
   assert.equal(camelRun.decisions.length, asked);
   // The watcher counts the service's failures, not the bot's (a budget used, a request refused).
-  assert.deepEqual(stats.take(), { ok: 5, failed: 2, bots: ["other-mod"], kinds: { decide_502: 1, service: 1 } });
+  assert.deepEqual(stats.take(), { ok: 7, failed: 2, bots: ["other-mod"], kinds: { decide_502: 1, service: 1 } });
+});
+
+test("decide refusal caching is per bot and UTC day, and fallback still reaches paid wallet credit", async t => {
+  const settings = { ...camelRun.credits.settings };
+  const cost = camelRun.settings.decisionCostUsd;
+  let now = Date.parse("2026-10-30T23:59:00Z");
+  t.mock.method(Date, "now", () => now);
+  try {
+    await creditsOf({ decideDailyUsd: 0, paid: true }).configure();
+    camelRun.settings.decisionCostUsd = 0.05;
+    const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 });
+    const request = { state: "hello", questions: { spam: { type: "noul" as const, instructions: "Spam?" } } };
+    const bot = "unowned-safety";
+    const user = camelRun.endUser(`bot:${bot}`);
+    user.spent[`bot:${bot}`] = 1_000_000;
+    user.balance = 1_000_000;
+    const start = camelRun.decisions.length;
+    await ai.decide(bot, request);
+    assert.deepEqual(camelRun.decisions.slice(start).map(body => [body.subject, body.bucket]), [
+      [`bot:${bot}`, `decide:${bot}`], [`bot:${bot}`, `bot:${bot}`],
+    ]);
+    assert.equal(user.spent[`decide:${bot}`] ?? 0, 0, "the allowance refusal spends no balance");
+    assert.equal(user.balance, 912_500, "only the wallet's successful call spends paid credit");
+    assert.equal(await spent(bot), 0.05);
+    await ai.decide({ bot }, request);
+    assert.equal(camelRun.decisions.length, start + 3, "same bot and day skip the spent bucket");
+    await ai.decide("other-safety", request);
+    assert.deepEqual(camelRun.decisions.slice(-2).map(body => body.bucket), ["decide:other-safety", "bot:other-safety"]);
+    now += 60_000;
+    await ai.decide(bot, request);
+    assert.deepEqual(camelRun.decisions.slice(-2).map(body => body.bucket), [`decide:${bot}`, `bot:${bot}`]);
+    // A new day's allowance is tried even though yesterday's was refused.
+    assert.equal(camelRun.decisions.length, start + 7);
+  } finally {
+    Object.assign(camelRun.credits.settings, settings);
+    camelRun.settings.decisionCostUsd = cost;
+  }
+});
+
+test("decide retries only credit refusals and only while the event has time", async t => {
+  await creditsOf().configure();
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 });
+  const request = { state: "hi", questions: { ok: { type: "noul" as const, instructions: "OK?" } } };
+  try {
+    const start = camelRun.decisions.length;
+    camelRun.settings.decisionReply = () => {
+      now += 600;
+      return [402, { code: "END_USER_CREDIT", error: "no allowance", reason: "bucket_limit" }];
+    };
+    await assert.rejects(quiet(() => ai.decide("late-decide", request, { deadline: now + 1_000 })), { message: DECIDE_TOO_SLOW });
+    assert.equal(camelRun.decisions.length, start + 1, "no late wallet round trip");
+    camelRun.settings.decisionReply = () => [400, { code: "invalid_request", error: "bad question" }];
+    await assert.rejects(quiet(() => ai.decide("bad-decide", request)), /request was refused: bad question/);
+    assert.equal(camelRun.decisions.length, start + 2);
+    // The wallet's credit refusal, including a preview's, keeps its message and adds only the day field.
+    camelRun.settings.decisionReply = () => [402, { code: "END_USER_CREDIT", error: "no credit" }];
+    await assert.rejects(quiet(() => ai.decide("spent-decide", request)), { message: dailyLimit(1), limit: "day" });
+    assert.deepEqual(camelRun.decisions.slice(-2).map(body => body.bucket), ["decide:spent-decide", "bot:spent-decide"]);
+    const beforePreview = camelRun.decisions.length;
+    await assert.rejects(quiet(() => ai.decide({ bot: "spent-decide", preview: { owner: "preview-day" } }, request)), { limit: "day" });
+    assert.equal(camelRun.decisions.length, beforePreview + 1);
+    assert.equal(camelRun.decisions.at(-1).bucket, "builder");
+  } finally { camelRun.settings.decisionReply = undefined; }
 });
 
 test("a bucket's spend is what it cost: paid spend, which camelRun keeps at the marked-up price, taken back to cost", () => {
@@ -236,7 +333,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
 
   const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {
@@ -284,6 +381,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   const ops = { authorization: "Bearer ops-token" };
   await node.db.query("insert into app_bots (bot, owner) values ('eve-bot', $1) on conflict (bot) do nothing", [user.id]);
   fake.endUser(user.id).spent["bot:eve-bot"] = 250_000;
+  fake.endUser(user.id).spent["decide:eve-bot"] = 50_000;
   const view = await call("GET", `/ops/budget/${user.id}`, undefined, ops);
   assert.equal(view.status, 200, JSON.stringify(view.body));
   assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.25]], 0, null]);
@@ -367,7 +465,8 @@ test("a turn camelRun refused as it came to start it, for its budget, is a budge
   ]) {
     assert.equal(refusedAtStart(words), "budget", words);
     const end = turnEnd(record(words), 0.2, 1);
-    assert.deepEqual([end.phase, end.error], ["error", { code: "budget", message: used }]);
+    // The agent's own spend limit stops it as a budget, but it isn't the day's.
+    assert.deepEqual([end.phase, end.error], ["error", { code: "budget", message: used, ...(words.startsWith("This end user") ? { limit: "day" } : {}) }]);
   }
   assert.equal(refusedAtStart("This tenant has reached its monthly spend limit of $1000.00 ($1000.00 spent this UTC month); ask the runtime operator to raise it"), "service");
   assert.equal(turnEnd(record("This tenant has reached its monthly spend limit of $1.00 ($1.00 spent this UTC month)"), 0.2, 1).error?.code, "service");
@@ -437,6 +536,7 @@ test("SDK credit helpers recognize refusals and run failures with every credit r
     assert.equal(creditRefused(refusal), true);
     const failure = { code: "end_user_credit", reason, bucket: "bot:dice", endUser: "ana" };
     assert.equal(creditStopped(failure), true);
+    assert.equal(refusedAtStart({ ...failure, limit: "end_user", error: "new credit wording" }), "budget");
     assert.equal(creditStopped({ error: failure }), true);
     assert.equal(endUserCredit(failure)?.reason, reason);
   }

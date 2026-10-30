@@ -72,6 +72,7 @@ const B = (section: string, more: Omit<Part, "doc" | "section"> = {}): Part => (
 const A = (section: string): Part => ({ doc: "authoring", section });
 /** bot-authoring.md's section on events, split: its bullet on several camel bots in one server is `messages`'. */
 const EVENTS = "How events and your writes fit together";
+const MODERATION = "Moderation, roles, reactions and members";
 
 /**
  * Every guide, in the index's order. Each part of the full prompt is in one at least (tests/builder-guides.test.ts).
@@ -79,12 +80,12 @@ const EVENTS = "How events and your writes fit together";
  * (INDEX_LINE) under one of its sections' headings. Index lines change no prompt but the index.
  */
 export const TOPICS = {
-  drafts: { code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }] },
+  drafts: { code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }, { doc: "authoring", section: MODERATION, bullets: ["Previews change nothing"] }] },
   conversation: { code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
   module: { code: true, parts: [B("The bot module"), { doc: "guides", section: "Module example" }, { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
   templates: { code: true, parts: [{ doc: "guides", section: "Templates: bots made of modules" }] },
   messages: { code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
-  replies: { code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }, { doc: "guides", section: "Chat in DMs" }] },
+  replies: { code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.reply(", "`ephemeral`", "Forms:", "Build panels"] }), { doc: "guides", section: "Forms from selects" }, { doc: "guides", section: "Chat in DMs" }, { doc: "guides", section: "Messages and mentions" }, { doc: "guides", section: "Owner DMs" }] },
   ai: { code: true, parts: [B("ctx", { intro: true, bullets: ["`ctx.ai`, `ctx.transcribe`"] }), { doc: "guides", section: "Deciding with ctx.decide: moderation, classifying, routing" }] },
   games: { code: true, parts: [{ doc: "guides", section: "Game servers" }] },
   agents: { code: true, parts: [B("Agents: conversations with tools"), { doc: "guides", section: "Agent example" }] },
@@ -93,12 +94,12 @@ export const TOPICS = {
   feeds: { code: true, parts: [{ doc: "guides", section: "Feeds" }] },
   schedules: { code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
   channels: { code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
-  moderation: { code: true, parts: [A("Moderation, roles, reactions and members"), { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
+  moderation: { code: true, parts: [{ doc: "authoring", section: MODERATION, intro: true, bullets: ["30 actions", "Pings users", "`reactions: true`", "`members: true`", "`messages: true`"] }, { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
   twitch: { code: true, parts: [B("ctx", { bullets: ["Twitch:"] }), { doc: "guides", section: "Twitch alerts" }] },
   roblox: { code: true, parts: [B("ctx", { bullets: ["Roblox"] }), { doc: "guides", section: "Roblox" }] },
   "join-servers": { code: true, parts: [{ doc: "guides", section: "Adding people to servers" }] },
   "voice-character": { code: true, parts: [{ doc: "guides", section: "Voice characters" }] },
-  voice: { code: true, parts: [{ doc: "guides", section: "Talking in voice" }] },
+  voice: { code: true, parts: [{ doc: "guides", section: "Talking in voice" }, { doc: "authoring", section: MODERATION, bullets: ["Voice:"] }] },
   "voice-bots": { code: true, parts: [{ doc: "guides", section: "Voice bots: characters, hosts, companions" }] },
   settings: { code: false, parts: [B("Settings", { intro: true, bullets: ["A name with spaces", "A name refused", "`set_bot_profile`", "Camel ends"] })] },
   installs: { code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },

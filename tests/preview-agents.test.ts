@@ -763,8 +763,8 @@ test("Chat in DMs in previews: a click on a dm: true button the preview showed i
   // Its other button on the same message: a plain click.
   const looked = await tool("preview", { bot: "chatty", kind: "interaction", customId: "look", messageId });
   assert.equal(looked.actions[0].message.content, "You look around.");
-  // The same id on no message the preview showed is no Chat in DMs click: a DM needs messages: true then, as live.
-  const unmarked = await tool("preview", { bot: "chatty", kind: "interaction", customId: "dm" });
+  // Alex is not the server owner. The same id on no shown message is no Chat in DMs click: a DM needs messages: true.
+  const unmarked = await tool("preview", { bot: "chatty", kind: "interaction", customId: "dm", as: "alex" });
   assert.equal(unmarked.outcome.ok, false);
   assert.match(unmarked.outcome.error, /dm needs `messages: true`/);
 });

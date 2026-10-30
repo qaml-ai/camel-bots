@@ -1,5 +1,5 @@
-// A possible crisis by words: the check for when ctx.decide can't answer (it shares the agent's AI budget, so a used-up
-// day fails it too). A message and the phrases (config.ts, CRISIS_WORDS) are read the same way: lowercase, no accents
+// A possible crisis by words: the check for when ctx.decide can't answer (its own daily allowance and the bot's
+// normal budget can both run out). A message and the phrases (config.ts, CRISIS_WORDS) are read the same way: lowercase, no accents
 // or apostrophes, letters and numbers only, a letter said twice or more cut to one ("diiie", "killl"). A phrase ending in
 // * is a stem: it matches the start of a word ("suicid*" is suicide, suicidal, suicidas, suicidaires). A message is read
 // twice, as it is and without CRISIS_FILLER ("i really deserve to die" is "i deserve to die").

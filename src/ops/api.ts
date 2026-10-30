@@ -231,7 +231,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   async function budgetOf(person: { id: string; name: string }) {
     const { rows: [own] } = await db.query("select ai_daily_usd from users where id = $1", [person.id]);
     const { rows: bots } = await db.query(`
-      select b.bot, d.name, coalesce(s.usd, 0) as spent from app_bots b
+      select b.bot, d.name, coalesce(s.usd - s.decide_usd, 0) as spent from app_bots b
       left join discord_bots d on d.bot = b.bot
       left join bot_ai_spend s on s.bot = b.bot and s.day = (now() at time zone 'utc')::date
       where b.owner = $1 order by b.created_at`, [person.id]);

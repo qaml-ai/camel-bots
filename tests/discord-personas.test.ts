@@ -7,7 +7,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
-import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
+import { DiscordBotHost, SendLimiter, pingLimiter } from "../src/discord/host.ts";
 import { routeMessage } from "../src/discord/messages.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { Personas, PERSONA_LIMITS } from "../src/discord/personas.ts";
@@ -31,6 +31,7 @@ const LOUNGE = "200000000000000002";
 const THREAD = "200000000000000003";
 const SOLO = "200000000000000004";
 const LOCKED = "200000000000000005";
+const PING_LOCKED = "200000000000000006";
 const ANA = "300000000000000001";
 
 const fake = await new FakeRest().start();
@@ -48,6 +49,12 @@ beforeEach(() => {
   locked = new Set([LOCKED]);
   fake.handler = (req: RecordedRequest) => {
     const path = req.path.split("?")[0]!;
+    if (req.method === "GET" && path === `/guilds/${CROWDED}/roles`) return { body: [
+      { id: "400000000000000001", name: "Staff", mentionable: true },
+      { id: "400000000000000002", name: "Alerts", mentionable: true, managed: true },
+      { id: "400000000000000003", name: "Quiet", mentionable: false },
+      { id: CROWDED, name: "@everyone", mentionable: true },
+    ] };
     let m = /^\/channels\/(\d+)\/webhooks$/.exec(path);
     if (m) {
       if (locked.has(m[1]!)) return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
@@ -74,7 +81,7 @@ const personas = pg ? new Personas({ db: pg.db, rest, applicationId: APP, vault,
 
 if (pg) {
   for (const [id, name] of [["b000000000000a001", "pippy"], ["b000000000000a002", "grumble"], ["b000000000000a003", "solo"]] as const) await directory.upsertBot({ id, name });
-  await directory.bind("b000000000000a001", CROWDED, [GENERAL, LOUNGE, LOCKED]);
+  await directory.bind("b000000000000a001", CROWDED, [GENERAL, LOUNGE, LOCKED, PING_LOCKED]);
   await directory.bind("b000000000000a002", CROWDED, [GENERAL]);
   await directory.bind("b000000000000a003", ALONE, [SOLO]);
   await pg.db.query("insert into users (id, name) values ('u1', 'Ana')");
@@ -120,6 +127,80 @@ test("two camel bots: a send goes through the channel's webhook under the bot's 
   // The token is sealed at rest.
   const { rows: [row] } = await pg!.db.query("select webhook, token from discord_webhooks where channel = $1", [GENERAL]);
   assert.ok(row.token.startsWith("aes:") && !row.token.includes("tok-"));
+});
+
+test("persona sends, replies and edits keep only explicit pingRoles, regardless of manifest pings", { skip }, async () => {
+  const role = "400000000000000001", other = "400000000000000002";
+  const event = messageEvent(PIPPY, CROWDED, GENERAL);
+  const content = `<@&${role}> <@&${other}> @everyone @here`;
+  for (const capabilities of [{}, { mentionRoles: true, mentionEveryone: true }]) {
+    fake.requests.length = 0;
+    const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }),
+      event, personas, capabilities, pingLimiter: pingLimiter() });
+    await h.send(GENERAL, content);
+    assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 0, "no role read without pingRoles");
+    const { id } = await h.send(GENERAL, { content, pingRoles: [role, role] });
+    await h.reply(event, { content, pingRoles: [role] });
+    await h.edit(GENERAL, id, { content, pingRoles: [other] });
+    await h.edit(GENERAL, id, content);
+    assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1, "one roles read for the event");
+    assert.deepEqual(executes().map(r => r.body.allowed_mentions), [
+      { parse: ["users"], replied_user: true },
+      { parse: ["users"], replied_user: true, roles: [role] },
+      { parse: ["users"], replied_user: true, roles: [role] },
+    ]);
+    assert.deepEqual(fake.find("PATCH", /^\/webhooks\//).map(r => r.body.allowed_mentions), [
+      { parse: ["users"], replied_user: true, roles: [other] },
+      { parse: ["users"], replied_user: true },
+    ]);
+  }
+});
+
+test("persona pings keep only mentionable roles of this server, never @everyone's id", { skip }, async () => {
+  const role = "400000000000000001", managed = "400000000000000002", quiet = "400000000000000003", unknown = "400000000000000099";
+  const event = messageEvent(PIPPY, CROWDED, GENERAL), logs: Array<{ message: string; level?: string }> = [];
+  const h = host(event, logs);
+  const message = { content: [role, managed, quiet, unknown, CROWDED].map(id => `<@&${id}>`).join(" "), pingRoles: [role, managed, quiet, unknown, CROWDED] };
+  await h.send(GENERAL, message);
+  await h.reply(event, message);
+  await h.send(GENERAL, { content: "no allowed roles", pingRoles: [quiet, unknown, CROWDED] });
+  assert.deepEqual(executes().map(r => r.body.allowed_mentions.roles), [[role, managed], [role, managed], undefined]);
+  assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1);
+  assert.ok(logs.every(line => line.level === "warn"));
+  for (const line of logs) {
+    assert.ok(line.message.includes(`${quiet}: not mentionable`));
+    assert.ok(line.message.includes(`${unknown}: not a role of this server`));
+    assert.ok(line.message.includes(`${CROWDED}: not mentionable (@everyone)`));
+  }
+});
+
+test("a failed role read removes every persona role ping and is cached for the event", { skip }, async () => {
+  const previous = fake.handler;
+  fake.handler = req => req.method === "GET" && req.path === `/guilds/${CROWDED}/roles`
+    ? { status: 503, body: { message: "Unavailable" } } : previous(req);
+  const event = messageEvent(PIPPY, CROWDED, GENERAL), logs: Array<{ message: string; level?: string }> = [];
+  const h = host(event, logs), role = "400000000000000001";
+  await h.send(GENERAL, { content: `<@&${role}>`, pingRoles: [role] });
+  await h.reply(event, { content: `<@&${role}>`, pingRoles: [role] });
+  assert.deepEqual(executes().map(r => r.body.allowed_mentions), [
+    { parse: ["users"], replied_user: true }, { parse: ["users"], replied_user: true },
+  ]);
+  assert.equal(fake.find("GET", `/guilds/${CROWDED}/roles`).length, 1);
+  assert.equal(logs.length, 2);
+  assert.ok(logs.every(line => line.level === "warn" && line.message.includes(role) && line.message.includes("could not read")));
+});
+
+test("a refused persona send falls back to the app's mention policy", { skip }, async () => {
+  const role = "400000000000000001";
+  locked.add(PING_LOCKED);
+  for (const capabilities of [{}, { mentionRoles: true }]) {
+    const event = messageEvent(PIPPY, CROWDED, PING_LOCKED);
+    const h = new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, personas, capabilities });
+    await h.send(PING_LOCKED, { content: `<@&${role}>`, pingRoles: [role] });
+    assert.deepEqual(fake.find("POST", `/channels/${PING_LOCKED}/messages`).at(-1)!.body.allowed_mentions, capabilities.mentionRoles
+      ? { parse: ["users", "roles"], replied_user: true }
+      : { parse: ["users"], replied_user: true, roles: [role] });
+  }
 });
 
 test("a reply to a persona's message routes to that bot; its reply is a linked line, not a Discord reply", { skip }, async () => {

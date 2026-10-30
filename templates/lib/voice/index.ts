@@ -6,7 +6,7 @@ import { defineModule } from "../core/index.ts";
 import { QUIET_TIMER, callIn, joinCommand, leaveCommand, quietTimer } from "./calls.ts";
 import { CRISIS_TIMER, crisisTimer, textReply } from "./chat.ts";
 import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
-import { AUTO_JOIN, TALKS, TEXT_REPLIES } from "./config.ts";
+import { AUTO_JOIN, CONTEXT_TOKENS, TALKS, TEXT_REPLIES } from "./config.ts";
 import { PANEL } from "./copy.ts";
 import { FORGET_TIMER, forgetCommand, forgetMeCommand, forgetTimer } from "./forget.ts";
 import { ignoreMeCommand, ignoreMemberCommand } from "./ignore.ts";
@@ -28,7 +28,7 @@ const MANIFEST: Manifest = {
   ...(AUTO_JOIN === false ? {} : { autoJoin: AUTO_JOIN === true ? true : [...AUTO_JOIN] }),
   wakeWords: [...CHARACTER.names],
   ...(TEXT_REPLIES ? { messageEvents: "addressed" as const } : {}),
-  agents: { voice: { instructions: INSTRUCTIONS, builtins: ["web"], tools: TOOL_NAMES, thinking: "off", limits: { maxSeconds: 60, maxUsd: 0.05 } } },
+  agents: { voice: { instructions: INSTRUCTIONS, builtins: ["web"], tools: TOOL_NAMES, thinking: "off", limits: { maxSeconds: 60, maxUsd: 0.05, contextTokens: CONTEXT_TOKENS } } },
   commands: COMMAND_LIST,
 };
 

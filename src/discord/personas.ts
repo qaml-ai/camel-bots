@@ -223,6 +223,8 @@ export class Personas {
   }
 
   async #execute(persona: Persona, body: Body, files: Files, observe?: RequestOptions["observe"]): Promise<{ id: Snowflake }> {
+    // The host enforces mentionable server roles for explicit pingRoles. Its manifest-wide role and everyone
+    // parsing never reaches persona sends; keep the checked allowed_mentions on the webhook body.
     const { message_reference: _, ...rest } = body;
     return this.#o.rest.post<{ id: Snowflake }>(`/webhooks/${persona.webhook}/${persona.token}`, {
       auth: false, ownWebhook: true, observe,

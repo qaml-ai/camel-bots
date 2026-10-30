@@ -36,8 +36,12 @@ export interface EventBase {
 
 export interface MessageEvent extends EventBase {
   kind: "message";
+  /** The thread's parent channel, only for messages in threads. */
+  parent?: Snowflake;
   message: {
     id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[]; stickers?: MessageSticker[];
+    /** An @everyone or @here that actually pinged. */
+    mentionsEveryone?: true;
     /**
      * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
      * wrote it, when one did; `webhook` when it came through one; its chain depth.
@@ -472,7 +476,10 @@ export interface AgentEvent extends TurnOrigin {
   text: string;
   /** Done early: the turn's time or spend limit stopped it, and `text` is what it had. */
   stopped?: "time" | "budget";
-  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+  /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+  stoppedBy?: "day" | "turn";
+  /** error.limit is present only for code "budget": "day" for daily credit, "turn" for maxUsd. */
+  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
   /** The Discord messages a stream wrote. */
   messages: Snowflake[];
   data: Record<string, string>;
@@ -530,6 +537,8 @@ export type OutgoingMessage = ContentMessage | LayoutMessage;
 
 export interface ContentMessage {
   content?: string;
+  /** Roles this message may ping (up to 10 ids, duplicates dropped), without a capability. Still mention them as <@&id>. */
+  pingRoles?: Snowflake[];
   embeds?: Array<{ title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>; footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string } }>;
   components?: MessageRow[];
   layout?: never;
@@ -542,6 +551,8 @@ export interface ContentMessage {
 /** A message of layout components (Discord's IS_COMPONENTS_V2): no content or embeds, and a layout for good once sent. */
 export interface LayoutMessage {
   layout: LayoutComponent[];
+  /** As on ContentMessage: roles this message may ping, without a capability. */
+  pingRoles?: Snowflake[];
   content?: never;
   embeds?: never;
   components?: never;
@@ -652,6 +663,8 @@ export interface GameStatus {
  * trust arguments.
  */
 export interface BotHost {
+  /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
+  commandPrefix?(): Promise<string>;
   webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
@@ -662,7 +675,7 @@ export interface BotHost {
     /** Anyone's messages in the bot's channels, and DMs to members of its servers (the manifest's `messages`). */
     deleteMessage(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void>;
     deleteMessages(channel: Snowflake, messageIds: Snowflake[], options: ModerationOptions): Promise<void>;
-    dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
+    dm(user: Snowflake, message: OutgoingMessage | string, options?: { guild?: Snowflake }): Promise<{ id: Snowflake }>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
     /** Threads and channels (the manifest's `channels`), and history (its `history`): src/discord/host.ts scopes them. */
     createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
@@ -701,6 +714,9 @@ export interface BotHost {
     deleteRole(role: Snowflake): Promise<void>;
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
+    /** No capability needed. Undefined guild uses the event's server (or the bot's only one); null if the role is absent. */
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
@@ -1255,6 +1271,7 @@ export interface BotManifest {
   /**
    * It deletes anyone's messages in its channels and DMs members of its servers (ctx.discord.deleteMessage,
    * deleteMessages and dm): its servers are asked for Manage Messages, and the owner sees that when publishing and adding it.
+   * Without it, dm may still reach a server owner once in 10 minutes per bot and owner (options.guild or the event's).
    */
   messages?: boolean;
   /** It hears messages edited and deleted in its channels (the `messageEdited` and `messageDeleted` handlers). */
@@ -1299,7 +1316,11 @@ export interface BotManifest {
    * when publishing and adding it.
    */
   mentionEveryone?: boolean;
-  /** Its messages ping the roles they mention: those anyone may mention, or any with Mention Everyone. */
+  /**
+   * Its app messages ping all roles they mention: those anyone may mention, or any with Mention Everyone.
+   * Message.pingRoles is the per-message way and needs no capability; this flag keeps all-role parsing instead.
+   * Persona messages use pingRoles only.
+   */
   mentionRoles?: boolean;
   /**
    * It moves members between its servers' voice channels and disconnects them (ctx.discord.moveMember): its servers are
@@ -1422,7 +1443,12 @@ export interface BotAgentConfig {
   builtins?: Array<"web" | "code" | "files" | "images">;
   /** Which of the bot's tools it may call; all of them when left out. */
   tools?: string[];
-  limits?: { maxSeconds?: number; maxUsd?: number };
+  limits?: {
+    maxSeconds?: number;
+    maxUsd?: number;
+    /** the most tokens of context a model request in this agent's turns keeps; older context is summarized. 20,000 to 1,000,000; default: camel's */
+    contextTokens?: number;
+  };
 }
 
 export interface BotToolSpec {

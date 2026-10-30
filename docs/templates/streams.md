@@ -713,7 +713,7 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
 
 | Gap | Workaround in this design | What would close it |
 |---|---|---|
-| Persona messages (servers with 2+ camel bots on the shared app) ping users only | Test alert says role pings may not reach anyone there; the alerts and Notify me still work | Let persona messages ping roles anyone may mention, with `mentionRoles` (no escalation: anyone may ping those) |
+| Persona role pings need an explicit per-message list | Add `pingRoles: [roleId]` to the alert along with its role mention | Supported without a capability for mentionable roles; `ctx.discord.getRole(guild, role)` reads mentionability without `roles` or `moderation`. `mentionRoles` alone still does not enable persona pings. |
 | `ctx.feeds` polls every 5 to 15 minutes. YouTube's push (WebSub) would be within a minute, but its subscription check is a GET, and inbound webhooks take POST only and answer 202 before the handler | Videos usually within 15 minutes | WebSub in `ctx.feeds`: camel subscribes once per URL and answers the challenge |
 | `ctx.feeds` allows 20 feeds a bot and 100 an owner | YouTube channels capped at 20 a bot (a Shorts feed counts as one), said in the refusal | A higher cap for alert bots |
 | `ctx.feeds` tells a bot nothing when a feed fails (it backs off up to 6 hours) | The daily `ctx.feeds.read`, which throws for a failing feed; the problem after two days (8.4) | A failure count and last status in `ctx.feeds.list()` |

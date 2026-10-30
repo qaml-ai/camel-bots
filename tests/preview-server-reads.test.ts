@@ -2,7 +2,7 @@
 // listRoles' permissions): the test server's own, and what the bot made in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { MessageEvent } from "../src/types.ts";
+import type { MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { HostError } from "../src/discord/manage.ts";
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
@@ -21,6 +21,38 @@ const event: MessageEvent = {
 const labels = { [TRY]: "#try", [GENERAL]: "#general", [LOUNGE]: "voice channel Lounge", [ALEX]: "Alex" };
 const people = [{ id: ALEX, name: "Alex" }];
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+
+test("preview owner DMs accept an explicit timer guild and enforce the ten-minute cooldown per owner", async t => {
+  const timer: ScheduleEvent = { kind: "schedule", bot: "b1", guild: null, channel: null, user: null, name: "card", at: 0, scheduledAt: 0, firedAt: 0 };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const host = new RecordingDiscordHost(timer, { owner: ANA, labels, people });
+  await assert.rejects(host.dm(ANA, "Alert"), refused(/dm needs `messages: true`/));
+  await assert.rejects(host.dm(ALEX, "Alert", { guild: GUILD }), refused(/dm needs `messages: true`/));
+  await host.dm(ANA, "Alert", { guild: GUILD });
+  await assert.rejects(host.dm(ANA, "Again", { guild: GUILD }), refused(/already DMed in the last 10 minutes/));
+  t.mock.timers.tick(600_001);
+  await host.dm(ANA, "Later", { guild: GUILD });
+  assert.equal(host.actions.length, 2);
+  const ordinary = new RecordingDiscordHost(timer, { manifest: { messages: true }, owner: ANA, labels, people });
+  await ordinary.dm(ANA, "One");
+  await ordinary.dm(ANA, "Two");
+  const implicit = new RecordingDiscordHost(event, { owner: ANA, labels, people });
+  await implicit.dm(ANA, "Event's owner");
+  await assert.rejects(implicit.dm(ANA, "Again", { guild: GUILD }), refused(/already DMed in the last 10 minutes/));
+});
+
+test("getRole in a preview needs no capability and returns public details or null", async () => {
+  const host = new RecordingDiscordHost(event, { labels, people });
+  const role = PREVIEW_ROLES[0]!;
+  assert.deepEqual(await host.getRole(GUILD, role.id), { id: role.id, name: role.name, mentionable: role.mentionable });
+  assert.deepEqual(await host.getRole(undefined, role.id), await host.getRole(GUILD, role.id));
+  assert.deepEqual(await host.getRole(GUILD, GUILD), { id: GUILD, name: "@everyone", mentionable: false });
+  assert.equal(await host.getRole(GUILD, "400000000000000099"), null);
+  await assert.rejects(host.getRole(GUILD, "bad"), refused(/role must be a Discord id/));
+  const withRoles = new RecordingDiscordHost(event, { manifest: { roles: true }, labels, people });
+  const made = await withRoles.createRole({ name: "Alerts", mentionable: true });
+  assert.deepEqual(await withRoles.getRole(GUILD, made.id), { id: made.id, name: "Alerts", mentionable: true });
+});
 
 test("a preview lists the test server's channels and those the bot made, as live: needs nothing", async () => {
   const host = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, people });

@@ -21,7 +21,7 @@ something else, this file wins.
 | 13 | Companion-chatbot laws (California SB 243) | **Ask legal counsel** before a companion template is pushed. | ai-character |
 | 14 | `ctx.decide` and AI budgets for big servers | **`ctx.decide` gets its own allowance.** Big servers are raised case by case. Credits come later. | platform |
 | 15 | The mini realtime voice model | **Test it by ear first**, then decide. | voice |
-| 16 | Role pings | **A platform opt-in.** This shipped on main as the manifest's `mentionRoles` and `mentionEveryone`. | every template that pings |
+| 16 | Role pings | **A platform opt-in.** `pingRoles` selects roles per message without a capability, including mentionable roles on personas. The manifest's `mentionRoles` keeps bot-wide role pings; `mentionEveryone` is unchanged. Existing templates still use their manifest flags. | every template that pings |
 
 Decision 12 came before the secret store. Now that the store exists (`ctx.secrets`, sent only by `ctx.fetch`), the
 ER:LC key is a bot secret rather than a database row.

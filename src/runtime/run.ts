@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HostError, snowflake } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
 import { errorText } from "./rpc.ts";
@@ -75,11 +76,12 @@ export async function execute(options: {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
+  commandPrefix?: string;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? ""].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -118,6 +120,10 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   clock.start();
   const started = performance.now();
   const logs: Log[] = [];
+  const log = (line: Log) => {
+    logs.push(line);
+    try { host.log(line.level, line.message); } catch {}
+  };
   const transaction = { open: 0 };
   // Only a bot whose code names `secrets` has its secrets' names looked up.
   const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
@@ -128,13 +134,14 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     let shown = visible(event);
     // A recording's files are the event's files: their bytes fetched now, so the code attaches or transcribes them.
     if (shown.kind === "recording") shown = { ...shown, recording: await tools.recording(shown.recording) };
+    let commandPrefix = "";
+    try { commandPrefix = await host.commandPrefix?.() ?? ""; }
+    catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
+      commandPrefix,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
-      onLog: log => {
-        logs.push(log);
-        try { host.log(log.level, log.message); } catch {}
-      },
+      onLog: log,
     });
     const cpu = cpuMs !== undefined ? { cpuMs } : {};
     if (result.ok && event.kind === "tool") {
@@ -162,10 +169,10 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
+export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
-  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", 
-  "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
+  "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_bot_role", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member",
+  "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
   "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
@@ -521,6 +528,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
     return result;
   };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
+  const errorLimits = new Map<string, "day">();
   const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>) => Promise<unknown>> = {
     reply: args => host.discord.reply(event, message(args.message)),
     discord_send: args => host.discord.send(string(args.channel, "channel"), message(args.message)),
@@ -531,7 +539,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
       if (!Array.isArray(args.messageIds)) throw new TypeError("messageIds must be an array of message ids");
       return host.discord.deleteMessages(channel(args.channel), args.messageIds.map(id => string(id, "messageIds[]")), record(args.options ?? {}, "options"));
     },
-    discord_dm: args => host.discord.dm(string(args.user, "user"), message(args.message)),
+    discord_dm: args => {
+      const options = record(args.options ?? {}, "options");
+      const guild = options.guild === undefined ? undefined : snowflake(options.guild, "guild");
+      return host.discord.dm(string(args.user, "user"), message(args.message), guild === undefined ? undefined : { guild });
+    },
     discord_react: args => {
       const own = "message" in event ? event.message?.id : undefined;
       const id = optional(args.messageId, "messageId", string) ?? own ?? (() => { throw new TypeError("This event has no message: pass a message id"); })();
@@ -578,6 +590,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
     discord_edit_role: args => host.discord.editRole(string(args.role, "role"), record(args.edit ?? {}, "edit") as never),
     discord_delete_role: args => host.discord.deleteRole(string(args.role, "role")),
     discord_list_roles: args => host.discord.listRoles(string(args.guild, "guild")),
+    discord_bot_role: args => host.discord.botRole(optional(args.guild, "guild", string)),
+    discord_get_role: args => host.discord.getRole(optional(args.guild, "guild", string), string(args.role, "role")),
     discord_fetch_member: args => host.discord.fetchMember(string(args.guild, "guild"), string(args.user, "user")),
     discord_member_permissions: args => host.discord.memberPermissions(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null),
     discord_list_channels: args => host.discord.listChannels(optional(args.guild, "guild", string) ?? null),
@@ -658,6 +672,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
       const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || (response.bytes ? "application/octet-stream" : "text/plain");
       const name = fetchedName(url, contentType);
       return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(bytes, name, contentType), name, contentType, size: bytes.byteLength } };
+    },
+    error_info: async args => {
+      const limit = errorLimits.get(string(args.message, "message"));
+      return limit ? { limit } : {};
     },
     ai: args => {
       const messages = optional(args.messages, "messages", value => {
@@ -885,7 +903,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;
       try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }
-      catch (error) { throw new Error(errorText(error).slice(0, 2000)); }
+      catch (error) {
+        const message = errorText(error).slice(0, 2000);
+        if (error instanceof HostError && error.limit === "day") errorLimits.set(message, "day");
+        else errorLimits.delete(message);
+        throw new Error(message);
+      }
     },
     async end() {
       ended = true;

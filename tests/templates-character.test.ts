@@ -112,8 +112,7 @@ test("16: the agent: its three tools, web and images, its limits, and instructio
     const agent = rig.version.manifest.agents!.character!;
     assert.deepEqual(agent.tools, ["remember_note", "forget_note", "recall_notes"]);
     assert.deepEqual(agent.builtins, ["web", "images"]);
-    // No contextTokens until the SDK has it (FRESH_START_TURNS stands in, scenario 15).
-    assert.deepEqual(agent.limits, { maxSeconds: 90, maxUsd: 0.1 });
+    assert.deepEqual(agent.limits, { maxSeconds: 90, maxUsd: 0.1, contextTokens: 30_000 });
     assert.equal(agent.thinking, "off");
     assert.ok(INSTRUCTIONS.length < 6000, String(INSTRUCTIONS.length));
     assert.ok(INSTRUCTIONS.includes(SHARED_RULES) && INSTRUCTIONS.startsWith("You are Mochi, a cheerful"));
@@ -413,7 +412,7 @@ test("14, 15, 34, 32: restart is staff's; a 31-day-old conversation starts fresh
     assert.ok(Date.now() - Number(convo(rig)!.started_at) < MINUTE);
     assert.match(fresh.agentSends[0]!.text, /About Alex\. Goes by Al\./);
     await rig.agent({ text: "of course" });
-    // 300 turns in a conversation, too (until the SDK takes contextTokens).
+    // 300 turns in a conversation still starts it fresh, alongside the context cap.
     rig.exec("update character_convos set turns = 300 where key = ?", `c:${TRY}`);
     assert.ok(logged(await rig.message("mochi, hey", { user: alex, channel: TRY, mentionsBot: true }), /over \(300 turns\)/));
     await rig.agent({ text: "hey" });

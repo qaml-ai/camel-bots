@@ -235,14 +235,18 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
 - Other modules: `core.module(id)` is its api or null; `core.has(id)` is whether it is in the bot at all (for a setting
   shown only beside it, when it has no api).
-- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
-  "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after `/`:
+  "mochi end" on the shared app, "end" on its own app. With two modules it keeps its group: "mochi giveaway end" or
+  "giveaway end". Write "/" + it, never a fixed "giveaway end".
 - Errors: `isBusy(error)` is true for a Discord or camel call that threw because it was slowed down or briefly out:
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
-  "unchecked". `classifyRefusal(text)` says why Discord refused a post.
-- Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
-  choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
-  an embed (embeds never ping).
+  "unchecked". `isDayBudget(error, fallbackRegex)` uses `error.limit` first and the regex only on older platforms
+  without that field; `"turn"` is never the day. `classifyRefusal(text)` says why Discord refused a post.
+- Pings: `mentionRoles` from any module makes every module's role mentions ping. The per-message alternative is
+  `pingRoles: [roleId]`, with `<@&roleId>` in the text; it needs no capability and supports mentionable roles on
+  personas too. Leave `mentionRoles` off to use selected pings. Existing modules still use their manifest flags:
+  mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in an embed
+  (embeds never ping).
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.

@@ -610,6 +610,7 @@ export class Dispatcher {
       return working(call).finally(() => { aiFetchMs += performance.now() - started; });
     };
     const host: BotHost = {
+      commandPrefix: () => discord.commandPrefix(),
       discord,
       ...(this.options.webhooks ? { webhooks: {
         create: name => working(this.options.webhooks!.create(event.bot, name)),
@@ -936,6 +937,8 @@ export class Dispatcher {
     let costUsd = 0;
     const payer = { bot, preview: { owner: request.owner ?? "" }, spent: (usd: number) => { costUsd += usd; } };
     const host: BotHost = {
+      // Previews show commands under the bot's name, as on the shared app.
+      commandPrefix: async () => profile?.name ?? "",
       discord,
       sql: database.sql,
       games: { status: query => this.gameStatus(bot, query) },

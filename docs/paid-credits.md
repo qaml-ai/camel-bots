@@ -39,10 +39,15 @@ camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-cre
 
 | Setting | Value | What it does |
 |---|---|---|
-| `allowances` | `builder`: $1, `bot:*`: $1 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`) |
+| `allowances` | `builder`: $1, `bot:*`: $1, `decide:*`: $0.25 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`, `DECIDE_DAILY_USD`) |
 | `markupBps` | 7500 | paid spend is charged at cost +75% |
 | `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
-| `bucketLimits` | `*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
+| `bucketLimits` | `*` and `decide:*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
+
+`ctx.decide` uses `decide:<bot id>` first, under the same subject as the bot. IDs over 93 characters use
+`decide:sha256:<hash>` to fit camelRun's 100-character bucket limit. It never spends paid balance. Once
+refused for credit it retries the bot's normal wallet, which can use paid credits. Owner AI allowance overrides
+apply only to `bot:*`. Previews and heal replays keep their existing payer. Live bot costs still enter `bot_ai_spend`; preview and heal accounting stays unchanged.
 
 A person's balance is in charged micro-USD, so a credit is 10,000 of them. A pack grants its credits at the pack's
 rate; the plan grants 1,250 credits, which at the +75% markup cost us $7.14 (cost +40% against its $9.99).

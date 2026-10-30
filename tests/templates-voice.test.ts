@@ -91,6 +91,7 @@ test("1, 3. The manifest: listen, speak, autoJoin, wake words, addressed message
     const agent = manifest.agents?.voice;
     assert.equal(agent?.thinking, "off");
     assert.deepEqual(agent?.builtins, ["web"]);
+    assert.deepEqual(agent?.limits, { maxSeconds: 60, maxUsd: 0.05, contextTokens: 20_000 });
     assert.deepEqual([...agent!.tools!].sort(), ["forget", "keep_score", "leave_call", "post_in_chat", "recall", "remember", "server_info"]);
     assert.equal(Object.keys(manifest.agents ?? {})[0], "voice");
   } finally { rig.close(); }
@@ -260,7 +261,7 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
     assert.deepEqual(replies(await rig.command("voice ignore", { member: IDS.cy }, { user: ada })), ["I can hear **Cy** in voice calls here again, from the next call."]);
     // 11. Alone, its commands are flat (founder decision #6), and every line names them so.
     assert.ok(rig.version.manifest.commands!.every(command => command.group === undefined));
-    assert.match(textOf(lastMessage(await rig.command("help"))), /`join` Join your voice channel/);
+    assert.match(textOf(lastMessage(await rig.command("help"))), /`\/join` Join your voice channel/);
   } finally { rig.close(); }
 
   // With another template module the commands are grouped, and every line of copy says so (core.command).

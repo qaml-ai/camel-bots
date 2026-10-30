@@ -32,11 +32,15 @@ declare module "camel-bots" {
    */
   export interface MessageEvent extends EventBase {
     kind: "message";
+    /** The thread's parent channel, only for messages in threads. */
+    parent?: Snowflake;
     message: {
       id: Snowflake;
       content: string;
       /** It addresses this bot: its name or prefix first, a reply to its message, a DM, or an @mention that is its. */
       mentionsBot: boolean;
+      /** An @everyone or @here that actually pinged. */
+      mentionsEveryone?: true;
       /**
        * On the shared camel app, true when it addresses another of the server's camel bots and not this one (its name,
        * a reply to it, or an @camelBot that is its): a bot answering every message in its channel skips these.
@@ -574,8 +578,10 @@ declare module "camel-bots" {
     text: string;
     /** Cut short by the turn's time limit or budget. */
     stopped?: "time" | "budget";
-    /** `message` is fit to show people. */
-    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+    /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+    stoppedBy?: "day" | "turn";
+    /** `message` is fit to show people. Only code "budget" has limit: "day" for daily credit, "turn" for maxUsd. */
+    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
     messages: Snowflake[];
     data: Record<string, string>;
   }
@@ -663,6 +669,13 @@ declare module "camel-bots" {
    */
   export interface ContentMessage {
     content?: string;
+    /**
+     * Roles this message may ping: at most 10 Discord role ids, duplicates dropped. Write <@&id> in the content too.
+     * Needs no capability. Discord checks mentionable and the app's permissions; the platform enforces mentionable roles for personas.
+     * DMs ignore it. With mentionRoles in the manifest, app messages keep pinging all roles they mention instead.
+     * Edits accept it too, but Discord does not ping again.
+     */
+    pingRoles?: Snowflake[];
     embeds?: Embed[];
     components?: Row[];
     layout?: never;
@@ -698,6 +711,8 @@ declare module "camel-bots" {
    */
   export interface LayoutMessage {
     layout: LayoutComponent[];
+    /** As on ContentMessage: roles this message may ping. Write <@&id> in the layout's text too. */
+    pingRoles?: Snowflake[];
     content?: never;
     embeds?: never;
     components?: never;
@@ -893,6 +908,8 @@ declare module "camel-bots" {
   }
 
   export interface Ctx {
+    /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
+    readonly commandPrefix: string;
     webhooks: WebhookApi; crypto: WebhookCrypto;
     feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */
@@ -916,6 +933,7 @@ declare module "camel-bots" {
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
      * answered 5 s before the event's longest time (120 s; a backlogged bot's background event, 30 s), leaving time to catch it and reply.
+     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too).
      */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
     /**
@@ -939,10 +957,11 @@ declare module "camel-bots" {
     };
     /**
      * Typed answers from a decision model, not text: yes/no (`noul`), one of a set of options (`choice`) or a level on
-     * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent, billed to the AI
-     * budget as ctx.ai is: use it, not ctx.ai, to moderate, classify, route, triage or score (spam, toxicity, topic,
-     * urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
+     * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent. Draws on its own
+     * small daily allowance first ($0.25 by default), then the bot's AI budget. Use it to moderate, classify, route,
+     * triage or score (spam, toxicity, topic, urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
      * Throws as ctx.ai does (the budget used, no answer 5 s before the event's time limit, a request it refused).
+     * `error.limit` is "day" when today's AI budget is used up. Previews use the builder's daily budget.
      *
      *   const { answers } = await ctx.decide({ state: event.message.content, questions: {
      *     spam: { type: "noul", instructions: "This message is spam or a scam." },
@@ -1001,7 +1020,7 @@ declare module "camel-bots" {
     delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
     /** React to a message: the event's, by default. */
     react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
-    // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
+    // Anyone's messages and ordinary DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
     // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
     // another camel bot's message. A message already gone counts as deleted. Past 500 messages deleted in 10 minutes
     // a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
@@ -1015,8 +1034,11 @@ declare module "camel-bots" {
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
+     * A server owner also needs no flag: pass options.guild from a timer, or omit it for the event's server.
+     * The bot must be in that server. At most one DM attempt per bot and owner every 10 minutes.
+     * The cooldown survives restarts and throws when the owner was already DMed in the last 10 minutes.
      */
-    dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
+    dm(user: Snowflake, message: Message, options?: { guild?: Snowflake }): Promise<{ id: Snowflake }>;
     /**
      * Pin a message in the bot's channels (the event's by default), anyone's: needs `pins: true` (its servers are asked
      * for Pin Messages). Discord keeps 250 pins per channel and says in the channel that the app pinned it.
@@ -1107,7 +1129,7 @@ declare module "camel-bots" {
 
   /** ctx.discord's moderation (kick, ban, timeout, nicknames), roles and a member's permissions. */
   export interface DiscordMembers {
-    // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; fetchMember nothing). Only in the bot's
+    // Moderation needs `moderation: true`, roles `roles: true` (listRoles either; getRole and fetchMember nothing). Only in the bot's
     // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
     // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
     // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
@@ -1143,6 +1165,13 @@ declare module "camel-bots" {
     deleteRole(role: Snowflake): Promise<void>;
     /** The server's roles, highest first (@everyone, whose id is the server's, last). */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
+    botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
+    /**
+     * A role's name and whether anyone may mention it; null when it isn't in the server. Needs no capability.
+     * Pass undefined for the event's server (or the bot's only server when the event has none).
+     */
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
@@ -1605,7 +1634,8 @@ declare module "camel-bots" {
   }
 
   export interface Agent {
-    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images. */
+    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images.
+     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too). */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;
@@ -1672,7 +1702,12 @@ declare module "camel-bots" {
     builtins?: Array<"web" | "code" | "files" | "images">;
     tools?: string[];
     /** Per turn: maxSeconds 30-1,800 (600 by default), maxUsd. */
-    limits?: { maxSeconds?: number; maxUsd?: number };
+    limits?: {
+      maxSeconds?: number;
+      maxUsd?: number;
+      /** the most tokens of context a model request in this agent's turns keeps; older context is summarized. 20,000 to 1,000,000; default: camel's */
+      contextTokens?: number;
+    };
   }
 
   export interface CommandOption {
@@ -1773,6 +1808,7 @@ declare module "camel-bots" {
     /**
      * It deletes anyone's messages in its channels and DMs its servers' members (ctx.discord.deleteMessage,
      * deleteMessages, dm): its servers are asked for Manage Messages, and its owner sees that when publishing it.
+     * Without it, dm may still reach the event's server owner once in 10 minutes per bot and owner.
      */
     messages?: boolean;
     /** It hears messages edited and deleted in its channels: the `messageEdited` and `messageDeleted` handlers (either, or neither). */
@@ -1822,12 +1858,13 @@ declare module "camel-bots" {
     /**
      * Its messages ping @everyone and @here (without it they show as text): 3 such messages per channel an hour, the
      * rest sent without the ping. Its servers are asked for Mention Everyone, and its owner sees that when publishing it.
-     * Messages it posts under a persona (a server with other camel bots) ping users only.
+     * Messages it posts under a persona (a server with other camel bots) never ping @everyone or @here.
      */
     mentionEveryone?: boolean;
     /**
-     * Its messages ping the roles they mention (`<@&id>`): those the server lets anyone mention, or any with
-     * `mentionEveryone` too. Without it they show as text.
+     * Its app messages ping all roles they mention (`<@&id>`): those the server lets anyone mention, or any with
+     * Mention Everyone permission. Message.pingRoles is the per-message way and needs no capability; this flag
+     * keeps all-role parsing instead. Persona messages use pingRoles only. Without either, roles show without a ping.
      */
     mentionRoles?: boolean;
     /**

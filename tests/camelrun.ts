@@ -250,7 +250,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const creditLeft = (subject: unknown, bucket: string): number | null => {
     if (!credits.settings.enabled || typeof subject !== "string" || !subject) return null;
     const user = endUser(subject);
-    return bucketDay(user, bucket).allowanceLeft + Math.max(0, user.balance);
+    const limits = credits.settings.bucketLimits;
+    const prefix = Object.keys(limits).filter(key => key !== "*" && key.endsWith("*") && bucket.startsWith(key.slice(0, -1))).sort((a, b) => b.length - a.length)[0];
+    const limit = limits[bucket] ?? (prefix ? limits[prefix] : limits["*"]);
+    return bucketDay(user, bucket).allowanceLeft + (limit === 0 ? 0 : Math.max(0, user.balance));
   };
   const creditRefusal = (subject: string, bucket: string): [number, unknown] =>
     [402, { error: `This end user has used today's allowance for ${bucket}, and their balance is $0.00`, code: "END_USER_CREDIT", endUser: subject, bucket, reason: "balance" }];

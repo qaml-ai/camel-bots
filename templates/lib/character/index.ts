@@ -3,7 +3,7 @@
 // keeps to its safety rules and daily limits. README.md says what to change where.
 import type { AgentConfig } from "camel-bots";
 import { defineModule, fillTemplate, formatNumber, joinList, plural, timestamp } from "../core/index.ts";
-import { DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
+import { CONTEXT_TOKENS, DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
@@ -24,7 +24,7 @@ const CHARACTER_AGENT: AgentConfig = {
   builtins: [...(WEB ? ["web" as const] : []), ...(PICTURES ? ["images" as const] : [])],
   // Explicit, so no other module's tool reaches it by accident.
   tools: ["remember_note", "forget_note", "recall_notes", ...EXTRA_TOOLS],
-  limits: { maxSeconds: TURN_LIMITS.maxSeconds, maxUsd: TURN_LIMITS.maxUsd },
+  limits: { maxSeconds: TURN_LIMITS.maxSeconds, maxUsd: TURN_LIMITS.maxUsd, contextTokens: CONTEXT_TOKENS },
 };
 
 export default defineModule({

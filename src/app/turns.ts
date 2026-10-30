@@ -11,7 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
-import { creditStopped, refusedAtStart } from "./credits.ts";
+import { dayRefused, refusedAtStart } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
@@ -53,7 +53,7 @@ export interface TurnsOptions {
 }
 
 /** How a turn ended, as its row keeps it and its agent event says it. */
-export type TurnEnd = Pick<AgentEvent, "phase" | "text" | "stopped" | "error">;
+export type TurnEnd = Pick<AgentEvent, "phase" | "text" | "stopped" | "stoppedBy" | "error">;
 
 interface TurnRow {
   id: string; bot: string; name: string; key: string; agent_id: string; state: string;
@@ -88,11 +88,11 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   const result = record.outcome?.result;
   const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
-  const failed = (code: "budget" | "service" | "failed" | "stopped", message: string) => ({ phase: "error" as const, text, error: { code, message }, costUsd });
+  const failed = (code: "budget" | "service" | "failed" | "stopped", message: string, limit?: "day" | "turn") => ({ phase: "error" as const, text, error: { code, message, ...(code === "budget" && limit ? { limit } : {}) }, costUsd });
   if (record.outcome?.error) {
     // Refused as camelRun came to start it (queued behind another turn): the day's budget, or the monthly cap.
     const refused = refusedAtStart(record.outcome.error);
-    if (refused === "budget") return failed("budget", used);
+    if (refused === "budget") return failed("budget", used, dayRefused(record.outcome.error) ? "day" : undefined);
     if (refused === "service") return failed("service", SERVICE_LIMIT);
     return failed("failed", "The agent could not run this turn");
   }
@@ -100,13 +100,18 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   const stopped = result?.stopped ?? record.stopped;
   if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
   // camelRun's end-user credit (src/app/credits.ts): the day's budget, the bot's or the owner's camel-builder's, ran out.
-  if (creditStopped(result)) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", used);
+  const refused = refusedAtStart(result);
+  if (dayRefused(result)) {
+    return text ? { phase: "done", text, stopped: "budget", stoppedBy: "day", costUsd } : failed("budget", used, "day");
+  }
   if (stopped === "spend_limit" || code === "spend_limit") {
-    // camelRun says the same for either limit: the turn's own (its maxUsd, or a share of the day's) stops it once spent;
-    // stopped short of it, the tenant's monthly cap did.
-    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", "This turn used its own budget before answering");
+    // Structured fields distinguish the run's maxUsd from the tenant's cap even when their amounts coincide.
+    // Older deployments omit limit: keep the cost comparison for those records.
+    const own = result?.limit === "run" || result?.limit === "agent" || (!result?.limit && costUsd >= budgetUsd * 0.99);
+    if (own) return text ? { phase: "done", text, stopped: "budget", stoppedBy: "turn", costUsd } : failed("budget", "This turn used its own budget before answering", "turn");
     return failed("service", SERVICE_LIMIT);
   }
+  if (refused === "service") return failed("service", SERVICE_LIMIT);
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");
   if (result?.error) return failed("failed", "The model failed to answer");
   return { phase: "done", text, costUsd };
@@ -416,7 +421,7 @@ export class Turns {
       kind: "agent", bot: row.bot, at: Date.now(), guild: row.guild, channel: row.channel,
       user: row.user_id ? { id: row.user_id, name: row.user_name ?? "" } : null,
       agent: { name: row.name, key: row.key }, turn: row.id, phase: end.phase, text: end.text,
-      ...(end.stopped ? { stopped: end.stopped } : {}), ...(end.error ? { error: end.error } : {}),
+      ...(end.stopped ? { stopped: end.stopped } : {}), ...(end.stoppedBy ? { stoppedBy: end.stoppedBy } : {}), ...(end.error ? { error: end.error } : {}),
       messages: (row.stream?.messages ?? []).map(message => message.id as Snowflake), data: row.data ?? {}, delivery: row.id,
       // What its handler posts follows from the bot's message that started the turn, as the turn's answer does.
       ...(row.chain && row.chain > 1 ? { chain: row.chain } : {}),

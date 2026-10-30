@@ -134,9 +134,9 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
 - Build panels (tickets, rules, role pickers, dashboards) as layouts (`{ layout: [...] }`), not embeds unless
   asked.
-- `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` bill the owner's daily budget (previews:
-  camel-builder's). `ctx.ai` needs a prompt saying what to do. Moderate or classify with `ctx.decide` (`read_guide`
-  ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
+- `ctx.ai`, `ctx.transcribe` and `ctx.images` bill the bot's AI budget. `ctx.decide` uses its own small daily allowance
+  first, then that budget. Previews use camel-builder's budget. `ctx.ai` needs a prompt saying what to do. Moderate or
+  classify with `ctx.decide` (`read_guide` ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).

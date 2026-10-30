@@ -1,5 +1,5 @@
-// The words that stand in for the crisis check (safety.ts). ctx.decide shares the bot's AI budget, so a used-up day or a
-// busy moment fails it, and then these decide who gets the helpline. Most are copied from ai-character's config.ts
+// The words that stand in for the crisis check (safety.ts). When ctx.decide's allowance and the bot's budget both
+// run out, or a busy moment fails it, these decide who gets the helpline. Most are copied from ai-character's config.ts
 // (modules don't import each other), with a few added for what people say in a call. How a phrase is read is in
 // safety.ts: any case, no accents or apostrophes ("don't" is "dont"), a letter said twice counts once ("killl"), and a
 // phrase ending in * is a stem ("suicid*" is suicide, suicidal, suicidas).

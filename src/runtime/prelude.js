@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames, secrets) {
+(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -14,12 +14,21 @@
   // size limit". Say which call, and what to do, instead.
   const ARGUMENT_CHARS = 128 * 1024;
   const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide" };
+  const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send"]);
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
     if (size > ARGUMENT_CHARS) {
       return Promise.reject(new RangeError(`${CTX_NAMES[name] ?? name} was given ${size} characters; one call takes at most ${ARGUMENT_CHARS} (128 KB). Pass less at once: split a big value or row into several, keep long text in a file, or trim what goes to the model.`));
     }
-    const promise = tools[name](args);
+    const called = tools[name](args);
+    const promise = CREDIT_CALLS.has(name) ? called.catch(async error => {
+      // Host errors cross as words alone. Only failed AI calls need the run's credit metadata.
+      try {
+        const info = await tools.error_info({ message: error.message });
+        if (info?.limit === "day") error.limit = "day";
+      } catch {} // A lookup failure must never replace the original error or its words.
+      throw error;
+    }) : called;
     calls.push(promise);
     return promise;
   };
@@ -205,6 +214,7 @@
   };
 
   const ctx = Object.freeze({
+    commandPrefix,
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
       send: (channel, message) => withMessage("discord_send", { channel }, message),
@@ -212,7 +222,7 @@
       delete: (messageId, channel) => call("discord_delete_message", { messageId, channel }),
       deleteMessage: (messageId, channel, options) => call("discord_delete_any_message", { messageId, channel, options }),
       deleteMessages: (messageIds, channel, options) => call("discord_delete_messages", { messageIds, channel, options }),
-      dm: (user, message) => withMessage("discord_dm", { user }, message),
+      dm: (user, message, options) => withMessage("discord_dm", { user, options }, message),
       react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
       // A forum post's first message may have files: uploaded first, as a message's.
       createThread: (channel, options) => {
@@ -247,6 +257,8 @@
       editRole: (role, edit) => call("discord_edit_role", { role, edit }),
       deleteRole: role => call("discord_delete_role", { role }),
       listRoles: guild => call("discord_list_roles", { guild }),
+      botRole: guild => call("discord_bot_role", { guild }),
+      getRole: (guild, role) => call("discord_get_role", { guild, role }),
       fetchMember: (guild, user) => call("discord_fetch_member", { guild, user }),
       memberPermissions: (guild, user, channel) => call("discord_member_permissions", { guild, user, channel }),
       listChannels: guild => call("discord_list_channels", { guild }),

@@ -29,6 +29,31 @@ test("a string becomes content; mentions never reach roles or @everyone", () => 
   assert.deepEqual(ok("hi"), { content: "hi", allowed_mentions: { parse: ["users"], replied_user: true } });
 });
 
+test("pingRoles allows only the named roles, drops duplicates and leaves default mentions alone", () => {
+  const role = "400000000000000001", other = "400000000000000002";
+  const roles = [role, other, role];
+  const message = { content: `<@&${role}> <@&${other}> @everyone @here`, pingRoles: roles };
+  const expected = { parse: ["users"], replied_user: true, roles: [role, other] };
+  assert.deepEqual(ok(message).allowed_mentions, expected);
+  assert.deepEqual(ok({ layout: [{ type: "text", content: message.content }], pingRoles: roles }).allowed_mentions, expected);
+  assert.deepEqual(toDiscordMessage(message, { ...ctx, edit: true }).allowed_mentions, expected);
+  assert.deepEqual(roles, [role, other, role], "building does not change the input");
+  assert.deepEqual(ok({ content: "quiet", pingRoles: [] }).allowed_mentions, { ...expected, roles: [] });
+  assert.deepEqual(ok("still quiet").allowed_mentions, { parse: ["users"], replied_user: true });
+});
+
+test("pingRoles validates the array, every snowflake and the ten-item limit", () => {
+  for (const pingRoles of [null, "400000000000000001", {}, 42]) bad({ content: "x", pingRoles }, /pingRoles must be an array/);
+  for (const role of [null, undefined, 400000000000000001, "", "123", "x00000000000000001", "1".repeat(22), "<@&400000000000000001>"]) {
+    bad({ content: "x", pingRoles: [role] }, /pingRoles must contain Discord role ids/);
+  }
+  bad({ content: "x", pingRoles: Array(1) }, /pingRoles must contain Discord role ids/);
+  const roles = Array.from({ length: 11 }, (_, n) => String(400000000000000000n + BigInt(n)));
+  assert.deepEqual(ok({ content: "x", pingRoles: roles.slice(0, 10) }).allowed_mentions.roles, roles.slice(0, 10));
+  bad({ content: "x", pingRoles: roles }, /pingRoles has 11 items; the limit is 10/);
+  bad({ content: "x", pingRoles: Array(11).fill(roles[0]) }, /pingRoles has 11 items; the limit is 10/);
+});
+
 test("long plain content splits at a sensible place, a code block going on in the next part; anything else stays one message", () => {
   assert.equal(splitContent("x".repeat(2000)), null);
   assert.equal(splitContent({ content: "x".repeat(2001), embeds: [{ title: "t" }] }), null);
