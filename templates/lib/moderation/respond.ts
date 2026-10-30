@@ -74,7 +74,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
   let refusal: Refusal | null = deleted?.refusal ?? null;
   if (plan.delete && !deleted) {
     const kind = rule.id === "scam" ? "scam" : raid ? "raid" : "normal";
-    refusal = (await deleteMessages(ctx, server, new Map([[message.channel, [message.id]]]), auditReason(fitText(reasonFor(rule, hit.found?.found), 300), null), kind)).refusal;
+    refusal = (await deleteMessages(ctx, server, new Map([[message.channel, [message.id]]]), auditReason(fitText(reasonFor(rule), 300), null), kind)).refusal;
   }
   if (plan.delete && refusal && refusal.why !== "busy" && refusal.why !== "rate" && refusal.why !== "gone") {
     // Not deleted: no strike or timeout; staff are asked instead, with why.
@@ -83,14 +83,14 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     Object.assign(plan, { delete: false, strikes: 0, timeoutMs: 0, warned: false, card: "unsure", unsure: true });
   } else if (refusal && refusal.why !== "gone") {
     // camel's rate (or a backlog): it is tried again from the queue, and the card says so (the rate, with where to raise it).
-    await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule, hit.found?.found) }], "delete");
+    await core.queue.add(guild, "delete", [{ channel: message.channel, ids: [message.id], reason: reasonFor(rule) }], "delete");
     if (refusal.why === "rate") done.push(refusal.text);
   }
   const caseId = await newCase(ctx, guild, {
     user_id: message.user.id, user_name: message.user.name, user_avatar: message.user.avatar ?? "", kind: plan.card === "safety" ? "safety" : plan.unsure ? "unsure" : rule.id === "minors" ? "urgent" : "remove",
     rule_id: rule.id, strikes: plan.strikes, channel_id: message.channel, message_id: message.id, reply_to: message.replyTo, text: message.text,
     files: message.files.length ? JSON.stringify(message.files) : "", score: hit.verdict?.sure ?? 0, status: "open", at: message.at,
-    reason: reasonFor(rule, hit.found?.found),
+    reason: reasonFor(rule),
   });
   if (plan.delete) done.unshift(refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
   // A scam also takes the rest of their last 10 minutes; the card keeps which, so Undo can put them back.
@@ -119,10 +119,10 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     // A busy read goes on without too: the message is deleted already, so its case and strike must stand.
     const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
-      const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule, hit.found?.found), null, caseId));
+      const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule), null, caseId));
       if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }
       else if (refused.why === "rate" || refused.why === "busy") {
-        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule, hit.found?.found) }], "moderation");
+        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule) }], "moderation");
         if (refused.why === "rate") done.push(refused.text);
       }
       else {
@@ -163,7 +163,7 @@ async function notice(ctx: Ctx, core: ModCore, guild: string, hit: Hit, plan: Pl
   const { rule, message } = hit;
   if (await core.cooldown(guild, message.user.id, "notice", NOTICE_COOLDOWN.member)) return false;
   if (await core.cooldown(guild, message.channel, "notice-channel", NOTICE_COOLDOWN.channel)) return false;
-  const mention = userMention(message.user.id), reason = reasonFor(rule, hit.found?.found);
+  const mention = userMention(message.user.id), reason = reasonFor(rule);
   const text = rule.id === "scam" && timedOutUntil ? NOTE.scam(mention) : plan.warned ? NOTE.warned(mention, reason, plan.gentle === true)
     : timedOutUntil ? NOTE.timedOut(mention, lengthWords(plan.timeoutMs), reason) : NOTE.removed(mention, reason);
   try {
@@ -189,7 +189,7 @@ export const dmCard = (embed: Embed, appeal: Row | null = null): { embeds: Embed
 async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, caseId: number, hit: Hit, facts: { strikes: number; step: Step | null; timedOutUntil: number; steps: Step[] }): Promise<void> {
   const { rule, message } = hit;
   const { name } = await serverFacts(ctx, server);
-  const reason = reasonFor(rule, hit.found?.found);
+  const reason = reasonFor(rule);
   let embed: Embed;
   if (rule.id === "scam") embed = { title: DM.scamTitle(name), description: DM.scam.join("\n") };
   else if (facts.step?.kind === "timeout" && facts.timedOutUntil) {

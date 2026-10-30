@@ -221,7 +221,7 @@ export const CODE_RULES: readonly RuleBase[] = [
   { id: "links", kind: "code", name: "Only allowed links", meaning: "Links to sites that aren't on Allowed sites. Discord's own sites are always fine.", response: "delete", on: false },
   { id: "newlinks", kind: "code", name: "No links from brand-new accounts", meaning: "A link in one of the first 5 messages here from an account younger than 3 days.", response: "delete" },
   { id: "words", kind: "code", name: "No blocked words", meaning: "The built-in slur list and this server's blocked words, minus Words never blocked.", response: "strike" },
-  { id: "mentions", kind: "code", name: "No mass mentions", meaning: "More people or roles than the limit in one message, or @everyone or @here.", response: "strike", firstFree: true },
+  { id: "mentions", kind: "code", name: "No mass mentions", meaning: "More people or roles than the limit in one message. @everyone and @here count as one each.", response: "strike", firstFree: true },
   { id: "flood", kind: "code", name: "No flooding", meaning: "More than the limit of messages in 8 seconds from one member. Deletes the ones past the limit.", response: "timeout", timeoutFor: 5 * 60_000 },
   { id: "repeats", kind: "code", name: "No repeating", meaning: "The same message the limit's number of times within 60 seconds.", response: "delete" },
   { id: "caps", kind: "code", name: "Not all caps", meaning: "A message of 20 letters or more that is 80% capitals.", response: "delete", on: false },

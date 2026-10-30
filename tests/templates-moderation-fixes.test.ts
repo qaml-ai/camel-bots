@@ -514,7 +514,7 @@ test("S3: the held Protect minors delete that Discord refuses is noted on the ca
   } finally { rig.close(); }
 });
 
-test("S3: the batch keeps a refusal to its channel, acts on at most 30 hits an event and leaves the rest waiting, and never deletes a message it has no case for", { skip, timeout: 60_000 }, async () => {
+test("S3: the batch keeps a refusal to its channel, acts on at most 24 hits an event and leaves the rest waiting, and never deletes a message it has no case for", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -525,11 +525,11 @@ test("S3: the batch keeps a refusal to its channel, acts on at most 30 hits an e
     const first = all(await fireTimers(rig, "ai:batch"));
     ok(first);
     const byKind = (kind: string) => cases(rig).filter(c => c.kind === kind).length;
-    assert.equal(byKind("remove") + byKind("unsure"), 30, "30 hits acted on; each has its case");
-    assert.equal(byKind("remove"), 15, "channel B's went");
-    assert.equal(byKind("unsure"), 15, "channel A's refusal stayed with channel A: Unsure cards, not removals");
+    assert.equal(byKind("remove") + byKind("unsure"), 24, "24 hits acted on; each has its case");
+    assert.equal(byKind("remove"), 12, "channel B's went");
+    assert.equal(byKind("unsure"), 12, "channel A's refusal stayed with channel A: Unsure cards, not removals");
     const waiting = rig.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'")[0]!.n;
-    assert.equal(waiting, 5, "the rest wait");
+    assert.equal(waiting, 11, "the rest wait");
     const gone = removedRows(rig).filter(row => row.removed === 1).map(row => row.message_id);
     const carded = new Set(cases(rig).map(c => (rig.query<{ message_id: string }>("select message_id from moderation_cases where case_id = ?", c.case_id)[0]!).message_id));
     assert.ok(gone.every(id => carded.has(id)), "no deleted message without a case");
@@ -687,7 +687,7 @@ test("S7: Undo says the strike is gone only when there was one", { skip, timeout
   } finally { deleteOnly.close(); }
 });
 
-test("S7: a built-in check's card says why from what it found, and a raw @here says it uses @here", { skip, timeout: 60_000 }, async () => {
+test("S7: a built-in check's card says why from what it found", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -696,9 +696,6 @@ test("S7: a built-in check's card says why from what it found, and a raw @here s
     let last: Run | undefined;
     for (let i = 1; i <= 7; i++) last = await message(rig, `quick msg ${i} here`, { channel: A });
     assert.equal(field(cards(last!)[0], "Why"), "They sent 7 messages in 8 seconds.");
-    const here = await message(rig, "is anyone @here up for ranked?", { user: newAccount(400, "Eve"), channel: B });
-    assert.equal(notes(here)[0]?.replace(/^<@\d+>, /, ""), "I removed your message. It uses @everyone or @here. This time it's only a warning. Next time it's a strike.");
-    assert.equal(field(cards(here)[0], "Why"), "It uses @here.", "the card says what it found");
   } finally { rig.close(); }
 });
 

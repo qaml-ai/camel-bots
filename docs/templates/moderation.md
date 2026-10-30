@@ -1484,7 +1484,7 @@ rig to grow those events. "C" is Mod alerts.
 8. When M posts "you absolute r3tard" (a built-in word), then it is deleted with a strike; given Words never blocked
    contains that word, nothing happens.
 9. When M posts a message mentioning 6 members, then it is deleted with "It mentions too many people." (first time
-   forgiven); @everyone alone counts as a mass mention.
+   forgiven); @everyone and @here count toward that limit, but alone they are no hit ("anyone @here up for ranked?").
 10. When a member whose account is a year old posts a clean message with no link or mention, then exactly 5 queries
     run (2 core, 3 moderation) and no Discord call is made.
 11. Given the owner, a staff role member, or a trusted role member posts a scam link, then nothing is deleted.

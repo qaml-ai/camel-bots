@@ -113,4 +113,18 @@ test("S2 (W5): the AI budget running out posts its card only to a Mod alerts cha
     assert.deepEqual(set.query("select purpose from core_problems"), [{ purpose: "ai-budget" }]);
   } finally { set.close(); }
 });
+test("S12: @everyone or @here alone is no hit; they count toward the mention limit with the people and roles", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (const [i, text] of ["is anyone @here up for ranked?", "@everyone look at this", "@here @everyone"].entries()) {
+      assert.deepEqual([text, deletedIds(await message(rig, text, { user: newAccount(400 + i, `E${i}`), channel: A })).length], [text, 0]);
+    }
+    assert.deepEqual(cases(rig), []);
+    const people = `<@${ADA.id}> <@${BO.id}> <@${CY.id}> <@300000000000000004> <@300000000000000005>`;
+    const run = await message(rig, `${people} @here come`, { user: newAccount(450, "Fay"), channel: B });
+    assert.equal(deletedIds(run).length, 1, "six mentions with @here are over the limit of five");
+    assert.match(notes(run)[0] ?? "", /It mentions too many people\./);
+  } finally { rig.close(); }
+});
 // END

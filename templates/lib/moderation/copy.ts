@@ -43,13 +43,12 @@ export const REASONS: Readonly<Record<string, string>> = {
   newlinks: "New accounts can't post links yet.",
   words: "It has a word that isn't allowed here.",
   mentions: "It mentions too many people.",
-  everyone: "It uses @everyone or @here.",
   flood: "You sent too many messages too fast.",
   repeats: "You sent the same message again and again.",
   caps: "It's mostly capital letters.",
 };
-export const reasonFor = (rule: { id: string; kind: string; name: string }, found?: string) =>
-  rule.kind === "ai" ? `It breaks the rule **${rule.name}**.` : rule.id === "mentions" && found?.startsWith("@") ? REASONS.everyone! : REASONS[rule.id] ?? `It breaks the rule **${rule.name}**.`;
+export const reasonFor = (rule: { id: string; kind: string; name: string }) =>
+  rule.kind === "ai" ? `It breaks the rule **${rule.name}**.` : REASONS[rule.id] ?? `It breaks the rule **${rule.name}**.`;
 
 /** The first time is forgiven: next time is a strike. In the gentle start the AI's removals are warnings for a few days, so it doesn't say that. */
 export const WARNING_ONLY = "This time it's only a warning. Next time it's a strike.";

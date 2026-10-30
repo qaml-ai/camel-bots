@@ -141,7 +141,7 @@ export function blockedWords(settings: Pick<ModSettings, "blockedWords" | "allow
   return [...BLOCKED_WORDS, ...listOf(settings.blockedWords)].filter(word => !allowed.has(fold(word)));
 }
 
-/** People and roles mentioned (each once), and @everyone or @here. */
+/** People and roles mentioned (each once), and @everyone or @here: they count toward the limit, and never make a hit alone ("anyone @here for ranked?"). */
 export function countMentions(text: string): number {
   const named = new Set([...text.matchAll(/<@[!&]?(\d{17,20})>/g)].map(match => match[0].replace("!", "")));
   return named.size + (text.match(/@(everyone|here)\b/g) ?? []).length;
@@ -195,8 +195,8 @@ export function runCheck(id: string, facts: Facts, settings: ModSettings): Found
     case "newlinks": return facts.brandNew ? hit(linksIn(text)[0]?.host ?? findInvite(text, []) ?? null) : null;
     case "words": return hit(findWord(text, blockedWords(settings)));
     case "mentions": {
-      const count = countMentions(text), everyone = /@(everyone|here)\b/.exec(text)?.[0];
-      return count > settings.mentionLimit ? { found: `${count}` } : everyone ? { found: everyone } : null;
+      const count = countMentions(text);
+      return count > settings.mentionLimit ? { found: `${count}` } : null;
     }
     case "flood": return facts.recent > settings.floodLimit ? { found: `${facts.recent}` } : null;
     case "repeats": return facts.same >= settings.repeatLimit ? { found: `${facts.same}` } : null;

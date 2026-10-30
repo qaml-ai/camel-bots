@@ -126,8 +126,8 @@ test("7, 8, 9, 11a: brand-new accounts' links; blocked words (and Words never bl
     const mentions = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> <@300000000000000007> hi`, { user: CY, channel: A });
     assert.equal(deletedIds(mentions).length, 1);
     assert.match(notes(mentions)[0]!, /It mentions too many people\. This time it's only a warning/);
-    const everyone = await message(rig, "@everyone look", { user: newAccount(400, "Dee"), channel: B });
-    assert.equal(deletedIds(everyone).length, 1, "@everyone alone counts");
+    const everyone = await message(rig, `<@${IDS.ada}> <@${IDS.bo}> <@300000000000000004> <@300000000000000005> <@300000000000000006> @everyone look`, { user: newAccount(400, "Dee"), channel: B });
+    assert.equal(deletedIds(everyone).length, 1, "@everyone counts toward the limit");
 
     asked.length = 0;
     const kys = await message(rig, "kys", { user: newAccount(500, "Eve"), channel: C });
