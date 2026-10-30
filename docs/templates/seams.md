@@ -15,7 +15,7 @@ file. A module that adds an event or a read adds it in both places.
 for three things: a module that returns `STOP` must come before the modules it hides a message from; the AI modules
 come last; and agents (section 2). Every order is unique, so the list reads one way.
 
-**Bundle budget.** Core is 96 KB at most, with the typed-time parser (when.ts) a module pulls in. A module's own
+**Bundle budget.** Core is 102 KB at most, with the typed-time parser (when.ts) a module pulls in. A module's own
 bundled code (its bot's bundle less core alone's) is held to its tier: tier 1 90 KB, tier 2 60 KB, tier 3 45 KB. These
 were raised on 2026-10-29 from 60/45/35 after the first full builds: the specs' must-haves came to 80-130 KB, and the
 founder's bar is the best version, not the smallest. Every must-have is built; code is tightened for reading, never

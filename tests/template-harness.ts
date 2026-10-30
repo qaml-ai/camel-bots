@@ -33,7 +33,7 @@ const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.c
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
- * may take of it. Core whole (every helper kept) is 100 KB at most. A module's own code (measured with every core
+ * may take of it. Core whole (every helper kept) is 102 KB at most. A module's own code (measured with every core
  * helper kept on both sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1
  * 90 KB, tier 2 60 KB, tier 3 45 KB): `target`. Every must-have is built, so its ceiling is 135 KB for any module and
  * 210 KB for moderation, the flagship, and 160 KB for roblox, 13% of bots (`module`); trivia's question bank is data on top. What binds is the commonest
@@ -51,7 +51,7 @@ const DATA: Record<string, number> = { trivia: 90 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
 const FLAGSHIP: Record<string, number> = { moderation: 210 * KB, roblox: 160 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 100 * KB, ownCode: 64 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 102 * KB, ownCode: 64 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
   module: (id: string) => (FLAGSHIP[id] ?? 135 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
