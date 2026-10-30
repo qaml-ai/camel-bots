@@ -28,3 +28,5 @@
 24. Core: `core.later(kind, key, act)` to retry a Discord act from a timer (welcome's `orLater`); `core.queue.add` with a
     not-before time. Harness: refuse only the Nth call. (welcome)
 25. Core: a way to give a `core.cooldown` back when the act it guarded failed (voice's join and greeting). (voice)
+26. Reply to a message from a timer (`send` with a reply target); a bulk kv delete or a cursor for `list`; a harness
+    `ctx.fetch` stub. (helpdesk)

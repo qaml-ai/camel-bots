@@ -83,7 +83,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | moderation + logs | a4c9bade3a9446dca (was a4ba5b4583cd5eb8c, adb149df2276f4729, ae7ddddc2d917711d) | 213,905 B of 215,040; logs 15.2 KB | 33 + 33 + 19 + 16, logs 11 | **Shipped: merged** (f0708f74), tests pass on the templates branch. Rules import cut; punycode not decoded | In PR 1 |
 | tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
 | character | ab4c8e20719f9ec04 (was aa832c317a0217d4c and four before) | 104 KB | 19 + 23 + 26 + 14 + 32 + 38 | Final review's fixes done; merged (925f6ce9), `crisis_owed` moved into the create (4a4c9879). Tests on the templates branch running | In PR 1 once they pass |
-| helpdesk | a13ce09170ecfc61e, fixes on a new branch | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 running** (Sonnet, from the WIP) | Critic r2 |
+| helpdesk | ace11d3f6c9cd53d2 (was a13ce09170ecfc61e) | 114 KB | 21 + 44 | r1 fixed, every item (1f2eeaeb); a busy AI never guesses. The danger check doesn't run with the AI down. **Critic r2 running** (Opus) | Ship, or fix r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | Ship review's fixes done (P2, P3, P5 pass); merged (1eec4c37). Tests on the templates branch running | In PR 1 once they pass |
@@ -112,8 +112,8 @@ These are in the briefs.
 - Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (18 mentions; moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
-- Later: one shared crisis-word list in core, not a copy in the character and voice (core has about 1.8 KB of its
-  budget left now).
+- Later: one shared crisis-word list, not a copy in the character, voice and maybe the help desk. Core has about
+  1.7 KB of its budget left, so it needs a bigger core budget or a small shared module.
 - Builder eval tasks for every template, then one eval session (and stop it after).
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
