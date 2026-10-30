@@ -85,6 +85,8 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 // → { results: [{ answers: { … as above } }, { error: { message: "…" } }] }
 ```
 
+- A moderation bot is `ctx.decide` on each message with one `noul` question per rule (toxic, spam, scam links) and
+  `messages: true` in its manifest: delete above a threshold, and post to a mod-log channel for the middle.
 - A moderation bot starts from the `moderation` template (`use_template`), and changes its rules to fit.
 - Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
   (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.

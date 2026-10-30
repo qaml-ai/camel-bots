@@ -398,6 +398,14 @@ test("the templates guide is the module contract for changing a composed bot; of
   assert.match(readGuide("module"), /`use_template`/);
   assert.match(readGuide("ai"), /the `moderation` template \(`use_template`\)/);
   // The ai guide keeps what ctx.decide needs without its example bot (now examples/decide-moderation): the shapes, its kinds.
+  // And how a moderation bot is made, with templates on or off: the template line is the only one off takes away.
+  const moderation = /A moderation bot is `ctx\.decide` on each message with one `noul` question per rule \(toxic, spam, scam links\) and `messages: true` in its manifest: delete above a threshold, and post to a mod-log channel for the middle\./;
+  for (const who of ["builder", "worker"] as const) {
+    assert.match(readGuide("ai", who, true).replace(/\s+/g, " "), moderation, `${who}, templates on`);
+    assert.match(readGuide("ai", who, false).replace(/\s+/g, " "), moderation, `${who}, templates off`);
+    assert.match(readGuide("ai", who, true), /A moderation bot starts from the `moderation` template \(`use_template`\)/, who);
+    assert.doesNotMatch(readGuide("ai", who, false), /moderation` template|use_template/, who);
+  }
   const ai = readGuide("ai", "builder", false).replace(/\s+/g, " ");
   assert.doesNotMatch(ai, /deleteMessage/);
   for (const said of [/ctx\.decide\(\{ state: "text or JSON", questions: \{/, /type: "noul"/, /type: "choice"/, /type: "score"/, /ctx\.decide\(\{ items: \[/, /Thresholds \(delete above 0\.9, flag 0\.5 to 0\.9\)/]) assert.match(ai, said);
