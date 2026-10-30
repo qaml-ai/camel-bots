@@ -108,8 +108,9 @@ export function announcement(g: Giveaway, s: GiveawaySettings, news: readonly Wi
     return card({ color: COLORS.good, text: [why, late], footer });
   }
   const prize = prizeLine(g, s, tickets);
+  // A redraw names whom it replaced once.
   const opening = redraw
-    ? [TEXT.redrawn(mentions, prizeOf(g), redraw.olds), redraw.why === "reroll" ? TEXT.staffDrew : TEXT.didntClaim(redraw.olds)].join(" ")
+    ? redraw.why === "reroll" ? `${TEXT.redrawn(mentions, prizeOf(g), redraw.olds)} ${TEXT.staffDrew}` : TEXT.redrawnLate(mentions, prizeOf(g), redraw.olds)
     : fillTemplate(s.message, { winners: joinList(mentions), prize: prizeOf(g), host: escapeMarkdown(g.host_name) });
   const fewer = !redraw && count.have < g.winners ? (count.stopped ? TEXT.fewerStopped : TEXT.fewer)(count.have, g.winners) : "";
   return card({ color: COLORS.good, text: [opening, fewer, prize.text, late], rows: [prize.row], footer });

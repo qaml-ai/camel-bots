@@ -234,6 +234,36 @@ test("N8 the daily sweep keeps a server's newest giveaway with its winners, and 
   } finally { rig.close(); }
 });
 
+test("N10 a redraw's announcement names the winner it replaced once, whether staff rerolled or the prize went unclaimed", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { claimTime: 3_600_000 });
+    const { post } = await start(rig, { duration: "1d" });
+    for (const user of [bo, cy]) ok(await rig.click("giveaways:join:1", { messageId: post, user }));
+    // A third entrant (Di), so there are people left to draw twice.
+    rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, 1, '300000000000000099', 'Di', 1, ?)", IDS.guildA, Date.now() - 3_600_000);
+    rig.exec("update giveaways_giveaways set entries = 3, tickets = 3");
+    await rig.command("giveaway end");
+    const names = new Map([[bo.id, "Bo"], [cy.id, "Cy"], ["300000000000000099", "Di"]]);
+    const first = names.get(winners(rig)[0]!.user_id)!;
+    const countNames = (text: string) => text.match(/\b(Bo|Cy|Di)\b/g)?.length ?? 0;
+
+    // The prize goes unclaimed: the claim timer draws someone else.
+    const redone = await fireUntil(rig, () => Number(giveaway(rig).redraws) === 1);
+    const unclaimed = textOf(redone.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general).map(send => send.message));
+    assert.match(unclaimed, new RegExp(`^🎉 Congratulations <@\\d+>! You won \\*\\*Nitro\\*\\* in place of ${first}, who didn't claim it in time\\.$`, "m"));
+    assert.equal(countNames(unclaimed), 1, unclaimed);
+
+    // Staff reroll the new winner: one "in place of", then "Staff drew a new winner."
+    const second = winners(rig).find(w => w.round === 2)!.user_id;
+    const rerolled = await rig.command("giveaway reroll", { member: second });
+    ok(rerolled);
+    const staff = sentText(rerolled);
+    assert.match(staff, new RegExp(`^🎉 Congratulations <@\\d+>! You won \\*\\*Nitro\\*\\* in place of ${names.get(second)}\\. Staff drew a new winner\\.$`, "m"));
+    assert.equal(countNames(staff), 1, staff);
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";

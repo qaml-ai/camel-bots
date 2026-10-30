@@ -682,7 +682,7 @@ test("a claim window: Claim, the host told, a third person refused; the claim ti
     assert.equal(winners(rig).find(w => w.user_id === IDS.bo)!.status, "claimed");
     const round2 = winners(rig).filter(w => w.round === 2 && w.status === "won");
     assert.equal(round2.length, 1);
-    assert.match(sentText(expiry), new RegExp(`🎉 Congratulations <@${round2[0]!.user_id}>! You won \\*\\*Nitro\\*\\* in place of Cy\\. Cy didn't claim it in time\\.`));
+    assert.match(sentText(expiry), new RegExp(`🎉 Congratulations <@${round2[0]!.user_id}>! You won \\*\\*Nitro\\*\\* in place of Cy, who didn't claim it in time\\.`));
     assert.match(said(await rig.click("giveaways:claim:1", { user: cy })), /^The time to claim this ran out\.$/m);
 
     // Three unclaimed redraws later: nobody claimed, said in the log, and no claim timer is left.

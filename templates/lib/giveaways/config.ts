@@ -156,7 +156,7 @@ export const TEXT = {
   noWinnerStopped: (prize: string) => `The draw for **${prize}** stopped before it found a winner. Staff can draw again.`,
   redrawn: (mentions: string[], prize: string, olds: string[]) => `🎉 Congratulations ${joinList(mentions)}! You won **${prize}** in place of ${joinList(olds)}.`,
   staffDrew: "Staff drew a new winner.",
-  didntClaim: (olds: string[]) => `${joinList(olds)} didn't claim it in time.`,
+  redrawnLate: (mentions: string[], prize: string, olds: string[]) => `🎉 Congratulations ${joinList(mentions)}! You won **${prize}** in place of ${joinList(olds)}, who didn't claim it in time.`,
 
   // the DM to winners (GIVEAWAYS_DM)
   dmWon: (prize: string, server: string) => `🎉 You won **${prize}** in **${server}**!`,
