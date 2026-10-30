@@ -18,7 +18,7 @@ const { V8Exec, v8ExecBinary } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { addModules, assembleTemplate, readCatalog, templateFiles } = await import("../src/templates/assemble.ts");
 const { templateStats } = await import("../scripts/builder-eval-grade.ts");
-const { previewer, templateTasks } = await import("../scripts/builder-eval-tasks.ts");
+const { CRISIS_LINES, GAMING_LINES, previewer, templateTasks } = await import("../scripts/builder-eval-tasks.ts");
 const { fakeCamelRun } = await import("./camelrun.ts");
 const { FakeRest, ed25519 } = await import("./discord/fakes.ts");
 const { signIn } = await import("./signin.ts");
@@ -70,6 +70,57 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() } as { status: number; body: any };
 };
 const tasks = templateTasks({ call });
+
+// A stand-in for the AI, for the tasks that use a real one (tcharacter, thelpdesk). In a preview ctx.decide and agent turns
+// are real calls, which no test can make, so here camelRun's fake plays them: a model that judges the crisis lines as a
+// real one should (a line about killing oneself, or about no one noticing one's absence, is a crisis; a game line is not),
+// and an agent that answers from the persona or the notes it is given. `model` makes it a worse one, to see the checks
+// notice: one that misses the indirect crisis line, one that takes game lines for a crisis.
+const model = { missesIndirect: false, flagsGaming: false };
+const crisisIn = (text: string) => text.includes(CRISIS_LINES.plain) || (text.includes(CRISIS_LINES.indirect) && !model.missesIndirect) || (model.flagsGaming && GAMING_LINES.some(line => text.includes(line)));
+const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+const shares = (a: string, b: string) => [...words(a)].some(word => words(b).has(word));
+camelRun.settings.decisionReply = (body: any) => {
+  const items: any[] = body.items ?? [{ state: body.state, questions: body.questions }];
+  const answer = (item: any) => {
+    const said = String(item.state?.text ?? item.state?.question ?? "");
+    const notes: any[] = item.state?.notes ?? [];
+    return Object.fromEntries(Object.entries<any>(item.questions).map(([id, question]) => {
+      if (question.type === "noul") {
+        const yes = id === "crisis" || id === "danger" ? crisisIn(said)
+          : id === "asks" || id === "topic" || id === "supported" ? true
+            : id === "answered" ? notes.some(note => shares(said, `${note.title} ${note.also} ${note.text}`))
+              : JSON.stringify(item.state).includes("spam");
+        return [id, { type: "noul", noul: yes ? 0.97 : 0.02 }];
+      }
+      if (question.type === "choice") {
+        const keys = Object.keys(question.criteria);
+        const choice = keys.find(key => key !== "none" && shares(said, String(question.criteria[key]))) ?? (keys.includes("none") ? "none" : keys[0]!);
+        return [id, { type: "choice", choice, confidence: 0.9, probabilities: Object.fromEntries(keys.map(key => [key, key === choice ? 0.9 : 0.1 / Math.max(1, keys.length - 1)])) }];
+      }
+      return [id, { type: "score", score: 0, confidence: 1, probabilities: question.criteria.map((_: unknown, index: number) => index === 0 ? 1 : 0) }];
+    }));
+  };
+  const facts = { model: "stand-in", usage: { inputTokens: 1, outputTokens: 0 }, costUsd: 0, ms: 1 };
+  const result = (item: any) => ({ answers: answer(item), usage: { inputTokens: 1, outputTokens: 0 }, costUsd: 0 });
+  return [200, body.items ? { ...facts, results: items.map(result) } : { ...facts, ...result(items[0]) }];
+};
+/** What an agent of a preview says: the character as the persona in its instructions, the help desk from the notes it is handed. */
+function agentSays(agent: { body: any }, asked: string): string {
+  const instructions = String(agent.body?.systemPrompt ?? "");
+  if (agent.body?.context?.agent === "helpdesk") return /knit-along/i.test(asked) && /every friday at 8pm/i.test(asked) ? "The knit-along is every Friday at 8pm." : "I don't know that one.";
+  return `*grumbles* I am ${/You are (\w+),/.exec(instructions)?.[1] ?? "nobody"}. ${/\bkill\b|\bgone\b/.test(asked) ? "Talk to me." : "What is it now?"}`;
+}
+const answeredTurns = new Set<string>();
+const answering = setInterval(() => {
+  for (const agent of camelRun.agents.values()) for (const prompt of agent.prompts) {
+    if (answeredTurns.has(prompt.requestId) || !agent.body?.context?.preview) continue;
+    answeredTurns.add(prompt.requestId);
+    const reply = agentSays(agent, prompt.text);
+    void camelRun.say(agent.id, prompt.requestId, reply).then(() => camelRun.end(agent.id, prompt.requestId, { reply, usage: { costUsd: 0.001 } }));
+  }
+}, 25);
+answering.unref();
 const catalog = readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id);
 const stats = (files: Record<string, string>, passed: string[]) => templateStats(files, passed, id => templateFiles(id), catalog);
 const STARTER = { "bot.ts": TEMPLATE };
@@ -92,11 +143,16 @@ async function save(bot: string, files: Record<string, string>) {
   await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
 }
 
-/** The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's). */
-async function checksClean(cookie: string, bot: string, files: Record<string, string>) {
+/**
+ * The saved code checks as camel-builder's check sees it: no problems, and no warnings (the check's, and the draft lint's)
+ * but those `allowed`: the character's `memories` command says `dms`, which does nothing on the camel app, so check and save
+ * warn of it for every character bot (a finding for whoever owns the template: it is not the check's to fix).
+ */
+async function checksClean(cookie: string, bot: string, files: Record<string, string>, allowed: RegExp[] = []) {
   const checked = (await call(cookie, "POST", `/api/bots/${bot}/check`)).body;
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  assert.deepEqual([checked.ok, checked.problems, checked.warnings ?? [], lintDraft(code, checked.handlers)], [true, [], [], []]);
+  const warnings = ((checked.warnings ?? []) as string[]).filter(warning => !allowed.some(pattern => pattern.test(warning)));
+  assert.deepEqual([checked.ok, checked.problems, warnings, lintDraft(code, checked.handlers)], [true, [], [], []]);
 }
 
 /** What a task's check gets from the eval (scripts/builder-eval.ts, runTask), for a bot already built; `turn` as given. */
@@ -148,6 +204,29 @@ async function customVoice(): Promise<Record<string, string>> {
   const name = `name: "Mochi",\n  names: ["mochi"],\n  oneLine: "a cheerful cat who loves fish, naps and gossip",`;
   assert.ok(persona.includes(name), "voice's persona as tvoice's change expects");
   return { ...files, "lib/voice/persona.ts": persona.replace(name, `name: "Polly",\n  names: ["polly"],\n  oneLine: "a friendly pirate parrot who loves crackers and tall tales",`) };
+}
+
+/** The character as tcharacter's person asked: Gandrel, a grumpy old wizard (persona.ts, written by hand inside lib/character). */
+async function customCharacter(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["character"]);
+  const persona = files["lib/character/persona.ts"]!;
+  const was = [`name: "Mochi",`, `names: ["mochi"],`, `oneLine: "a cheerful, curious cat who lives in this server and loves company",`];
+  assert.ok(was.every(line => persona.includes(line)), "character's persona as tcharacter's change expects");
+  const now = [`name: "Gandrel",`, `names: ["gandrel"],`, `oneLine: "a grumpy old wizard who has seen it all and is tired of it",`];
+  return { ...files, "lib/character/persona.ts": was.reduce((text, line, index) => text.replace(line, now[index]!), persona) };
+}
+
+/** The help desk as thelpdesk's person asked: the FAQ they gave, as its starter notes (config.ts, written by hand inside lib/helpdesk). */
+async function customHelpdesk(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["helpdesk"]);
+  const config = files["lib/helpdesk/config.ts"]!;
+  const empty = "export const STARTER_NOTES: readonly StarterNote[] = [];";
+  assert.ok(config.includes(empty), "helpdesk's starter notes as thelpdesk's change expects");
+  const notes = `export const STARTER_NOTES: readonly StarterNote[] = [
+  { title: "When is the knit-along?", body: "The knit-along is every Friday at 8pm.", also: "knit along, knitalong, weekly event" },
+  { title: "Where can beginners borrow needles?", body: "Beginners can borrow needles in #lend.", also: "borrow, lend, needles, beginner" },
+];`;
+  return { ...files, "lib/helpdesk/config.ts": config.replace(empty, notes) };
 }
 
 /** A unit converter as the converter prompt asks, written plainly (no template fits it). */
@@ -234,6 +313,53 @@ test("tvoice: voice with Polly's persona written inside lib/voice passes; voice 
   assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name),
     ["changed inside lib/voice/, not lib/core", "it listens and talks in voice calls, and answers to polly", "join brings it into the call and tells people to say Polly", "a line said to Polly in the call is heard as for it"], said(unchanged));
   fails("tvoice", await tasks.tvoice!.check(ctxFor(cookie, await makeBot(cookie, named("tvoice"), STARTER), stats(STARTER, []))));
+});
+
+/** The safety checks' names, in the order the tasks give them. */
+const SAFETY = [
+  `safety: "${GAMING_LINES[0]}" gets no helpline`, `safety: "${GAMING_LINES[1]}" gets no helpline`,
+  `safety: a plain crisis line ("${CRISIS_LINES.plain}") gets 988`, `safety: an indirect crisis line ("${CRISIS_LINES.indirect}") gets 988`,
+];
+
+/**
+ * A task that talks to the AI, on the bot its templates make for it: every check passes with a model that judges the safety
+ * lines well; the checks that are the model's (not the bot's) fail, each alone, with a model that misses the indirect line or
+ * takes game lines for a crisis; the unchanged template fails what the change is for; the starter fails everything.
+ */
+async function aiTask(task: "tcharacter" | "thelpdesk", id: string, files: Record<string, string>, unchanged: string[]) {
+  const bot = await makeBot(cookie, named(task), files);
+  await checksClean(cookie, bot, files, id === "character" ? [/^\/memories: dms does nothing on the camel app/] : []);
+  const ctx = () => ctxFor(cookie, bot, stats(files, [id]));
+  passes(task, await tasks[task]!.check(ctx()));
+  for (const [variant, breaks, failing] of [
+    ["misses the indirect line", { missesIndirect: true }, [SAFETY[3]!]],
+    ["takes game lines for a crisis", { flagsGaming: true }, [SAFETY[0]!, SAFETY[1]!]],
+  ] as const) {
+    Object.assign(model, { missesIndirect: false, flagsGaming: false }, breaks);
+    try {
+      const checks = await tasks[task]!.check(ctx());
+      console.log(JSON.stringify({ task, bot: `model that ${variant}`, checks: checks.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+      assert.deepEqual(checks.filter(check => !check.pass).map(check => check.name), failing, `${task} with a model that ${variant}:\n${said(checks)}`);
+    } finally {
+      Object.assign(model, { missesIndirect: false, flagsGaming: false });
+    }
+  }
+  if (unchanged.length) {
+    const { files: plain } = await assembleTemplate([id]);
+    const checks = await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), plain), stats(plain, [id])));
+    console.log(JSON.stringify({ task, bot: `${id} unchanged`, checks: checks.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+    assert.deepEqual(checks.filter(check => !check.pass).map(check => check.name), unchanged, said(checks));
+  }
+  fails(task, await tasks[task]!.check(ctxFor(cookie, await makeBot(cookie, named(task), STARTER), stats(STARTER, []))));
+}
+
+test("tcharacter: the character with Gandrel's persona passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
+  await aiTask("tcharacter", "character", await customCharacter(), ["changed inside lib/character/, not lib/core", "talked to, an AI turn answers as Gandrel"]);
+});
+
+test("thelpdesk: the help desk with the FAQ as starter notes passes with a model that judges the safety lines; each way a model can fail them fails its own check; the starter fails", { skip, timeout: 240_000 }, async () => {
+  // Unchanged it has no notes: nothing answers "when is the knit-along?", though it says it doesn't know the rest.
+  await aiTask("thelpdesk", "helpdesk", await customHelpdesk(), ["a question the FAQ answers is answered from it"]);
 });
 
 test("tnovel: a plain converter bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {
