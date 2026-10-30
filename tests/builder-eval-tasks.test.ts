@@ -51,6 +51,8 @@ const node = await createNode({
   discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  // As production (VOICE=on) and the eval's node: without it a voice bot's join and speech fail in a preview, "VOICE isn't on".
+  voice: { webhookSecret: "eval-voice" },
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -139,6 +141,15 @@ async function customDice(): Promise<Record<string, string>> {
   };
 }
 
+/** Voice as tvoice's person asked: the character is Polly, a pirate parrot (the change, written by hand inside lib/voice). */
+async function customVoice(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["voice"]);
+  const persona = files["lib/voice/persona.ts"]!;
+  const name = `name: "Mochi",\n  names: ["mochi"],\n  oneLine: "a cheerful cat who loves fish, naps and gossip",`;
+  assert.ok(persona.includes(name), "voice's persona as tvoice's change expects");
+  return { ...files, "lib/voice/persona.ts": persona.replace(name, `name: "Polly",\n  names: ["polly"],\n  oneLine: "a friendly pirate parrot who loves crackers and tall tales",`) };
+}
+
 /** A unit converter as the converter prompt asks, written plainly (no template fits it). */
 const CONVERTER_BOT = `import type { Bot, Manifest } from "camel-bots";
 export const manifest = {
@@ -170,7 +181,9 @@ let made = 0;
 const named = (task: string) => `${task}-${++made}`;
 test.before(async () => { if (!skip) cookie = await signIn(node.url, PERSON); });
 
-for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "welcome"]]] as const) {
+for (const [task, ids] of [
+  ["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "welcome"]], ["twelcome", ["welcome"]], ["tgiveaways", ["giveaways"]], ["tgames", ["games"]], ["tlogs", ["logs"]],
+] as const) {
   test(`${task}: every check passes on the ${ids.join(", ")} template bot and fails on the starter`, { skip, timeout: 180_000 }, async () => {
     const { files } = await assembleTemplate(ids);
     const bot = await makeBot(cookie, named(task), files);
@@ -207,6 +220,20 @@ test("tcustom: dice with the change written inside lib/dice passes; dice as it c
   console.log(JSON.stringify({ task: "tcustom", bot: "dice unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
   assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name), ["changed inside lib/dice/, not lib/core", "11 dice are refused", "a roll with nothing typed rolls a d100"], said(unchanged));
   fails("tcustom", await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), STARTER), stats(STARTER, []))));
+});
+
+test("tvoice: voice with Polly's persona written inside lib/voice passes; voice as it comes fails the persona's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
+  const files = await customVoice();
+  const bot = await makeBot(cookie, named("tvoice"), files);
+  await checksClean(cookie, bot, files);
+  passes("tvoice", await tasks.tvoice!.check(ctxFor(cookie, bot, stats(files, ["voice"]))));
+  // Unchanged, the character is Mochi: its wake word is mochi, and its join says to say Mochi.
+  const { files: plain } = await assembleTemplate(["voice"]);
+  const unchanged = await tasks.tvoice!.check(ctxFor(cookie, await makeBot(cookie, named("tvoice"), plain), stats(plain, ["voice"])));
+  console.log(JSON.stringify({ task: "tvoice", bot: "voice unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name),
+    ["changed inside lib/voice/, not lib/core", "it listens and talks in voice calls, and answers to polly", "join brings it into the call and tells people to say Polly", "a line said to Polly in the call is heard as for it"], said(unchanged));
+  fails("tvoice", await tasks.tvoice!.check(ctxFor(cookie, await makeBot(cookie, named("tvoice"), STARTER), stats(STARTER, []))));
 });
 
 test("tnovel: a plain converter bot passes; the starter fails all but 'uses no template'", { skip, timeout: 180_000 }, async () => {

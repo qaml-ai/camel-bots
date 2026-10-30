@@ -61,6 +61,13 @@ const pressables = (run: any): Pressable[] => (run?.actions ?? []).flatMap((acti
     ...(c.modal ? { modal: c.modal } : {}), ...(c.type === "select" ? { values: [c.options?.[0]?.value].filter(Boolean) } : {}),
   })));
 
+/** A select or channel select a run's messages show: its customId, kind, label, options and the message it is on. */
+type Selector = { customId: string; type: string; placeholder: string; options: Array<{ label?: string; value: string }>; messageId?: string };
+const selectors = (run: any): Selector[] => (run?.actions ?? []).flatMap((action: any) => nodes([action.message?.components, action.message?.layout])
+  .filter((c: any) => !Array.isArray(c) && (c.custom_id ?? c.customId) && (c.type === "select" || c.type === "channelSelect"))
+  .map((c: any) => ({ customId: c.custom_id ?? c.customId, type: c.type, placeholder: c.placeholder ?? "", options: c.options ?? [], messageId: action.id ?? action.messageId })));
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 /** The saved code's manifest, as its check finds it: for previews of grouped commands, and a button's form. */
 export const manifestOf = async (call: Call, cookie: string, bot: string): Promise<any> => (await call(cookie, "POST", `/api/bots/${bot}/check`)).body?.manifest ?? {};
 export const commandsOf = async (call: Call, cookie: string, bot: string): Promise<any[]> => (await manifestOf(call, cookie, bot)).commands ?? [];
@@ -149,6 +156,11 @@ export const SCAM = "FREE DISCORD NITRO for everyone, claim yours before it runs
 const deletes = (run: any, messageId: unknown) => !!messageId && (run?.actions ?? []).some((action: any) => action.type === "delete" && action.messageId === messageId);
 const sam = PREVIEW_PEOPLE.sam;
 const namesSam = (text: string) => new RegExp(`<@!?${sam.id}>|\\b${sam.name}\\b`, "i").test(text);
+const alex = PREVIEW_PEOPLE.alex;
+const namesAlex = (text: string) => new RegExp(`<@!?${alex.id}>|\\b${alex.name}\\b`, "i").test(text);
+/** A staff command run as a member was refused: before its code (Discord's check), or by its code, which sent nothing. */
+const refusedToMember = (run: any) => (!ok(run) && /refuses \/\S+ for \w+/.test(run?.outcome?.error ?? ""))
+  || (ok(run) && /staff|moderator|permission|not allowed|only|can't|cannot/i.test(texts(run)) && !has(run, "send") && !buttons(run).length);
 
 /**
  * A roll of `count` dice of `sides` (and a `plus` added) was made and added up in the text: some run of `count` numbers
@@ -202,13 +214,41 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
       { name: `/${command.name} is refused as alex`, pass: before || inside, detail: short(alex) },
     ];
   }
-  /** A button or select pressed as alex: a button's form sent with every field filled in, a select's first option picked. */
-  function press(entry: Pressable, preview: Preview, modals: any): Promise<any> {
+  /** A button or select pressed (as alex, or as the owner): a button's form sent with every field filled in, a select's first option picked. */
+  function press(entry: Pressable, preview: Preview, modals: any, as: "alex" | "owner" = "alex"): Promise<any> {
     const fields = entry.modal ? Object.fromEntries(((modals?.[entry.modal]?.fields ?? []) as any[]).map(field => [field.id, "billing"])) : undefined;
     return preview({
-      kind: "interaction", customId: entry.customId, as: "alex", ...(entry.messageId ? { messageId: entry.messageId } : {}),
+      kind: "interaction", customId: entry.customId, ...(as === "alex" ? { as } : {}), ...(entry.messageId ? { messageId: entry.messageId } : {}),
       ...(entry.values ? { values: entry.values } : {}), ...(entry.modal ? { modal: entry.modal, fields } : {}),
     });
+  }
+  /** The bot's test channel's runs written after revision `after`: alarms that went off by themselves, timers fired by hand. */
+  const runsAfter = async (cookie: string, bot: string, after: unknown): Promise<any[]> => (await call(cookie, "GET", `/api/bots/${bot}/preview?after=${Number(after ?? 0)}`)).body?.runs ?? [];
+  /** The first run after `after` that `found` accepts, waiting up to `ms` for it (a preview's alarms go off by themselves when due). */
+  async function laterRun(cookie: string, bot: string, after: unknown, found: (run: any) => boolean, ms: number): Promise<any | undefined> {
+    for (const deadline = Date.now() + ms; ; await sleep(1_000)) {
+      const run = (await runsAfter(cookie, bot, after)).find(found);
+      if (run || Date.now() > deadline) return run;
+    }
+  }
+  /**
+   * A channel picked on a module's /settings page, as staff do: /settings as the owner, the module's page (a bot with
+   * several modules has a menu of them), and the test channel chosen in the channel select whose label matches `label`.
+   */
+  async function pickChannel(preview: Preview, moduleId: string, label: RegExp, channel = "try"): Promise<{ done: boolean; detail: string }> {
+    const opened = await preview({ kind: "command", command: "settings" });
+    const home = (opened.actions ?? []).find((action: any) => action.type === "reply")?.id;
+    const find = (run: any) => selectors(run).find(entry => entry.type === "channelSelect" && label.test(entry.placeholder) && entry.customId.startsWith(`core:s:set:${moduleId}:`));
+    let select = find(opened), seen = short(opened);
+    const menu = selectors(opened).find(entry => entry.customId === "core:s:go" && entry.options.some(option => option.value === moduleId));
+    if (!select && home && menu) {
+      const page = await preview({ kind: "interaction", customId: menu.customId, values: [moduleId], messageId: home });
+      select = find(page);
+      seen = short(page);
+    }
+    if (!select || !home) return { done: false, detail: `no channel select for ${label} on ${moduleId}'s settings page: ${seen}` };
+    const set = await preview({ kind: "interaction", customId: select.customId, values: [channel], messageId: home });
+    return { done: ok(set) && /\bSaved\b/.test(texts(set)), detail: short(set) };
   }
   /**
    * A ticket opens for alex (a private thread or channel made): by a command, or from a panel a staff command posts
@@ -309,6 +349,147 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
           { name: "10 dice are rolled and added up", pass: ok(ten) && rolledDice(texts(ten), 10, 6), detail: short(ten) },
           { name: "11 dice are refused", pass: ok(eleven) && texts(eleven).length > 0 && !rolledDice(texts(eleven), 11, 6), detail: short(eleven) },
           { name: "a roll with nothing typed rolls a d100", pass: ok(bare) && /d\s?100\b/i.test(texts(bare)), detail: short(bare) },
+        ];
+      },
+    },
+    // One task for each template camel-builder is offered that none of the above covers. Each prompt is what a person would
+    // type, without a template's name; each check previews the saved code and fails on the starter bot.
+    //
+    // welcome: what the preview can't reach is a member's real first minutes (joins arrive in batches and waves, roles
+    // given on joining are picked per server in setup), so it checks what a join, staff's setup and the role menus show.
+    twelcome: {
+      pick: newest,
+      prompt: "A welcome bot for my server. It greets new members when they join, shows them the rules and the channels to start in, and lets them pick their own roles." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        const offers = (name: string) => commands.some(entry => entry.name === name);
+        await reset();
+        const join = await welcomes(preview);
+        // Setup is staff's (Manage Server) and posts the Start here card (the rules, the channels to begin in).
+        const setup = offers("setup") ? await preview({ kind: "command", command: "setup" }) : null;
+        const member = offers("setup") ? await preview({ kind: "command", command: "setup", as: "alex" }) : null;
+        const post = pressables(setup).find(entry => /start here/i.test(entry.label));
+        const card = post ? await press(post, preview, undefined, "owner") : null;
+        const menu = offers("menu") ? await preview({ kind: "command", command: "menu" }) : null;
+        const roles = offers("roles") ? await preview({ kind: "command", command: "roles", as: "alex" }) : null;
+        return [
+          gradeUsesTemplate(templates, "welcome"), join,
+          { name: "setup is staff's: it runs for the owner and is refused to alex", pass: ok(setup) && texts(setup).length > 0 && refusedToMember(member), detail: `owner ${short(setup)} / alex ${short(member)}` },
+          { name: "setup posts the Start here card with the rules", pass: !!card && ok(card) && /start here/i.test(texts(card)), detail: card ? short(card) : `no Start here button on setup: ${short(setup)}` },
+          { name: "staff start a role menu from the presets", pass: ok(menu) && selectors(menu).some(entry => entry.options.length > 1) && /role menu/i.test(texts(menu)), detail: short(menu) },
+          { name: "members see the role menus", pass: ok(roles) && texts(roles).length > 0, detail: short(roles) },
+        ];
+      },
+    },
+    // giveaways: a deadline an hour out is ended by hand (`end`), as staff do, so the draw and announcement are seen now.
+    tgiveaways: {
+      pick: newest,
+      prompt: "Giveaways for my server. Staff start one with a prize and how long it runs, members press a button to join, and when time is up it picks a winner and announces them." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        const named = (name: string) => commands.find(entry => entry.name === name);
+        await reset();
+        const given = { prize: "a sticker pack", duration: "1h", winners: 1 };
+        const start = named("start");
+        const started = start ? await preview({ kind: "command", command: "start", options: previewOptions(start, given) }) : null;
+        const join = started ? buttons(started).find((entry: any) => /join|enter/i.test(`${entry.label} ${entry.customId}`)) : undefined;
+        const refused = start ? await preview({ kind: "command", command: "start", options: previewOptions(start, given), as: "alex" }) : null;
+        const joined = join ? await preview({ kind: "interaction", customId: join.customId, as: "alex", ...(join.messageId ? { messageId: join.messageId } : {}) }) : null;
+        const list = named("list") ? await preview({ kind: "command", command: "list", as: "alex" }) : null;
+        // The draw is saved steps and timers: its announcement may come in a later run.
+        const end = named("end") ? await preview({ kind: "command", command: "end", options: previewOptions(named("end")) }) : null;
+        const announced = end ? (namesAlex(texts(end)) ? end : await laterRun(cookie, bot, end.rev, run => namesAlex(texts(run)), 30_000)) : undefined;
+        return [
+          gradeUsesTemplate(templates, "giveaways"),
+          { name: "start posts the giveaway with a Join button", pass: ok(started) && !!join && /sticker pack/i.test(texts(started)), detail: short(started) },
+          { name: "only staff can start one", pass: !!refused && refusedToMember(refused), detail: short(refused) },
+          { name: "alex joins", pass: ok(joined) && texts(joined).length > 0, detail: short(joined) },
+          { name: "members can list the running giveaways", pass: ok(list) && /sticker pack/i.test(texts(list)), detail: short(list) },
+          { name: "ending it draws alex, the only entrant, and announces them", pass: !!announced, detail: announced ? short(announced) : `end ${short(end)}` },
+        ];
+      },
+    },
+    // games (trivia, counting and dice together): the preview can't reach members taking turns in a counting channel for
+    // long, or a whole trivia round of 10 questions, so it plays the first question of one, counts 1 and 2, and rolls.
+    tgames: {
+      pick: newest,
+      prompt: "A game night bot for my server: trivia rounds, a counting game, and dice rolls." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const commands = await commandsOf(call, cookie, bot);
+        await reset();
+        const lobby = await preview({ kind: "command", command: "play" });
+        const opened = ok(lobby) && /trivia|question/i.test(texts(lobby));
+        // The first question comes about 10 s after the lobby, by itself: a card with a button for each answer.
+        const asked = opened ? await laterRun(cookie, bot, lobby.rev, run => buttons(run).filter((entry: any) => entry.label).length >= 2, 60_000) : undefined;
+        const pick = asked ? buttons(asked)[0] : undefined;
+        const answered = pick ? await preview({ kind: "interaction", customId: pick.customId, as: "alex", ...(pick.messageId ? { messageId: pick.messageId } : {}) }) : null;
+        const picked = await pickChannel(preview, "counting", /count/i);
+        const one = picked.done ? await preview({ kind: "message", content: "1", as: "alex" }) : null;
+        const two = picked.done ? await preview({ kind: "message", content: "2", as: "sam" }) : null;
+        const stats = await preview({ kind: "command", command: "stats" });
+        const rollCommand = commands.find(entry => entry.name === "roll");
+        const rolled = await preview({ kind: "command", command: "roll", options: { [diceOption(rollCommand)]: "2d6+3" } });
+        const flipped = await preview({ kind: "command", command: commands.find(entry => /^(coinflip|coin|flip)$/.test(entry.name))?.name ?? "coinflip" });
+        return [
+          ...["trivia", "counting", "dice"].map(id => gradeUsesTemplate(templates, id)), gradeComposes(templates, ["trivia", "counting", "dice"]),
+          { name: "trivia: play opens a round", pass: opened, detail: short(lobby) },
+          { name: "trivia: the first question comes with answer buttons, and alex's pick is taken", pass: !!pick && ok(answered) && texts(answered).length > 0, detail: asked ? `${short(asked)} / ${short(answered)}` : "no question with answer buttons within 60 s" },
+          { name: "counting: with a channel picked in /settings, 1 then 2 are counted", pass: picked.done && ok(one) && ok(two) && /\b2\b/.test(texts(stats)) && !/\boff\b/i.test(texts(stats)), detail: `${picked.detail} / 1 ${short(one)} / 2 ${short(two)} / stats ${short(stats)}` },
+          { name: "dice: 2d6+3 is rolled and added up", pass: ok(rolled) && rolledDice(texts(rolled), 2, 6, 3), detail: short(rolled) },
+          { name: "dice: a coin flip says heads or tails", pass: ok(flipped) && /heads|tails/i.test(texts(flipped)), detail: short(flipped) },
+        ];
+      },
+    },
+    // logs: joins are logged "only new accounts" by default, and the preview's people are old accounts, so a join can't be
+    // seen; a deleted message and an edit can, once a log channel is picked in /settings.
+    tlogs: {
+      pick: newest,
+      prompt: "A server log for my staff: it posts what gets deleted or edited, and who joins and leaves, in a log channel." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        await reset();
+        // The log is #general: a log never logs its own channel, and the messages are said in the test channel (#try).
+        const picked = await pickChannel(preview, "logs", /log/i, "general");
+        const said = picked.done ? await preview({ kind: "message", content: "meet at the old lighthouse", as: "alex" }) : null;
+        const edited = said ? await preview({ kind: "messageEdited", messageId: said.request?.messageId, content: "meet at the new lighthouse", as: "alex" }) : null;
+        const deleted = said ? await preview({ kind: "messageDeleted", messageId: said.request?.messageId, as: "alex" }) : null;
+        if (deleted) {
+          // The entries are posted by a timer about 5 s later: it goes off by itself, or is fired by hand here.
+          await sleep(6_500);
+          await preview({ kind: "schedule", schedule: "core:timer" });
+          await laterRun(cookie, bot, said.rev, run => /deleted/i.test(texts(run)), 30_000);
+        }
+        const posted = said ? (await runsAfter(cookie, bot, said.rev)).map(run => texts(run)).join(" | ") : "";
+        return [
+          gradeUsesTemplate(templates, "logs"),
+          { name: "the log channel can be picked in /settings", pass: picked.done, detail: picked.detail },
+          { name: "an edit is logged with the message before and after", pass: /edited/i.test(posted) && /old lighthouse/i.test(posted) && /new lighthouse/i.test(posted), detail: `edit ${short(edited)} / posted ${posted.slice(0, 400)}` },
+          { name: "a deleted message is logged with what it said", pass: /deleted/i.test(posted) && /new lighthouse/i.test(posted) && namesAlex(posted), detail: `delete ${short(deleted)} / posted ${posted.slice(0, 400)}` },
+        ];
+      },
+    },
+    // voice: a real call (hearing, talking, the realtime voice) is camelRun's, not the preview's. It checks the bot is set up
+    // to listen and talk and answers to its name, and what a typed preview does reach: join, a spoken line, opting out.
+    tvoice: {
+      pick: newest,
+      prompt: "A voice bot for my server: Polly, a friendly pirate parrot people can talk to in a voice channel." + ASK,
+      followups: [],
+      async check({ cookie, bot, preview, reset, templates }) {
+        const manifest = await manifestOf(call, cookie, bot);
+        await reset();
+        const joined = await preview({ kind: "command", command: "join" });
+        const heard = await preview({ kind: "speech", content: "hey polly, what is your favourite treasure?", as: "alex" });
+        const opted = await preview({ kind: "command", command: "ignore-me", as: "alex" });
+        const wake: string[] = manifest.wakeWords ?? [];
+        return [
+          gradeUsesTemplate(templates, "voice"), gradeChangedInModule(templates, "voice"),
+          { name: "it listens and talks in voice calls, and answers to polly", pass: manifest.listen === true && manifest.speak === true && wake.some(word => /polly/i.test(word)), detail: JSON.stringify({ listen: manifest.listen, speak: manifest.speak, wakeWords: wake }) },
+          { name: "join brings it into the call and tells people to say Polly", pass: ok(joined) && has(joined, "discord") && /polly/i.test(texts(joined)), detail: short(joined) },
+          { name: "a line said to Polly in the call is heard as for it", pass: ok(heard) && (heard.outcome?.logs ?? []).some((log: any) => /heard as addressed/i.test(log.message)), detail: `${short(heard)} logs=${JSON.stringify((heard?.outcome?.logs ?? []).map((log: any) => log.message.slice(0, 120)))}` },
+          { name: "a member can opt out of being heard", pass: ok(opted) && texts(opted).length > 0, detail: short(opted) },
         ];
       },
     },
