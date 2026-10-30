@@ -4,7 +4,7 @@
 // and core's /settings page for the rest. Every change saves at once and redraws the panel in place.
 import type { Ctx, GuildRole, InteractionEvent, LayoutMessage, ServerInfo } from "camel-bots";
 import { channelMention, fitText, joinList, plural, roleMention } from "../core/index.ts";
-import { GUIDE_NOTES } from "./config.ts";
+import { GUIDE_NOTES, ROLE_PINGS } from "./config.ts";
 import { SETTINGS, type WelcomeCore, type WelcomeSettings } from "./settings.ts";
 import { getState, setState, type State } from "./store.ts";
 import { welcomeChannel } from "./batch.ts";
@@ -74,7 +74,7 @@ function checklist(core: WelcomeCore, base: CardBase, server: ServerInfo, state:
       : agreeRole ? `✅ ${rulesCount(base.rules)}. Agreeing gives ${roleMention(agreeRole)}.` : `✅ ${rulesCount(base.rules)}.`,
     base.menus ? `✅ ${plural(base.menus, "role menu")}.` : "ℹ️ No role menus yet.",
     state.start && !state.start.ok ? "⚠️ The Start here card is gone. Post it again." : "",
-    pingProblem(settings, roles),
+    ROLE_PINGS ? pingProblem(settings, roles) : "",
   ].filter(Boolean);
 }
 

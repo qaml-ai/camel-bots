@@ -4,7 +4,7 @@
 // nothing per message. README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
 import { defineModule, plural, privately, timestamp } from "../core/index.ts";
-import { COPY, PING_ROLE, REJOIN_MS, WELCOME_DM } from "./config.ts";
+import { COPY, REJOIN_MS, ROLE_PINGS, WELCOME_DM } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, allStates, getJoin, getState, listMenus, setState, sweepOld } from "./store.ts";
 import { flush, welcome } from "./batch.ts";
@@ -63,12 +63,12 @@ export default defineModule({
   // core.isStaff: the join log's Welcome them by name.
   staff: true,
   // members: joins and leaves (Discord's Server Members intent, README.md). roles: join roles, menus, I agree.
-  // mentionRoles: the Ping a role setting (PING_ROLE). messages: the welcome DM, only with WELCOME_DM (config.ts).
-  manifest: { members: true, roles: true, ...(PING_ROLE ? { mentionRoles: true } : {}), ...(WELCOME_DM ? { messages: true } : {}), commands: COMMANDS, modals: MODALS },
-  // Unused here: the DM's settings without WELCOME_DM, the ping's without PING_ROLE, and the agreeing role while
+  // mentionRoles: the Ping a role setting, only with ROLE_PINGS. messages: the welcome DM, only with WELCOME_DM (config.ts).
+  manifest: { members: true, roles: true, ...(ROLE_PINGS ? { mentionRoles: true } : {}), ...(WELCOME_DM ? { messages: true } : {}), commands: COMMANDS, modals: MODALS },
+  // Unused here: the DM's settings without WELCOME_DM, the ping's without ROLE_PINGS, and the agreeing role while
   // verification is in the bot (its check is the agreement).
   hidden: (_guild, _ctx, core) => [
-    ...(WELCOME_DM ? [] : (["dm", "dmMessage"] as const)), ...(PING_ROLE ? [] : (["pingRole"] as const)), ...(core.module("verification") ? (["agreeRole"] as const) : []),
+    ...(WELCOME_DM ? [] : (["dm", "dmMessage"] as const)), ...(ROLE_PINGS ? [] : (["pingRole"] as const)), ...(core.module("verification") ? (["agreeRole"] as const) : []),
   ],
 
   async member(event, ctx, core) {
@@ -147,7 +147,7 @@ export default defineModule({
     const summary = [plural(menus, "role menu"), plural(state.rules.length, "rule"), ...(state.start?.ok ? [`Start here card in <#${state.start.channel}>`] : [])];
     return [
       summary.join(" · "), state.lastWave ? `Last join wave: ${plural(state.lastWave.n, "person", "people")}, ${timestamp(state.lastWave.at)}.` : "",
-      state.joins === "no" ? NO_JOINS : "", settings.pingRole ? pingProblem(settings, await ctx.discord.listRoles(guild)) : "",
+      state.joins === "no" ? NO_JOINS : "", ROLE_PINGS && settings.pingRole ? pingProblem(settings, await ctx.discord.listRoles(guild)) : "",
     ].filter(Boolean).join("\n");
   },
 

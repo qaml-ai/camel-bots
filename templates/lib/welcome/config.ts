@@ -17,10 +17,11 @@ const DAY = 86_400_000;
  */
 export const WELCOME_DM: boolean = false;
 /**
- * The Ping a role setting (a role pinged on each welcome card). It needs the manifest's `mentionRoles`, which lets this
- * whole bot ping the roles its posts mention when the server lets anyone mention them. false: no setting, no flag.
+ * The Ping a role setting (a role pinged on each welcome card). Off: no setting, no ping, no `mentionRoles` flag. On, the
+ * manifest asks for `mentionRoles`, which lets this whole bot ping the roles its posts mention (when the server lets
+ * anyone mention them), so every other post here names a role in words.
  */
-export const PING_ROLE: boolean = true;
+export const ROLE_PINGS: boolean = false;
 /** In a raid (core.raid): one wave card a batch, naming and pinging nobody (true), or no card at all (false). */
 export const RAID_WAVE_CARDS: boolean = true;
 /** In a raid: join roles wait until it ends (true), so moderation's raid timeouts go first in the shared queue. */

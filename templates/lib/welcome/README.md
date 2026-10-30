@@ -47,9 +47,9 @@ welcome bot "does nothing".
 ## Settings (/settings, Welcome page)
 
 Welcome channel (empty: the system channel), message, channels to point to, Start here text, picture, Welcome them,
-roles for everyone who joins, the wait before them, role for agreeing, roles for bots, Say hi, check names, Ping a
-role, goodbyes (on/off, channel, message), join log channel, Also point to (Discord's own pages), and with
-`WELCOME_DM` the DM and its message. /settings' role pickers are checked after a change as setup's are.
+roles for everyone who joins, the wait before them, role for agreeing, roles for bots, Say hi, check names, goodbyes
+(on/off, channel, message), join log channel, Also point to (Discord's own pages), and with `WELCOME_DM` the DM and its
+message, and with `ROLE_PINGS` Ping a role. /settings' role pickers are checked after a change as setup's are.
 
 ## Where to change what
 
@@ -79,8 +79,9 @@ role, goodbyes (on/off, channel, message), join log channel, Also point to (Disc
     button on the Start here card: `EXTRA_BUTTONS = [{ customId: "verification:go", label: "Verify", emoji: "✅" }]`.
 
 Also: **"don't ping them"**: `{user}` to `{name}` in `WELCOME_TEXT` (servers change theirs in setup). **"Ping
-@Greeters on each welcome"**: the Ping a role setting; that role must allow anyone to @mention it (setup and /settings
-say so when it doesn't). `PING_ROLE = false` takes the setting and the manifest's `mentionRoles` out. **"Delete the
+@Greeters on each welcome"**: `ROLE_PINGS = true` in `config.ts` (it adds the manifest's `mentionRoles` and the Ping a
+role setting), then the server picks the role in /settings. That role must allow anyone to @mention it (setup and
+/settings say so when it doesn't). With `ROLE_PINGS` off, which it is, there is no setting, no ping and no flag. **"Delete the
 welcome after an hour"**: a `delete` timer per card in `batch.ts`. **"Thank boosters"**: `boosts: true` and a `boost`
 handler in a file of its own. **The batch's times, wave size, quick-leave and rejoin windows**: the numbers at the top
 of `config.ts`. **Raids**: `RAID_WAVE_CARDS` (false: no card at all) and `RAID_HOLDS_ROLES` in `config.ts`.
@@ -88,7 +89,7 @@ of `config.ts`. **Raids**: `RAID_WAVE_CARDS` (false: no card at all) and `RAID_H
 **Ping roles** made by the 🔔 Pings preset are not mentionable, so members can't spam them. A module of this bot that
 pings them (giveaways, events) needs `mentionRoles: true` and `mentionEveryone: true` in its manifest, and servers
 grant the Mention @everyone permission. `mentionRoles` from any module pings every role a post mentions, so welcome's
-posts name roles in words (the join log, the Only for line) and mention only the Ping a role.
+posts name roles in words (the join log, the Only for line), and the Ping a role line is the only mention of a role.
 
 **Never** give a role that opens the server on joining in a bot that verifies people: welcome refuses verification's
 Verified role, and also staff roles, level rewards, the agreeing role, roles with staff powers and roles above the

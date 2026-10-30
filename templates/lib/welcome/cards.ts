@@ -3,7 +3,7 @@
 // config.ts's COPY.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Row, ServerInfo } from "camel-bots";
 import { channelMention, escapeMarkdown, fillTemplate, formatNumber, joinList, roleMention, userMention } from "../core/index.ts";
-import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
+import { ACCENT, COPY, EXTRA_BUTTONS, GALLERY_MAX, MILESTONES, ROLE_PINGS, WELCOME_LINES, WELCOME_TEXT } from "./config.ts";
 import type { WelcomeSettings } from "./settings.ts";
 import { getState, listMenus, type State } from "./store.ts";
 import { shownName } from "./names.ts";
@@ -121,7 +121,8 @@ function lowerParts(base: CardBase, sayHi: boolean, disabled = false): Array<Par
   return [guide.length ? text([COPY.guideTitle, ...guide].join("\n")) : null, picture ? { type: "gallery", items: [{ url: picture }] } : null, cardButtons(base, { sayHi, disabled })];
 }
 
-const pingLine = (base: CardBase): Part | null => (base.settings.pingRole ? text(fillTemplate(COPY.pingLine, { role: roleMention(base.settings.pingRole) })) : null);
+/** The Ping a role setting's line: the one mention of a role in a post here (nothing with ROLE_PINGS off). */
+const pingLine = (base: CardBase): Part | null => (ROLE_PINGS && base.settings.pingRole ? text(fillTemplate(COPY.pingLine, { role: roleMention(base.settings.pingRole) })) : null);
 
 /** The server's message: its own, or (kept as the default) one of WELCOME_LINES when there are some. */
 function messageOf(settings: WelcomeSettings): string {
