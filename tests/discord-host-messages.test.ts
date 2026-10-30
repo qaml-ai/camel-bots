@@ -54,6 +54,7 @@ beforeEach(() => {
     if (out) return out;
     const path = req.path.split("?")[0]!;
     if (req.method === "GET" && path === "/users/@me") return { body: { id: ME, username: "camel", bot: true } };
+    if (req.method === "GET" && /^\/guilds\/\d+$/.test(path)) return { body: { id: path.split("/")[2], name: "Cafe", owner_id: OWNER } };
     if (req.method === "GET" && /^\/channels\/\d+$/.test(path)) return { body: { id: path.split("/")[2], type: 0, guild_id: GUILD, name: "general" } };
     if (path.includes(`/${OWNER}`) && req.method !== "GET") return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
     let m = /^\/guilds\/(\d+)\/members\/(\d+)$/.exec(path);
@@ -113,6 +114,45 @@ test("without `messages`, deletes of others' messages and DMs never reach Discor
   await assert.rejects(none.dm(ANA, "hi"), refused(/dm needs `messages: true`/));
   await assert.rejects(host(messageEvent(), { capabilities: { messages: true } }).setNickname(GUILD, ANA, "x", {}), refused(/setNickname needs `moderation: true`/));
   assert.equal(writes().length, 0);
+});
+
+test("without messages, only this event's server owner can be DMed once in 10 minutes, across hosts", async () => {
+  const bot = `owner-dm-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event = messageEvent({ bot });
+  const counted: DmKind[] = [];
+  const h = () => host(event, { capabilities: {}, counted, dmLine: "**safety**" });
+  const first = h();
+  await first.getServer(GUILD);
+  const reads = fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length;
+  const sent = await first.dm(OWNER, "Possible crisis");
+  assert.equal(fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length, reads, "reuses server details from this event");
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), bot);
+  assert.deepEqual(counted, ["bot_dm"]);
+  assert.match(fake.find("POST", `/channels/${DM_CHANNEL}/messages`)[0]!.body.content, /safety.*Possible crisis/s);
+  await assert.rejects(h().dm(OWNER, "Again"), refused(/the owner was already DMed in the last 10 minutes/));
+  await assert.rejects(h().dm(ANA, "Other member"), refused(/dm needs `messages: true`/));
+  await assert.rejects(host({ ...event, guild: null }, { capabilities: {} }).dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  // With messages the old behavior remains, including repeated DMs to the same owner.
+  await host(event).dm(OWNER, "Ordinary DM");
+  await host(event).dm(OWNER, "Another ordinary DM");
+  const reservation = directory.actions.get(bot)!.get(`owner-dm:${OWNER}`)!;
+  reservation.at = Date.now() - 600_001;
+  await h().dm(OWNER, "Ten minutes later");
+  assert.equal(counted.length, 2);
+});
+
+test("owner DMs without messages keep the shared-server check and ordinary DM limiter", async () => {
+  const bot = `owner-limit-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event = messageEvent({ bot });
+  members.get(GUILD)!.delete(OWNER);
+  await assert.rejects(host(event, { capabilities: {} }).dm(OWNER, "Alert"), refused(/isn't a member of any server/));
+  members.get(GUILD)!.add(OWNER);
+  await assert.rejects(host(event, { capabilities: {}, dms: new SendLimiter({ limit: 0 }) }).dm(OWNER, "Alert"), refused(/slow down/));
+  assert.equal(fake.find("POST", `/channels/${DM_CHANNEL}/messages`).length, 0);
 });
 
 test("deleteMessage: anyone's message in the bot's channels, with its reason in the audit log, the ledger and its logs", async () => {

@@ -301,6 +301,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #sharedPresence: boolean;
   /** Whether the bot chats in DMs (dm-chat.ts), read once, when its first DM message needs it. */
   #chats: Promise<boolean> | null = null;
+  /** Server details already read during this event. */
+  readonly #servers = new Map<Snowflake, Promise<ServerInfo>>();
   /** Its owner's raised safety limits (src/shared/safety-limits.ts), read once, at its first moderation action. */
   #own: Promise<SafetyLimits | null> | null = null;
   #actions = 0;
@@ -848,12 +850,19 @@ export class DiscordBotHost implements DiscordHost {
     // The person whose Chat in DMs click this is (dmOpened) asked for the DM: no `messages: true` for them, as for an
     // ephemeral reply sent as a DM.
     const e = this.#event;
-    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.#capabilities, "messages", "dm");
+    let ownerDm = false;
+    if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
+      ownerDm = !!e.guild && (await this.getServer(e.guild).catch(() => null))?.owner === user;
+      if (!ownerDm) requireCapability(this.#capabilities, "messages", "dm");
+    }
     const member = await this.#user(user, "DM");
     const line = await this.#line();
     const { files, ...payload } = this.#message(message, false, line);
     const guild = await this.#sharedGuild(member);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
+    if (ownerDm && !(await this.#directory.claimOwnerDm(this.#bot, e.guild!, member))) {
+      throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
+    }
     return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line) };
   }
 
@@ -1707,6 +1716,17 @@ export class DiscordBotHost implements DiscordHost {
     return roles.map(guildRole).sort((a, b) => b.position - a.position);
   }
 
+  async botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null> {
+    requireCapability(this.#capabilities, ["roles", "moderation"], "botRole");
+    const where = await this.#readable(guild, "botRole");
+    this.#take();
+    const me = await this.#me();
+    const member = await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${where}/members/${me}`));
+    const roles = await this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`));
+    const highest = roles.filter(role => role.id !== where && member.roles?.includes(role.id)).sort((a, b) => (b.position ?? 0) - (a.position ?? 0))[0];
+    return highest ? { id: highest.id, name: highest.name, position: highest.position ?? 0 } : null;
+  }
+
   /**
    * One member: needs no manifest flag. Discord asks no permission or privileged intent for Get Guild Member (only
    * listing members needs the Server Members intent), and anyone in the server sees the same roles and join date.
@@ -1801,7 +1821,13 @@ export class DiscordBotHost implements DiscordHost {
   async getServer(guild: Snowflake | null): Promise<ServerInfo> {
     const where = await this.#readable(guild, "getServer");
     this.#take();
-    return serverInfo(await this.#call("View Channel", where, () => this.#rest.get<RawGuild>(`/guilds/${where}`, { query: { with_counts: "true" } })));
+    let read = this.#servers.get(where);
+    if (!read) {
+      read = this.#call("View Channel", where, () => this.#rest.get<RawGuild>(`/guilds/${where}`, { query: { with_counts: "true" } })).then(serverInfo);
+      this.#servers.set(where, read);
+      read.catch(() => this.#servers.delete(where));
+    }
+    return read;
   }
 
   async listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]> {

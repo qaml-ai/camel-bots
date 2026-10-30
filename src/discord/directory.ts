@@ -292,6 +292,8 @@ export interface ModerationAction {
 
 /** The moderation and role actions bots take (migrations/039_discord_moderation.sql): once per key, and their record. */
 export interface ModerationActions {
+  /** Reserve an owner DM attempt, at most once per bot and owner in 10 minutes. */
+  claimOwnerDm(bot: string, guild: Snowflake, owner: Snowflake): Promise<boolean>;
   /** Record an action under its idempotency key before Discord is asked: null when it is new, else whether a run of the same event finished it. */
   startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null>;
   finishAction(bot: string, key: string): Promise<void>;
@@ -706,6 +708,15 @@ export class MemoryBotDirectory implements BotDirectory {
     if (prior) return { done: prior.done };
     rows.set(key, { ...action, done: false, at: Date.now() });
     return null;
+  }
+
+  async claimOwnerDm(bot: string, guild: Snowflake, owner: Snowflake): Promise<boolean> {
+    const key = `owner-dm:${owner}`;
+    const rows = this.actions.get(bot) ?? new Map();
+    this.actions.set(bot, rows);
+    if ((rows.get(key)?.at ?? 0) > Date.now() - 600_000) return false;
+    rows.set(key, { guild, action: "ownerDmCooldown", target: owner, reason: null, n: 0, done: true, at: Date.now() });
+    return true;
   }
 
   async finishAction(bot: string, key: string) {

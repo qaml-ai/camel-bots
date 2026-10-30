@@ -7,7 +7,7 @@ import { readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
-import { cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
+import { botMayActOn, cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
 import { setGeneral } from "./panel.ts";
 import { emit } from "./bus.ts";
 import { endRaid, getRaid, startRaid } from "./raid.ts";
@@ -48,6 +48,7 @@ export function coreFor(scope: Scope, module: AnyModule): Core<any> {
     cooldown: (guild, user, name, ms) => cooldown(scope, id, guild, user, name, ms),
     member: (guild, user, options) => member(scope, guild, user, options?.fresh === true),
     mayActOn: (guild, actor, target, verb) => mayActOn(scope, guild, actor, target, verb),
+    botMayActOn: (guild, target, verb) => botMayActOn(scope, guild, target, verb),
     command: (name, group) => commandText(scope.modules, module, name, group, scope.ctx.commandPrefix),
     log: (...values) => console.log(`[${id}]`, ...values),
   };

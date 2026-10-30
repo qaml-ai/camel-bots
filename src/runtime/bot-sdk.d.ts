@@ -32,11 +32,15 @@ declare module "camel-bots" {
    */
   export interface MessageEvent extends EventBase {
     kind: "message";
+    /** The thread's parent channel, only for messages in threads. */
+    parent?: Snowflake;
     message: {
       id: Snowflake;
       content: string;
       /** It addresses this bot: its name or prefix first, a reply to its message, a DM, or an @mention that is its. */
       mentionsBot: boolean;
+      /** An @everyone or @here that actually pinged. */
+      mentionsEveryone?: true;
       /**
        * On the shared camel app, true when it addresses another of the server's camel bots and not this one (its name,
        * a reply to it, or an @camelBot that is its): a bot answering every message in its channel skips these.
@@ -1005,7 +1009,7 @@ declare module "camel-bots" {
     delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
     /** React to a message: the event's, by default. */
     react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
-    // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
+    // Anyone's messages and ordinary DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
     // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
     // another camel bot's message. A message already gone counts as deleted. Past 500 messages deleted in 10 minutes
     // a bot's deletes, bans and kicks are stopped for 30 minutes (they throw, saying until when).
@@ -1019,6 +1023,8 @@ declare module "camel-bots" {
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
+     * The event's server owner also needs no flag: at most one DM attempt per bot and owner every 10 minutes.
+     * The cooldown survives restarts and throws when the owner was already DMed in the last 10 minutes.
      */
     dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
     /**
@@ -1147,6 +1153,8 @@ declare module "camel-bots" {
     deleteRole(role: Snowflake): Promise<void>;
     /** The server's roles, highest first (@everyone, whose id is the server's, last). */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
+    botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
@@ -1783,6 +1791,7 @@ declare module "camel-bots" {
     /**
      * It deletes anyone's messages in its channels and DMs its servers' members (ctx.discord.deleteMessage,
      * deleteMessages, dm): its servers are asked for Manage Messages, and its owner sees that when publishing it.
+     * Without it, dm may still reach the event's server owner once in 10 minutes per bot and owner.
      */
     messages?: boolean;
     /** It hears messages edited and deleted in its channels: the `messageEdited` and `messageDeleted` handlers (either, or neither). */

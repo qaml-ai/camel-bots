@@ -72,6 +72,7 @@ test("a gateway message in a thread under a bound channel reaches the bot, which
   await handle("THREAD_CREATE", { id: T1, type: 11, parent_id: BOUND, guild_id: GUILD });
   await handle("MESSAGE_CREATE", { id: snowflake(), channel_id: T1, guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content: "in a thread" });
   assert.deepEqual(events.map((e) => [e.bot, e.channel]), [["mochi1", T1]]);
+  assert.equal(events[0]!.parent, BOUND);
   assert.equal(fake.requests.length, 0);
 
   const schedule = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() } as const;

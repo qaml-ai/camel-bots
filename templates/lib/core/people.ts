@@ -74,6 +74,19 @@ export async function mayActOn(scope: Scope, guild: string, actor: string, targe
   return top(mine?.roles ?? []) > top(theirs.roles) ? null : `You can only ${verb} members whose highest role is below yours.`;
 }
 
+/** Whether the bot's role is above the member's. A failed read leaves Discord to decide. */
+export async function botMayActOn(scope: Scope, guild: string, target: string, verb: string): Promise<string | null> {
+  try {
+    if ((await server(scope, guild)).owner === target) return `I can't ${verb} <@${target}>: they own this server.`;
+    const mine = await scope.ctx.discord.botRole(guild);
+    const theirs = await member(scope, guild, target);
+    if (!theirs) return null;
+    const roles = await scope.ctx.discord.listRoles(guild);
+    const top = Math.max(0, ...roles.filter(role => theirs.roles.includes(role.id)).map(role => role.position));
+    return mine && mine.position > top ? null : `I can't ${verb} <@${target}>: their highest role is at or above mine. Move my role above theirs in Server Settings > Roles.`;
+  } catch { return null; }
+}
+
 /** Whether a member has any of `roles` (their roles as fetchMember gives them). */
 export function hasAnyRole(memberRoles: readonly string[], roles: readonly string[]): boolean {
   return roles.some(role => memberRoles.includes(role));

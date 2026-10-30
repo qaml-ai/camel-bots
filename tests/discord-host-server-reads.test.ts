@@ -91,6 +91,30 @@ const messageEvent = (): MessageEvent => ({
 const host = (capabilities: Record<string, boolean>, event: BotEvent = messageEvent(), options: Partial<DiscordHostOptions> = {}) => new DiscordBotHost({
   rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100, capabilities, ...options,
 });
+
+test("botRole requires roles or moderation and returns only the app's highest role", async () => {
+  await assert.rejects(host({}).botRole(), /botRole needs `roles: true` or `moderation: true`/);
+  assert.equal(fake.requests.length, 0);
+  assert.deepEqual(await host({ roles: true }).botRole(), { id: APP_ROLE, name: "camel", position: 3 });
+  assert.deepEqual(await host({ moderation: true }).botRole(GUILD), { id: APP_ROLE, name: "camel", position: 3 });
+  await assert.rejects(host({ roles: true }).botRole(OTHER_GUILD), /only servers the bot is added to/);
+  await assert.rejects(host({ roles: true }, messageEvent(), { maxActionsPerEvent: 0 }).botRole(), /actions/);
+});
+
+test("botRole is null when the app has only everyone, and uses the app user's member", async () => {
+  const previous = MEMBERS[APP_USER]!;
+  try {
+    MEMBERS[APP_USER] = [MODS, APP_ROLE];
+    assert.deepEqual(await host({ roles: true }).botRole(), { id: APP_ROLE, name: "camel", position: 3 });
+    MEMBERS[APP_USER] = [MODS];
+    assert.deepEqual(await host({ roles: true }).botRole(), { id: MODS, name: "Mods", position: 1 });
+    for (const roles of [[], [GUILD]]) {
+      MEMBERS[APP_USER] = roles;
+      assert.equal(await host({ moderation: true }).botRole(), null);
+    }
+    assert.ok(fake.find("GET", `/guilds/${GUILD}/members/${APP_USER}`).length > 0);
+  } finally { MEMBERS[APP_USER] = previous; }
+});
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
 
 test("listChannels: the server's channels and categories its app can view, in Discord's order, with their overwrites; needs nothing", async () => {

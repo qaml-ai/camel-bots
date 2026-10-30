@@ -9,6 +9,7 @@ export type Link = { host: string; path: string };
 
 /** What a code check needs to know of a message besides its text. */
 export interface Facts {
+  mentionsEveryone?: true;
   text: string;
   files: string[];
   /** Their messages in the last 8 seconds, and the same text in the last 60, this one included. */
@@ -141,10 +142,10 @@ export function blockedWords(settings: Pick<ModSettings, "blockedWords" | "allow
   return [...BLOCKED_WORDS, ...listOf(settings.blockedWords)].filter(word => !allowed.has(fold(word)));
 }
 
-/** People and roles mentioned (each once), and @everyone or @here: they count toward the limit, and never make a hit alone ("anyone @here for ranked?"). */
-export function countMentions(text: string): number {
+/** People and roles mentioned (each once), plus @everyone or @here only when Discord says they pinged. */
+export function countMentions(text: string, mentionsEveryone = false): number {
   const named = new Set([...text.matchAll(/<@[!&]?(\d{17,20})>/g)].map(match => match[0].replace("!", "")));
-  return named.size + (text.match(/@(everyone|here)\b/g) ?? []).length;
+  return named.size + (mentionsEveryone ? (text.match(/@(everyone|here)\b/g) ?? []).length : 0);
 }
 
 /** Text without mentions, custom emoji and links: what letters and capitals are counted in. */
@@ -195,7 +196,7 @@ export function runCheck(id: string, facts: Facts, settings: ModSettings): Found
     case "newlinks": return facts.brandNew ? hit(linksIn(text)[0]?.host ?? findInvite(text, []) ?? null) : null;
     case "words": return hit(findWord(text, blockedWords(settings)));
     case "mentions": {
-      const count = countMentions(text);
+      const count = countMentions(text, facts.mentionsEveryone);
       return count > settings.mentionLimit ? { found: `${count}` } : null;
     }
     case "flood": return facts.recent > settings.floodLimit ? { found: `${facts.recent}` } : null;

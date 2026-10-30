@@ -51,8 +51,7 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
   if (following(settings, event.channel)) await syncPosted(event, ctx);
   // Words of danger come first: heard even in a message for another bot, and in a thread under a help channel.
   const worried = !ADDRESSED_ONLY && !message.mentionsBot && settings.helpChannels.length > 0 && crisisWords(message.content);
-  let inHelp = !ADDRESSED_ONLY && settings.helpChannels.includes(event.channel);
-  if (worried && !inHelp) inHelp = await inHelpThread(ctx, settings.helpChannels, event.channel);
+  const inHelp = !ADDRESSED_ONLY && [event.channel, event.parent].some(channel => settings.helpChannels.includes(channel ?? ""));
   if (message.forOtherBot && !(worried && inHelp)) return;
   if (!message.mentionsBot) {
     if (!inHelp) return;
@@ -81,16 +80,6 @@ export async function askCommand(event: CommandEvent, ctx: Ctx, core: HelpdeskCo
     guild: event.guild!, channel: event.channel, user: { id: event.user.id, name: event.user.name }, text, message: "",
     addressed: true, inHelp: false, private: true, images: [], replyTo: null,
   });
-}
-
-/**
- * Whether `channel` is a thread under a help channel, which is the help channel's. A message names only its thread, so
- * Discord is asked, and only for words of danger. That needs `channels` (THREAD_CRISIS): without it the thread stays unknown.
- * Discord too busy to say: maybe, since a message is not tried again and these words must not be lost.
- */
-async function inHelpThread(ctx: Ctx, helpChannels: readonly string[], channel: string): Promise<boolean> {
-  const found = await ctx.discord.getChannel(channel).catch(error => (isBusy(error) ? "busy" : null));
-  return found === "busy" || (found?.type === "thread" && helpChannels.includes(found.category ?? ""));
 }
 
 /** Whether they got the safety reply, or the staff an alert about them, in the last CRISIS_EVERY_MS. */
@@ -265,7 +254,7 @@ async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, t
  * the reply at most once in CRISIS_EVERY_MS (`faq ask` its private one every time). In that time the staff still hear
  * when they write again, in a danger message: a "wrote again" card, at most one in CRISIS_AGAIN_MS. Once the staff
  * press Done, their next danger message is a new alert. Only what went is written, and after it went (`alert_at` when
- * the card posts, `reply_at` when the reply does), so a reply or card Discord was too busy for or refused leaves the
+ * the card posts or the owner DM goes, `reply_at` when the reply does), so a reply or card Discord was too busy for or refused leaves the
  * next try free, and the reply says "I've told the staff" only when the staff were told.
  */
 async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: HelpdeskSettings): Promise<void> {
@@ -276,7 +265,7 @@ async function safety(ctx: Ctx, core: HelpdeskCore, q: Asking, settings: Helpdes
   // Told lately: this is a follow-up (at most one a minute, none in a raid). Else an alert. A card Discord is busy for
   // goes in 30 s (nobody is told until it posts); one it refuses for good is a problem in /settings and the owner is
   // told (staff.ts).
-  if (settings.staffChannel && (!told || (!(await core.raid.get(q.guild)) && (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0))) {
+  if (!told || (!(await core.raid.get(q.guild)) && (await core.cooldown(q.guild, q.user.id, "again", CRISIS_AGAIN_MS)) === 0)) {
     const kind = told ? "again" : "safety";
     const { id } = await record(ctx, core, q, { tickets: false, channel: null }, { status: kind, mode: q.private ? "private" : "" });
     const posted = await postCard(ctx, core, q.guild, id, kind, settings);

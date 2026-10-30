@@ -6,7 +6,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 
 ## How it works
 
-- **Where it answers.** In Help channels (a setting), the questions its notes answer, as a reply; elsewhere only when
+- **Where it answers.** In Help channels (a setting) and their threads, the questions its notes answer, as a reply; elsewhere only when
   addressed (a mention, its name first, a reply to it). `faq ask` answers privately anywhere. In a help channel it
   stays quiet about the rest, skips chat (`skipped` in ask.ts), steps back 10 minutes once someone else replies to the
   asker, and pauses during core's raid mode.
@@ -33,19 +33,15 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   never held back by it. In those 10 minutes the staff still hear when the person writes again in a danger message
   (the words or the AI): a "wrote again" card with the quote, at most one a minute (`CRISIS_AGAIN_MS`). Once staff press
   Done on a card, the next danger message is a new alert. Only what went is noted (`helpdesk_people.reply_at` when the
-  reply went, `alert_at` when the card posted), so a reply or card Discord was busy for or refused leaves the next try
+  reply went, `alert_at` when the card posted or the owner DM went), so a refused reply or card leaves the next try
   free, and the reply says "I've told the staff" only when they were told. A card refused for good (not busy) is a
-  problem in /settings ("safety-alert") and the server's owner is sent a DM (see `OWNER_DM` below). For those 10
-  minutes the person is heard like words of danger: a short message, a reply, a friend's reply to them, the day's
+  problem in /settings ("safety-alert") and the server's owner is sent a DM. With no help requests channel, the owner
+  gets the alert too.
+  Owner DM attempts use the same 10-minute cooldown per person. Failed DMs, including the platform's owner cooldown,
+  are logged without stopping the safety reply. For those 10 minutes the person is heard like words of danger: a short message, a reply, a friend's reply to them, the day's
   answers and a raid don't pass their next message over (only the day's checks bound the cost), so a worse follow-up
   the AI flags reaches the staff. A "wrote again" card pings no one and none is made in a raid. The words are checked
   before a message for another bot (`forOtherBot`) is passed over.
-- **Two gaps, with `OWNER_DM` and `THREAD_CRISIS` off (as shipped).** Threads under a help channel are not watched: a
-  message names only its thread, and learning its channel (`getChannel`, asked only when words of danger match) needs
-  `channels`, so it works only when `THREAD_CRISIS` is on or another module in the bot asks for `channels`. And owners
-  must keep the help requests channel working: if it breaks, the member still gets the helplines, but the staff hear
-  nothing except the problem in /settings, and the owner only by DM when `OWNER_DM` is on (or another module asks for
-  `messages`). Both switches ask servers for permissions the help desk otherwise never needs; see "Where to change what".
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -58,8 +54,8 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   The help requests channel can't be imported or followed (it is the staff's talk, and notes are answers anyone gets),
   and a channel @everyone can't see imports with a line saying so. A file read again compares titles with their spaces
   collapsed and the other ways people ask as saved, and at the 250-note cap skips the new piece and keeps pairing the rest.
-- **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries (and one pattern match
-  for the words of danger, with a `getChannel` only when they match). A help-channel message
+- **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries and one pattern match
+  for the words of danger. Thread parents arrive on the message event; no channel lookup is needed. A help-channel message
   the skip rules catch: one lookup, whether its author got the safety reply lately. A question: 13 queries in all (core's 2, 6 on
   its tables, the cooldown, the timer's 3; an addressed one has no cooldown), one `ctx.decide`, and (written) one agent
   turn that ends in 12 more.
@@ -80,8 +76,6 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
 | It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
 | Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts`. For when the AI can't check: `CRISIS_WORDS` (add a phrase or language), `CRISIS_NOT` (game talk and jokes it must leave out) in `config.ts`. The words of the reply and its helplines: `COPY.safety`. How long before the same person is answered again: `CRISIS_EVERY_MS` |
-| Tell the owner in a DM when the staff can't be told | `OWNER_DM = true` in `config.ts`. It turns on the manifest's `messages`, so servers are asked for Manage Messages (the help desk asks for nothing like it otherwise). Off, the owner is still tried and is told when another module in the bot asks for `messages` (moderation does) |
-| Words of danger in threads under a help channel | `THREAD_CRISIS = true` in `config.ts`. It turns on `channels` (Manage Channels, Manage Threads), which the bot needs to learn which channel a thread is in. Off, it works only when another module in the bot asks for `channels` (tickets and moderation do) |
 | How long before a "wrote again" card for the same person | `CRISIS_AGAIN_MS` in `config.ts`; its words are `COPY.safetyAgainTitle` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |

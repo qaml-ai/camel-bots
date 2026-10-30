@@ -122,7 +122,7 @@ test("S11: @everyone or @here alone is no hit; they count toward the mention lim
     }
     assert.deepEqual(cases(rig), []);
     const people = `<@${ADA.id}> <@${BO.id}> <@${CY.id}> <@300000000000000004> <@300000000000000005>`;
-    const run = await message(rig, `${people} @here come`, { user: newAccount(450, "Fay"), channel: B });
+    const run = await message(rig, `${people} @here come`, { user: newAccount(450, "Fay"), channel: B, mentionsEveryone: true });
     assert.equal(deletedIds(run).length, 1, "six mentions with @here are over the limit of five");
     assert.match(notes(run)[0] ?? "", /It mentions too many people\./);
   } finally { rig.close(); }

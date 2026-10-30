@@ -109,6 +109,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       editRole: async (role, edit) => record("editRole", role, edit),
       deleteRole: async role => record("deleteRole", role),
       listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
+      botRole: async guild => (record("botRole", guild), null),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
       memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
@@ -176,6 +177,23 @@ const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameter
 
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
   assert.ok(!PRELUDE.includes("<"));
+});
+
+test("message parent and actual everyone pings reach the bot; botRole crosses the bridge with an optional guild", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    console.log(JSON.stringify(event));
+    await ctx.discord.botRole();
+    await ctx.discord.botRole("g2");
+  } };`);
+  const { host, calls } = fakeHost();
+  const event: MessageEvent = { ...events.message, parent: "parent", message: { ...events.message.message, mentionsEveryone: true }, delivery: "hidden" };
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const shown = JSON.parse(outcome.logs[0]!.message);
+  assert.equal(shown.parent, "parent");
+  assert.equal(shown.message.mentionsEveryone, true);
+  assert.equal(shown.delivery, undefined);
+  assert.deepEqual(calls, [["botRole", undefined], ["botRole", "g2"]]);
 });
 
 test("ctx.commandPrefix is a frozen string and follows a shared-app bot's current name on each run", { skip, timeout: 30_000 }, async () => {

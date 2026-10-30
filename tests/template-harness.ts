@@ -161,6 +161,8 @@ export class TemplateRig {
   readonly runs: Run[] = [];
   /** Roles people hold in the test servers (the bot's addRole and removeRole change them). */
   readonly roles = new Map<string, Set<string>>();
+  /** Override the app's role for hierarchy checks; undefined uses the preview role. */
+  botRole: { id: string; name: string; position: number } | null | undefined;
   /** Errors Discord gives a send to these channels, as camel-bots words them. */
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
@@ -222,14 +224,16 @@ export class TemplateRig {
   }
 
   /** A message (Ada's in #general). With the manifest's messageEvents "addressed", one not addressed isn't delivered. */
-  message(content: string, options: At & { fromBot?: true; forOtherBot?: true; mentionsBot?: boolean; replyTo?: string } = {}): Promise<Run> {
+  message(content: string, options: At & { fromBot?: true; forOtherBot?: true; mentionsBot?: boolean; replyTo?: string; parent?: string; mentionsEveryone?: true } = {}): Promise<Run> {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
     if (this.version.manifest.messageEvents === "addressed" && !options.mentionsBot) return Promise.resolve(this.skipped("not_delivered", "messageEvents \"addressed\": camel delivers only messages addressed to the bot"));
     return this.run({
       kind: "message", bot: BOT, guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, user, at: Date.now(),
+      ...(options.parent ? { parent: options.parent } : {}),
       message: {
         id: this.id(), content, mentionsBot: options.mentionsBot ?? false, ...(options.replyTo ? { replyTo: options.replyTo } : {}),
         ...(options.forOtherBot ? { forOtherBot: true } : {}), ...(options.fromBot ? { fromBot: { depth: 1 } } : {}),
+        ...(options.mentionsEveryone ? { mentionsEveryone: true } : {}),
       },
     } as BotEvent);
   }
@@ -447,6 +451,7 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
+    const botRole = this.botRole;
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
@@ -455,6 +460,7 @@ export class TemplateRig {
           calls.push({ method: String(property), args });
           const refusal = refusalFor(String(property), args);
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
+          if (property === "botRole" && botRole !== undefined) return botRole;
           return value.apply(target, args);
         };
       },

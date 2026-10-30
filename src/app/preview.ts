@@ -329,7 +329,7 @@ export class RecordingDiscordHost implements DiscordHost {
   async dm(user: Snowflake, message: OutgoingMessage | string) {
     // As live: the person of a Chat in DMs click (dmOpened) asked for the DM, so no `messages: true` for them.
     const e = this.event;
-    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
+    if (!(e.guild && user === this.owner) && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
     const who = this.person(snowflake(user, "user"));
     const written = this.message(message, false, this.dmLine);
     const id = fakeId();
@@ -713,6 +713,13 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = snowflake(guild, "guild");
     const everyone: GuildRole = { id, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [...PREVIEW_EVERYONE] };
     return [...this.roles, ...PREVIEW_ROLES, everyone].sort((a, b) => b.position - a.position);
+  }
+
+  /** The preview app's role sits above the sample roles. */
+  async botRole(guild?: Snowflake) {
+    requireCapability(this.manifest, ["roles", "moderation"], "botRole");
+    if (guild) snowflake(guild, "guild");
+    return { id: "100000000000000010", name: "camel", position: 10 };
   }
 
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */

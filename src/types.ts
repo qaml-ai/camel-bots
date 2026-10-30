@@ -36,8 +36,12 @@ export interface EventBase {
 
 export interface MessageEvent extends EventBase {
   kind: "message";
+  /** The thread's parent channel, only for messages in threads. */
+  parent?: Snowflake;
   message: {
     id: Snowflake; content: string; mentionsBot: boolean; forOtherBot?: true; replyTo?: Snowflake; attachments?: Attachment[]; embeds?: ReceivedEmbed[]; stickers?: MessageSticker[];
+    /** An @everyone or @here that actually pinged. */
+    mentionsEveryone?: true;
     /**
      * A bot's or webhook's message (only with the manifest's `hearBots`; src/discord/hear-bots.ts): the camel bot that
      * wrote it, when one did; `webhook` when it came through one; its chain depth.
@@ -701,6 +705,7 @@ export interface BotHost {
     deleteRole(role: Snowflake): Promise<void>;
     /** With `moderation` or `roles`. */
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
@@ -1255,6 +1260,7 @@ export interface BotManifest {
   /**
    * It deletes anyone's messages in its channels and DMs members of its servers (ctx.discord.deleteMessage,
    * deleteMessages and dm): its servers are asked for Manage Messages, and the owner sees that when publishing and adding it.
+   * Without it, dm may still reach the event's server owner once in 10 minutes per bot and owner.
    */
   messages?: boolean;
   /** It hears messages edited and deleted in its channels (the `messageEdited` and `messageDeleted` handlers). */

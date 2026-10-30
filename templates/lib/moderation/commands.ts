@@ -83,6 +83,10 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
   const lifting = what.action === "timeout" && !what.ms;
   // camel's cap on kicks and bans is known before anyone is told they were removed.
   if ((what.action === "kick" || what.action === "ban") && removalsNow(server) >= BREAKER.buttonRemovals) return REPLY.removalLimit;
+  if (what.action === "kick" || what.action === "ban") {
+    const refused = await core.botMayActOn(guild, target.id, what.action);
+    if (refused) return refused;
+  }
   const caseId = await newCase(ctx, guild, { user_id: target.id, user_name: target.name, user_avatar: target.avatar ?? "", kind: lifting ? "untimeout" : what.action, by_id: actor.id, by_name: actor.name, reason: what.reason, strikes: what.action === "warn" ? 1 : 0, status: "right" });
   const audit = auditReason(what.reason || "No reason given", actor.name, caseId);
   const told = (embed: Embed, appeal = false) => (settings.dm ? tell(ctx, target.id, dmCard(embed, appeal ? appealFor(settings, guild, caseId) : null)) : Promise.resolve(false));
@@ -96,13 +100,17 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
     const steps = parseSteps(settings.steps).steps;
     const step = stepFor(active, steps);
     reply = REPLY.warned(mention, active);
-    await told({ title: DM.staffStrikeTitle(facts.name), description: [DM.theySaid, quoted(what.reason), DM.strikes(active, settings.strikesLast), nextStepSentence(nextStep(active, steps)), settings.appeals !== "off" ? DM.appealLine : ""].filter(Boolean).join("\n") }, true);
-    if (step?.kind === "timeout") {
-      const refused = await timeoutMember(ctx, guild, target, step.ms, audit);
-      reply += refused ? ` ${refused.text}` : ` ${REPLY.stepRan(active, lengthWords(step.ms))}`;
-      if (!refused) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + step.ms, guild, caseId);
-    } else if (step) {
-      await core.queue.add(guild, "remove", [{ user: target.id, name: target.name, action: step.kind, case: caseId, reason: what.reason }], "moderation");
+    const blocked = step && step.kind !== "timeout" ? await core.botMayActOn(guild, target.id, step.kind) : null;
+    if (blocked) reply += ` ${blocked}`;
+    else {
+      await told({ title: DM.staffStrikeTitle(facts.name), description: [DM.theySaid, quoted(what.reason), DM.strikes(active, settings.strikesLast), nextStepSentence(nextStep(active, steps)), settings.appeals !== "off" ? DM.appealLine : ""].filter(Boolean).join("\n") }, true);
+      if (step?.kind === "timeout") {
+        const refused = await timeoutMember(ctx, guild, target, step.ms, audit);
+        reply += refused ? ` ${refused.text}` : ` ${REPLY.stepRan(active, lengthWords(step.ms))}`;
+        if (!refused) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + step.ms, guild, caseId);
+      } else if (step) {
+        await core.queue.add(guild, "remove", [{ user: target.id, name: target.name, action: step.kind, case: caseId, reason: what.reason }], "moderation");
+      }
     }
   } else if (what.action === "timeout") {
     if (what.ms) {

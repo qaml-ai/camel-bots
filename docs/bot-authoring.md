@@ -19,6 +19,8 @@ With a partial answer, `stopped === "budget"` has the same distinction in `stopp
 - Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
   addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
   to it, a DM). A server's staff can add it to every channel and thread there its app can view.
+  A message in a thread has `event.parent`, its parent channel. `event.message.mentionsEveryone` is true only when
+  Discord says an @everyone or @here actually pinged. Both fields are optional.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
 - **Several camel bots in one server share one @camelBot**, so a message is one bot's when it starts with its name or
@@ -70,6 +72,14 @@ roles it gives or takes and members it acts on; a channel's permissions need no 
 roles it made, or any under its own with `manageRoles: true`. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
+`ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
+It needs `roles` or `moderation` and uses the same read budget as `listRoles`. On the shared app every bot is one
+Discord user. Check its role against `listRoles` and `fetchMember` before sending a removal DM.
+
+`ctx.discord.dm(user, message)` needs `messages`, except for a Chat in DMs click or the owner of the event's server.
+Without `messages`, owner DM attempts are limited to one per bot and owner every 10 minutes, across restarts.
+The cooldown throws a clear error. DMs still use the usual DM limit and must reach a member of the bot's servers.
+
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
   Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
@@ -77,7 +87,7 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   and emoji → role in `ctx.kv`.
 - `members: true`: `member` handler; own apps: `enable_server_members`. `presence: true`
   (statuses, vanity roles): `getPresence`, `presence` handler. Own apps only.
-- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
+- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and ordinary `dm` calls (the event's server owner and a `dmOpened` event's user need no flag).
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the

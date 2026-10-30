@@ -17,6 +17,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
     type WithoutFiles<M> = M extends unknown ? Omit<M, "files"> : never;
+    export const botRoleArgs: Same<Parameters<Host.BotHost["discord"]["botRole"]>, Parameters<Sdk.Ctx["discord"]["botRole"]>> = true;
+    export const botRoleResult: Same<Awaited<ReturnType<Host.BotHost["discord"]["botRole"]>>, Awaited<ReturnType<Sdk.Ctx["discord"]["botRole"]>>> = true;
     export const checks: [
       // Files cross as handles: the host gets their bytes.
       Same<WithoutFiles<Host.OutgoingMessage>, WithoutFiles<Sdk.OutgoingMessage>>,
