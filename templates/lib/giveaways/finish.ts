@@ -243,8 +243,17 @@ export async function cancelGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway,
   await dropEntriesAndDraws(ctx, g);
   for (const kind of ["end", "refresh"]) await core.timers.cancel({ guild: g.guild_id, kind, key: String(g.number) });
   await core.problem(g.guild_id, `draw-${g.number}`, null);
-  if (by !== null) await editPost(ctx, core, g, cancelledPost(g));
+  if (by !== null) await showCancelled(ctx, core, g);
   await staffLog(core, g.guild_id, s, [by === null ? LOG.deleted(g.number) : LOG.cancelled(escapeMarkdown(by), g.number)]);
+}
+
+/**
+ * Edit a cancelled giveaway's post (no Join, no "Ends…"). When Discord says wait, the `refresh` timer tries again
+ * BUSY_RETRY_MS on (enter.ts's refreshTimer calls this), until it goes through.
+ */
+export async function showCancelled(ctx: Ctx, core: GiveawaysCore, g: Giveaway): Promise<void> {
+  if ((await editPost(ctx, core, g, cancelledPost(g))) !== "busy") return;
+  await core.timers.set({ guild: g.guild_id, kind: "refresh", key: String(g.number), when: BUSY_RETRY_MS });
 }
 
 /** A running giveaway more than a minute past its end (its timer lost): end it in a second. */

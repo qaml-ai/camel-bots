@@ -9,7 +9,7 @@ import { LIST_ENDED, LIST_ENDED_MS, LIST_RUNNING, REFRESH_MS, TEXT } from "./con
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import { addEntry, getGiveaway, getWithEntry, listGiveaways, moveCounts, removeEntry, updateGiveaway, winnersOf, type Giveaway } from "./store.ts";
 import { checkJoin } from "./rules.ts";
-import { cancelGiveaway, editPost, healIfStuck } from "./finish.ts";
+import { cancelGiveaway, editPost, healIfStuck, showCancelled } from "./finish.ts";
 import { entryReply, listCard, resultsCard, runningPost } from "./views.ts";
 
 /**
@@ -83,10 +83,14 @@ async function editRunning(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Giveaw
   if (edited === "gone") await cancelGiveaway(ctx, core, g, s, null);
 }
 
-/** The refresh timer: the post to the current count, only while it runs (a refresh after the end does nothing). */
+/**
+ * The refresh timer: the post to the current count, only while it runs (a refresh after the end does nothing). Also the
+ * retry of a cancelled giveaway's post, which Discord was slow to edit.
+ */
 export async function refreshTimer(ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const g = await getGiveaway(ctx, guild, number);
   const now = Date.now();
+  if (g?.status === "cancelled") return showCancelled(ctx, core, g);
   if (!g || g.status !== "running" || g.step !== "" || now >= g.ends_at) return;
   await editRunning(ctx, core, g, await core.settings(guild), now);
 }

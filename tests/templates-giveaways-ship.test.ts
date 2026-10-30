@@ -192,3 +192,38 @@ test("SF2 the README and index.ts name both staff checks in the Manage Server re
     assert.match(String(pressed.outcome.error), /memberPermissions/);
   } finally { without.close(); }
 });
+
+const cancelledText = /This giveaway was cancelled\. Nobody won\./;
+const postEdits = (runs: readonly Run[], post: string) => runs.flatMap(run => edits(run)).filter(edit => edit.type === "edit" && edit.messageId === post);
+
+test("SF3 a cancel whose post edit Discord slowed down is tried again 30 s on, until the post shows it", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    rig.refusals.set(`edit:${post}`, BUSY);
+    const ask = await rig.command("giveaway cancel");
+    const pressed = await rig.click("giveaways:cancel:1", { messageId: rig.lastMessageId(ask) });
+    ok(pressed);
+    assert.equal(giveaway(rig).status, "cancelled");
+    assert.match(said(pressed), /Giveaway #1 is cancelled\./);
+    // The post still shows Join and "Ends…", so one retry is set (the refresh timer), 30 s on.
+    const retry = () => timers(rig).filter(timer => timer.kind === "refresh");
+    assert.equal(retry().length, 1);
+    assert.ok(Math.abs(retry()[0]!.due - (Date.now() + 30_000)) < 5_000);
+    // Still slowed down at the retry: it is set again, and nothing else is.
+    const again = await fireUntil(rig, () => false, ["refresh"], 1);
+    assert.equal(postEdits(again, post).length, 0);
+    assert.equal(retry().length, 1);
+    assert.ok(Math.abs(retry()[0]!.due - (Date.now() + 30_000)) < 5_000);
+    assert.deepEqual(timers(rig).filter(timer => timer.kind !== "refresh"), []);
+    // Discord answers: the post becomes the cancelled card, with no buttons, and the retries stop.
+    rig.refusals.delete(`edit:${post}`);
+    const done = await fireUntil(rig, () => false, ["refresh"], 1);
+    const [shown] = postEdits(done, post);
+    assert.match(textOf(shown!.type === "edit" ? shown!.message : null), cancelledText);
+    assert.deepEqual(components(shown!.type === "edit" ? shown!.message : null), []);
+    assert.deepEqual(timers(rig), []);
+    assert.match(said(await rig.click("giveaways:join:1", { messageId: post, user: cy })), /^This giveaway was cancelled\.$/m);
+  } finally { rig.close(); }
+});
