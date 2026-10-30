@@ -1,16 +1,36 @@
 // Forgetting: `voice forget-me` (anyone: the notes saved about them) and `voice forget` (Manage Server: the server's
 // call memory, its saved notes, or everything). Call memory is camelRun's agent conversations, the call's
-// ("voice-<server>") and each text chat's: reset, not deleted row by row.
+// ("voice-<server>") and each text chat's: reset, not deleted row by row. A server with many chats resets CHATS_PER_RUN a
+// run (each reset is a platform call, and a run may make 1,000), and a timer does the rest.
 import type { CommandEvent, Ctx } from "camel-bots";
-import { privately } from "../core/index.ts";
+import { privately, type Timer } from "../core/index.ts";
 import { callIn, leaveCall } from "./calls.ts";
 import { chatKey } from "./chat.ts";
 import { FORGET, commandWords } from "./commands.ts";
+import { CHATS_PER_RUN, FORGET_AGAIN_MS } from "./config.ts";
 import { FORGOT } from "./copy.ts";
 import { forgetNotes, forgetServerNotes } from "./memory.ts";
 import { dropLines, dropLinesOf } from "./notes.ts";
 import type { VoiceCore } from "./settings.ts";
 import { takeChats } from "./store.ts";
+
+export const FORGET_TIMER = "forget";
+
+/** Reset the text chats' conversations, as many as this run can: how many chats are left for the timer. */
+async function resetChats(ctx: Ctx, core: VoiceCore, guild: string, also: string[] = []): Promise<number> {
+  // Room for this run's own queries, and for core's.
+  const { channels, left } = await takeChats(ctx, guild, Math.min(CHATS_PER_RUN, core.callsLeft() - 10 - also.length));
+  const keys = [...also, ...channels.map(chatKey)];
+  for (const key of keys) await ctx.agent(key, "voice").reset();
+  core.log(`forgot call memory: reset ${keys.slice(0, 10).join(", ")}${keys.length > 10 ? ` and ${keys.length - 10} more` : ""}`);
+  if (left) await core.timers.set({ guild, kind: FORGET_TIMER, key: "chats", when: FORGET_AGAIN_MS });
+  return left;
+}
+
+/** The chats `voice forget` left for later. */
+export async function forgetTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promise<void> {
+  await resetChats(ctx, core, timer.guild);
+}
 
 export async function forgetMeCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   const count = await forgetNotes(ctx, core, guild, event.user.id);
@@ -29,10 +49,7 @@ export async function forgetCommand(event: CommandEvent, ctx: Ctx, core: VoiceCo
     await dropLines(ctx, guild);
   }
   // Out of the call first, since it was using that memory.
-  const chats = await takeChats(ctx, guild);
-  const left = (await callIn(ctx, guild)) !== null && await leaveCall(ctx, guild);
-  const keys = [`voice-${guild}`, ...chats.map(chatKey)];
-  for (const key of keys) await ctx.agent(key, "voice").reset();
-  core.log(`forgot call memory: reset ${keys.join(", ")}`);
-  return ctx.reply(privately([what === FORGET.all ? FORGOT.all : FORGOT.calls, left ? FORGOT.leftCall(commandWords(core)) : ""].filter(Boolean).join("\n")));
+  const leftCall = (await callIn(ctx, guild)) !== null && await leaveCall(ctx, guild);
+  const more = await resetChats(ctx, core, guild, [`voice-${guild}`]);
+  return ctx.reply(privately([what === FORGET.all ? FORGOT.all : FORGOT.calls, more ? FORGOT.moreChats : "", leftCall ? FORGOT.leftCall(commandWords(core)) : ""].filter(Boolean).join("\n")));
 }

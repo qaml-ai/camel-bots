@@ -8,7 +8,7 @@ import { textReply } from "./chat.ts";
 import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
 import { AUTO_JOIN, TALKS, TEXT_REPLIES } from "./config.ts";
 import { PANEL } from "./copy.ts";
-import { forgetCommand, forgetMeCommand } from "./forget.ts";
+import { FORGET_TIMER, forgetCommand, forgetMeCommand, forgetTimer } from "./forget.ts";
 import { ignoreMeCommand, ignoreMemberCommand } from "./ignore.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { dropLines, notesCommand, notesTimer, NOTES_TIMER } from "./notes.ts";
@@ -58,6 +58,7 @@ export default defineModule({
   async timer(timer, ctx, core) {
     if (timer.kind === NOTES_TIMER) await notesTimer(timer, ctx, core);
     if (timer.kind === QUIET_TIMER) await quietTimer(timer, ctx, core);
+    if (timer.kind === FORGET_TIMER) await forgetTimer(timer, ctx, core);
   },
 
   // Turning notes off deletes every line kept in that server.

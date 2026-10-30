@@ -46,6 +46,11 @@ export const CRISIS_EVERY_MS = HOUR;
 export const IGNORE_MAX = 40;
 /** `voice join` won't move it away from a call where someone spoke this recently. */
 export const BUSY_CALL_MS = 5 * MINUTE;
+/** `voice forget` resets this many text chats in a run (each is a platform call; a run may make 1,000), the rest in timers. */
+export const CHATS_PER_RUN = 200;
+export const FORGET_AGAIN_MS = 30_000;
+/** A text chat nobody has written in for this long has nothing left to reset (camelRun drops the conversation), and its row goes. */
+export const CHATS_MS = 30 * DAY;
 /** Two clocks (camel's, this code's) are taken to agree within this. */
 export const CLOCK_SKEW_MS = 5_000;
 /** A call quiet this long may have ended: the next speech asks camel (ctx.voice.list) whether it is a new one. */

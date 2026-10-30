@@ -64,6 +64,7 @@ export const FORGOT = {
   mine: (count: number) => (count === 0 ? "I had nothing saved about you." : count === 1 ? "Done. I forgot the one note I'd saved about you." : `Done. I forgot the ${count} notes I'd saved about you.`),
   callMemoryStays: (lines: number) => `-# ${lines ? `I also deleted ${plural(lines, "thing")} you said that I'd kept for call notes. ` : ""}What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.`,
   calls: "Done. I forgot what was asked in this server's calls and chats.",
+  moreChats: "-# There are a lot of chats here. I'm clearing the rest over the next few minutes.",
   leftCall: (words: CommandWords) => `I left the call to start fresh. Use ${words.join} to bring me back.`,
   notes: (count: number) => `Done. I forgot ${plural(count, "note")} about people here.`,
   all: "Done. I forgot everything from this server.",

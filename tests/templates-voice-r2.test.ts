@@ -511,5 +511,121 @@ test("S7, joining and leaving over and over: a person joins once in 30 seconds a
   } finally { rig.close(); }
 });
 
+// ---- S8. `voice forget` fails past about 990 text chats (one reset a chat, 1,000 platform calls a run).
+
+test("S8, voice forget with 1,100 text chats: at most 200 a run, the rest by a timer a few runs later, and nothing is lost; chats unused for 30 days are only dropped", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    const now = Date.now();
+    // 1,100 chats, the oldest first by their number; 40 of them nobody has used for 40 days.
+    rig.exec("with recursive n(i) as (select 0 union all select i + 1 from n where i < 1099) insert into voice_chats (guild_id, channel_id, at) select ?, '4000000000' || substr('00000' || i, -5), case when i < 40 then ? else ? + i end from n", IDS.guildA, now - 40 * 24 * 60 * MINUTE, now - 10 * MINUTE);
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from voice_chats")[0]!.n, 1100);
+    const resets = (run: Run) => {
+      const line = run.logs.find(entry => /forgot call memory: reset/.test(entry)) ?? "";
+      const more = /and (\d+) more/.exec(line);
+      return (line.match(/chat-/g) ?? []).length + (more ? Number(more[1]) : 0);
+    };
+    const first = await rig.command("voice forget", { what: "calls" });
+    ok(first);
+    assert.ok(resets(first) <= 200, `${resets(first)} chats reset in one run`);
+    assert.equal(resets(first), 200);
+    assert.match(replies(first)[0] ?? "", /\n-# There are a lot of chats here\. I'm clearing the rest over the next few minutes\.$/);
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from voice_chats")[0]!.n, 1100 - 40 - 200, "the stale 40 dropped, 200 reset");
+    // A timer carries on, 200 a run, until none are left.
+    const runs: number[] = [];
+    for (let run = 0; run < 10; run++) {
+      const timer = rig.query<{ key: string }>("select key from core_timers where module = 'voice' and kind = 'forget'");
+      if (!timer.length) break;
+      rig.exec("update core_timers set due = ? where module = 'voice' and kind = 'forget'", Date.now() - 1);
+      rig.alarms.set("core:timer", Date.now());
+      const next = (await rig.alarm())!;
+      ok(next);
+      runs.push(resets(next));
+    }
+    assert.deepEqual(runs, [200, 200, 200, 200, 60], "860 left after the first run");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from voice_chats")[0]!.n, 0);
+    assert.deepEqual(rig.query("select * from core_timers where module = 'voice' and kind = 'forget'"), []);
+  } finally { rig.close(); }
+});
+
+test("S8, text chats are kept with when they were used: a new one is added, a known one updated (one query), and old ones go with the first new chat", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.message("mochi hi", { user: ada, mentionsBot: true }));
+    const [first] = rig.query<{ channel_id: string; at: number }>("select channel_id, at from voice_chats");
+    assert.equal(first?.channel_id, IDS.general);
+    assert.ok(Math.abs(first!.at - Date.now()) < 10_000);
+    rig.exec("insert into voice_chats (guild_id, channel_id, at) values (?, '400000000000000099', ?)", IDS.guildA, Date.now() - 31 * 24 * 60 * MINUTE);
+    rig.exec("update voice_chats set at = 1 where channel_id = ?", IDS.general);
+    rig.exec("delete from core_cooldowns where name = 'text'");
+    const again = await rig.message("mochi again", { user: bo, mentionsBot: true });
+    ok(again);
+    assert.ok(again.sql.length <= 4, `${again.sql.length} queries: ${again.sql.join(" | ")}`);
+    assert.ok(rig.query<{ at: number }>("select at from voice_chats where channel_id = ?", IDS.general)[0]!.at > 1);
+    assert.equal(rig.query("select * from voice_chats where channel_id = '400000000000000099'").length, 1, "an update drops nothing");
+    rig.exec("delete from core_cooldowns where name = 'text'");
+    ok(await rig.message("mochi in spam", { user: bo, mentionsBot: true, channel: IDS.spam }));
+    assert.deepEqual(rig.query<{ channel_id: string }>("select channel_id from voice_chats order by channel_id").map(row => row.channel_id), [IDS.general, IDS.spam], "a new chat dropped the old one");
+  } finally { rig.close(); }
+});
+
+// ---- Nice to have: N5, N6, N7.
+
+test("N5, ignore-me when the call it is in won't take the list just now (camel said wait): it says it starts with the next call", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    // A join (to hand the call the list) is refused as busy.
+    class Refusing extends Map<string, unknown> {
+      refusing = false;
+      override set(key: string, value: unknown): this { if (this.refusing) throw new Error(BUSY_LEAVE); return super.set(key, value); }
+    }
+    const refusing = new Refusing([...rig.calls]);
+    refusing.refusing = true;
+    (rig as unknown as { calls: Map<string, unknown> }).calls = refusing;
+    const busy = replies(await rig.command("voice ignore-me", {}, { user: bo }));
+    assert.match(busy[0] ?? "", /\n-# That starts the next time I join a call\.$/);
+    // The list is kept: the next call starts with it.
+    assert.deepEqual(rig.query("select user_id from voice_people where ignored = 1").map(row => row.user_id), [IDS.bo]);
+    // A moderator's tune-out says the same.
+    const moderated = replies(await rig.command("voice ignore", { member: IDS.cy }));
+    assert.match(moderated[0] ?? "", /\n-# That starts the next time I join a call\.$/);
+  } finally { rig.close(); }
+});
+
+test("N6, the notes card shows a mention the model wrote as written, so another module's role pings can't ping from it", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  rig.ai = async () => ({ text: "", json: { cameUp: ["Plans with @everyone and <@&300000000000000031>"], decided: [], toDo: [] } });
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    ok(await rig.speech("mochi let's plan", { user: ada }));
+    const card = textOf((await rig.command("voice notes", {}, { user: ada })).actions.map(action => (action as { message?: unknown }).message).filter(Boolean).pop());
+    assert.ok(card.includes("@​everyone") && card.includes("<@​&300000000000000031>"), card);
+    assert.ok(!card.includes("@everyone") && !card.includes("<@&"), card);
+  } finally { rig.close(); }
+});
+
+test("N7, a scoreboard for a game started in a text channel that Discord refuses is not queued for a call's speech that never comes", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    ok(await textTool(rig, "keep_score", { action: "start", game: "riddles", players: ["Ada"] }, ada));
+    rig.refuse.set(IDS.general, "this bot isn't added to channel 200000000000000001");
+    const ended = await textTool(rig, "keep_score", { action: "end" }, ada);
+    assert.deepEqual([result(ended).ended, result(ended).posted], ["riddles", false]);
+    assert.equal(rig.query<{ outbox: string }>("select outbox from voice_calls")[0]!.outbox, "", "nothing waits");
+    // The call's own chat still waits for the next speech.
+    ok(await callTool(rig, "keep_score", { action: "start", game: "trivia", players: ["Ada"] }));
+    rig.refuse.set(IDS.lounge, "this bot isn't added to channel 200000000000000021");
+    assert.equal(result(await callTool(rig, "keep_score", { action: "end" })).posted, "soon");
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
 void [setVoice, quietRow];

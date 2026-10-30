@@ -5,10 +5,10 @@
 //   `since` is camel's (a move keeps it); `started` is when this record began (a move starts a new one). Call notes are
 //   by `started`, so one channel's notes never hold what was said in another. `outbox`: posts a tool left for the
 //   call's chat (JSON), sent on its next speech.
-// - voice_chats: text chats with an agent conversation (`voice forget` resets them).
+// - voice_chats: text chats with an agent conversation (`voice forget` resets them), and when each was last used.
 // - voice_notes (memory.ts), voice_game (scores.ts), voice_lines and voice_summaries (notes.ts, by `started`).
 import type { Ctx, Message } from "camel-bots";
-import { IGNORE_MAX, LINES_MS, OUTBOX_MAX, OUTBOX_MS, PEOPLE_MS, QUIET_CALL_MS, SAVED_NOTES_MS } from "./config.ts";
+import { CHATS_MS, IGNORE_MAX, LINES_MS, OUTBOX_MAX, OUTBOX_MS, PEOPLE_MS, QUIET_CALL_MS, SAVED_NOTES_MS } from "./config.ts";
 
 export const MIGRATIONS = [
   "create table if not exists voice_people (guild_id text not null, user_id text not null, name text not null default '', spoke_at integer not null default 0, ignored integer not null default 0, ignored_at integer not null default 0, crisis_at integer not null default 0, primary key (guild_id, user_id))",
@@ -18,7 +18,7 @@ export const MIGRATIONS = [
   "create table if not exists voice_lines (guild_id text not null, at integer not null, user_id text not null, started integer not null, name text not null, channel_id text not null, text text not null, primary key (guild_id, at, user_id))",
   "create index if not exists voice_lines_call on voice_lines (guild_id, started)",
   "create table if not exists voice_summaries (guild_id text not null, started integer not null, channel_id text not null, ended_at integer not null, people integer not null, minutes integer not null default 0, sections text not null, posted integer not null default 0, written_at integer not null default 0, primary key (guild_id, started))",
-  "create table if not exists voice_chats (guild_id text not null, channel_id text not null, primary key (guild_id, channel_id))",
+  "create table if not exists voice_chats (guild_id text not null, channel_id text not null, at integer not null default 0, primary key (guild_id, channel_id))",
 ];
 
 export interface CallRow { channel_id: string; since: number; started: number; last_speech_at: number; last_addressed_at: number; hint_at: number; notes_line_started: number; outbox: string }
@@ -118,9 +118,21 @@ export async function takePosts(ctx: Ctx, guild: string, call: CallRow, now: num
 
 const waitingPosts = (call: CallRow | null): Post[] => (call?.outbox ? JSON.parse(call.outbox) as Post[] : []);
 
-/** Every text chat's channel, taken out. */
-export async function takeChats(ctx: Ctx, guild: string): Promise<string[]> {
-  const rows = await ctx.sql.query<{ channel_id: string }>("select channel_id from voice_chats where guild_id = ?", guild);
-  await ctx.sql.exec("delete from voice_chats where guild_id = ?", guild);
-  return rows.map(row => row.channel_id);
+/**
+ * A text chat has an agent conversation. The usual case is one update; a chat seen for the first time is added, and the
+ * chats nobody has used for CHATS_MS are dropped then.
+ */
+export async function keepChat(ctx: Ctx, guild: string, channel: string, now: number): Promise<void> {
+  if ((await ctx.sql.exec("update voice_chats set at = ? where guild_id = ? and channel_id = ?", now, guild, channel)).changes) return;
+  await ctx.sql.exec("insert into voice_chats (guild_id, channel_id, at) values (?, ?, ?) on conflict do nothing", guild, channel, now);
+  await ctx.sql.exec("delete from voice_chats where guild_id = ? and at < ?", guild, now - CHATS_MS);
+}
+
+/** Up to `limit` text chats' channels, the longest unused first, taken out; how many chats are left after them. */
+export async function takeChats(ctx: Ctx, guild: string, limit: number): Promise<{ channels: string[]; left: number }> {
+  await ctx.sql.exec("delete from voice_chats where guild_id = ? and at < ?", guild, Date.now() - CHATS_MS);
+  const rows = limit > 0 ? await ctx.sql.query<{ channel_id: string }>("select channel_id from voice_chats where guild_id = ? order by at, channel_id limit ?", guild, limit) : [];
+  if (rows.length) await ctx.sql.exec("delete from voice_chats where guild_id = ? and channel_id in (select channel_id from voice_chats where guild_id = ? order by at, channel_id limit ?)", guild, guild, rows.length);
+  const [rest] = await ctx.sql.query<{ n: number }>("select count(*) as n from voice_chats where guild_id = ?", guild);
+  return { channels: rows.map(row => row.channel_id), left: rest?.n ?? 0 };
 }

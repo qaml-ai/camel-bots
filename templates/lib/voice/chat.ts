@@ -8,6 +8,7 @@ import { CRISIS_EVERY_MS, TEXT_COOLDOWN_MS } from "./config.ts";
 import { CALL, nextMidnight, resting, TEXT } from "./copy.ts";
 import { crisisWords } from "./safety.ts";
 import type { VoiceCore } from "./settings.ts";
+import { keepChat } from "./store.ts";
 
 /** The agent conversation of a text channel (`voice forget` resets them). */
 export const chatKey = (channel: string) => `chat-${channel}`;
@@ -20,7 +21,7 @@ export async function textReply(event: MessageEvent, ctx: Ctx, core: VoiceCore):
   const settings = await core.settings(guild);
   if (!settings.textReplies || await core.raid.get(guild)) return;
   if (await core.cooldown(guild, event.user.id, "text", TEXT_COOLDOWN_MS)) return;
-  await ctx.sql.exec("insert into voice_chats (guild_id, channel_id) values (?, ?) on conflict do nothing", guild, channel);
+  await keepChat(ctx, guild, channel, Date.now());
   // A voice message gets a written answer too.
   const audio = (message.attachments ?? []).filter(file => file.voice);
   try {
