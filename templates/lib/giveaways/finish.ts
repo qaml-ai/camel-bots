@@ -86,9 +86,10 @@ async function beginEnd(ctx: Ctx, core: GiveawaysCore, g: Giveaway): Promise<Giv
   return { ...g, ...changes };
 }
 
+/** A step is done: the next begins, and any wait for Discord (busy_since) starts over, so each step's wait is timed on its own. */
 async function setStep(ctx: Ctx, g: Giveaway, step: Step): Promise<Giveaway> {
-  await updateGiveaway(ctx, g, { step });
-  return { ...g, step };
+  await updateGiveaway(ctx, g, { step, busy_since: 0 });
+  return { ...g, step, busy_since: 0 };
 }
 
 /** Stopped for now (short of time, or Discord said wait): what was done is saved, and the round goes on `after` ms on. */
@@ -282,7 +283,8 @@ export async function endCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysC
   if (typeof g === "string") return say(ctx, g);
   if (g.status === "ended" && g.step === "") return say(ctx, TEXT.endedAlready(g.number));
   const early = g.status === "running" && g.step === "" && Date.now() < g.ends_at;
-  await updateGiveaway(ctx, g, { tries: 0, ...(early ? { ended_by: event.user.name } : {}) });
+  // Trying now: a fresh start for its failed runs and its wait for Discord.
+  await updateGiveaway(ctx, g, { tries: 0, busy_since: 0, ...(early ? { ended_by: event.user.name } : {}) });
   const ran = await runRound(ctx, core, guild, g.number);
   const after = (await getGiveaway(ctx, guild, g.number))!;
   if (after.status === "cancelled") return say(ctx, TEXT.wasCancelled(g.number));

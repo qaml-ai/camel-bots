@@ -266,3 +266,30 @@ test("NH2 a replaced winner who presses Claim while the redraw is still being dr
     assert.match(said(await rig.click("giveaways:claim:1", { user: replaced })), /^Staff drew a new winner in your place, so this prize isn't yours to claim\.$/m);
   } finally { rig.close(); }
 });
+
+test("NH3 the wait for Discord starts over when a step is done, and when staff run /end", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    const waitedFor = () => Number(giveaway(rig).busy_since);
+    const justNow = () => Math.abs(waitedFor() - Date.now()) < 5_000;
+    const { post } = await start(rig, { duration: "1d" });
+    ok(await rig.click("giveaways:join:1", { messageId: post, user: bo }));
+    rig.refusals.set("fetchMember", BUSY);
+    ok(await rig.command("giveaway end"));
+    assert.ok(justNow(), "the draw's wait began just now");
+    // It has waited 11 minutes at the draw. Then Discord lets the draw through and slows the post's edit down instead.
+    rig.exec("update giveaways_giveaways set busy_since = ?", Date.now() - 11 * 60_000);
+    rig.refusals.delete("fetchMember");
+    rig.refusals.set(`edit:${post}`, BUSY);
+    ok((await fireUntil(rig, () => false, ["end"], 1))[0]!);
+    assert.equal(giveaway(rig).step, "post");
+    assert.ok(justNow(), "the post's wait began just now, not 11 minutes ago");
+    assert.deepEqual(problems(rig), [], "so /settings doesn't say it has waited 10 minutes");
+    // Eleven minutes on, still waiting at the post, staff run /end to try now. That starts the clock again.
+    rig.exec("update giveaways_giveaways set busy_since = ?", Date.now() - 11 * 60_000);
+    ok(await rig.command("giveaway end"));
+    assert.equal(giveaway(rig).step, "post");
+    assert.ok(justNow(), "/end started the wait again");
+    assert.deepEqual(problems(rig), [], "and nothing says it has waited 10 minutes");
+  } finally { rig.close(); }
+});
