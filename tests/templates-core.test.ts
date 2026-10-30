@@ -474,7 +474,7 @@ test("a timer whose handler throws runs again (its writes undone each time), lat
 /** A template file's exports, run in Node (template code imports only types from camel-bots). */
 const lib = (path: string) => import(new URL(`../templates/lib/${path}`, import.meta.url).href);
 
-test("busy: Discord's and camel's waits, the AI service's 429, an event's action cap for posts, and not a refusal", async () => {
+test("busy: Discord's and camel's waits, the AI service's 429, an event's caps for posts, and not a refusal", async () => {
   const { isBusy } = await lib("core/guard.ts");
   for (const text of ["You are being rate limited.", "slow down: camel allows 200 a minute", "the bot's backlog is full; try it again later",
     "The AI service is busy; try again in a moment", "Discord request failed: 503", "timed out", "fetch failed"]) {
@@ -486,6 +486,9 @@ test("busy: Discord's and camel's waits, the AI service's 429, an event's action
   // A post over an event's 200 Discord actions waits for a later event; it never counts toward stopping a channel.
   const { classifyRefusal } = await lib("core/post.ts");
   assert.equal(classifyRefusal("HostError: a handler can make at most 200 Discord actions per event"), "busy");
+  assert.equal(classifyRefusal("RangeError: an event has 32 files at most"), "busy");
+  assert.equal(classifyRefusal("RangeError: an event's files are 48 MiB at most"), "busy");
+  assert.equal(classifyRefusal("RangeError: a file is 24 MiB at most"), "other");
   assert.equal(classifyRefusal("Missing Permissions (50013)"), "no_permission");
 });
 
