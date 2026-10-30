@@ -355,3 +355,50 @@ Should-fix 3 (core's `isBusy` missed camelRun's 429) is done on the templates br
 - A Memory toggle bumps every DM row (`index.ts:83`).
 - `saveNote` still uses SQLite `lower()` and bumps `notes_rev` when nothing was saved (`memory.ts:59-61`).
 - Platform gaps for the README: a timer can't post into a DM; a voice message's words never reach the crisis check.
+
+## tickets: round 2 (Opus, 2026-10-29): no blockers, ship after S1-S9
+Branch `worktree-agent-a1d7a78dba5f34cc3`. Every round-1 item verified fixed. Probes: `critic/tickets-r2/r2.test.mts` (8
+subtests) and `r2.out`. The theme: a click changes Discord, then throws busy, and core undoes its writes.
+
+**Should fix**
+- **S1. A busy error after the thread exists drops the whole open** (open.ts:173-177, 218; staff.ts:64). The welcome
+  send, the waiting line, `checkThreads`, `rolePing` or a file fetch ("fetch failed"/"timed out" are busy) throws; the
+  writes roll back but the thread stays. Probe: 0 rows, "Something went wrong", the form lost, and the retry makes a
+  second `support-1`. Fix: once `makePlace` succeeds, nothing may throw busy. In `keepFiles` any fetch error means the
+  file isn't kept (check `core.timeLeft()` and `res.ok`). `sendWelcome` and the waiting line catch busy and set a retry
+  timer; widen `staffcard` to post whichever card is missing.
+- **S2. Clicks change Discord before their writes.** `stillNeed` (close.ts:95, notify at :98): the card loses its buttons
+  and `close_asked_at` stays, so the ticket closes a day later "because nobody wrote". `needPerson` (ai.ts:171-173):
+  replies "I've let the staff know" and strips the AI cards, but `ai_state` stays `answering` and nobody is pinged.
+  `reopen` (close.ts:127): a busy unlock is swallowed, so the status is open and the thread stays locked. Fix: notify
+  and save first, edit and reply last; unlock before the conditional save and let busy throw.
+- **S3. A role mention lands inside a private thread** (staff.ts:84, open.ts:218). ROLE_PINGS on and no staff channel:
+  a Report thread gets `🔔 @Ada <@&role>`, which adds the role's members. Never put `role` in an in-ticket message of a
+  thread ticket.
+- **S4. Text files are never kept** (open.ts:93). `ctx.fetch` returns text as `body` with no `file`
+  (src/runtime/run.ts:642; types src/app/outbound.ts:87), so .txt, .log, .json, .csv, .md, .xml and .yaml always say
+  "Couldn't keep this file here". The round-1 test stubs fetch (round1.test.ts:588). Attach `utf8(res.body)` (1 MiB at
+  most), or drop those types.
+- **S5. Move with no staff channel reaches nobody new** (staff.ts:232-242). Let the new type's team in (`addToTicket` and
+  `joined`) before notify, as open does.
+- **S6. A transcript posted onto the staff card can be lost** (transcript.ts:119-121, cards.ts:266). A busy edit is only
+  logged, `transcript_message_id` is already saved, nothing retries. Edit directly and let busy throw, then save.
+- **S7. Taking access away fails silently.** setup.ts:108-110 `syncStaffChannel` swallows every error, Missing
+  Permissions included, then saves `made_roles`: a role removed from Ticket staff keeps seeing #ticket-staff. staff.ts:237
+  Move on a channel ticket leaves the old team able to see it. Rethrow busy, save only the roles that changed, and raise
+  `core.problem` on a refusal.
+- **S8. Stats stop at 5,000 rows** (store.ts:187, queue.ts:49-74): 1 ticket open, the card says "0 open now". Counts and
+  averages in SQL; the newest 5,000 only for medians and the staff list.
+- **S9. The welcome card can pass 4,000 characters** (cards.ts:124-147). `withText` skips card()'s fit and `ANSWERS_ROOM`
+  ignores the "> " prefixes: 5 paragraph answers of many short lines made a 4,898-character part, the send was refused,
+  `message_id` is "", so no welcome card and no Close. Cut each answer after quoting.
+
+**Nice to have**
+- N1. close.ts:42-43: a busy lock on close is swallowed, so members write unheard for 24 hours.
+- N2. transcript.ts:112-118: a busy retry undoes the summary save too, so the AI is asked again (the comment says not).
+- N3. events.ts:39-42: the bus drops a busy `tickets:ping`; `data.text` skips `noPings`; no open check.
+- N4. index.ts:56: staff pressing "Yes, close it" posts "{opener} said it's sorted."
+- N5. queue.ts:70, 74: "**5000**" needs `formatNumber`.
+- N6. open.ts:210-215: the fallback swallows busy on `addToTicket`, so the waiting line says "Staff" and nobody is pinged.
+- N7. config.ts:163: "/faq note" is a fixed command name.
+- N8. Missing spaces at config.ts:203, cards.ts:97 and :235, open.ts:160 and :172.
