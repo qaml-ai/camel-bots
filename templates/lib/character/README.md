@@ -23,7 +23,10 @@ While a turn runs in a conversation, what comes for it waits (`character_pending
 ends, answered together by name. When all 4 of the bot's turns are busy, a channel's message waits too (a 15-second
 `drain` timer and the next turn's end try again; after 2 minutes: "Sorry, I lost track…"); a DM is asked to send again.
 A message queued behind a running turn also has a `drain` timer, for when that turn counts as gone (3 minutes and a
-moment): a lost or crashed agent event doesn't strand it. A DM's doesn't (a timer can't post into a DM).
+moment): a lost or crashed agent event doesn't strand it. A DM's doesn't (a timer can't post into a DM). If that timer
+fires while a newer turn runs, it sets itself again for when that turn counts as gone. A turn reads the newest 150
+waiting messages (`store.ts`, `PENDING_READ`), each kept to 2,000 characters, and clears the older ones with them: a raid
+of long messages can't pass a call's 1 MB result and jam the conversation, a crisis message included.
 
 Every answered message is checked for a **crisis** (any language), a **picture** ask and **hush** in the same decision.
 A crisis turn tells the character to step out of character, and the helpline line follows the answer, in small grey
@@ -32,13 +35,15 @@ text instead (the answer may be minutes away). A message that may be a crisis is
 whoever it was said to, past every limit (a message a limit would stop is asked the crisis check alone first), and when
 no answer can come (resting, a turn that fails or never starts) the helpline line goes anyway, as normal text because
 it is then the whole answer, and again after 10 minutes for a person who writes again (never the rest line or a 💤, and
-no "I lost track" after it). "mochi, stop butting in" (or "mochi talks too much" said to others) hushes the channel for
+no "I lost track" or "I can't think straight" after it). While it rests, anyone the line went to in the last hour gets
+the same, whatever they write: it is sent again when due, and otherwise they get nothing, not a 💤. "mochi, stop butting in" (or "mochi talks too much" said to others) hushes the channel for
 a day: no join-ins or starters there. A chat channel still answers everyone.
 
 **The helpline is counted only when it was sent.** The person's hour starts (`character_people.crisis_at`) and
 "crisis line sent" is logged after the line went out, never before. When Discord or camel says wait (`isBusy`), a
 reply that fails gives false instead of an error, and a channel's line is sent again by a `crisis` timer in the channel
-(every 30 seconds, for about 10 minutes); the person writing again gets it at once. In a DM nothing can be timed: their
+(every 30 seconds, for about 10 minutes; one timer a channel, holding everyone it still owes the line to); the person
+writing again gets it at once. In a DM nothing can be timed: their
 next message gets it.
 
 **The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
