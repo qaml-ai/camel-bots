@@ -17,5 +17,8 @@ Dice rolls with notation, coin flips and random picks, each answered publicly wi
 - **Private rolls**: a `private` boolean option on `roll` in `index.ts`, and `ephemeral: true` on the reply.
 - **An 8-ball, rock paper scissors**: a new command in `index.ts` with a fixed list of answers in our own words.
 - **The do-again cooldown**: AGAIN_COOLDOWN_MS in `index.ts`.
+- **What the replies say back of what people typed** (a name, a roll it can't read, a pick's option): `echo` in `index.ts`,
+  with SHOW_TEXT (40 characters) and SHOW_OPTION (100). It breaks @everyone, @here and role mentions with a zero-width
+  space, keeps member mentions in a pick, and escapes the rest. A roll of more than 30 dice or terms shows its total alone.
 
 Dice reads no messages, so it adds nothing to a busy server's message traffic.

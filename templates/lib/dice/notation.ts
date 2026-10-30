@@ -12,7 +12,7 @@ const SHORTCUTS: Readonly<Record<string, { notation: string; shown: string }>> =
   adv: { notation: "2d20kh1", shown: "a d20 with advantage" },
   dis: { notation: "2d20kl1", shown: "a d20 with disadvantage" },
 };
-/** Rolls of more than this are shown as their total alone, so the reply stays short. */
+/** Rolls of more than this many dice or terms are shown as their total alone, so the reply stays short. */
 const SHOW_DICE_UP_TO = 30;
 
 /** One part of a roll: dice (`count`d`sides`, maybe keeping some), or a number. `sign` is 1 or -1. */
@@ -98,7 +98,7 @@ export function roll(terms: readonly Term[], random: () => number = Math.random)
 
 /** How the dice read in brackets: "3 + 5 + 3", "~~2~~ + 4 + 5 + 6", "14 - 2". Empty when there are too many. */
 export function diceText(rolled: Rolled): string {
-  if (rolled.terms.reduce((sum, part) => sum + part.dice.length, 0) > SHOW_DICE_UP_TO) return "";
+  if (rolled.terms.length > SHOW_DICE_UP_TO || rolled.terms.reduce((sum, part) => sum + part.dice.length, 0) > SHOW_DICE_UP_TO) return "";
   return rolled.terms.map((part, index) => {
     const values = part.term.kind === "number" ? String(part.term.value) : part.dice.map(die => (die.dropped ? `~~${die.value}~~` : String(die.value))).join(" + ");
     const wrapped = part.term.sign < 0 && part.dice.length > 1 ? `(${values})` : values;
