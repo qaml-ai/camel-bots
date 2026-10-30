@@ -1,4 +1,4 @@
-// lib/core v2 (templates/lib/core/README.md): the bus, the module registry, raid mode, settingsChanged and Recheck, the
+// lib/core v3 (templates/lib/core/README.md): the bus, the module registry, raid mode, settingsChanged and Recheck, the
 // General page (time zone, staff roles), each module's part of an event in its own transaction, failures shown in
 // /settings, timers (sooner, the year check, busy retries), the sweep, and compose's merges (messageEvents, dmChat, the
 // first agent, commands by group and the naming policy). Run through the real runtime with tests/template-harness.ts.
@@ -88,7 +88,7 @@ export default defineModule({
   },
   async interaction(event, ctx, core) { core.log("button", event.customId, event.dmOpened === true); },
   settingsChanged(guild, changed, ctx, core) { core.log("changed", changed.join(",")); },
-  async recheck(guild, purpose, ctx, core) { return "Alpha resumed " + purpose + "."; },
+  async recheck(guild, purpose, ctx, core) { core.log("rechecked", purpose); return "Alpha resumed " + purpose + "."; },
   async sweep(sweep, ctx, core) { core.log("swept", sweep.daily); },
   async timer(timer, ctx, core) {
     if ((timer.data as { busy?: boolean } | null)?.busy && !(await ctx.kv.get("busy-once"))) {
@@ -210,6 +210,50 @@ test("General page: a time zone typed or by city, settingsChanged for every modu
     const rechecked = await rig.click("core:s:recheck:alpha:posts", { messageId: id });
     assert.match(textOf(lastMessage(rechecked)), /Alpha resumed posts\./);
     assert.deepEqual(rig.query("select purpose from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("settings controls use the presser's permissions: members and missing permissions are refused; owner, Manage Server and Administrator work", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
+  try {
+    assert.equal(rig.version.manifest.roles, undefined);
+    assert.equal(rig.version.manifest.moderation, undefined);
+    const id = rig.lastMessageId(await rig.command("settings"));
+    rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'alpha', 'posts', ?, 3, 'not_added', 'The bot isn''t added there.', ?)", IDS.guildA, IDS.levels, Date.now());
+    const settings = rig.query("select * from core_settings");
+    const problems = rig.query("select * from core_problems");
+    const clicks: Array<[string, Parameters<TemplateRig["click"]>[1]]> = [
+      ["core:s:flip:alpha:loud", {}],
+      ["core:s:set:alpha:channel", { values: [IDS.levels] }],
+      ["core:s:ask:core:timezone", { modal: "core-value", fields: { value: "new york" } }],
+      ["core:s:recheck:alpha:posts", {}],
+      ["core:s:go", { values: ["alpha"] }],
+      ["core:s:go:alpha:1", {}],
+    ];
+    for (const [customId, options] of [...clicks, ["core:s:flip:alpha:loud", { permissions: undefined }] as const]) {
+      const refused = await rig.click(customId, { ...options, user: bo, messageId: id });
+      ok(refused);
+      assert.equal(textOf(lastMessage(refused)), "Only people with Manage Server can change these settings.", customId);
+      assert.deepEqual(refused.actions.map(action => action.type), ["reply"], "the panel is not edited");
+      assert.ok(refused.actions.every(action => action.type === "reply" && action.message.ephemeral === true));
+      assert.deepEqual(refused.calls.map(call => call.method), ["reply"], "no permission or staff lookup");
+      assert.deepEqual(rig.query("select * from core_settings"), settings);
+      assert.deepEqual(rig.query("select * from core_problems"), problems);
+      assert.deepEqual(logged(refused, /changed|rechecked/), []);
+    }
+    for (const actor of [{}, { user: bo, permissions: ["manageServer"] }, { user: bo, permissions: ["administrator"] }] satisfies Array<Parameters<TemplateRig["click"]>[1]>) {
+      for (const [customId, options] of clicks) {
+        const allowed = await rig.click(customId, { ...options, ...actor, messageId: id });
+        ok(allowed);
+        assert.deepEqual(allowed.actions.map(action => action.type), ["edit"]);
+        if (customId.includes(":recheck:")) assert.deepEqual(logged(allowed, /rechecked/), ["info: [alpha] rechecked posts"]);
+      }
+    }
+    assert.deepEqual(rig.query("select module, value from core_settings order by module"), [
+      { module: "alpha", value: JSON.stringify({ loud: true, channel: IDS.levels }) },
+      { module: "core", value: JSON.stringify({ timezone: "America/New_York" }) },
+    ]);
+    assert.deepEqual(rig.query("select * from core_problems"), []);
   } finally { rig.close(); }
 });
 
@@ -515,10 +559,15 @@ test("times in a zone: skipped and doubled local times, repeats by day, week, ot
 
 test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
   const version = templatesCoreVersion();
-  assert.ok(version >= 2);
+  assert.equal(version, 3);
   const { files } = await assembleTemplate(["leveling"]);
   assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
   assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });
+  const v2 = { ...files, "lib/core/version.ts": "export const CORE_VERSION = 2;" };
+  assert.deepEqual((await addModules(v2, ["tickets"])).core, { bot: 2, templates: version });
+  const v2Plan = await planTemplate(v2, ["tickets"], { starter: TEMPLATE });
+  assert.equal(v2Plan.writes["lib/core/version.ts"], undefined);
+  assert.match(v2Plan.writes["NOTES.md"]!, /lib\/core is version 2 /);
   const older = { ...files };
   delete older["lib/core/version.ts"];
   const adding = await addModules(older, ["tickets"]);

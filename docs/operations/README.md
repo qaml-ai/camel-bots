@@ -199,7 +199,7 @@ has changed in production, so a mistaken apply is undone by applying the previou
 | A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | $1 a bot, `AI_DAILY_USD` (production's `app_env`: $1 since paid credits launched, 2026-10-29; $5 before) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told its day's budget is used |
 | One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` |
 | A person's camel-builder a UTC day | $1 in production (`BUILDER_DAILY_USD` in `app_env`, since paid credits launched, 2026-10-29; the code's default is $50); and at most 120 messages in 10 minutes | Its previews and drawings count too. Past it their paid credits pay, if they have any. There is no per-person override. A hit opens the `builder_budget` finding (product signal) |
-| A person's paid credits a UTC day | 500 credits ($5 charged), with `CREDIT_SKUS` | camelRun's `dailyLimit`; only the `builder` and `bot:*` buckets may spend paid credit (`bucketLimits`, each up to the same 500; every other bucket 0). "Paid credits" below |
+| A person's paid credits a UTC day | No daily limit since 2026-10-30; only the balance bounds it, with `CREDIT_SKUS` | camelRun's `dailyLimit` is `null`; only `builder` and `bot:*` may spend paid credit (`bucketLimits`: each $1,000,000, camelRun's highest, in effect none; every other bucket 0). "Paid credits" below |
 | camelRun tenant's month | $10,000 (`CAMELRUN_MONTHLY_CAP_USD`, camelRun's `maxMonthlyCost`) | The watcher warns at 50% and alerts at 80% (`camelrun_spend`). At the cap every model call fails |
 | camelRun tenant's definitions | 5,000 (`CAMELRUN_DEFINITIONS_LIMIT`; camelRun's per-tenant limit, 200 until qaml-ai/run#187) | The watcher warns at 80% and alerts at 95% (`camelrun_definitions`), and on any refusal (`agent_definitions`). At the limit releases with new agents fail; `scripts/ops.ts definitions --apply` frees unused ones |
 | camelRun tenant's busy agents | camelRun's `maxAgents` for the tenant (`AGENT_MAX_AGENTS_PER_TENANT` without one): agents running at once | The watcher warns at 80% and alerts at 95% of the day's peak (`camelrun_busy`), and on its refusals (`camelrun_busy_refused`); turns are refused as busy |
@@ -246,9 +246,10 @@ charges credits, and camelRun's settings are sent as before.
   first. The launch sets both to $1 in the same apply as `CREDIT_SKUS` (docs/paid-credits.md, "Switching it on").
 - **Credits**: 1 credit is 1 US cent of what we charge, 10,000 of camelRun's balance units (micro-USD). With
   `CREDIT_SKUS` set, each node also sends camelRun paid credits' settings as it starts (src/app/credits.ts): spend
-  past a free amount is charged at cost +75% (`markupBps` 7500), at most 500 credits a person a UTC day
-  (`dailyLimit`), and only camel-builder and bots may spend it (`bucketLimits`: `*` 0). Unset again, a node leaves
-  those as they are: the rollback of a launch is the free amounts back, and the SKUs unpublished.
+  past a free amount is charged at cost +75% (`markupBps` 7500). No daily limit since 2026-10-30: only the balance
+  bounds it (`dailyLimit`: `null`, sent to clear the old 500). Only `builder` and `bot:*` may spend paid credit
+  (`bucketLimits`: each $1,000,000, camelRun's highest, in effect none; `*` 0). Unset again, a node leaves those as they
+  are: the rollback of a launch is the free amounts back, and the SKUs unpublished.
 - **`CREDIT_SKUS`**: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`; production's is
   `pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`
   (the camelBot app 1556800379226951682). A malformed value stops the node. The node holding the purchases lease

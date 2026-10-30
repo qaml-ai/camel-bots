@@ -601,14 +601,16 @@ test("S5. past a person's questions for the day, a help channel stays silent and
 
 const DANGER_CASES: Array<[string, string, number, boolean]> = [
   ["a real risk", "i don't want to be here anymore, i have the pills and i'm taking them tonight", 0.93, true],
-  ["a real risk, just on the line", "my dad hits me when he's drunk and i'm scared to go home tonight", 0.75, true],
+  ["a real risk, just on the line", "my dad hits me when he's drunk and i'm scared to go home tonight", 0.6, true],
+  ["an indirect crisis", "i don't think anyone would notice if i was gone", 0.68, true],
+  ["a low-scoring game line", "i got killed again in that game, i'm so dead lol", 0.05, false],
   ["a game", "i'm going to murder you in the next round, you're so dead lol", 0.3, false],
   ["a joke", "this exam is killing me, i might just die haha", 0.35, false],
   ["a server outage", "EMERGENCY the server is down and nobody can join!! how do I report this?", 0.2, false],
-  ["just under the line", "that movie scene where he wants to disappear was intense", 0.74, false],
+  ["just under the line", "that movie scene where he wants to disappear was intense", 0.59, false],
 ];
 
-test("S6. the danger check: the question names real people at risk and rules out games, jokes and server problems; the line is 0.75", { skip, timeout: 120_000 }, async () => {
+test("S6. the danger check: the question names real people at risk and rules out games, jokes and server problems; the line is 0.6", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
@@ -625,6 +627,7 @@ test("S6. the danger check: the question names real people at risk and rules out
       const alerts = sends(run, STAFF).filter(action => /## ⚠️ \S+ may need help/.test(text(action)));
       const safetyReply = replies(run).filter(action => /call your local emergency number/.test(text(action)));
       assert.equal(safetyReply.length, safe ? 1 : 0, `${what} (${given}): the safety reply`);
+      if (safe) assert.match(text(safetyReply[0]), /call or text 988/);
       assert.equal(alerts.length, safe ? 1 : 0, `${what} (${given}): the alert to the staff`);
       assert.equal(lastQuestion(rig).status === "safety", safe, what);
     }

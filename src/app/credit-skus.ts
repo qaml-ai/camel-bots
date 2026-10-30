@@ -16,8 +16,6 @@ export const PRODUCT_CREDITS: Readonly<Record<CreditProduct, number>> = Object.f
 /** A credit in camelRun's balance units (charged micro-USD): 1 credit = 1 cent of what we charge. */
 export const CREDIT_MICRO_USD = 10_000;
 export { CREDIT_MARKUP_BPS };
-/** The most a person's paid spend may be in a UTC day, in credits, so a runaway bot can't empty a balance. */
-export const CREDIT_DAILY_LIMIT = 500;
 
 /**
  * What 30 days of one bot without the "Made with camelAI" line cost (src/shared/made-with.ts). With the plan, up to

@@ -3,12 +3,12 @@ import { Link } from "@tanstack/react-router";
 import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Me, Referrals } from "@/api";
-import { keys, useBuilderBudget, useMe, useReferrals } from "@/api/queries";
+import { keys, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
-import { closePaywall, DAY_LIMIT_WORDS, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
+import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import type { CreditProduct, PaywallTrigger } from "@shared/paywall";
 import { REFERRAL_COPY, referralDate } from "@shared/referral-copy";
@@ -60,9 +60,6 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   const referrals = useReferrals(me.referrals === true).data;
   const invites = referrals?.enabled ? referrals : null;
   const [phone] = useState(() => window.matchMedia("(pointer: coarse)").matches);
-  // Run out: at the day's cap of paid spend, buying wouldn't help until midnight UTC.
-  const out = trigger === "out" || trigger === "low";
-  const dayLimit = useBuilderBudget(out && !!credits).data?.dayLimitReached === true && out;
 
   // Waiting on Discord's tab: what they held when they left for it, and what they hold once more arrives.
   const [left, setLeft] = useState<{ balance: number | null; plan: boolean } | null>(null);
@@ -100,9 +97,9 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
   // Discord's phone app can't sell these, so on a phone the way that works there comes first.
   const inviteFirst = giftFirst || phone;
   const canInvite = !!invites?.eligible && !!invites.link;
-  const buying = credits && !dayLimit ? <Buying credits={credits} trigger={trigger} waiting={!!left} phone={phone} onBuy={buy} /> : null;
+  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} phone={phone} onBuy={buy} /> : null;
   const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} /> : null;
-  const words = dayLimit ? DAY_LIMIT_WORDS : giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
+  const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
   const held = credits ? [creditsLineWhenAny(credits), planLine(credits)].filter(Boolean).join(" ") : "";
 
   return (

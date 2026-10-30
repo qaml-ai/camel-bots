@@ -122,7 +122,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   // camel-builder's, not the previews'.
   assert.equal(await owed(), 0.0132);
   assert.equal(await day(), 0.2632);
-  assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0, dayLimitReached: false });
+  assert.deepEqual((await api("GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 0.2632, previewsUsd: 0 });
 
   // A banner is wide, and drawn at low quality (Discord shows about 600×240 of it; medium comes close to 700 KB).
   const banner = (await call("draw_picture", { prompt: "Dice tumbling across a green table", kind: "banner" })).value;

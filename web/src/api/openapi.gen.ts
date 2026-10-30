@@ -2346,8 +2346,6 @@ export interface components {
             spentUsd: number;
             /** @description What the previews' AI spent of it today */
             previewsUsd: number;
-            /** @description At the day's cap of paid spend (docs/paid-credits.md), within 1%: buying credits wouldn't help until midnight UTC */
-            dayLimitReached: boolean;
         };
         TeamMessage: {
             id: string;

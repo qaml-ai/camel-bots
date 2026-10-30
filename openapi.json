@@ -7124,17 +7124,12 @@
           "previewsUsd": {
             "type": "number",
             "description": "What the previews' AI spent of it today"
-          },
-          "dayLimitReached": {
-            "type": "boolean",
-            "description": "At the day's cap of paid spend (docs/paid-credits.md), within 1%: buying credits wouldn't help until midnight UTC"
           }
         },
         "required": [
           "dailyUsd",
           "spentUsd",
-          "previewsUsd",
-          "dayLimitReached"
+          "previewsUsd"
         ]
       },
       "TeamMessage": {

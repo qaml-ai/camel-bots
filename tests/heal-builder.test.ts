@@ -266,7 +266,7 @@ test("on ignores shadow spend cap and scratch worker, but keeps candidate and pe
 test("a resumed normal builder admission still refuses exhausted owner credits", async () => {
   const f = setup();
   f.spent(10);
-  f.builder.budget = async () => ({ dailyUsd: 10, spentUsd: 0, previewsUsd: 0, dayLimitReached: false });
+  f.builder.budget = async () => ({ dailyUsd: 10, spentUsd: 0, previewsUsd: 0 });
   assert.equal(await f.live.start(pick), null);
   assert.equal(f.prompts.length, 0);
   assert.deepEqual(f.credits, [["owner", ["builder"]]]);
@@ -407,7 +407,7 @@ test("an owner message during the slow idle reads prevents the prompt", async ()
   const f = setup();
   f.builder.budget = async () => {
     await db.query("insert into builder_sends (owner) values ('owner')");
-    return { dailyUsd: 10, spentUsd: 0, previewsUsd: 0, dayLimitReached: false };
+    return { dailyUsd: 10, spentUsd: 0, previewsUsd: 0 };
   };
   assert.equal(await f.live.start(pick), null);
   assert.equal(f.prompts.length, 0);

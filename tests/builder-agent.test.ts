@@ -573,7 +573,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   // together), the previews' part from our own row.
   const day = camelRun.endUser(USERS.ana.id);
   day.spent.builder = 1_520_000;
-  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02, dayLimitReached: false });
+  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
   // camelRun busy: a 503 to try again, not a server error.
   camelRun.down("GET", /^\/v1\/end-users\//);
   const busy = await call(ana, "GET", "/api/builder/budget");

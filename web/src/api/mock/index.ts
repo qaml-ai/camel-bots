@@ -896,7 +896,7 @@ export const mockApi: Api = {
   async builderBudget() {
     await latency();
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
-    return fraction === null ? mockRuns.budget() : { dailyUsd: 1, spentUsd: Number(fraction) || 0, previewsUsd: 0, dayLimitReached: new URLSearchParams(window.location.search).has("mockDayLimit") };
+    return fraction === null ? mockRuns.budget() : { dailyUsd: 1, spentUsd: Number(fraction) || 0, previewsUsd: 0 };
   },
   async stopWorker() {
     await latency();

@@ -39,12 +39,6 @@ test("a refused send opens it once; after that the failed message offers it", as
   await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
 });
 
-test("at the day's cap it offers nothing to buy, and no bar", async ({ page }) => {
-  await open(page, "&mockBudget=1&mockDayLimit&mockReferrals=on");
-  await mochi(page);
-  await expect(page.getByRole("status").filter({ hasText: /free AI/ })).toHaveCount(0);
-});
-
 test("the low bar at 85% dismisses for the day; the out bar at 100% stays", async ({ page }) => {
   await open(page, "&mockBudget=0.85");
   await mochi(page);

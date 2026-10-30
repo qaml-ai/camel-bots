@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Agents, InputRequired, endUserCredit, publishTool, schema, tool, type AgentInput, type CreditReason, type DefinitionInput, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -35,7 +35,7 @@ import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
-import { CREDIT_DAILY_LIMIT, microOfCredits, PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
@@ -152,8 +152,8 @@ export interface BuilderConfig {
   /** The About me line test is on (src/discord/bio-test.ts): set_bot_profile says its line too. */
   bioTest?: boolean;
   /**
-   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up day says to buy credits (or that
-   * the day's cap is reached), and camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
+   * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up day says to buy credits, and
+   * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
    */
   paidCredits?: PaidCredits;
   /**
@@ -204,24 +204,12 @@ export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd:
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
 export const dailyBuilderLimit = (_usd: number, now = Date.now()) => `camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
-/**
- * Whether camelRun stopped paid AI at the day's cap (its end-user credit's `reason`: daily_limit, or the bucket's own
- * limit, the same cap here: docs/paid-credits.md), not for an empty balance. More credits don't help until midnight
- * UTC then, so nothing offers them.
- */
-export const capReached = (reason: string | null | undefined) => reason === "daily_limit" || reason === "bucket_limit";
-
-/**
- * camel-builder's free AI used up while paid credits are on (docs/paid-credits.md), by camelRun's `reason`: out of free
- * AI and credits, buying credits keeps it going; at the day's cap of paid spend, it says so. Both say when it comes back.
- */
-export const builderFreeUsed = (reason: string | null | undefined, now = Date.now()) => capReached(reason)
-  ? `camel-builder's free AI for today is used up, and you've used ${CREDIT_DAILY_LIMIT} credits today, the most a day allows. Both reset at midnight UTC (${resetsIn(now)}).`
-  : `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
+/** camel-builder's free AI used up while paid credits are on: when it comes back, and buying credits keeps it going. */
+export const builderFreeUsed = (now = Date.now()) => `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
 
 /** What a person hears when their camel-builder day is used up: the free AI's words while paid credits are on, else the daily limit's. */
-export const builderDayUsed = (paidCredits: PaidCredits | undefined, reason: string | null | undefined, dailyUsd: number, now = Date.now()) =>
-  paidCredits ? builderFreeUsed(reason, now) : dailyBuilderLimit(dailyUsd, now);
+export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: number, now = Date.now()) =>
+  paidCredits ? builderFreeUsed(now) : dailyBuilderLimit(dailyUsd, now);
 
 /** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
 const BUILDER_MESSAGE_USD = 0.05;
@@ -234,14 +222,14 @@ const BUILDER_MESSAGE_USD = 0.05;
 export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
   "## Free AI and credits",
   `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
-  `- Past that, credits keep you and all their bots going. They are used after the free AI, and a day uses ${CREDIT_DAILY_LIMIT} credits at most.`,
+  "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? ["- Anyone with a published bot can also invite friends: `/camel invite` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get 500 credits, for up to 10 friends a month."] : []),
   `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? " (and invites); never promise credits for anything else" : ""}.`,
 ].join("\n");
 
-/** Why a message isn't taken now (Builder.admit): the words for the person, and why camelRun's credit stops it (null: the rate). */
-export interface Refusal { text: string; credit: CreditReason | null }
+/** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate). */
+export interface Refusal { text: string; credit: boolean }
 
 /**
  * The chat handler's fetch: its stop (POST /v1/agents/:id/abort, which the handler sends with no options) ends
@@ -575,9 +563,8 @@ export class Builder {
       throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
     }
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
-    // With paid credits on, the day used up has codes of its own (free_ai_used: the web chat offers Buy credits;
-    // credit_day_limit: the day's cap), so the web never reads the words.
-    if (refused) throw refuse(429, refused.credit && this.config.paidCredits ? capReached(refused.credit) ? "credit_day_limit" : "free_ai_used" : "builder_limit", refused.text);
+    // With paid credits on, free_ai_used tells the web chat to offer Buy credits without reading the words.
+    if (refused) throw refuse(429, refused.credit && this.config.paidCredits ? "free_ai_used" : "builder_limit", refused.text);
     // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
     // client): the agent's history never holds them.
     const masked = maskSecrets(text, { discordTokens: false });
@@ -1147,7 +1134,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
-      if (creditRefused(error)) throw new Error(`${this.dayUsed(endUserCredit(error)?.reason)} No more pictures until then.`);
+      if (creditRefused(error)) throw new Error(`${this.dayUsed()} No more pictures until then.`);
       if (code === "IMAGE_UNAVAILABLE" || status === 402) throw new Error("Drawing pictures isn't available right now.");
       if (status === 429) throw new Error("camelRun is busy; try again in a moment");
       throw new Error("Drawing the picture failed; try again in a moment");
@@ -1249,7 +1236,7 @@ export class Builder {
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
     if (recent.n >= messages) {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
-      return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: null };
+      return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
     let user;
     try {
@@ -1268,12 +1255,7 @@ export class Builder {
     if (day) {
       void previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined);
     }
-    if (exhausted(user, BUILDER_BUCKET)) {
-      // Why, as camelRun would say it: credits held (or today's paid spend at the day's limit) but none may be spent is
-      // the day's cap; else the balance is empty.
-      const capped = user.balance - user.held > 0 || (user.dailyLimit !== null && user.today.paidSpent >= user.dailyLimit);
-      return this.overBudget(owner, dailyUsd, capped ? "daily_limit" : "balance");
-    }
+    if (exhausted(user, BUILDER_BUCKET)) return this.overBudget(owner, dailyUsd);
     return count ? this.counted(owner, source) : null;
   }
 
@@ -1291,17 +1273,14 @@ export class Builder {
     return null;
   }
 
-  private async overBudget(owner: string, dailyUsd: number, credit: CreditReason): Promise<Refusal> {
+  private async overBudget(owner: string, dailyUsd: number): Promise<Refusal> {
     await opsEvent(this.config.db, "builder_budget", owner, { dailyUsd });
-    return { text: this.dayUsed(credit, dailyUsd), credit };
+    return { text: this.dayUsed(dailyUsd), credit: true };
   }
 
-  /**
-   * What the person hears when their camel-builder day is used up, by camelRun's `reason` (balance, daily_limit,
-   * bucket_limit): with paid credits on, builderFreeUsed; else dailyBuilderLimit.
-   */
-  dayUsed(reason?: string | null, dailyUsd = this.limits.dailyUsd): string {
-    return builderDayUsed(this.config.paidCredits, reason, dailyUsd);
+  /** What the person hears when their camel-builder day is used up: with paid credits on, builderFreeUsed; else dailyBuilderLimit. */
+  dayUsed(dailyUsd = this.limits.dailyUsd): string {
+    return builderDayUsed(this.config.paidCredits, dailyUsd);
   }
 
   /** The free amounts a UTC day, as camelRun's allowances are configured (BUILDER_DAILY_USD, AI_DAILY_USD): creditsNote's. */
@@ -1315,7 +1294,7 @@ export class Builder {
    * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
    * 503 to try again, not a server error.
    */
-  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; dayLimitReached: boolean }> {
+  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
     const [user, previews, drawings] = await Promise.all([
       this.config.credits.today(owner, [BUILDER_BUCKET]).catch(error => {
         const status = (error as { status?: number }).status;
@@ -1326,7 +1305,7 @@ export class Builder {
       this.drawingsToday(owner),
     ]);
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6 , dayLimitReached: user.today.paidSpent >= microOfCredits(CREDIT_DAILY_LIMIT) * 0.99 };
+    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6  };
   }
 
   /** builder_sends kept a day, deleted now and then. */

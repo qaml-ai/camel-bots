@@ -486,7 +486,6 @@ export const BuilderBudget = z.object({
   dailyUsd: z.number().describe("The day's budget (UTC)"),
   spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),
   previewsUsd: z.number().describe("What the previews' AI spent of it today"),
-  dayLimitReached: z.boolean().describe("At the day's cap of paid spend (docs/paid-credits.md), within 1%: buying credits wouldn't help until midnight UTC"),
 }).meta({ id: "BuilderBudget" });
 
 export const TeamMessage = z.object({

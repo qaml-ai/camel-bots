@@ -1,8 +1,8 @@
 // /settings: a private panel with a page for each module that has settings. Channel and role settings are pickers that
 // start on their current values; choices a select; toggles buttons that flip; numbers, times and text a button that
 // opens a form (a form can't start filled in, so the panel's text says each current value). A module's problems
-// (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). Every click
-// edits the panel in place; a change runs the modules' settingsChanged hooks.
+// (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). An allowed
+// click edits the panel in place; a change runs the modules' settingsChanged hooks.
 import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import { STOP_AFTER, clearProblem, listProblems } from "./post.ts";
@@ -218,6 +218,10 @@ export async function settingsCommand(scope: Scope, guild: string | null): Promi
 export async function settingsClick(scope: Scope, event: InteractionEvent): Promise<void> {
   const guild = event.guild;
   if (!guild) return;
+  if (!event.permissions?.some(found => found === "manageServer" || found === "administrator")) {
+    await scope.ctx.reply(privately("Only people with Manage Server can change these settings."));
+    return;
+  }
   const [, , action, moduleId = "", ...rest] = event.customId.split(":");
   const module = settingsModules(scope).find(found => found.id === (action === "go" ? event.values?.[0] ?? moduleId : moduleId));
   const key = rest.join(":");

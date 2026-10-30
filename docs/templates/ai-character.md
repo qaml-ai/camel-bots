@@ -343,7 +343,7 @@ this server, use /settings."
 
 | Command | Who | Answer |
 |---|---|---|
-| `memories` — "See and clear what I remember about you" (no group, `dms: true`) | anyone, private | the memories card |
+| `memories` — "See and clear what I remember about you" (no group; `dms: true` only with `MEMORIES_IN_DMS`) | anyone, private | the memories card |
 | `chat restart` — "Start this channel's conversation over" | `requires: ["manageMessages"]`, private | "Started over. I've forgotten this channel's conversation. I still remember what people told me about themselves." |
 | `chat quiet for:<1 hour, 8 hours, 1 day, Join in again now>` — "Keep me out of this channel's conversations for a while" | `requires: ["manageMessages"]`, private | "Okay. I'll stay out of conversations here for {1 hour}. I'll still answer anyone who talks to me." / "I'm back to joining in here." |
 | `chat say what:<text, 500>` — "Have me tell this channel something, in my own words" | `requires: ["manageMessages"]`, private | "Okay. I'm saying it now." / "I'm resting until {time}, so I can't say it now." / "I can't talk in this channel. Check that I'm added here and can send messages." (from `say()`'s answers) |
@@ -351,6 +351,7 @@ this server, use /settings."
 
 - `memories` has no group because Discord shows a group in an own app's DMs only when all of its commands are allowed
   there, and `requires` commands never are. On the camel app it reads `/mochi memories`, the others `/mochi chat …`.
+  `MEMORIES_IN_DMS` in `config.ts` is false by default; on the bot's own app, set it true to have `/memories` in DMs.
 - `chat say` sends `say()` with `⟦bot⟧ Staff asked you to tell everyone here this, in your own words and voice,
   briefly: {what}`. It counts as a reply.
 - `quiet` stops chat-channel answering, follow-ups, join-ins and starters in that channel; direct addressing still

@@ -260,7 +260,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   // camelRun counts the day: what the budget shows, and the dashboard's record.
   fake.endUser(user.id).spent.builder = 4_000_000;
   assert.equal((await send("and a counter")).status, 200);
-  assert.deepEqual((await call("GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 4, previewsUsd: 0, dayLimitReached: false });
+  assert.deepEqual((await call("GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 4, previewsUsd: 0 });
   const recorded = async () => Number((await node.db.query("select usd from builder_spend_daily where owner = $1", [user.id])).rows[0]?.usd ?? -1);
   for (let i = 0; i < 50 && await recorded() !== 4; i++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(await recorded(), 4);

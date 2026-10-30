@@ -1,6 +1,7 @@
 // Who may do what, and how often. Slash commands check permissions with `requires`; buttons and selects have no
-// `requires`, so a staff button checks the person itself (isStaff: fetchMember needs no manifest flag), and acting on
-// a member checks the order of roles (mayActOn). Members and the server are read once per event (member, server).
+// `requires`, so check event.permissions for Discord permissions, or isStaff for the configured staff roles
+// (fetchMember needs no manifest flag). Acting on a member checks role order (mayActOn). Members and the server are
+// read once per event (member, server).
 // Cooldowns keep one row per person and name.
 import type { GuildMember, ServerInfo } from "camel-bots";
 import type { Scope } from "./scope.ts";

@@ -69,7 +69,15 @@ echo "== sprite-test $(git log --oneline -1 "$sha") on $name ($id)"
 # The tree at <ref>, over what the sprite keeps: node_modules and the v8-exec target survive, everything else is replaced.
 on "$name" "cd ~/bots && find . -mindepth 1 -maxdepth 1 ! -name node_modules ! -name sandbox -exec rm -rf {} + && find sandbox -mindepth 1 -maxdepth 2 ! -path sandbox/v8-exec ! -path sandbox/v8-exec/target -exec rm -rf {} + 2>/dev/null; true"
 git archive --format=tar.gz "$sha" | sprite exec -o "$org" -s "$name" --stdin -- sh -c 'cd ~/bots && tar xzf -'
-on "$name" "set -e; sudo service postgresql start >/dev/null
+on "$name" "set -e; sudo service postgresql start >/dev/null 2>&1 || true
+  # With fsync off a crash or restart can leave a cluster that won't start. Its data is disposable, so make a new one; no database, no run.
+  if ! sudo -u postgres psql -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    echo '== rebuilding Postgres (it would not start)'
+    v=\$(pg_lsclusters -h | awk 'NR==1 {print \$1}'); sudo pg_dropcluster \$v main --stop >/dev/null 2>&1; sudo pg_createcluster \$v main >/dev/null 2>&1
+    sudo service postgresql start >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do sudo -u postgres psql -Atqc 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+    sudo -u postgres psql -qc \"ALTER USER postgres PASSWORD 'test'\" || { echo '== Postgres would not start' >&2; exit 1; }
+  fi
   # As CI runs it (.github/actions/test-postgres): durability off, or per-file databases are slow enough to time tests out.
   sudo -u postgres psql -qc 'ALTER SYSTEM SET fsync=off' -c 'ALTER SYSTEM SET synchronous_commit=off' -c 'ALTER SYSTEM SET full_page_writes=off' -c 'ALTER SYSTEM SET max_connections=1000' >/dev/null
   if [ \"\$(sudo -u postgres psql -Atqc 'SHOW max_connections')\" = 1000 ]; then sudo -u postgres psql -qc 'SELECT pg_reload_conf()' >/dev/null; else sudo service postgresql restart >/dev/null; fi
@@ -82,10 +90,23 @@ on "$name" "set -e; sudo service postgresql start >/dev/null
 
 echo "== $*"
 start=$(date +%s)
-# Detached on the sprite, so a dropped connection or a sleeping laptop doesn't end the run: the job writes its log and exit
-# status and releases the lease itself, and a run past SPRITE_RUN_HOURS (default 2) is killed rather than holding a sprite.
-job="timeout ${SPRITE_RUN_HOURS:-2}h $(printf '%q ' "$@") > ~/runs/$id.log 2>&1; echo \$? > ~/runs/$id.exit; rm -rf ~/lease"
-on "$name" "cd ~/bots && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres nohup setsid bash -o pipefail -c $(printf '%q' "$job") >/dev/null 2>&1 < /dev/null &"
+# A service, not a background process: killing an exec's connection kills everything it started, nohup and setsid included.
+# The runtime owns a service, so a dropped connection or a sleeping laptop doesn't end the run. The job holds a Task too
+# (5 minutes, refreshed every minute), since a sprite pauses when nothing counts as activity. It writes its log and exit
+# status, releases the lease and deletes its service; a run past SPRITE_RUN_HOURS (default 2) is killed. The runtime restarts
+# a service that crashes or a sprite that reboots: a started run isn't run twice, it ends as 137.
+api=/.sprite/bin/sprite-env; service=sprite-test-$id
+script="cd ~/bots
+export TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres
+finish() { echo \$1 > ~/runs/$id.exit; rm -rf ~/lease; $api curl -X DELETE /v1/tasks/sprite-test >/dev/null 2>&1; $api services delete $service >/dev/null 2>&1; sleep 60; exit 0; }
+[ ! -e ~/runs/$id.begun ] || finish 137
+touch ~/runs/$id.begun
+(while :; do $api curl -X PUT /v1/tasks/sprite-test -d '{\"expire\":\"5m\"}' >/dev/null 2>&1; sleep 60; done) & hold=\$!
+timeout ${SPRITE_RUN_HOURS:-2}h $(printf '%q ' "$@") > ~/runs/$id.log 2>&1
+code=\$?; kill \$hold
+finish \$code"
+encoded=$(printf '%s' "$script" | base64 | tr -d '\n')
+on "$name" "{ echo \"export PATH=\$PATH HOME=\$HOME\"; echo $encoded | base64 -d; } > ~/runs/$id.sh && $api services create $service --cmd bash --args \$HOME/runs/$id.sh --dir \$HOME/bots --no-stream >/dev/null"
 started=1
 # Poll: a failed poll is only a blip, the job carries on. After SPRITE_POLL_FAILURES (default 40, about 10 minutes) in a row, leave it running.
 chunk=$(mktemp); offset=0; misses=0; status=

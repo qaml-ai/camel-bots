@@ -110,8 +110,6 @@ export function usageLevel(input: { budget: BuilderBudget | undefined; budgetDay
   const today = utcDay(now);
   // Yesterday's spend, in a tab left open past midnight UTC, says nothing about today.
   const budget = !input.budgetDay || input.budgetDay === today ? input.budget : undefined;
-  // At the day's cap of paid spend, more credits wouldn't help until midnight UTC: nothing here offers them.
-  if (budget?.dayLimitReached) return null;
   if (outOn === today) return "out";
   if (!budget || budget.dailyUsd <= 0) return null;
   const used = budget.spentUsd / budget.dailyUsd;
@@ -134,9 +132,6 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   menu: { title: "Get more AI", line: () => "You get free AI every day. Credits keep camel-builder and your bots going after it runs out." },
   made_with: { title: "Take “Made with camelAI” off your bots", line: () => "camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot." },
 };
-
-/** The dialog's words at the day's cap of paid spend, where buying doesn't help until midnight UTC: it offers nothing to buy. */
-export const DAY_LIMIT_WORDS = { title: "You've reached today's limit", line: (now?: number) => `You've used 500 credits today, the most a day allows. It all comes back ${backIn(now)}.` };
 
 /** The bar above the box. */
 export const usageBarText = (level: "low" | "out", now?: number) =>
