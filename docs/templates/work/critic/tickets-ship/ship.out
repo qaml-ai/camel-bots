@@ -1,10 +1,10 @@
 TAP version 13
-# PROBE r2-S1 busy open: ok=true threads=1 rows=1 replies=["Your ticket is open. Go to <\#1565535018316027686>."] staffcard timer=1
-# PROBE r2-S1 second press: threads=0 replies=["You already have a Support ticket open. Go to <\#156553501831"]
+# PROBE r2-S1 busy open: ok=true threads=1 rows=1 replies=["Your ticket is open. Go to <\#1565536554913204209>."] staffcard timer=1
+# PROBE r2-S1 second press: threads=0 replies=["You already have a Support ticket open. Go to <\#156553655491"]
 # Subtest: r2 again: busy after the thread (all sends busy), then a second press
 ok 1 - r2 again: busy after the thread (all sends busy), then a second press
   ---
-  duration_ms: 105.140083
+  duration_ms: 107.384042
   type: 'test'
   ...
 # PROBE r2-S2 keep busy: ok=false card edited=false close_asked_at kept=true
@@ -14,7 +14,7 @@ ok 1 - r2 again: busy after the thread (all sends busy), then a second press
 # Subtest: r2 again: I still need help / I need a person with the staff channel busy
 ok 2 - r2 again: I still need help / I need a person with the staff channel busy
   ---
-  duration_ms: 131.541709
+  duration_ms: 140.74225
   type: 'test'
   ...
 # PROBE r2-S3 role in thread: []
@@ -22,7 +22,7 @@ ok 2 - r2 again: I still need help / I need a person with the staff channel busy
 # Subtest: r2 again: ROLE_PINGS on, no staff channel, a Report thread
 ok 3 - r2 again: ROLE_PINGS on, no staff channel, a Report thread
   ---
-  duration_ms: 72.565292
+  duration_ms: 76.256292
   type: 'test'
   ...
 # PROBE r2-S8 stats: \#\# Tickets of all time / **5,001** opened · **5,000** closed · **1** open now | platform calls=16
@@ -34,52 +34,52 @@ ok 3 - r2 again: ROLE_PINGS on, no staff channel, a Report thread
 # Subtest: r2 again: stats past 5,000 rows, a transcript on the staff card with the edit busy, the long welcome, reopen busy, move
 ok 4 - r2 again: stats past 5,000 rows, a transcript on the staff card with the edit busy, the long welcome, reopen busy, move
   ---
-  duration_ms: 453.024708
+  duration_ms: 460.752792
   type: 'test'
   ...
-# PROBE S1 waiting busy: ok=true rows=1 message_id set=true told=undefined sent=["\#\# 🛟 Support ticket \#1\\nThanks, <@300000","🔔 <@300000000000000001>, a new ticket i"] replies=["Your ticket is open. Go to <\#1565535021305927362>."] timer=1
+# PROBE S1 waiting busy: ok=true rows=1 message_id set=true told=undefined sent=["\#\# 🛟 Support ticket \#1\\nThanks, <@300000","🔔 <@300000000000000001>, a new ticket i"] replies=["Your ticket is open. Go to <\#1565536558010499997>."] timer=1
 # PROBE S1 waiting busy, timer x2: first=["🔔 <@300000000000000001>, a new ticket is waiting."] second=[]
 # Subtest: S1: only the waiting line busy (no staff channel): one ticket, the welcome once, the ping a minute later once
 ok 5 - S1: only the waiting line busy (no staff channel): one ticket, the welcome once, the ping a minute later once
   ---
-  duration_ms: 62.937333
+  duration_ms: 72.922375
   type: 'test'
   ...
-# PROBE S1 channel busy: ok=true channels made=1 rows=1 replies=["Your ticket is open. Go to <\#1565535021578989529>."]
+# PROBE S1 channel busy: ok=true channels made=1 rows=1 replies=["Your ticket is open. Go to <\#1565536558313538754>."]
 # PROBE S1 channel second press: channels made=0 rows=1
 # PROBE S1 channel later: sent=["\#\# 🛟 Support ticket \#1\\nThanks, <@3000000000000000","🔔 <@300000000000000001>, a new ticket is waiting."]
 # Subtest: S1: a channel ticket with every send busy: one channel, no second on the next press
 ok 6 - S1: a channel ticket with every send busy: one channel, no second on the next press
   ---
-  duration_ms: 65.677791
+  duration_ms: 71.445583
   type: 'test'
   ...
 # PROBE S1 staff card busy: open ok=true busy timer ok=true re-set=0 staff cards=1 welcomes=1 staff_message_id set=true
 # Subtest: S1: the staff card busy, the timer busy again, then twice: one staff card
 ok 7 - S1: the staff card busy, the timer busy again, then twice: one staff card
   ---
-  duration_ms: 71.610541
+  duration_ms: 80.392125
   type: 'test'
   ...
 # PROBE S1 hand-off first: in order=["🔔 <@300000000000000001>, a new ticket is waiting.","\#\# 🛟 Support ticket \#1\\nThanks, <@300000000000000002>. Here'","🔔 <@300000000000000001>, a new ticket is waiting."] pings of Bo's staff=2
 # Subtest: S1: no staff channel, all sends busy, the AI hands off before the staffcard timer: how many pings
 ok 8 - S1: no staff channel, all sends busy, the AI hands off before the staffcard timer: how many pings
   ---
-  duration_ms: 64.987542
+  duration_ms: 67.3015
   type: 'test'
   ...
-# PROBE S7 one key: before=["I couldn't change who can see <\#1565535022422626700>. <@&4000000000000"] move ok=true after=[] made_roles still=["400000000000000001"] (roleA still sees the staff channel, roleB never let in)
+# PROBE S7 one key: before=["I couldn't change who can see <\#1565536559216918478>. <@&4000000000000"] move ok=true after=[] made_roles still=["400000000000000001"] (roleA still sees the staff channel, roleB never let in)
 # Subtest: S7: a staff channel refusal on the Tickets page, then a Move on a channel ticket that works
 ok 9 - S7: a staff channel refusal on the Tickets page, then a Move on a channel ticket that works
   ---
-  duration_ms: 78.09175
+  duration_ms: 78.002292
   type: 'test'
   ...
 # PROBE rename limited: ok=false type=support replies=["Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff."]
 # Subtest: Move when Discord rate-limits the rename (two renames in 10 minutes, by hand or by an undone move)
 ok 10 - Move when Discord rate-limits the rename (two renames in 10 minutes, by hand or by an undone move)
   ---
-  duration_ms: 59.065625
+  duration_ms: 56.590625
   type: 'test'
   ...
 # PROBE calls: one open = 42 (discord 15, sql 27)
@@ -89,15 +89,35 @@ ok 10 - Move when Discord rate-limits the rename (two renames in 10 minutes, by 
 # Subtest: calls a run: one reminder, one open, and 100 check timers due in one alarm
 ok 11 - calls a run: one reminder, one open, and 100 check timers due in one alarm
   ---
-  duration_ms: 180.465583
+  duration_ms: 187.765
   type: 'test'
   ...
-1..11
-# tests 11
+# PROBE calls: one quiet close = 20 (discord 5, sql 15) status=closed
+# PROBE calls: 100 closes at once: ok=false error="Error: Codemode tool call limit exceeded\\n    at setTimer (bot.js:590:25)\\n    at again (bot.js:1682:37)\\n    at eval (bot." calls=873 closed=0 still due=100 logs=["warn: Log limit reached: later logs of this event were dropped"]
+# PROBE calls: alarm 2: ok=false error="Error: Codemode tool call limit exceeded\\n    at setTimer (bot.js:590:25)\\n    at " calls=873 closed=0 still due=100 closed cards sent this run=62 threads locked this run=62
+# PROBE calls: alarm 3: ok=false error="Error: Codemode tool call limit exceeded\\n    at setTimer (bot.js:590:25)\\n    at " calls=873 closed=0 still due=100 closed cards sent this run=62 threads locked this run=62
+# PROBE calls: alarm 4: ok=false error="Error: Codemode tool call limit exceeded\\n    at setTimer (bot.js:590:25)\\n    at " calls=873 closed=0 still due=100 closed cards sent this run=62 threads locked this run=62
+# Subtest: calls a run: 100 quiet tickets' close timers due in one alarm (each closes: card, lock, cards, transcript job)
+ok 12 - calls a run: 100 quiet tickets' close timers due in one alarm (each closes: card, lock, cards, transcript job)
+  ---
+  duration_ms: 428.944708
+  type: 'test'
+  ...
+# PROBE calls: drain 1: ok=true error=undefined calls=501 transcripts posted this run=32 logs=["warn: [tickets] transcript: not sent (other): an event has 32 files at most","warn: [tickets] transcript: not sent (other): an event has 32 files at most","warn: [tickets] transcript: stopped posting in 200000000000000042 after 3 refusals (shown in /settings): an event has 32 files at most"] jobs left=0 marked=32
+# PROBE calls: drain 2: ok=true error=undefined calls=4 transcripts posted this run=0 logs=[] jobs left=0 marked=32
+# PROBE calls: drain 3: ok=true error=undefined calls=4 transcripts posted this run=0 logs=[] jobs left=0 marked=32
+# Subtest: calls a run: 60 transcript jobs in one drain (the 'other' lane takes 60 a minute)
+ok 13 - calls a run: 60 transcript jobs in one drain (the 'other' lane takes 60 a minute)
+  ---
+  duration_ms: 179.418458
+  type: 'test'
+  ...
+1..13
+# tests 13
 # suites 0
-# pass 11
+# pass 13
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 1754.182708
+# duration_ms 2433.118834
