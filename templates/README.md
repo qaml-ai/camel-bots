@@ -56,10 +56,13 @@ core and installed catalog modules, including unoffered modules. A recorded orig
 record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
 The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
 
-`TemplateUpdates({ db, bots, drafts, versions, workers, notify, dir })` provides `plan`, `preview`, `apply`, `undo`,
+`TemplateUpdates({ db, bots, drafts, versions, workers, enabled, dir })` provides `plan`, `preview`, `apply`, `undo`,
 `sweep`, and `dryRun`. Pass `workers: builder.workers` so it can use `BotWorkers.holds`; without it, a bot with a
-known worker waits. `dir`, `changelog`, and `released` can be supplied for tests. `notify` defaults to doing nothing.
-The event carries the recorded row, bot, owner, and fix summaries. No timer, route, or owner message is wired yet.
+known worker waits. `dir`, `changelog`, and `released` can be supplied for tests. `src/templates/update-sweep.ts` runs
+the sweep every 30 minutes on the node that holds the `ops:template-updates` lease. Owners are told by
+`OwnerNotices.deliverTemplateUpdates`, camel-builder has `template_updates`, `update_templates` and
+`undo_template_update`, and `scripts/ops.ts template-updates` is the dry run
+([operations](../docs/operations/template-updates.md)).
 
 `sweep({ limit: 20 })` is for the lease holder. It does nothing unless `autoUpdatesFromEnv(env)` reads exactly
 `TEMPLATE_AUTO_UPDATES=on`. It applies only safety fixes with no data changes. A normal fix holds the whole move
@@ -115,8 +118,9 @@ row. These need changes to the restore and publish APIs before atomicity across 
    that acts only on messages addressed to the bot sets `messageEvents: "addressed"` in its manifest (compose skips it
    for the rest, and the whole bot asks for only those when every such module does); a passive one (XP, logs) says in a
    comment why it reads them all.
-9. **Who may**: commands use `requires`; staff buttons and selects (which have no `requires`) check
-   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module; acting on a member checks
+9. **Who may**: commands use `requires`; buttons, selects and form submits check `event.permissions` for Discord
+   permissions (no lookup or manifest flag). For configured staff roles, check `core.isStaff(guild, user, roles?)` and
+   set `staff: true` on the module; acting on a member checks
    `core.mayActOn(guild, actor, target, verb)` first. Read members with `core.member(guild, user)` (once per event for
    every module; no manifest flag), not ctx.discord.fetchMember.
 10. **Flags** the module uses in its `manifest` (`roles`, `messages`, `moderation`, …). compose ORs them and sets the

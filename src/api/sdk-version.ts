@@ -31,6 +31,7 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-10-30", what: "`event.permissions` on buttons, selects and forms: the presser's permissions, no lookup (`read_sdk_reference`)" },
   { date: "2026-10-29", what: "`ctx.games.status`: native Minecraft, Bedrock, Source/CS2 and FiveM status; public servers, cached reads, real previews (`read_guide` games)" },
   { date: "2026-10-29", what: "Twitch: the manifest's `twitch`, the `twitch` event (go-live alerts), `ctx.twitch` (follow, stream, clips, videos; `read_guide` twitch)" },
   { date: "2026-10-29", what: "voice from code: `ctx.voice.say`, `prompt`; `playAudio` with `ctx.voice.play` and `audio` (MP3, Ogg Opus, WAV) (`read_guide` voice)" },

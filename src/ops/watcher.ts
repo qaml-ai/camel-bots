@@ -11,7 +11,7 @@ import { failureSignature } from "./failure-signature.ts";
 import { forgetCreateRunServers } from "../discord/bio-test.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
-import type { EndUserCredits } from "../app/credits.ts";
+import { refusedAtStart, type EndUserCredits } from "../app/credits.ts";
 import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { captureCreditDays } from "./money.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
@@ -992,8 +992,8 @@ const turnRefused = (detail: { refusal?: boolean; error?: string } | null | unde
 
 /**
  * Failed camel-builder turns (stopReason error, or refusal) of people who sent a message lately, from their histories in
- * camelRun, as `builder_turn_error` events (once each; `refusal` when the provider refused it). Bounded: the 20 latest
- * such people, 20 messages each.
+ * camelRun, as `builder_turn_error` events (once each; `refusal` when the provider refused it), or `builder_budget` when
+ * their end-user credit stopped it. Bounded: the 20 latest such people, 20 messages each.
  */
 async function recordBuilderTurnErrors(db: Db, camelRun: CamelRun) {
   const { rows } = await db.query(`
@@ -1006,8 +1006,10 @@ async function recordBuilderTurnErrors(db: Db, camelRun: CamelRun) {
     for (const message of messages) {
       const stopReason: string | undefined = message?.stopReason;
       if (message?.role !== "assistant" || (stopReason !== "error" && stopReason !== "refusal") || typeof message.timestamp !== "number" || message.timestamp < since) continue;
-      const { rowCount } = await db.query("select 1 from ops_events where kind = 'builder_turn_error' and subject = $1 and detail->>'ts' = $2", [row.owner, String(message.timestamp)]);
-      if (!rowCount) await opsEvent(db, "builder_turn_error", row.owner, {
+      // camelRun's end-user credit stopped it: the person's day used up (the chat says so), not a failed turn.
+      const kind = refusedAtStart(message.errorMessage) === "budget" ? "builder_budget" : "builder_turn_error";
+      const { rowCount } = await db.query("select 1 from ops_events where kind = $3 and subject = $1 and detail->>'ts' = $2", [row.owner, String(message.timestamp), kind]);
+      if (!rowCount) await opsEvent(db, kind, row.owner, kind === "builder_budget" ? { ts: String(message.timestamp) } : {
         ts: String(message.timestamp), error: clip(message.errorMessage ?? stopReason, 300), refusal: providerRefusal(message.errorMessage, stopReason),
       });
     }

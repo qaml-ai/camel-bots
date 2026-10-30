@@ -31,7 +31,7 @@ export const openStore = (store: string) => void window.open(store, "_blank", "n
 
 /**
  * The toast's Buy credits for a message camel-builder turned away because its free AI is used up (the server's 429
- * `free_ai_used`, sent only while paid credits are on); none for anything else, the day's cap (`credit_day_limit`) too.
+ * `free_ai_used`, sent only while paid credits are on); none for anything else.
  */
 export function buyCreditsAction(error: unknown, credits: MeCredits): { action: { label: string; onClick: () => void } } | undefined {
   const code = typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;

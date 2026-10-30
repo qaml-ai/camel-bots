@@ -224,6 +224,24 @@ test("the transcript: runs as they start and end, news waited for, kept to the n
   assert.equal((await db.query("select count(*)::int as n from preview_runs where bot = 'dice'")).rows[0].n, 0);
 });
 
+test("a run whose bot wrote half an emoji (a reply cut with slice) is saved, the half shown as U+FFFD", async () => {
+  // Postgres refuses a lone surrogate in jsonb ("invalid input syntax for type json"): the run failed after it had run.
+  const half = "🎉".slice(0, 1), other = "🎉".slice(1);
+  assert.equal(jsonb({ a: `x${half}y`, b: other }), '{"a":"x\\ufffdy","b":"\\ufffd"}');
+  // A whole emoji stays, and so does a backslash before the text "ud83d".
+  assert.deepEqual(JSON.parse(jsonb({ a: "🎉", b: "\\ud83d" })), { a: "🎉", b: "\\ud83d" });
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('ana', 'Ana')");
+  await db.query("insert into app_bots (bot, owner) values ('dice', 'ana')");
+  await db.query("insert into discord_bots (bot, name) values ('dice', 'dice')");
+  const runs = new PreviewRuns(db);
+  const seq = await runs.start({ bot: "dice", owner: "ana", actor: "builder", code: "draft", request: { kind: "message", content: half } });
+  const finished = await runs.finish("dice", seq, { ok: true, wallMs: 1, logs: [{ level: "info", message: `cut ${half}`, at: 1 }] }, [{ type: "reply", id: "1", message: { content: half } }]);
+  assert.deepEqual([finished.request?.content, finished.outcome?.logs[0]?.message, finished.actions?.[0]], ["\ufffd", "cut \ufffd", { type: "reply", id: "1", message: { content: "\ufffd" } }]);
+});
+
 test("a run whose bot wrote a NUL (its logs, a reply, a command's option) is saved, the NUL shown as U+FFFD", async () => {
   // Postgres refuses \u0000 in jsonb ("unsupported Unicode escape sequence"): the run failed after it had run.
   assert.equal(jsonb({ a: "x\0y", [`k\0`]: ["\0"] }), '{"a":"x\\ufffdy","k\\ufffd":["\\ufffd"]}');

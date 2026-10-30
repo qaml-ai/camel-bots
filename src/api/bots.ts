@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
+import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
@@ -13,7 +14,7 @@ import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type Code
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
-import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PreviewServer } from "../app/preview-server.ts";
@@ -1727,6 +1728,7 @@ export class Bots {
       event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: the button's or select's customId (a preview's actions list them); a command's form: customId the command's name, with its fields. A slash command itself is kind command");
+      const permissions = [...(person ? PREVIEW_EVERYONE : COMMAND_PERMISSIONS)];
       const { customId, values, fields, selected, checked, modal } = input;
       // The message the component is on, when it is one the preview showed (else one that reads like one).
       const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
@@ -1749,7 +1751,7 @@ export class Bots {
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live; a command's, the command's name and group.
-            ...base, kind: "interaction", customId: spec?.name ?? customId, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -1772,10 +1774,10 @@ export class Bots {
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId: spec!.name, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
-            ...base, kind: "interaction", customId, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
+            ...base, kind: "interaction", customId, permissions, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
             interaction: { id: id(), token: "preview" }, message: { id: messageId }, ...(dmOpened ? { dmOpened: true as const } : {}),
           };
         };

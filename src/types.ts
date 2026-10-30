@@ -107,6 +107,11 @@ export interface Resolved {
 export interface InteractionEvent extends EventBase {
   kind: "interaction";
   /**
+   * The presser's permissions in the channel, as Discord computed them for this click, select or form submit in a
+   * server; absent in a DM. By name, as memberPermissions returns: every one for the owner or an Administrator.
+   */
+  permissions?: CommandPermission[];
+  /**
    * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
    * the command's name.
    */
