@@ -2,7 +2,7 @@
 // closed card and the transcript's log card, each drawn from a ticket's row (core's `card`). Change the look here; the
 // words are TEXT in config.ts. `refreshCards` redraws a ticket's two cards after a change; `sendIn` posts in a ticket.
 import type { BotFile, Ctx, LayoutMessage, Message, Row } from "camel-bots";
-import { COLORS, card, channelMention, errorText, fillTemplate, fitText, isBusy, privately, timestamp, userMention } from "../core/index.ts";
+import { COLORS, card, channelMention, errorText, fillTemplate, fitMessage, fitText, isBusy, privately, timestamp, userMention } from "../core/index.ts";
 import { CLOSED_WINDOW, PRIORITIES, TEXT, TICKET_TYPES, type Panel, type TicketType } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, info, save, type Ticket } from "./store.ts";
@@ -82,9 +82,9 @@ export function fillInCard(type: TicketType): LayoutMessage {
   return card({ title: `${type.emoji} ${type.name}`, text: TEXT.fillText, ephemeral: true, rows: [row(button(`tickets:open:${type.id}`, TEXT.fillButton, "📝", "primary", formName(type)))] });
 }
 
-/** A form's answers (each a quote cut to `max`) under another module's heading, then its lines. */
+/** A form's answers (each a quote, "> " on every line, cut to `max` characters and the first "> ") under another module's heading, then its lines. */
 export function answerBlocks(t: Pick<Ticket, "answers" | "extra">, max: number): string[] {
-  const quote = (text: string) => noPings(fitText(text, max)).replace(/^/gm, "> ");
+  const quote = (text: string) => fitText(noPings(text).replace(/^/gm, "> "), max + 2);
   const answers = t.answers.map(answer => `**${answer.label}**\n${quote(answer.value)}`).join("\n");
   return [
     t.extra.heading ? `**${t.extra.heading}**\n${answers}` : answers,
@@ -94,7 +94,7 @@ export function answerBlocks(t: Pick<Ticket, "answers" | "extra">, max: number):
 }
 
 /** When a close request's ticket closes by itself. */
-export const closesAt = (t: Pick<Ticket, "close_asked_at">, s: TicketSettings) =>t.close_asked_at + (s.quietClose ? s.quietClose / 2 : 86_400_000);
+export const closesAt = (t: Pick<Ticket, "close_asked_at">, s: TicketSettings) => t.close_asked_at + (s.quietClose ? s.quietClose / 2 : 86_400_000);
 /** How long staff took to answer first, from when they were asked. Never below 0, whatever a reopen did. */
 export const firstAnswer = (t: Pick<Ticket, "first_reply_at" | "asked_at" | "opened_at">) => Math.max(0, t.first_reply_at - (t.asked_at || t.opened_at));
 /** Whether it waits on staff (the member wrote last, or only the form's answers are there). */
@@ -232,7 +232,7 @@ export function closedCard(t: Ticket, s: TicketSettings, now = Date.now()): Layo
     : row(...[1, 2, 3, 4, 5].map(stars => button(`tickets:rate:${n}:${stars}`, "★".repeat(stars))));
   return card({
     title: TEXT.closedCard, color: COLORS.muted,
-    text: [said, t.outcome ? fill(TEXT.outcome, { outcome: noPings(t.outcome) }) : "", asks ?(t.rating > 0 ? fill(TEXT.thanksRating, { stars: stars(t.rating) }) : TEXT.rateAsk) : ""],
+    text: [said, t.outcome ? fill(TEXT.outcome, { outcome: noPings(t.outcome) }) : "", asks ? (t.rating > 0 ? fill(TEXT.thanksRating, { stars: stars(t.rating) }) : TEXT.rateAsk) : ""],
     rows: [rate, open ? row(button(`tickets:reopen:${n}`, TEXT.reopen, "🔓"), button(`tickets:copy:${n}`, TEXT.getCopy, "📄")) : null],
     footer: open ? fill(TEXT.window, { when: timestamp(t.closed_at + windowMs(t, s)) }) : fill(TEXT.closedLast, { when: timestamp(t.closed_at) }),
   });
@@ -276,10 +276,11 @@ export async function markGone(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<
   await core.emit("tickets:closed", { guild: t.guild_id, ticket: info(t), by: "", reason: TEXT.deletedReason });
 }
 
-/** Post in a ticket's thread or channel (the bot's own, so not through core.post): its message's id, or null. A busy Discord throws, so it runs again later. */
+/** Post in a ticket's thread or channel (the bot's own, so not through core.post, but cut to Discord's limits as it does): its message's id, or null. A busy Discord throws, so it runs again later. */
 export async function sendIn(ctx: Ctx, core: TicketsCore, t: Ticket, message: Message): Promise<string | null> {
   try {
-    return (await ctx.discord.send(t.channel_id, message)).id;
+    const fitted = fitMessage(message);
+    return fitted ? (await ctx.discord.send(t.channel_id, fitted)).id : null;
   } catch (error) {
     if (isBusy(error)) throw error;
     core.log(`ticket #${t.number}: not sent in its ${t.kind}: ${errorText(error)}`);

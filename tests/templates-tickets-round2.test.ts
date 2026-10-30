@@ -1,0 +1,138 @@
+// The tickets template, critic round 2: one test for each finding it fixed (docs/templates/work/findings.md, "tickets:
+// round 2"), run through the real runtime like the other two tickets test files. The theme: a click changes Discord, then
+// something throws busy ("slow down", "fetch failed", "timed out"), core undoes the click's writes, and Discord keeps
+// the change. So a click writes first and acts after, and once a Discord change can't be undone nothing after it throws
+// busy: it sets a timer instead. The helpers are a smaller copy of the round-1 file's.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import type { ChannelInfo, GuildMember } from "../src/types.ts";
+import { IDS, lastMessage, TemplateRig, textOf, components, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+
+const STAFF = "200000000000000041";
+const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
+const NEED = "I paid but didn't get my role";
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
+
+const CHANNELS = new Map<string, Partial<ChannelInfo>>();
+const getChannel = RecordingDiscordHost.prototype.getChannel;
+RecordingDiscordHost.prototype.getChannel = async function (this: RecordingDiscordHost, channel: string) {
+  const known = CHANNELS.get(channel);
+  if (!known) return getChannel.call(this, channel);
+  return { id: channel, guild: IDS.guildA, name: "help", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [], ...known } as ChannelInfo;
+};
+test.beforeEach(() => CHANNELS.clear());
+
+const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
+const set = (rig: TemplateRig, values: Record<string, unknown>) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'tickets', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, JSON.stringify(values));
+const words = (message: unknown) => (typeof message === "string" ? message : textOf(message));
+const sends = (run: Run, channel?: string) => run.calls.filter(call => call.method === "send" && (channel === undefined || call.args[0] === channel)).map(call => call.args[1]);
+const sendText = (run: Run, channel?: string) => sends(run, channel).map(words).join("\n---\n");
+const called = (run: Run, method: string) => run.calls.filter(call => call.method === method);
+const edits = (run: Run) => run.actions.filter(action => action.type === "edit") as Array<{ messageId: string; channel: string; message: unknown }>;
+const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => ("message" in action ? words(action.message) : ""));
+const sentId = (run: Run, channel: string) => {
+  const sent = run.actions.find(action => action.type === "send" && action.channel === channel);
+  assert.ok(sent && sent.type === "send", `nothing sent to ${channel}`);
+  return sent.id;
+};
+const madeIn = (run: Run) => {
+  const note = run.actions.find(action => action.type === "discord" && /^Made a private (thread|channel)/.test(action.note));
+  assert.ok(note, `nothing made: ${replies(run).join(" ")} ${run.logs.join(" ")}`);
+  return (note as { id: string }).id;
+};
+type Row = Record<string, string | number>;
+const ticket = (rig: TemplateRig, n = 1) => rig.query<Row>("select * from tickets_tickets where guild_id = ? and number = ?", IDS.guildA, n)[0]!;
+const ids = (message: unknown) => components(message).map(component => component.customId);
+const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: string }>("select detail from core_problems where module = 'tickets' and purpose = ?", purpose);
+const timerDue = (rig: TemplateRig, key: string, kind: string) =>
+  rig.query<{ due: number }>("select due from core_timers where module = 'tickets' and kind = ? and key = ?", kind, key)[0]?.due;
+const jobs = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'tickets'")[0]!.n;
+/** The text parts of a layout message, in all: Discord takes 4,000 characters of them. */
+function layoutChars(message: unknown): number {
+  let total = 0;
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    if (record.type === "text" && typeof record.content === "string") total += record.content.length;
+    if (record.type === "section" && Array.isArray(record.text)) total += (record.text as string[]).reduce((sum, text) => sum + text.length, 0);
+    Object.values(record).forEach(walk);
+  };
+  walk(message);
+  return total;
+}
+
+async function panel(rig: TemplateRig) {
+  const run = await rig.command("ticket panel", {}, { channel: IDS.general });
+  ok(run);
+  return { run, panelId: sentId(run, IDS.general) };
+}
+const openSupport = (rig: TemplateRig, panelId: string, user = bo, need = NEED) =>
+  rig.click("tickets:open:support", { messageId: panelId, modal: "tickets-support", fields: { need }, user, channel: IDS.general });
+/** Run the queue's jobs while something is due within a few seconds. */
+async function drain(rig: TemplateRig): Promise<Run[]> {
+  const runs: Run[] = [];
+  for (let i = 0; i < 6; i++) {
+    const at = rig.alarms.get("core:timer");
+    if (at === undefined || at > Date.now() + 5_000) break;
+    const run = await rig.alarm();
+    if (run) { ok(run); runs.push(run); }
+  }
+  return runs;
+}
+/** Fire a ticket's timer as if it came due at `due`. */
+async function fire(rig: TemplateRig, key: string, due: number, kind = "check"): Promise<Run> {
+  rig.exec("update core_timers set due = ? where module = 'tickets' and kind = ? and key = ?", due, kind, key);
+  rig.alarms.set("core:timer", Math.max(due, Date.now()));
+  const run = (await rig.alarm())!;
+  ok(run);
+  return run;
+}
+/** A server with a staff channel and Cy on the staff (roleA). */
+async function staffed(rig: TemplateRig, settings: Record<string, unknown> = {}) {
+  const { panelId } = await panel(rig);
+  set(rig, { logChannel: STAFF, staffRoles: [IDS.roleA], maxOpen: 5, ...settings });
+  rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+  return panelId;
+}
+/** The bot's assembled files with some of the tickets module's changed (`from` must be in the file); `add` is appended to a file. */
+async function bot(changes: Record<string, [string | RegExp, string]> = {}, add: Record<string, string> = {}): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["tickets"]);
+  for (const [name, [from, to]] of Object.entries(changes)) {
+    const path = `lib/tickets/${name}`, before = files[path]!, after = before.replace(from, to);
+    assert.notEqual(after, before, `${path}: ${from}`);
+    files[path] = after;
+  }
+  for (const [name, code] of Object.entries(add)) files[`lib/tickets/${name}`] += `\n${code}\n`;
+  return files;
+}
+
+test("S9. a welcome card with five long paragraph answers is cut to fit: it is sent, with its Close button", { skip, timeout: 60_000 }, async () => {
+  // A builder-added type: four more paragraph questions, and every answer many short lines (each line costs 2 for its "> ").
+  const question = (id: string) => `{ id: "${id}", label: "Tell us about part ${id} of your problem please", style: "paragraph", max: 1000 }`;
+  const rig = await TemplateRig.start(await bot({ "config.ts": [`description: "Questions and problems with anything here.",\n    questions: [{ id: "need"`, `description: "Questions and problems with anything here.",\n    questions: [${["a", "b", "c", "d"].map(question).join(", ")}, { id: "need"`] }), pool);
+  try {
+    const { panelId } = await panel(rig);
+    const lines = "ok\n".repeat(330);
+    const fields = Object.fromEntries(["a", "b", "c", "d", "need"].map(id => [id, lines]));
+    const opened = await rig.click("tickets:open:support", { messageId: panelId, modal: "tickets-support", fields, user: bo, channel: IDS.general });
+    ok(opened);
+    const thread = madeIn(opened);
+    const welcome = sends(opened, thread)[0];
+    assert.ok(layoutChars(welcome) <= 4000, `${layoutChars(welcome)} characters`);
+    assert.ok(layoutChars(welcome) > 3000, "most of it is still there");
+    assert.notEqual(ticket(rig).message_id, "", "the ticket has its welcome card");
+    assert.ok(ids(welcome).includes("tickets:close:1"));
+    assert.doesNotMatch(opened.logs.join("\n"), /not sent/);
+  } finally { rig.close(); }
+});
