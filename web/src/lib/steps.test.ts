@@ -154,6 +154,7 @@ describe("a finished run of steps in one line", () => {
     expect(workOutcome([tool("edit", { path: "/bot/bot.ts" }), check(2)], "mochi")).toBe("Updated mochi · 2 things to fix");
     expect(workOutcome([tool("edit", { path: "/bot/bot.ts" }), check(1)], "mochi")).toBe("Updated mochi · 1 thing to fix");
     expect(workOutcome([tool("edit", { path: "/bot/bot.ts" })], "mochi")).toBe("Updated mochi");
+    expect(workOutcome([tool("use_template", { templates: ["tickets"] }), check(0)], "mochi")).toBe("Updated mochi · checks passed");
     // Its notes aren't the bot's code; nothing written, or no bot to name: no outcome.
     expect(workOutcome([tool("write", { path: "/workspace/plan.md" })], "mochi")).toBeNull();
     expect(workOutcome(changed, null)).toBeNull();
