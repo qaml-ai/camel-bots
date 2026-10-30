@@ -105,12 +105,9 @@ These are in the briefs.
 - No prototype-compatibility migrations. The prototypes never reached main.
 
 ## At integration
-- Add seams rows for:
-  - logs: `moderation:deleted`, `moderation:edited`, `logs:use-channel`, `activeStrikes`, `joinLog`, `channel`, and catalog order 12;
-  - announce and events: the rows from their builder's report.
-- Merge the `events.ts` lines from moderation, welcome, roblox and applications.
-- Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (18 mentions; moderation dropped it in r1).
-- Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
+- Done (merged 2026-10-29): seams.md's rows for logs and the merged modules, LOCKDOWN out of every doc, and the
+  "Voice bots" lines in docs/guides.md. Left: moderation.md §5.9 and its api line still call the server log moderation's.
+- Merge the `events.ts` lines from roblox and applications when they ship (moderation's and welcome's are in).
 - Later: one shared crisis-word list, not a copy in the character, voice and maybe the help desk. Core has about
   1.7 KB of its budget left, so it needs a bigger core budget or a small shared module.
 - Not passed, but on the templates branch: leveling (never reviewed), announce and events (round-1 blockers open). PR 1
