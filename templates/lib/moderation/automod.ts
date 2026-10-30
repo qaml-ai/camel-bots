@@ -173,7 +173,7 @@ export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
   const guilds = [...new Set(rows.map(row => row.guild_id))];
   const budget = { hits: BATCH_ACT.hits };
   for (const guild of guilds) {
-    if (core.timeLeft() < BATCH_ACT.minTimeMs) break;
+    if (core.timeLeft() < BATCH_ACT.minTimeMs || hitsFit(core) < 1) break;
     await batchServer(ctx, core, guild, rows.filter(row => row.guild_id === guild), budget);
   }
   const [more] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_messages where ai = 'wait'");
@@ -216,11 +216,15 @@ async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<C
     }
   }
   const judged = toJudge.length ? await askAi(ctx, core, server, settings, toJudge) : null;
-  for (const row of rows) {
+  // Every row's state in one statement (a run has 1,000 platform calls: one per row would be a tenth of them).
+  const states = rows.map(row => {
     const one = judged?.get(row.message_id);
     if (one?.verdict) hits.push({ rule: one.verdict.rule, verdict: one.verdict, message: messages.get(row.message_id)! });
-    await ctx.sql.exec("update moderation_messages set ai = ?, cost = cost + ? where guild_id = ? and message_id = ?", row.hit ? "hit" : stateOf(one), one?.cost ?? 0, guild, row.message_id);
-  }
+    return [row.message_id, row.hit ? "hit" : stateOf(one), one?.cost ?? 0];
+  });
+  await ctx.sql.exec(
+    "update moderation_messages as m set ai = json_extract(j.value, '$[1]'), cost = m.cost + json_extract(j.value, '$[2]') from json_each(?) j where m.guild_id = ? and m.message_id = json_extract(j.value, '$[0]')",
+    JSON.stringify(states), guild);
   // As many as one event's Discord calls and time allow (the budget, shared by the servers of this batch): who is let
   // be, then groups answered at once, each group's deletes bundled per channel, so no deleted message is left without
   // its case. Hits past that wait for the next batch, with their verdict, so the AI isn't asked about them again.
@@ -229,15 +233,21 @@ async function batchServer(ctx: Ctx, core: ModCore, guild: string, rows: Array<C
   budget.hits -= examined.length;
   const acting: Hit[] = [];
   for (const hit of examined) if (!(await letBe(ctx, core, server, settings, hit, raid))) acting.push(hit);
-  for (let at = 0; at < acting.length; at += BATCH_ACT.group) {
-    if (core.timeLeft() < BATCH_ACT.minTimeMs) { waiting.push(...acting.slice(at)); break; }
-    await actOn(ctx, core, server, settings, acting.slice(at, at + BATCH_ACT.group), raid);
+  for (let at = 0; at < acting.length;) {
+    const size = Math.min(BATCH_ACT.group, hitsFit(core));
+    if (core.timeLeft() < BATCH_ACT.minTimeMs || size < 1) { waiting.push(...acting.slice(at)); break; }
+    await actOn(ctx, core, server, settings, acting.slice(at, at + size), raid);
+    at += size;
   }
-  for (const { rule, verdict, message } of waiting) {
-    await ctx.sql.exec("update moderation_messages set ai = 'wait', hit = coalesce(nullif(?, ''), hit) where guild_id = ? and message_id = ?",
-      verdict ? `ai:${rule.id}:${verdict.sure}:${verdict.act ? 1 : 0}:${verdict.before}` : "", guild, message.id);
+  if (waiting.length) {
+    await ctx.sql.exec(
+      "update moderation_messages as m set ai = 'wait', hit = coalesce(nullif(json_extract(j.value, '$[1]'), ''), m.hit) from json_each(?) j where m.guild_id = ? and m.message_id = json_extract(j.value, '$[0]')",
+      JSON.stringify(waiting.map(({ rule, verdict, message }) => [message.id, verdict ? `ai:${rule.id}:${verdict.sure}:${verdict.act ? 1 : 0}:${verdict.before}` : ""])), guild);
   }
 }
+
+/** How many hits the run can still start (BATCH_ACT). */
+const hitsFit = (core: ModCore) => core.callsLeft() < BATCH_ACT.startCalls ? 0 : 1 + Math.floor((core.callsLeft() - BATCH_ACT.startCalls) / BATCH_ACT.hitCalls);
 
 /** A group of hits: the deletes of those that delete, bundled per channel (each hit gets its own channel's refusal), then each one's response. */
 async function actOn(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, group: readonly Hit[], raid: Raid | null): Promise<void> {

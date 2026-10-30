@@ -51,9 +51,10 @@ export const CONTEXT = { messages: 4, ms: 10 * 60_000 } as const;
 export const BATCH = 100;
 /**
  * What one batch event acts on: hits in all (each is about 7 Discord calls, and camel stops an event at 200), answered
- * in groups of this many; it stops starting a group with less than `minTimeMs` left. The rest wait for the next batch.
+ * in groups of this many; it stops starting a group with less than `minTimeMs` left. A hit starts only with `startCalls`
+ * platform calls left (core.callsLeft(); a hit takes about `hitCalls`), so the run ends inside its 1,000. The rest wait.
  */
-export const BATCH_ACT = { hits: 24, group: 10, minTimeMs: 8_000 } as const;
+export const BATCH_ACT = { hits: 24, group: 10, minTimeMs: 8_000, startCalls: 250, hitCalls: 40 } as const;
 /** AI rules a server may have: one ctx.decide asks them all. */
 export const MAX_AI_RULES = 12;
 /** Rules in all, on or off: the Rules page opens them from one select, which also holds "Strikes and timeouts" (25 at most). */
