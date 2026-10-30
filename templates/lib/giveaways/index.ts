@@ -95,7 +95,7 @@ export default defineModule({
 
   async panelText(guild, ctx, core) {
     const lines = [TEXT.runningNow((await numbers(ctx, guild)).running), TEXT.whoRuns];
-    const ping = (await core.settings(guild)).pingRole;
+    const ping = ROLE_PINGS ? (await core.settings(guild)).pingRole : null;
     if (ping) {
       // Whether Discord lets the bot ping it: listRoles needs `roles` or `moderation` from another module of the bot.
       const role = await ctx.discord.listRoles(guild).then(roles => roles.find(found => found.id === ping), () => null);

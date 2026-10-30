@@ -12,9 +12,10 @@ export const LEVEL_RULE: boolean = false;
 export const GIVEAWAYS_DM: boolean = false;
 /**
  * The Ping a role setting: the start pings that role (the manifest's `mentionRoles`, which needs nothing from servers).
- * Off takes the setting off /settings and pings nobody.
+ * Off, as shipped, takes the setting off /settings, pings nobody and tells the host to mention the role themselves.
+ * On, the whole bot may ping roles, so every other message names roles in words.
  */
-export const ROLE_PINGS: boolean = true;
+export const ROLE_PINGS: boolean = false;
 
 /** The post's entry count is edited at most this often in a rush (at once while it's quiet). */
 export const REFRESH_MS = 10_000;
@@ -79,6 +80,7 @@ export const TEXT = {
   posted: (n: number, channel: string, ends: number) => `Posted giveaway #${n} in ${channel}. It ends ${R(ends)} (${F(ends)}).`,
   wrongTime: "Wrong time or prize? Cancel it and start again.",
   pingTip: "To ping a role when a giveaway starts, pick it in /settings, on the Giveaways page.",
+  cantPing: (channel: string) => `This bot can't ping roles. To tell a role about it, mention the role yourself in ${channel}.`,
   bareNumber: "Add a unit to the time, like 30m, 2h or 3d.",
   unreadable: (typed: string) => `I can't read "${typed}" as a time. Try 30m, 2h, 3d, or a date and time like 2026-12-01 18:00.`,
   tooShort: (least: string) => `A giveaway runs ${least} at least.`,

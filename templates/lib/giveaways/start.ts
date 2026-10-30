@@ -4,7 +4,7 @@
 import type { CommandEvent, Ctx } from "camel-bots";
 import { channelMention, escapeMarkdown, fitText, privately } from "../core/index.ts";
 import { LEVEL_RULE, LOG, ROLE_PINGS, MAX_ABOUT, MAX_DURATION, MAX_LEVEL, MAX_PRIZE, MAX_RUNNING, MAX_WINNERS, MIN_DURATION, TEXT } from "./config.ts";
-import type { GiveawaysCore } from "./settings.ts";
+import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import { insertGiveaway, numbers, type Giveaway } from "./store.ts";
 import { newSeed } from "./draw.ts";
 import { readWhen } from "./when.ts";
@@ -41,6 +41,12 @@ function optionProblem(core: GiveawaysCore, guild: string, o: { prize: string; a
   return null;
 }
 
+/** What the server's first giveaway tells its host about telling a role: how to set the ping, or to mention the role. */
+function pingTip(s: GiveawaySettings, channel: string): string {
+  if (!ROLE_PINGS) return TEXT.cantPing(channelMention(channel));
+  return s.pingRole ? "" : TEXT.pingTip;
+}
+
 export async function startCommand(event: CommandEvent, ctx: Ctx, core: GiveawaysCore, guild: string): Promise<void> {
   const say = async (text: string) => { await ctx.reply(privately(text)); };
   const option = (key: string) => (typeof event.options[key] === "string" ? String(event.options[key]).trim() : "");
@@ -75,5 +81,5 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
   await core.timers.set({ guild, kind: "end", key: String(g.number), when: new Date(g.ends_at) });
   if (hasRoleLines(g, s)) await editPost(ctx, core, g, runningPost(g, s));
   await staffLog(core, guild, s, [LOG.started(escapeMarkdown(event.user.name), g.number, channelMention(channel), escapeMarkdown(g.prize), g.winners, g.ends_at)]);
-  await ctx.reply(startedReply(g, ROLE_PINGS && g.number === 1 && !s.pingRole));
+  await ctx.reply(startedReply(g, g.number === 1 ? pingTip(s, channel) : ""));
 }

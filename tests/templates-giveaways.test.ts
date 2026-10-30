@@ -49,6 +49,9 @@ async function files(also: string[] = [], changes: Array<[string, string, string
   return made;
 }
 
+/** ROLE_PINGS ships off; this turns it on in the bot's copy of config.ts (the Ping a role setting, `mentionRoles`). */
+const PINGS_ON: Array<[string, string, string]> = [["config.ts", "export const ROLE_PINGS: boolean = false;", "export const ROLE_PINGS: boolean = true;"]];
+
 /** `start`, by Ada unless said: its run and the post's id. */
 async function start(rig: TemplateRig, options: Record<string, string | number> = {}, at: Parameters<TemplateRig["command"]>[2] = {}): Promise<{ run: Run; post: string }> {
   const run = await rig.command("giveaway start", { prize: "Nitro", duration: "3d", ...options }, at);
@@ -80,7 +83,7 @@ test("start posts one giveaway with one timer, at its end as a date; Join, Join 
     for (const part of ["Nitro", "**2** winners", "Ends <t:", "No one has entered yet."]) assert.ok(shown.includes(part), part);
     assert.ok(components(sends(run)[0]!.message).some(button => button.customId === "giveaways:join:1"));
     assert.match(said(run), /Posted giveaway #1 in <#200000000000000001>/);
-    assert.match(said(run), /To ping a role when a giveaway starts/);
+    assert.match(said(run), /This bot can't ping roles\. To tell a role about it, mention the role yourself in <#200000000000000001>\./);
     const g = giveaway(rig);
     assert.equal(g.status, "running");
     assert.ok(Math.abs(Number(g.ends_at) - (Date.now() + 3 * DAY)) < 5_000);
@@ -235,7 +238,7 @@ test("times, options and limits: bad times, lengths of time, staff only, 25 at o
     const staff = await rig.command("giveaway start", { prize: "Nitro", duration: "1h" }, { user: bo });
     assert.equal(sends(staff).length, 1);
     assert.match(said(staff), /Posted giveaway #3/);
-    assert.doesNotMatch(said(staff), /To ping a role/, "only the server's first giveaway has the tip");
+    assert.doesNotMatch(said(staff), /can't ping roles/, "only the server's first giveaway has the tip");
 
     // 29. 25 running is the most in a server; another server starts as it likes.
     for (let n = 4; n <= 25; n++) {
@@ -257,8 +260,8 @@ test("times, options and limits: bad times, lengths of time, staff only, 25 at o
   } finally { rig.close(); }
 });
 
-test("rules: a role, account age, a blocked role, extra entries; the first send pings the Ping a role role and no rule role", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["giveaways"], pool);
+test("rules: a role, account age, a blocked role, extra entries; with ROLE_PINGS on, the first send pings the Ping a role role and no rule role", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await files([], PINGS_ON), pool);
   try {
     setGiveaways(rig, { pingRole: IDS.roleC, bonusRoles: [IDS.roleB], bonusEntries: 2 });
     const { run, post } = await start(rig, { role: IDS.roleA, duration: "7d" });
@@ -836,7 +839,7 @@ test("composition and limits: giveaways alone and with other modules check clean
     const manifest = alone.version.manifest;
     assert.equal(manifest.roles, undefined);
     assert.equal(manifest.messages, undefined);
-    assert.equal(manifest.mentionRoles, true);
+    assert.equal(manifest.mentionRoles, undefined, "ROLE_PINGS ships off");
     const own = manifest.commands!.filter(command => ["start", "end", "reroll", "cancel", "list"].includes(command.name));
     const characters = own.reduce((sum, command) => sum + command.name.length + command.description.length
       + (command.options ?? []).reduce((all, option) => all + option.name.length + option.description.length, 0), 0);
@@ -860,8 +863,8 @@ test("composition and limits: giveaways alone and with other modules check clean
   } finally { dm.close(); }
 });
 
-test("Ping a role in a bot that can read roles (welcome's `roles`): a role nobody may mention gets the how-to in /settings", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["giveaways", "welcome"], pool);
+test("Ping a role (ROLE_PINGS on) in a bot that can read roles (welcome's `roles`): a role nobody may mention gets the how-to in /settings", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await files(["welcome"], PINGS_ON), pool);
   try {
     // The preview server's "Member" role isn't mentionable (welcome's pings picker makes its Giveaways role so too).
     const member = "100000000000000012";
@@ -932,9 +935,9 @@ test("a deleted role: the draw stops after 50 skips, nobody could win, and the s
     const logged = textOf(all.filter(action => action.type === "send" && action.channel === IDS.levels).map(action => ("message" in action ? action.message : null)));
     assert.match(logged, /Check that the giveaway's role still exists\./);
     assert.match(logged, /Skipped M\d+, who no longer had the giveaway's role\./);
-    // Every send but the start's ping line names roles in words: a role mention in a send pings it.
+    // ROLE_PINGS ships off, so a Ping a role left in the settings pings nothing: no send mentions a role.
     const sent = [...sends(run), ...all.filter(action => action.type === "send")].map(action => textOf("message" in action ? action.message : null));
-    assert.deepEqual(sent.flatMap(text => text.match(/<@&\d+>/g) ?? []), [`<@&${IDS.roleC}>`]);
+    assert.deepEqual(sent.flatMap(text => text.match(/<@&\d+>/g) ?? []), []);
     // The ended post keeps no ping line.
     assert.doesNotMatch(textOf("message" in postEdit ? postEdit.message : null), /<@&400000000000000003>/);
   } finally { rig.close(); }
@@ -1033,7 +1036,7 @@ test("the entries file can't carry a formula; DMs Discord slowed down are tried 
   } finally { dm.close(); }
 });
 
-test("tidying and switches: an edit refused backs off; the daily sweep keeps numbers going; ROLE_PINGS off pings nobody", { skip, timeout: 180_000 }, async () => {
+test("tidying and switches: an edit refused backs off; the daily sweep keeps numbers going; ROLE_PINGS on pings the chosen role", { skip, timeout: 180_000 }, async () => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   try {
     const { post } = await start(rig);
@@ -1054,12 +1057,27 @@ test("tidying and switches: an edit refused backs off; the daily sweep keeps num
     assert.deepEqual(rig.query("select * from giveaways_winners"), []);
     assert.match(said(await rig.command("giveaway start", { prize: "x", duration: "1d" })), /Posted giveaway #3/);
   } finally { rig.close(); }
-  const off = await TemplateRig.start(await files([], [["config.ts", "export const ROLE_PINGS: boolean = true;", "export const ROLE_PINGS: boolean = false;"]]), pool);
+  // Off, as shipped: no `mentionRoles`, and a Ping a role left in the settings pings nobody and isn't on the page.
+  const off = await TemplateRig.start(["giveaways"], pool);
   try {
     assert.equal(off.version.manifest.mentionRoles, undefined);
     setGiveaways(off, { pingRole: IDS.roleC });
     const { run } = await start(off);
     assert.doesNotMatch(textOf(sends(run)[0]!.message), /<@&/);
-    assert.doesNotMatch(said(run), /To ping a role/);
+    assert.match(said(run), /This bot can't ping roles\. To tell a role about it, mention the role yourself in <#200000000000000001>\./);
+    const panel = await off.command("settings");
+    const page = components(lastMessage(panel)).find(item => JSON.stringify(item).includes("giveaways"))!;
+    const opened = await off.click(String(page.customId), { messageId: off.lastMessageId(panel), values: ["giveaways"] });
+    assert.doesNotMatch(said(opened), /Ping a role|only if anyone may mention|can't be pinged/);
   } finally { off.close(); }
+  // On: the manifest asks for it, the start pings the role, and with no role picked the first giveaway says how.
+  const on = await TemplateRig.start(await files([], PINGS_ON), pool);
+  try {
+    assert.equal(on.version.manifest.mentionRoles, true);
+    assert.match(said((await start(on)).run), /To ping a role when a giveaway starts, pick it in \/settings, on the Giveaways page\./);
+    setGiveaways(on, { pingRole: IDS.roleC });
+    const { run } = await start(on);
+    assert.match(textOf(sends(run)[0]!.message), /^<@&400000000000000003>$/m);
+    assert.doesNotMatch(said(run), /To ping a role|can't ping roles/);
+  } finally { on.close(); }
 });

@@ -3,7 +3,8 @@
 Staff start a timed giveaway with one command. Members press **Join**. At the end time the bot draws winners fairly,
 announces them with a ping, and keeps a public record of every draw (Results). A role rule, an account-age gate,
 extra entries for chosen roles, rerolls, ending early, cancelling, a claim window that redraws, prize tickets (with
-the tickets module), a role ping and a staff log come with it. The spec is docs/templates/giveaways.md.
+the tickets module) and a staff log come with it, and a role ping when `ROLE_PINGS` is turned on. The spec is
+docs/templates/giveaways.md.
 
 ## How it works
 
@@ -24,11 +25,12 @@ the tickets module), a role ping and a staff log come with it. The spec is docs/
   reading someone keeps them, and the log says so. A reroll that finds nobody else who can win leaves the old winner.
 - **Claims** (`claim.ts`): with a claim window, winners press Claim in time or a new winner is drawn, 3 times at
   most. With tickets in the bot, the button opens a prize ticket through `tickets:open` (type `prize`).
-- **Ping a role** (setting, with `ROLE_PINGS` in `config.ts`): the start's post pings that role, as its first line. The
-  bot can only ping roles the server lets anyone mention (manifest `mentionRoles`), and the Giveaways page of
-  /settings says so when it can't tell or the role isn't mentionable. Since `mentionRoles` holds for the whole bot,
-  every other message names roles in words (the staff log says "the giveaway's role"), and the post's first send
-  leaves the rules' role mentions out: an edit, which never pings, adds them.
+- **Ping a role** (setting, off until `ROLE_PINGS = true` in `config.ts`): the start's post pings that role, as its
+  first line. The bot can only ping roles the server lets anyone mention (manifest `mentionRoles`), and the Giveaways
+  page of /settings says so when it can't tell or the role isn't mentionable. Since `mentionRoles` holds for the whole
+  bot, every other message names roles in words (the staff log says "the giveaway's role"), and the post's first send
+  leaves the rules' role mentions out: an edit, which never pings, adds them. While it is off (as shipped) the
+  setting is hidden, nothing pings, and the server's first giveaway tells its host to mention the role themselves.
 - **Copy that names a command** uses `core.command(...)`, so it reads `/end` in a bot of giveaways alone and
   `/giveaway end` once the bot has more.
 - **Tidying**: each giveaway's entries go 30 days after its end (its `purge` timer, which ends rerolls). The daily
@@ -43,9 +45,9 @@ descriptions start "Staff:"), and `list` (anyone). With `LEVEL_RULE`, `start` ha
 
 ## Settings (/settings, Giveaways page)
 
-Giveaway channel, Ping a role, Staff log, Account age to enter (7 days), Time in the server to enter (0), Roles that
-can't enter, Roles with extra entries and how many (1), Time to claim a prize (0: no claiming), Winner message
-(`{winners}`, `{prize}`, `{host}`).
+Giveaway channel, Ping a role (only with `ROLE_PINGS` on), Staff log, Account age to enter (7 days), Time in the
+server to enter (0), Roles that can't enter, Roles with extra entries and how many (1), Time to claim a prize (0: no
+claiming), Winner message (`{winners}`, `{prize}`, `{host}`).
 
 ## Tables (`store.ts`)
 
@@ -68,7 +70,7 @@ can't enter, Roles with extra entries and how many (1), Time to claim a prize (0
 | A level to enter | `LEVEL_RULE = true` in `config.ts` (needs leveling in the bot) |
 | Different extra entries per role | A map of role to extra in `config.ts`, read in `ticketsFor` in `rules.ts`. Also add the map's roles to `needsMember` there (or a Join won't read the member when only they give extras), and show them in the post's Extra entries line (`runningPost` in `views.ts`) |
 | Who may win (no repeat winners, no staff) | `eligible` in `rules.ts`: it has `ctx` (query `giveaways_winners` for recent wins) and `core` (`core.isStaff(guild, user, member.roles)`). Return `{ status: "skipped", reason: "<yours>" }`; the staff log gives an unknown reason a plain line (`skipLine` in `log.ts`) |
-| Ping a role when one starts | The Ping a role setting. The role must let anyone mention it. `ROLE_PINGS = false` in `config.ts` takes it away |
+| Ping a role when one starts | `ROLE_PINGS = true` in `config.ts` (adds `mentionRoles` and the Ping a role setting), then pick the role in /settings. The role must let anyone mention it |
 | Extend a giveaway or fix its prize | A new `edit` command reusing `readEnd` in `start.ts`; setting the `end` timer again moves it |
 | Limits (winners, how long, how many at once, the refresh, redraws, tries, skips) | The constants at the top of `config.ts` |
 

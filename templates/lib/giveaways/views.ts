@@ -157,11 +157,11 @@ export function entryReply(text: string, number: number, joined: boolean): Conte
   return { content: text, components: [row] };
 }
 
-/** The start reply: where it went, when it ends, and a Cancel it button for a typo. */
-export function startedReply(g: Giveaway, tip: boolean): LayoutMessage {
+/** The start reply: where it went, when it ends, a Cancel it button for a typo, and `tip` (the server's first giveaway). */
+export function startedReply(g: Giveaway, tip: string): LayoutMessage {
   return card({
     color: COLORS.good, ephemeral: true,
-    text: [TEXT.posted(g.number, channelMention(g.channel_id), g.ends_at), TEXT.wrongTime, tip ? TEXT.pingTip : ""],
+    text: [TEXT.posted(g.number, channelMention(g.channel_id), g.ends_at), TEXT.wrongTime, tip],
     rows: [button(`giveaways:ask-cancel:${g.number}`, BUTTONS.cancelIt, "secondary")],
   });
 }
