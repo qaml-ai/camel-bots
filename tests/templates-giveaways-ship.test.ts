@@ -407,3 +407,138 @@ test("CL1 a draw that needs more picks than one run can make goes on in the next
     assert.ok(!timers(rig).some(t => t.kind === "end"));
   } finally { rig.close(); }
 });
+
+test("CL2 a draw cut every few picks has the rows of an uncut draw, in its order, and the same announcement", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(600);
+  const order = drawOrder(entrants, 1, 600);
+  // Wins at the 21st, 42nd and 70th pick: each lands on the last pick of a run of 7, and the third is the draw's end too.
+  const eligible = new Set([order[20]!, order[41]!, order[69]!]);
+  const draw = async (picks: number) => {
+    const rig = await TemplateRig.start(await withPicks(picks), pool);
+    try {
+      setGiveaways(rig, { logChannel: IDS.levels });
+      const post = await crowd(rig, 600, { winners: 3 });
+      for (const id of eligible) rig.roles.set(id, new Set([IDS.roleA]));
+      const end = await rig.command("giveaway end");
+      ok(end);
+      const runs = [end, ...(await fireUntil(rig, ended(rig)))];
+      const last = postEdits(runs, post).pop()!;
+      return { runs, rows: rows(rig), shown: /🏆[^\n]*/.exec(textOf(last.type === "edit" ? last.message : null))?.[0], told: congrats(runs), logged: logLines(runs) };
+    } finally { rig.close(); }
+  };
+  const uncut = await draw(1_000_000);
+  assert.equal(uncut.runs.length, 1, "with the limit set high the /end makes the whole draw");
+  const cut = await draw(7);
+  assert.equal(cut.runs.length, 10, "70 picks, 7 to a run");
+  assert.deepEqual(uncut.rows.map(row => [row.user_id, row.status]), drawn(order.slice(0, 70), eligible));
+  assert.deepEqual(cut.rows, uncut.rows);
+  assert.match(String(cut.shown), /^🏆 Won by <@\d+>, <@\d+> and <@\d+>\.$/);
+  assert.equal(cut.shown, uncut.shown);
+  assert.deepEqual([cut.told, uncut.told], [1, 1], "one announcement each");
+  assert.deepEqual(cut.logged, uncut.logged);
+});
+
+test("CL3 a /reroll that needs more picks than one run can make goes on in the next: it fills 2 empty places, then replaces a winner", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(600);
+  const first = drawOrder(entrants, 1, 1)[0]!;
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const post = await crowd(rig, 600, { winners: 3 });
+    rig.roles.set(first, new Set([IDS.roleA]));
+    // Round 1 finds one winner, then 200 skips in a row stop it: 201 picks, in 3 runs.
+    const end = await rig.command("giveaway end");
+    ok(end);
+    const round1 = await fireUntil(rig, ended(rig));
+    assert.equal(outcomes(rig, 1).length, 201);
+    assert.deepEqual(outcomes(rig, 1)[0], [first, "won"]);
+    assert.match(announced([end, ...round1]), /The draw stopped early, so there is 1 winner instead of 3\./);
+
+    // The role is back for 2 of the 399 never drawn, deep in the next round's order: 251 picks, which one run can't make.
+    const rest = entrants.filter(id => !rows(rig).some(row => row.user_id === id));
+    assert.equal(rest.length, 399);
+    const order = drawOrder(rest, 2, 399);
+    const places = [order[120]!, order[250]!];
+    for (const id of places) rig.roles.set(id, new Set([IDS.roleA]));
+    const reroll = await rig.command("giveaway reroll");
+    ok(reroll);
+    assert.match(said(reroll), /^Drawing a new winner for giveaway #1\./m, "the command's run stops with the draw unfinished");
+    assert.equal(giveaway(rig).step, "draw");
+    const redone = await fireUntil(rig, ended(rig));
+    assert.deepEqual(outcomes(rig, 2), drawn(order.slice(0, 251), new Set(places)));
+    assert.deepEqual(rows(rig).filter(row => row.status === "won").map(row => row.user_id), [first, ...places]);
+    const shown = postEdits(redone, post).pop()!;
+    assert.match(textOf(shown.type === "edit" ? shown.message : null), new RegExp(`🏆 Won by <@${first}>, <@${places[0]}> and <@${places[1]}>\\.`));
+    assert.equal(congrats([reroll, ...redone]), 1, "one announcement of the 2 new winners");
+    assert.ok(announced([reroll, ...redone]).includes(`Congratulations <@${places[0]}> and <@${places[1]}>!`), announced([reroll, ...redone]));
+    assert.deepEqual(logLines([reroll, ...redone]), [`🔁 Ada drew again for giveaway #1. ${nameOf(places[0]!)} and ${nameOf(places[1]!)} won.`]);
+
+    // Replacing one of them draws on from the 148 never drawn: the 101st pick wins, so the draw takes 2 runs.
+    const left = rest.filter(id => !outcomes(rig, 2).some(([user]) => user === id));
+    assert.equal(left.length, 148);
+    const third = drawOrder(left, 3, 148);
+    const replaced = places[0]!, winner = third[100]!;
+    rig.roles.set(winner, new Set([IDS.roleA]));
+    const swap = await rig.command("giveaway reroll", { member: replaced });
+    ok(swap);
+    assert.match(said(swap), /^Drawing a new winner for giveaway #1\./m);
+    const swapped = await fireUntil(rig, ended(rig));
+    assert.deepEqual(outcomes(rig, 3), drawn(third.slice(0, 101), new Set([winner])));
+    const rowOf = (id: string) => rows(rig).find(row => row.user_id === id)!;
+    assert.deepEqual([rowOf(replaced).status, rowOf(replaced).out_round, rowOf(winner).status, rowOf(winner).replaces], ["replaced", 3, "won", replaced]);
+    assert.equal(congrats([swap, ...swapped]), 1, "one announcement of the new winner");
+    assert.ok(announced([swap, ...swapped]).includes(`Congratulations <@${winner}>! You won **Nitro** in place of ${nameOf(replaced)}.`), announced([swap, ...swapped]));
+  } finally { rig.close(); }
+});
+
+test("CL4 a /reroll of one winner that stops at the cap over several runs: the old winner keeps the prize, said once in the log", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(450);
+  const first = drawOrder(entrants, 1, 1)[0]!;
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    await crowd(rig, 450);
+    rig.roles.set(first, new Set([IDS.roleA]));
+    ok(await rig.command("giveaway end"));
+    assert.deepEqual(winners(rig).map(w => w.user_id), [first]);
+    // Everyone else lacks the role: the redraw skips 200 in a row, 100 to a run, and stops with 249 never drawn.
+    const reroll = await rig.command("giveaway reroll", { member: first });
+    ok(reroll);
+    assert.match(said(reroll), /^Drawing a new winner for giveaway #1\./m);
+    assert.equal(winners(rig).length, 101, "the first run drew 100");
+    assert.equal(winners(rig)[0]!.status, "replaced", "and the old winner is out until the redraw is done");
+    const runs = await fireUntil(rig, ended(rig));
+    assert.equal(winners(rig).length, 201);
+    assert.equal(winners(rig)[0]!.status, "won", "the old winner has the prize back");
+    assert.deepEqual(logLines([reroll, ...runs]), [`🔁 Ada redrew giveaway #1. ${nameOf(first)} keeps the prize.`, STOPPED_LINE, ROLE_LINE]);
+    assert.equal(congrats([reroll, ...runs]), 0, "nobody new is announced");
+  } finally { rig.close(); }
+});
+
+test("CL5 an unclaimed prize's redraw for 2 winners that needs more picks than one run can make goes on in the next", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(600);
+  const [one, two] = drawOrder(entrants, 1, 2) as [string, string];
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels, claimTime: 3_600_000 });
+    await crowd(rig, 600, { winners: 2 });
+    for (const id of [one, two]) rig.roles.set(id, new Set([IDS.roleA]));
+    ok(await rig.command("giveaway end"));
+    assert.deepEqual(winners(rig).map(w => w.user_id), [one, two]);
+    // Neither claims in the hour: the claim timer draws 2 new ones, at the 121st and 262nd pick of the next round.
+    const rest = entrants.filter(id => id !== one && id !== two);
+    const order = drawOrder(rest, 2, 598);
+    const news = [order[120]!, order[261]!];
+    for (const id of news) rig.roles.set(id, new Set([IDS.roleA]));
+    rig.exec("update giveaways_winners set claim_by = ?", Date.now() - 1000);
+    const redone = await fireUntil(rig, () => winners(rig).some(w => w.round === 2) && ended(rig)(), ["claim", "end"]);
+    assert.ok(redone.length >= 3, `${redone.length} runs`);
+    assert.deepEqual(outcomes(rig, 2), drawn(order.slice(0, 262), new Set(news)));
+    assert.deepEqual(rows(rig).filter(row => row.status === "won").map(row => [row.user_id, row.replaces]), [[news[0], one], [news[1], two]]);
+    assert.equal(congrats(redone), 1, "one announcement of the 2 new winners");
+    assert.ok(announced(redone).includes(`Congratulations <@${news[0]}> and <@${news[1]}>! You won **Nitro** in place of ${nameOf(one)} and ${nameOf(two)}, who didn't claim it in time.`), announced(redone));
+    assert.equal(logLines(redone).length, 1);
+    assert.match(logLines(redone)[0]!, /didn't claim giveaway #1 in/);
+    assert.deepEqual(problems(rig), []);
+  } finally { rig.close(); }
+});
