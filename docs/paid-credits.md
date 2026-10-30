@@ -115,8 +115,11 @@ team's accounts (OPS_MCP_USERS).
   plan, in camelBot's replies when camel-builder's free day is used up, and in the notice to an owner whose bot used
   its free day. A premium button needs a published SKU.
 - **Web**: Buy credits in the account menu opens the in-app paywall. It offers the 500-credit pack and camelBot Plus,
-  with the other packs below; with Plus already active it offers packs alone. Each opens its own product in Discord's
-  store, in a new tab. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
+  with the other packs below; with Plus already active it offers packs alone. On a computer, each opens its own product
+  in Discord's store, in a new tab. On phones, a buy click sends that product's premium button in camelBot's DM and
+  opens Discord on the DM: iOS opens the app for a DM link, but not a store link. The DM link is fetched when the dialog
+  opens, without sending a message, so it is ready for the tap. If opening or sending the DM fails, the fallback is the
+  product's store link. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
   the window gets focus. It says when the credits arrive. The account menu shows the balance ("Credits: 1,240") and plan.
   The bot's “Made with camelAI” switch opens it on `credits_short`, with Plus first.
 - **ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`.
