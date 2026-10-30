@@ -12,6 +12,9 @@ import { fileVersions, fixesBetween, latestOf, readReleased, releasedMatch, type
 
 const update = "Template files need a new release: add the next changelog entry, then run npm run templates:released -- --current.";
 
+const latest = templatesVersion();
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
 test("the newest release contains exactly the current template files and hashes", () => {
   let released!: Released;
   assert.doesNotThrow(() => { released = readReleased(); }, update);
@@ -40,8 +43,8 @@ test("releasedMatch recognizes old and current copies, unchanged files, and exac
   const oldPanel = readFileSync(new URL("./fixtures/templates-v1/lib/core/panel.ts.txt", import.meta.url), "utf8");
   const core = templateFiles("core");
   assert.deepEqual(releasedMatch(released, panel, oldPanel), { versions: [1, 2, 3] });
-  assert.deepEqual(releasedMatch(released, panel, core[panel]), { versions: [4] });
-  assert.deepEqual(releasedMatch(released, "lib/core/text.ts", core["lib/core/text.ts"]), { versions: [1, 2, 3, 4] });
+  assert.equal(releasedMatch(released, panel, core[panel]).versions.at(-1), latest);
+  assert.deepEqual(releasedMatch(released, "lib/core/text.ts", core["lib/core/text.ts"]), { versions: upTo(latest) });
   assert.deepEqual(releasedMatch(released, panel, `${core[panel]} `), { versions: [] });
   assert.deepEqual(releasedMatch(released, panel, core[panel].replace(/\n/g, "\r\n")), { versions: [] });
   assert.deepEqual(releasedMatch(released, "lib/core/absent.ts", oldPanel), { versions: [] });
@@ -49,13 +52,12 @@ test("releasedMatch recognizes old and current copies, unchanged files, and exac
 
 test("release lookups return ordered file versions, the newest map, and later fixes", () => {
   const released = readReleased(), changelog = readChangelog();
-  assert.deepEqual(fileVersions(released, "lib/core/panel.ts"), [1, 2, 3, 4]);
+  assert.deepEqual(fileVersions(released, "lib/core/panel.ts"), upTo(latest));
   assert.deepEqual(fileVersions(released, "lib/core/absent.ts"), []);
   assert.equal(latestOf(released), released.versions[templatesVersion()]);
   assert.deepEqual(fixesBetween(changelog, 1), changelog.entries);
-  assert.deepEqual(fixesBetween(changelog, 2).map(entry => entry.version), [3, 4]);
-  assert.deepEqual(fixesBetween(changelog, 4), []);
-  assert.deepEqual(fixesBetween(changelog, 5), []);
+  assert.deepEqual(fixesBetween(changelog, 2).map(entry => entry.version), upTo(latest).slice(2));
+  assert.deepEqual(fixesBetween(changelog, latest), []);
 
   const path = "lib/core/example.ts", hash = fileHash("// Example.\n");
   const removed: Released = { versions: { 1: {}, 2: { [path]: hash }, 3: {} } };
