@@ -52,7 +52,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    25 schedules in all; `sooner: true` for a debounce; a Date for a deadline, as a number over a year throws); a
    `sweep` hook for hourly tidying (never a manifest schedule of its own); `core.queue.add` with a `job` handler for
    actions on many members or under a cap (DMs, roles, moderation, deletes). Each timer handler does one short thing:
-   an alarm starts due timers for 8 s, then the rest wait a second. A loop that may run long checks `core.timeLeft()`.
+   an alarm starts due timers for 8 s, then the rest wait a second. A loop that may run long checks `core.timeLeft()`
+   and `core.callsLeft()` (an event makes 1,000 platform calls at most, and past that every write is undone), stops
+   early, and goes on from a timer.
 8. **The message handler is the hot path**: a bot's events run one at a time across all its servers. Core costs two
    queries per message; add at most one or two, and no Discord call unless acting on the message. Return `STOP` only
    when later modules must not see it (it was deleted). A module that answers skips `event.message.forOtherBot`; one
