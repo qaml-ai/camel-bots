@@ -385,13 +385,17 @@ export async function submitGuess(ctx: Ctx, core: TriviaCore, live: Round & { sn
   const norm = normalize(guess.text);
   const answers = [asked.a, ...asked.also];
   const right = codeMatches(guess.text, answers, asked.wrong);
-  const [seen] = await ctx.sql.query<{ mine: number; total: number; same: number }>(
-    "select coalesce(sum(user_id = ?), 0) as mine, count(*) as total, coalesce(sum(norm = ?), 0) as same from trivia_guesses where guild_id = ? and channel_id = ? and n = ?",
-    guess.user, norm, live.guild_id, live.channel_id, live.n,
+  const [seen] = await ctx.sql.query<{ mine: number; total: number; same_state: string | null }>(
+    `select coalesce(sum(user_id = ?), 0) as mine, count(*) as total,
+       (select state from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and norm = ? limit 1) as same_state
+     from trivia_guesses where guild_id = ? and channel_id = ? and n = ?`,
+    guess.user, live.guild_id, live.channel_id, live.n, norm, live.guild_id, live.channel_id, live.n,
   );
-  // A wrong option (or a typo nearer to one) is wrong without asking the AI.
-  const capped = !seen || seen.same > 0 || seen.mine >= AI_CHECKS_A_PERSON || seen.total >= AI_CHECKS_A_QUESTION || live.ai_note > 0 || namesWrongOption(guess.text, answers, asked.wrong);
-  const state = right ? "right" : capped ? "wrong" : "pending";
+  // A wrong option (or a typo nearer to one) is wrong without asking the AI; so is anything past the caps.
+  const capped = !seen || seen.mine >= AI_CHECKS_A_PERSON || seen.total >= AI_CHECKS_A_QUESTION || live.ai_note > 0 || namesWrongOption(guess.text, answers, asked.wrong);
+  // The same text as a guess already here has that guess's verdict (judged once, together): the earlier Discord time wins,
+  // not whoever the bot handled first.
+  const state = right ? "right" : seen?.same_state ?? (capped ? "wrong" : "pending");
   await ctx.sql.exec(
     "insert into trivia_guesses (guild_id, message_id, channel_id, n, user_id, name, text, norm, at, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",
     live.guild_id, guess.id, live.channel_id, live.n, guess.user, guess.name, guess.text.trim().slice(0, 60), norm, guess.at, state,
@@ -465,8 +469,9 @@ async function firstRight(ctx: Ctx, round: Round): Promise<Winner | null> {
  * briefly out), so they stay pending. Out of budget, or over the day's checks: code alone for the rest of the round.
  */
 async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Asked): Promise<"done" | "busy"> {
-  const pending = await ctx.sql.query<{ message_id: string; text: string }>(
-    "select message_id, text from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' order by at", round.guild_id, round.channel_id, round.n);
+  // One check for each different text, whoever said it.
+  const pending = await ctx.sql.query<{ norm: string; text: string }>(
+    "select norm, min(text) as text from trivia_guesses where guild_id = ? and channel_id = ? and n = ? and state = 'pending' group by norm order by min(at)", round.guild_id, round.channel_id, round.n);
   if (!pending.length) return "done";
   const settings = await core.settings(round.guild_id);
   const today = localDate(Date.now(), await core.timezone(round.guild_id));
@@ -483,7 +488,7 @@ async function judgePending(ctx: Ctx, core: TriviaCore, round: Round, asked: Ask
   // AI checks off (the budget, or the day's cap): code only for the rest of the round, and the reveal says so once.
   if (!verdicts && !round.ai_note) await setRound(ctx, round, { ai_note: 1 });
   for (const [index, guess] of pending.entries()) {
-    await ctx.sql.exec("update trivia_guesses set state = ? where guild_id = ? and message_id = ?", verdicts?.[index] ? "ai" : "wrong", round.guild_id, guess.message_id);
+    await ctx.sql.exec("update trivia_guesses set state = ? where guild_id = ? and channel_id = ? and n = ? and norm = ? and state = 'pending'", verdicts?.[index] ? "ai" : "wrong", round.guild_id, round.channel_id, round.n, guess.norm);
   }
   return "done";
 }

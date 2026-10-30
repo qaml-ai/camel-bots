@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import {
-  bo, cy, BUDGET, BUSY, SLOW, decideFailing, decideWith, dueNow, fireUntil, guesses, ok, ownQuestion, points, replies, revealText, reveals, roundRow, startRound, timers, typedRound,
+  bo, cy, BUDGET, BUSY, SLOW, decideFailing, decideWith, dueNow, fireUntil, guesses, messageWith, ok, ownQuestion, points, replies, revealText, reveals, roundRow, startRound, timers, typedRound,
 } from "./templates-games-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -90,6 +90,31 @@ test("B2: a winner stands over later waiting guesses, but the reveal waits for a
     assert.ok(!reveals(waiting), "Cy's guess is earlier and unchecked: no reveal yet");
     rig.decide = decideWith(0.95);
     assert.match(revealText(await fireUntil(rig, reveals)), /✅ \*\*Cy\*\* got it with “the big apple”/);
+  } finally { rig.close(); }
+});
+
+test("round 2: the same text as a pending guess gets its verdict, so the earlier Discord time wins and one check serves both", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  const asked: number[] = [];
+  rig.decide = (async (request: { items?: unknown[] }) => { asked.push(request.items?.length ?? 1); return decideWith(0.95)(request as never, undefined as never); }) as never;
+  try {
+    await rig.command("help");
+    await typedRound(rig, BIG_APPLE, "New York City");
+    const t = Date.now();
+    // Bo's guess is handled first; Cy said the same thing half a second earlier (a reply to the card overtook it).
+    await messageWith(rig, "the big apple", {}, bo, IDS.general, t);
+    await messageWith(rig, "the big apple", {}, cy, IDS.general, t - 500);
+    assert.deepEqual(guesses(rig).map(guess => guess.state), ["pending", "pending"]);
+    assert.match(revealText(await fireUntil(rig, reveals)), /✅ \*\*Cy\*\* got it with “the big apple”/);
+    assert.deepEqual(asked, [1], "one check for the one text");
+    // The AI says no: both are wrong, and nobody is asked twice.
+    rig.decide = decideWith(0.1);
+    await typedRound(rig, BIG_APPLE, "New York City");
+    await rig.message("Boston", { user: bo });
+    await rig.message("Boston", { user: cy });
+    assert.deepEqual(guesses(rig).map(guess => guess.state), ["pending", "pending"]);
+    ok(await rig.alarm());
+    assert.deepEqual(guesses(rig).map(guess => guess.state), ["wrong", "wrong"]);
   } finally { rig.close(); }
 });
 

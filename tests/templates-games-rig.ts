@@ -83,8 +83,8 @@ export function decideFailing(text: string, times = Infinity, then = 0.95): { de
 
 /** A message with more than the rig's `message` takes (stickers, attachments, its own id): any field of a message event. */
 let counter = 0;
-export const messageWith = (rig: TemplateRig, content: string, extra: Record<string, unknown> = {}, user: User = bo, channel: string = IDS.general): Promise<Run> =>
+export const messageWith = (rig: TemplateRig, content: string, extra: Record<string, unknown> = {}, user: User = bo, channel: string = IDS.general, at: number = Date.now()): Promise<Run> =>
   (rig as unknown as { run(event: unknown): Promise<Run> }).run({
-    kind: "message", bot: BOT, guild: IDS.guildA, channel, user, at: Date.now(),
+    kind: "message", bot: BOT, guild: IDS.guildA, channel, user, at,
     message: { id: `9100000000000${String(++counter).padStart(5, "0")}`, content, mentionsBot: false, ...extra },
   });
