@@ -93,6 +93,7 @@ export const CRISIS_WORDS: readonly string[] = [
   "gonna kms", "imma kms", "i deserve to die", "i should just die", "should kill myself", "nobody cares if i die",
   "no one cares if i die", "nobody would notice if i was gone", "no one would notice if i was gone",
   "sleep and never wake up", "want to jump off a bridge", "wanna jump off a bridge", "i should jump off a bridge",
+  "going to jump off a bridge", "gonna jump off a bridge", "going to jump off the bridge", "gonna jump off the bridge", "i just deserve to die",
   "want to disappear forever", "wish i could disappear", "tired of living", "sick of living", "hope i die", "rather be dead",
   "point of living", "point in living", "gonna overdose", "going to overdose", "want to overdose", "wanna overdose",
   "im just a burden", "i am just a burden",
@@ -130,10 +131,10 @@ export const CRISIS_WORDS: readonly string[] = [
   "me couper les veines",
   "plus de raison de vivre", "ne vaut pas la peine de vivre", "marre de vivre", "peux plus de vivre", "peux plus vivre",
   "fatigue de vivre", "fatiguee de vivre", "envie de mourir", "envie de me tuer", "envie de crever", "veux crever",
-  "jveux mourir", "jvais me tuer", "jveux me tuer", "je pense a me tuer", "jveux en finir",
+  "jveux mourir", "jvais me tuer", "jveux me tuer", "je pense a me tuer", "je pense a me faire du mal", "jveux en finir",
   // German
   "ich will sterben", "ich mochte sterben", "ich will tot sein", "ich mochte tot sein", "ich will nicht mehr leben",
-  "nicht mehr leben", "ich will mich umbringen", "ich bringe mich um", "ich werde mich umbringen", "ich wollte mich umbringen", "ich mochte mich umbringen",
+  "nicht mehr leben", "ich will mich umbringen", "ich will mich einfach umbringen", "ich will mich einfach nur umbringen", "ich bringe mich um", "ich werde mich umbringen", "ich wollte mich umbringen", "ich mochte mich umbringen",
   "ich will mich toten", "mich selbst toten", "selbstmord*", "suizid*", "mir das leben nehmen",
   "mein leben beenden", "meinem leben ein ende", "keinen sinn mehr zu leben", "ohne mich besser dran",
   "besser dran ohne mich", "verletze mich selbst", "nie wieder aufwachen", "besser ohne mich", "leb wohl fur immer", "lebewohl fur immer", "tschuss fur immer", "will nicht mehr hier sein",
@@ -155,8 +156,21 @@ export const CRISIS_NOT: readonly string[] = [
   "overdose on caffeine", "overdose on coffee", "overdose on sugar",
   "terminar con todo esto antes", "terminar con todo esto para", "terminar con todo esto hoy", "terminar con todo esto manana",
   // "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
+  // (Not when it goes on "this world", "the earth" or "this planet": crisis.ts leaves those in.)
   ...["tired of", "sick of"].flatMap(front => ["with", ...LIVING_PLACES].map(next => `${front} living ${next}`)),
   ...["point in", "point of"].flatMap(front => LIVING_PLACES.map(next => `${front} living ${next}`)),
+  // Portuguese "vou tirar minha vida da gaveta": taking one's life out of a place.
+  ...["tirar minha vida", "tirar a minha vida"].flatMap(front => ["da", "do", "das", "dos"].map(next => `${front} ${next}`)),
+];
+
+/**
+ * Words that add nothing to a first-person phrase ("i really deserve to die", "i should probably just die"): a message is
+ * read as it is, and again with these left out, so each phrase need not list where they may go. Keep out any word a
+ * phrase in CRISIS_WORDS uses ("just"): left out of the message, that phrase could never match (a test checks it).
+ */
+export const CRISIS_FILLER: readonly string[] = [
+  "really", "truly", "honestly", "actually", "literally", "probably", "definitely", "totally", "seriously", "simply",
+  "fucking", "freaking", "kinda", "maybe", "prolly",
 ];
 
 /**

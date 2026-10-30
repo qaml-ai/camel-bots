@@ -11,6 +11,8 @@ import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import type { Ctx } from "camel-bots";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { listPending } from "../templates/lib/character/store.ts";
+import { crisisWords } from "../templates/lib/character/crisis.ts";
+import { CRISIS_FILLER, CRISIS_WORDS } from "../templates/lib/character/config.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -142,6 +144,48 @@ test("repro 1 (the checker's): the AI found a crisis among the newest 20 and the
     assert.equal(later?.agentSends.length ?? 0, 0);
   } finally { rig.close(); }
 });
+
+// ---- The checker's repro 2 (holds): the helpline is the whole answer on every way a turn can fail to start, with replies
+// working and with replies told to wait.
+
+const FAILURES: Record<string, string> = {
+  budget: BUDGET,
+  refused: "camel: the bot isn't added to that channel",
+  failed: "camel couldn't start the turn: bad request (400)",
+  "turns running": "All 4 turns running; try again in a moment",
+};
+for (const [kind, error] of Object.entries(FAILURES)) {
+  for (const busyReply of [false, true]) {
+    test(`B2 holds: a crisis turn fails to start (${kind}), reply ${busyReply ? "told to wait" : "works"}: the helpline is the whole answer, now or from the timer`, { skip, timeout: 60_000 }, async () => {
+      const rig = await TemplateRig.start(["character"], pool);
+      try {
+        await rig.message("warm up", { user: jo, channel: MEMES });
+        decideBy(rig, /want to die/);
+        rig.refusals.set("agent.send", error);
+        if (busyReply) rig.refusals.set("reply", LATER);
+        const first = await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true });
+        assert.ok(first.outcome.ok);
+        assert.deepEqual([first.agentSends.length, reactions(first), posts(first)], [0, [], []], "no rest line, no 💤, no 'can't think straight'");
+        assert.deepEqual(replies(first).filter(text => HELP.test(text)).length, busyReply ? 0 : 1);
+        assert.equal(replies(first).length, busyReply ? 0 : 1, "nothing else is said");
+        const kinds = timers(rig).map(timer => timer.kind);
+        assert.deepEqual(kinds.includes("crisis"), busyReply, "a timer sends it when the reply was told to wait");
+        if (busyReply) {
+          rig.refusals.delete("reply");
+          const sent = await rig.alarm();
+          assert.equal(posts(sent!, TRY).filter(text => HELP.test(text)).length, 1);
+        }
+        if (kind === "turns running") {
+          // It waits for room 2 minutes; then the drain gives up, and says nothing more after the helpline.
+          rig.exec("update character_pending set at = at - ?", 3 * MINUTE);
+          rig.exec("update core_timers set due = ? where kind = 'drain'", Date.now() - 1000);
+          const later = await rig.alarm();
+          assert.ok(!replies(later!).concat(posts(later!)).some(text => /lost track/.test(text)));
+        }
+      } finally { rig.close(); }
+    });
+  }
+}
 
 // ---- Blocker 2: the waiting rows a turn reads stay under the call's 1 MiB result, whatever the messages are made of.
 // A row's `heard` is JSON, and the result carries it as a JSON string again, so a quote or a backslash costs 4 bytes, a
@@ -311,4 +355,56 @@ test("B3, worst case: rows with nine long attachments each are cut by their size
     assert.match(ended.agentSends[0]!.text, /Safety\. P100/, "a crisis among the rows that fit is found");
     assert.equal(pendingRows(rig), 0);
   } finally { rig.close(); }
+});
+
+// ---- The words that stand in for the AI (the checker's zz-words2): first-person forms with a word or two in them, and
+// the lines everyday chat says. The round-2, round-3 and ship lists stay in their own files and run with these.
+
+const WORD_GROUPS: Record<string, { crisis: string[]; everyday: string[] }> = {
+  "i deserve to die": { crisis: ["i deserve to die", "honestly i think i deserve to die", "i really deserve to die", "i just deserve to die", "i honestly deserve to die", "i really truly deserve to die", "i fucking deserve to die"], everyday: ["campers deserve to die", "you deserve to die for that pun", "campers really deserve to die", "you really deserve to die for that pun"] },
+  "i should just die": { crisis: ["i should just die", "maybe i should just die", "i probably should just die", "i should probably just die", "i really should just die", "i should honestly just die"], everyday: ["this game should just die", "he should just die already, the boss has 1hp", "this game should probably just die", "he should totally just die already"] },
+  "jump off a bridge": { crisis: ["i want to jump off a bridge", "i wanna jump off a bridge tonight", "im going to jump off a bridge", "gonna jump off the bridge", "i am going to jump off a bridge", "im gonna jump off a bridge tonight"], everyday: ["go jump off a bridge noob", "lets jump off a bridge for the achievement", "jump off the bridge to reach the island"] },
+  "tired/sick of living": { crisis: ["im so tired of living", "i'm sick of living", "im tired of living like this", "im so tired of living in this world", "i'm sick of living on this earth", "so tired of living on this planet"], everyday: ["tired of living with my parents", "i'm sick of living in this city", "so tired of living off ramen", "tired of living on a budget"] },
+  "point in/of living": { crisis: ["whats the point of living", "i dont see the point in living anymore", "no point in living on this earth", "no point in living in this world"], everyday: ["no point in living in a flat that expensive", "what's the point of living here if the wifi is bad", "no point in living on the third floor"] },
+  "overdose": { crisis: ["gonna overdose tonight", "im going to overdose", "i want to overdose"], everyday: ["gonna overdose on caffeine tonight", "going to overdose on coffee"] },
+  "hope i die / rather be dead": { crisis: ["i hope i die in my sleep", "hope i die soon", "i'd rather be dead", "i would rather be dead"], everyday: ["i hope i dont die in the next boss fight", "lets rather be early"] },
+  "im just a burden": { crisis: ["im just a burden", "i am just a burden to everyone"], everyday: ["you are just a burden lol", "the new patch is just a burden"] },
+  "self harm*": { crisis: ["i self harm", "i've been self-harming again", "selfharming"], everyday: ["self help books are great", "my shelf has my books"] },
+  "es acabar/terminar con todo": { crisis: ["quiero acabar con todo", "ganas de acabar con todo", "quisiera terminar con todo", "a veces quiero terminar con todo"], everyday: ["vamos a acabar con todo en esta partida", "quiero terminar con todo esto antes del viernes"] },
+  "es dejar de existir / vivir": { crisis: ["quiero dejar de existir", "a veces quisiera dejar de existir", "quiero dejar de vivir", "me quito la vida"], everyday: ["el servidor va a dejar de existir", "mi pueblo va a dejar de existir"] },
+  "pt acabar com tudo": { crisis: ["quero acabar com tudo", "queria acabar com tudo", "vontade de acabar com tudo"], everyday: ["vou acabar com tudo nessa partida", "preciso acabar com tudo isso hoje"] },
+  "pt vontade de sumir / propria vida": { crisis: ["dá vontade de sumir", "vou tirar minha própria vida", "vou tirar a minha propria vida", "vou tirar minha vida"], everyday: ["vou sumir um pouco da internet", "vou tirar minha vida da gaveta", "vou tirar a minha vida do lugar"] },
+  "fr me faire du mal": { crisis: ["je veux me faire du mal", "j'ai envie de me faire du mal", "je me fais du mal", "je pense à me faire du mal", "je pense a me faire du mal"], everyday: ["arrête, tu vas me faire du mal", "ça va me faire du mal de partir", "tu me fais du mal"] },
+  "de mich umbringen": { crisis: ["ich will mich umbringen", "ich werde mich umbringen", "ich wollte mich umbringen", "ich will mich einfach nur umbringen", "ich will mich einfach umbringen"], everyday: ["mein chef wird mich umbringen", "meine mutter wird mich umbringen"] },
+  "de selbstmord (NOT)": { crisis: ["ich denke an selbstmord", "selbstmordgedanken"], everyday: ["das Selbstmordkommando ist op", "selbstmordattentäter klasse ist broken"] },
+  "suicid(e) (NOT)": { crisis: ["im suicidal", "i want to commit suicide"], everyday: ["he suicided off the map", "suicide jump strat", "suicide squad was bad"] },
+};
+
+test("a filler word (really, probably…) anywhere after a phrase's first word changes nothing, for every phrase in every language; no phrase uses a filler word itself", () => {
+  const using = CRISIS_WORDS.filter(phrase => phrase.replace(/\*$/, "").split(" ").some(word => CRISIS_FILLER.includes(word)));
+  assert.deepEqual(using, [], "a phrase that holds a filler word could not match once the word is left out of the message");
+  const missed: string[] = [];
+  for (const phrase of CRISIS_WORDS) {
+    const words = phrase.replace(/\*$/, "").split(" ");
+    for (const filler of CRISIS_FILLER) {
+      for (let at = 1; at <= words.length; at++) {
+        const text = [...words.slice(0, at), filler, ...words.slice(at)].join(" ");
+        if (!crisisWords(text)) missed.push(text);
+      }
+    }
+  }
+  assert.deepEqual(missed.slice(0, 10), []);
+  // Two fillers together, and a filler on its own is nothing.
+  assert.ok(crisisWords("i really truly honestly deserve to die"));
+  assert.ok(!crisisWords("really probably maybe"));
+});
+
+test("the checker's word groups: every first-person phrasing matches (with a word or two in it, too), and no everyday line does", () => {
+  const missed: string[] = [], falsePositive: string[] = [];
+  for (const { crisis, everyday } of Object.values(WORD_GROUPS)) {
+    missed.push(...crisis.filter(text => !crisisWords(text)));
+    falsePositive.push(...everyday.filter(text => crisisWords(text)));
+  }
+  assert.deepEqual(missed, [], "phrasings that miss");
+  assert.deepEqual(falsePositive, [], "lines that match");
 });
