@@ -42,6 +42,8 @@ export const OUTBOX_MAX = 5;
 /** The how-to line once this often per server; the crisis line once this often per person. */
 export const HINT_EVERY_MS = 6 * HOUR;
 export const CRISIS_EVERY_MS = HOUR;
+/** A helpline Discord said wait for goes again this much later (a timer, then core's own retries). */
+export const CRISIS_RETRY_MS = 15_000;
 /** Members tuned out of a call at most (camel's ignore list holds 50, other bots included). */
 export const IGNORE_MAX = 40;
 /** `voice join` won't move it away from a call where someone spoke this recently. */

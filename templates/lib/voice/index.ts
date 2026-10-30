@@ -4,7 +4,7 @@
 import type { CommandEvent, Ctx, Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
 import { QUIET_TIMER, callIn, joinCommand, leaveCommand, quietTimer } from "./calls.ts";
-import { textReply } from "./chat.ts";
+import { CRISIS_TIMER, crisisTimer, textReply } from "./chat.ts";
 import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
 import { AUTO_JOIN, TALKS, TEXT_REPLIES } from "./config.ts";
 import { PANEL } from "./copy.ts";
@@ -59,6 +59,7 @@ export default defineModule({
     if (timer.kind === NOTES_TIMER) await notesTimer(timer, ctx, core);
     if (timer.kind === QUIET_TIMER) await quietTimer(timer, ctx, core);
     if (timer.kind === FORGET_TIMER) await forgetTimer(timer, ctx, core);
+    if (timer.kind === CRISIS_TIMER) await crisisTimer(timer, ctx);
   },
 
   // Turning notes off deletes every line kept in that server.

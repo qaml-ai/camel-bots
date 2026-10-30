@@ -195,7 +195,9 @@ test("S1, typed to it: with the day's budget used, or all its turns busy, a cris
   const rig = await TemplateRig.start(["voice"], pool);
   try {
     const again = () => rig.exec("delete from core_cooldowns where name = 'text'");
+    // The day's budget is used: the answer and the crisis check are both refused, so the words decide.
     rig.refusals.set("agent.send", SEND_BUDGET);
+    decides(rig, new Error(SEND_BUDGET));
     assert.deepEqual(replies(await rig.message("mochi i want to kill myself", { user: ada, mentionsBot: true })), [CRISIS_LINE]);
     // The same person within the hour: the rest line, once a channel.
     again();
@@ -207,7 +209,9 @@ test("S1, typed to it: with the day's budget used, or all its turns busy, a cris
     again();
     assert.deepEqual(replies(await rig.message("mochi nobody would miss me", { user: bo, mentionsBot: true })), [CRISIS_LINE]);
 
+    // All its turns busy: the check still works and says yes.
     rig.refusals.set("agent.send", ALL_BUSY);
+    decides(rig, 0.95);
     again();
     assert.deepEqual(replies(await rig.message("mochi i want to end it", { user: cy, mentionsBot: true })), [CRISIS_LINE]);
     again();
@@ -216,14 +220,16 @@ test("S1, typed to it: with the day's budget used, or all its turns busy, a cris
     assert.deepEqual(replies(await rig.message("mochi this game is killing me", { user: ada, mentionsBot: true })), ["I'm busy right now. Try me again in a moment."]);
     // Camel busy in the other way (a rate limit): the helpline too.
     rig.refusals.set("agent.send", "slow down: try it again later");
+    decides(rig, new Error("slow down: try it again later"));
     rig.exec("delete from core_cooldowns where name = 'crisis'");
     again();
     assert.deepEqual(replies(await rig.message("mochi i want to kill myself", { user: ada, mentionsBot: true })), [CRISIS_LINE]);
-    // And answered normally, the agent has it (no line from this code).
+    // And answered normally, the agent has it, and the helpline goes too (the ship review: a model's words alone are not enough).
     rig.refusals.clear();
+    decides(rig, 0.95);
     again();
     const answered = await rig.message("mochi i want to kill myself", { user: bo, mentionsBot: true });
-    assert.deepEqual([replies(answered), answered.agentSends.length], [[], 1]);
+    assert.deepEqual([replies(answered), answered.agentSends.length], [[CRISIS_LINE], 1]);
   } finally { rig.close(); }
 });
 
