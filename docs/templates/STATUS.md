@@ -85,7 +85,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
-| voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). **Check r2 running** (Sonnet) | Opus ship review, or fixes |
+| voice | a9fec3989ae1c0976, fixes on a new branch | 54.6 KB | 22 | Check r2: r1 fixes verified; new S1-S8 (a crisis can get no helpline, anyone can make it leave, notes rule). **Fix r2 running** (Sonnet) | Opus ship review (safety, permissions), then merge |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
 | welcome | a76e09a9d16b4d312 | 102 KB | 18 | Built. Uses `logs.joinLog`. **Critic r1 running** (Opus) | Fix r1; drop prototype migrations |
@@ -111,6 +111,8 @@ These are in the briefs.
 - Remove `LOCKDOWN` from seams.md, welcome.md, verification.md and moderation.md (moderation dropped it in r1).
 - `tests/templates-welcome.test.ts` (around line 230) opens a support ticket without its form.
 - Add the "Voice bots" line in docs/guides.md (text in `work/agent-log.md`).
+- Later: one shared crisis-word list in core, not a copy in the character and voice (core has about 1.8 KB of its
+  budget left now).
 - Builder eval tasks for every template, then one eval session (and stop it after).
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
@@ -118,6 +120,9 @@ These are in the briefs.
 - **Two proposed sessions, as cards:**
   - "Give ctx.decide its own daily allowance" (decision 14, not built). The character's crisis check fails without it.
   - "Bot agents: cap context and pass who asked".
+- **Voice and crisis words:** voice checks crisis words only in speech addressed to it. Should it also check what
+  people say to each other in a call, and post the helpline in the call's text chat (at most once an hour a person)?
+  The lead left it off: it listens in on more, and gamers joke.
 - **Platform asks:** `work/platform-asks.md`. Persona role pings, per-message ping control, and a bot's command prefix
   come first.
 - **Legal (decision 13):** counsel on companion-chatbot laws.
