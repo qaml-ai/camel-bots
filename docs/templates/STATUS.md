@@ -77,7 +77,7 @@ as a commit starting "WIP (<module>)", which may not build.
 |---|---|---|---|---|---|
 | moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
 | tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | r2 fixed, S1-S9 (c08c9b82). **Ship review running** (Opus, S1 closely) | Merge on ship |
-| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | r3 fixed (9aa3b94e): a busy helpline retried and counted only once sent; crisis words 0 misses of 31, 0 false of 8. **Ship review running** (Opus) | Merge on ship |
+| character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | Ship review: ship after B1-B3 and S3 (crisis paths), with S1-S2 (words). **Last fixes running** (Sonnet) | One focused check, then merge (after core's call-limit fix) |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a30df6377e926a470 (was ab24e5b74d4c8e0df, a2c125bb371661b22) | ~76 KB | 23 + 13 + 11 | Ship review passed; SF1-SF3 and every nice-to-have fixed (b6375634). **Last fix running** (Sonnet): a long draw passes a run's 1,000 platform calls, so it goes on in a timer | Merge |
@@ -90,6 +90,10 @@ as a commit starting "WIP (<module>)", which may not build.
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
 | streams | ac07f7457daef669e | ? | ? | **First build in progress (WIP)** (fd9a3054 + WIP) | Finish the build |
 | store, collecting, rp-community | none | | | Not started (wave 2). Specs are ready; rp-community's erlc is on `ctx.roblox.erlc` | Merge tickets, economy and applications into the templates branch first |
+
+## Core, open
+- **A run's 1,000 platform calls** (`work/findings.md`, "core: a run's 1,000 platform calls"): the alarm run has no
+  limit on calls, so 84 due timers fail it and every alarm repeats them. Must land before any template goes live.
 
 ## Rules every module now follows
 These are in the briefs.
