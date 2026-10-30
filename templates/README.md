@@ -33,10 +33,16 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 
 ## Fixes to templates
 
-Every change to an already released file under `templates/lib/` after #570 needs an entry in `changelog.json`.
-A feature or new module is not an entry. Add the next version (one higher, newest last), `kind` (`safety` or `normal`),
-the changed files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
-a bot's data or tables; such fixes must never be automatic updates. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
+Every change to files copied from `templates/lib/` needs a new release, including added files.
+
+1. Change the template files.
+2. Add the next version to `changelog.json` (one higher, newest last), `kind` (`safety` or `normal`), the changed or
+   added files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
+   a bot's data or tables; such fixes must never be automatic updates.
+3. Run `npm run templates:released -- --current` to record the exact file hashes in `released.json`.
+
+The guard in `tests/templates-released.test.ts` tells you if you forgot a step. Released versions are history: the
+script refuses to change an existing map without `--force`. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
 help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
 (231ad1f4).
 

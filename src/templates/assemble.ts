@@ -72,7 +72,7 @@ export interface Added {
 /** templates/ in this checkout (and in the image: Dockerfile copies it). */
 export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
 
-const BOT_FILE = /\.(m?[tj]s|json|md)$/;
+export const BOT_FILE = /\.(m?[tj]s|json|md)$/;
 
 /** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
 export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
@@ -298,7 +298,7 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
 }
 
 /** What a bot's files break of camel-bots' limits (src/runtime/build.ts, BUNDLE_LIMITS). */
-function sizeProblems(files: Record<string, string>): string[] {
+export function sizeProblems(files: Record<string, string>): string[] {
   const problems: string[] = [];
   const paths = Object.keys(files);
   if (paths.length > BUNDLE_LIMITS.files) problems.push(`${paths.length} files: a bot has ${BUNDLE_LIMITS.files} at most`);
