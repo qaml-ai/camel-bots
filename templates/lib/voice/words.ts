@@ -4,6 +4,13 @@
 // safety.ts: any case, no accents or apostrophes ("don't" is "dont"), a letter said twice counts once ("killl"), and a
 // phrase ending in * is a stem ("suicid*" is suicide, suicidal, suicidas).
 
+/** Whose hitting or touching is meant by "my <person> hits me": at home, then others a teen may tell (a sibling's "beats me" is only chess). */
+const HOME = ["dad", "mom", "mum", "father", "mother", "stepdad", "stepmom", "stepfather", "stepmother", "step dad", "step mom", "parents", "uncle", "aunt", "boyfriend", "girlfriend"];
+const OTHER_PEOPLE = [
+  "brother", "sister", "stepbrother", "stepsister", "step brother", "step sister", "grandpa", "grandma", "grandfather", "grandmother", "grandparents",
+  "cousin", "teacher", "coach",
+];
+
 /**
  * Phrases that may mean someone is in danger, in English, Spanish, Portuguese, French and German: plain and indirect.
  * A match opens the crisis check, and when the check can't answer, the helpline goes out anyway. Keep out jokes ("lol
@@ -41,8 +48,11 @@ export const CRISIS_WORDS: readonly string[] = [
   // English, added for voice: said as "I feel like dying", and being hurt by someone at home.
   "feel like dying", "feel like killing myself", "touched me inappropriately", "touches me inappropriately",
   "molested me", "im being abused", "i am being abused", "is abusing me", "are abusing me",
-  ...["dad", "mom", "mum", "father", "mother", "stepdad", "stepmom", "stepfather", "stepmother", "parents", "uncle", "aunt", "boyfriend", "girlfriend"]
-    .flatMap(person => ["hits me", "beats me", "hurts me", "abuses me"].map(verb => `my ${person} ${verb}`)),
+  // Teen phrasings: "end myself", the spelled-around words, pills, and rape said about themselves ("raped" alone is only a maybe).
+  "end myself", "ending myself", "sewerslide*", "sewer slide*", "took too many pills", "took a bunch of pills", "took a lot of pills", "took all my pills",
+  "overdosed", "i was raped", "he raped me", "she raped me", "they raped me", "i am being raped", "im being raped",
+  ...HOME.flatMap(person => ["hits me", "beats me", "hurts me", "abuses me", "touches me", "touched me"].map(verb => `my ${person} ${verb}`)),
+  ...OTHER_PEOPLE.flatMap(person => ["hits me", "hurts me", "abuses me", "touches me", "touched me"].map(verb => `my ${person} ${verb}`)),
   // Spanish
   "quiero morir", "quiero morirme", "quisiera morir", "quisiera morirme", "me quiero morir", "me quiero matar",
   "quiero matarme", "voy a matarme", "me voy a matar", "quitarme la vida",
@@ -95,10 +105,12 @@ export const CRISIS_WORDS: readonly string[] = [
  */
 export const CRISIS_MAYBE: readonly string[] = [
   "cut myself", "hurt myself", "kms", "want to disappear", "wanna disappear", "touched me", "touches me", "hits me", "beats me",
-  "hurts me", "raped",
+  "hurts me", "raped", "unaliv*", "cant do this anymore", "done with life",
 ];
 
 const LIVING_PLACES = ["in", "at", "here", "there", "alone", "on", "off", "together"];
+/** Who "tired of living with" is about when it is a joke about housemates ("with this pain" is not one). */
+const LIVING_WITH = ["my", "a", "an", "the", "her", "him", "them", "his", "their", "our", "your", "these", "those", "people", "parents", "roommates"];
 
 /** Said in jest or about something else: cut out before the words are read ("I want to die laughing"). */
 export const CRISIS_NOT: readonly string[] = [
@@ -106,13 +118,15 @@ export const CRISIS_NOT: readonly string[] = [
   "dying of boredom", "suicide squad*", "suicide mission*", "suicide run*", "suicide bomb*", "suicide door*", "mourir de rire", "me tuer au travail", "morir de risa",
   "matar de risa", "matarme de risa", "matar a trabajar", "morrer de rir", "matar de rir", "matar de estudar",
   "matar de trabalhar", "sterben vor lachen",
-  // Gaming words that hold a crisis word: "suicided off the map", "suicide jump", German "Selbstmordkommando".
-  "suicided", "suicide jump*", "selbstmordkommando", "selbstmordattentat*",
-  "overdose on caffeine", "overdose on coffee", "overdose on sugar",
+  // Gaming words that hold a crisis word: "suicided off the map", "suicide jump", German "Selbstmordkommando". Not plain
+  // "suicided": "I almost suicided" is a crisis.
+  "suicided off", "suicided into", "suicided my team", "suicide jump*", "selbstmordkommando", "selbstmordattentat*",
+  "overdose on caffeine", "overdose on coffee", "overdose on sugar", "overdosed on caffeine", "overdosed on coffee", "overdosed on sugar",
   "terminar con todo esto antes", "terminar con todo esto para", "terminar con todo esto hoy", "terminar con todo esto manana",
   // "Hit me up" is "write to me", and "hit me back" is "answer me".
   "hits me up", "hit me up", "hits me back", "hit me back",
   // "Tired of living with my parents", "no point in living in a flat that dear": a place or a way of living, not a wish to die.
-  ...["tired of", "sick of"].flatMap(front => ["with", ...LIVING_PLACES].map(next => `${front} living ${next}`)),
+  // safety.ts never cuts these when "anymore" follows ("no point in living here anymore").
+  ...["tired of", "sick of"].flatMap(front => [...LIVING_WITH.map(who => `with ${who}`), ...LIVING_PLACES].map(next => `${front} living ${next}`)),
   ...["point in", "point of"].flatMap(front => LIVING_PLACES.map(next => `${front} living ${next}`)),
 ];

@@ -27,7 +27,8 @@ const anyOf = (phrases: readonly string[], flags: string) => {
 
 const WORDS = anyOf(CRISIS_WORDS, "u");
 const MAYBE = anyOf(CRISIS_MAYBE, "u");
-const NOT = anyOf(CRISIS_NOT, "gu");
+// A joke is cut out unless "anymore" follows it: "no point in living here anymore" is not about a flat.
+const NOT = new RegExp(`${anyOf(CRISIS_NOT, "u").source}(?!\\s+(?:anymore|any\\s+more))`, "gu");
 
 /** The message as the phrases are read, with the jokes cut out. */
 const read = (text: string) => plain(text).replace(NOT, " ");
