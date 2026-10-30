@@ -340,6 +340,8 @@ model hears the call and answers aloud itself, as the bot's persona.
 
 ## Voice bots: characters, hosts, companions
 
+- A voice bot people talk with (a character, a companion, a game host) starts from the `voice` template (`use_template`). It joins calls by itself, answers aloud when named, looks things up, keeps notes people ask for, hosts word games with scores, and posts lists and links in the call's chat.
+- Change who it is in `lib/voice/persona.ts` (name, wake words, personality, games), and read the `voice` README first. Add the `character` template (`use_template`) for the same character in text. A listen-only note taker is the same template with talking off. A recorder or an audio player has no template: build it as below.
 - Ask once, in one `ask_user` when the request doesn't say: who it is (its persona: the agent's instructions), the name
   it answers to (its name, `wakeWords`), whether it talks (`speak`) or just listens, and whether it should join any
   voice channel by itself (`autoJoin: true`, the default you write for one that talks) or only some (`autoJoin: [ids]`) or only on `/join`.
