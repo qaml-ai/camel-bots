@@ -65,6 +65,7 @@ import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue
 import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
+import { invitePreview } from "./invite-preview.ts";
 import { clip as clipError, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
@@ -696,7 +697,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
-    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL });
+    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL,
+      preview: invitePreview({ referrals, publicUrl: config.web.publicUrl }) });
     // This build's code files beside earlier builds', for pages of either during and after a deploy.
     void publishAssets(staticDir, config.objects)
       .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))

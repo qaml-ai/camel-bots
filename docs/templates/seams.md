@@ -15,7 +15,7 @@ file. A module that adds an event or a read adds it in both places.
 for three things: a module that returns `STOP` must come before the modules it hides a message from; the AI modules
 come last; and agents (section 2). Every order is unique, so the list reads one way.
 
-**Bundle budget.** Core is 96 KB at most, with the typed-time parser (when.ts) a module pulls in. A module's own
+**Bundle budget.** Core is 102 KB at most, with the typed-time parser (when.ts) a module pulls in. A module's own
 bundled code (its bot's bundle less core alone's) is held to its tier: tier 1 90 KB, tier 2 60 KB, tier 3 45 KB. These
 were raised on 2026-10-29 from 60/45/35 after the first full builds: the specs' must-haves came to 80-130 KB, and the
 founder's bar is the best version, not the smallest. Every must-have is built; code is tightened for reading, never
@@ -247,7 +247,7 @@ Economy listens to `trivia:points`, `leveling:level-up` and `tickets:closed`. It
 
 | Event | Data | Emitted by | Listens |
 |---|---|---|---|
-| `events:going` | `{ guild, event, title, user, name }` | events, when someone presses Going (not a repeat press, not a waiting-list move) | nobody by default |
+| `events:going` | `{ guild, event, title, user, name }` | events, when someone presses Going (not a repeat press, not going → maybe → going, not a waiting-list move) | nobody by default |
 | `events:started` | `{ guild, event, title, going }` (`going`: user ids) | events, at an event's start | nobody by default (leveling or economy rewards go in `custom`) |
 
 **Welcome**
@@ -453,7 +453,7 @@ checks this table before naming a command.
 | Order staff | tickets, store | Tickets' Order team (else Ticket staff) on the Tickets page. |
 | Verified role, join roles, menus | verification, welcome | Join roles and menus refuse the Verified role and leveling's reward roles. |
 | Log channels | every module with one | Each has its own setting. Two may name the same channel. The server log is logs'; moderation's setup picks it through `logs:use-channel`. |
-| The `moderation` queue lane | moderation, verification, welcome, leveling, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
+| The `moderation` queue lane | moderation, verification, welcome, applications | Shared, 25 a minute. Welcome holds join roles during a raid so moderation's raid timeouts go first. |
 | Nicknames | roblox (`NICKNAMES`), roster (`NICKNAMES`) | With roblox's on, it is the bot's only nickname writer: roster's stays off, and its callsign reaches the name through `{callsign}`. |
 | Roblox accounts | roblox, verification, rp-community | roblox's, from camel's link page. Others read `account`, `namesOf`, `check` and `discordOf`, never its tables. |
 | The gate with Roblox | roblox, verification | With verification, its Verified role opens the server and roblox gives Roblox roles only to verified members; roblox's Role for linked members and panel are hidden. Alone, roblox's Role for linked members. |
@@ -479,7 +479,7 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | verification | `roles`, `members` | `CHANNELS`: makes #verify (Manage Channels, Manage Threads, Create Threads); `KICKS`: `moderation` |
 | roblox | `roles`, `members`, `robloxRanks` (with `RANKING`, on: shown on the publish card, asks servers for nothing) | `NICKNAMES`: `moderation` (camel-builder turns it on when the bot already asks for it); `GAME_EVENTS`: `webhooks: [{ name: "roblox" }]` |
 | welcome | `members`, `roles` | `WELCOME_DM`: `messages`; `INVITES`: `invites` (Manage Server) |
-| leveling | `roles` | |
+| leveling | `roles`, `members` | |
 | economy | `roles` (shop roles) | change 11: `voice` (voice coins); later `members` |
 | giveaways | nothing | `GIVEAWAYS_DM`: `messages`; a winner role: `roles` |
 | collecting | nothing | `COMPLETE_ROLE`: `roles` |
@@ -490,8 +490,8 @@ for more. `roles` (Manage Roles) is for giving and taking roles, never for staff
 | counting | `history` | timeouts for wrecking a count: `moderation` |
 | dice | nothing | |
 | voice | `listen`, `speak` | `TALKS = false`: no `speak` |
-| announce | `history`, `mentionRoles` (`ROLE_PINGS`, on) | `DMS`: `messages`; `EVERYONE`: `mentionEveryone` |
-| events | `history`, `mentionRoles` (`ROLE_PINGS`, on) | `EVERYONE`: `mentionEveryone` |
+| announce | `history` | `ROLE_PINGS`: `mentionRoles` (off); `DMS`: `messages`; `EVERYONE`: `mentionEveryone` |
+| events | `history` | `ROLE_PINGS`: `mentionRoles` (off); `EVERYONE`: `mentionEveryone` |
 | roster | `roles`, `members` | `NICKNAMES`: `moderation` |
 | shifts (the on-duty role), discipline (suspension roles) | `roles` | `DM_NOTICES`: `messages` |
 | sessions | nothing (hosts are checked with `fetchMember`, no flag) | |

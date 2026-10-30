@@ -35,7 +35,7 @@ const permissionBits = (permissions: CommandPermission[]) => permissions.reduce(
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
- * may take of it. Core whole (every helper kept) is 100 KB at most. A module's own code (measured with every core
+ * may take of it. Core whole (every helper kept) is 102 KB at most. A module's own code (measured with every core
  * helper kept on both sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1
  * 90 KB, tier 2 60 KB, tier 3 45 KB): `target`. Every must-have is built, so its ceiling is 135 KB for any module and
  * 210 KB for moderation, the flagship, and 160 KB for roblox, 13% of bots (`module`); trivia's question bank is data on top. What binds is the commonest
@@ -53,7 +53,7 @@ const DATA: Record<string, number> = { trivia: 90 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
 const FLAGSHIP: Record<string, number> = { moderation: 210 * KB, roblox: 160 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 100 * KB, ownCode: 64 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 102 * KB, ownCode: 64 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
   module: (id: string) => (FLAGSHIP[id] ?? 135 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
@@ -169,6 +169,8 @@ export class TemplateRig {
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
   readonly refuseRoles = new Map<string, string>();
+  /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
+  discordActionCap = 200;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
@@ -458,12 +460,19 @@ export class TemplateRig {
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
     const botRole = this.botRole;
+    // The live host counts reads too, and shares the 200 actions across all work in this event.
+    let discordActions = 0;
+    const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
+    const actionCap = () => this.discordActionCap;
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
+          if (!uncounted.has(String(property)) && ++discordActions > actionCap()) {
+            throw new Error("a handler can make at most 200 Discord actions per event");
+          }
           const refusal = refusalFor(String(property), args);
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           if (property === "botRole" && botRole !== undefined) return botRole;

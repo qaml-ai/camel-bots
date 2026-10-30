@@ -103,6 +103,7 @@ const ROLE_LINE = "Check that the giveaway's role still exists.";
 
 test("SF1 a /reroll after a stop that stops again says it stopped, never that nobody else could win", { skip, timeout: 240_000 }, async () => {
   const rig = await TemplateRig.start(await withPicks(WHOLE_CAP), pool);
+  rig.discordActionCap = Infinity; // 250 picks a run is this test's own limit: live draws stop at 100.
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 450);
@@ -121,6 +122,7 @@ test("SF1 a /reroll after a stop that stops again says it stopped, never that no
 
 test("SF1 a /reroll of one winner that stops at the cap says so, and the old winner keeps the prize", { skip, timeout: 240_000 }, async () => {
   const rig = await TemplateRig.start(await withPicks(WHOLE_CAP), pool);
+  rig.discordActionCap = Infinity; // 250 picks a run is this test's own limit: live draws stop at 100.
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 450);

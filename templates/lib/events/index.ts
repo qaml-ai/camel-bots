@@ -3,13 +3,14 @@
 // like. No message handler, so chat costs it nothing. Scheduled posts and reminders are the `announce` module.
 // README.md says what to change where.
 import type { Command, Ctx, InteractionEvent, Modal } from "camel-bots";
-import { defineModule, privately } from "../core/index.ts";
+import { defineModule, isBusy, privately } from "../core/index.ts";
 import { EVERYONE, HOSTS, ROLE_PINGS, TEXT } from "./config.ts";
 import { SETTINGS, type EventsCore } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { draftClick, planForm } from "./plan.ts";
-import { eventTimer, resumeEvent } from "./timeline.ts";
-import { hostClick, manageCard, moveClick, pickClick, rsvpClick, upcomingCard, whoPage } from "./rsvp.ts";
+import { eventJob, eventTimer, resumeEvent } from "./timeline.ts";
+import { hostClick, manageCard, moveClick, pickClick, promote, rsvpClick, upcomingCard, whoPage } from "./rsvp.ts";
+import { checkChannel } from "./views.ts";
 import { sweep } from "./sweep.ts";
 
 const staffOnly = HOSTS.length ? { requires: [...HOSTS] } : {};
@@ -62,6 +63,10 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
+    if (timer.kind === "resume") await resumeEvent(ctx, core, timer.guild, Number(timer.key));
+    if (timer.kind === "check") await checkChannel(ctx, core, timer.guild, timer.key, true);
+    if (timer.kind === "sweep") await sweep(timer.data as unknown as Parameters<typeof sweep>[0], ctx, core);
+    if (timer.kind === "promote") await promote(ctx, core, timer.guild, Number(timer.key));
     if (timer.kind === "event") await eventTimer(ctx, core, timer);
   },
 
@@ -71,17 +76,22 @@ export default defineModule({
     if (event) return (await resumeEvent(ctx, core, guild, Number(event[1]))) || undefined;
   },
 
+  job: eventJob,
+
   sweep,
+
+  hidden() { return ROLE_PINGS ? [] : ["pingRole"]; },
 
   // A ping role the server doesn't let everyone mention pings nobody: the settings page says so (when the bot may read roles).
   async panelText(guild, ctx, core) {
     const role = (await core.settings(guild)).pingRole;
-    if (!role || EVERYONE) return "";
+    if (!ROLE_PINGS || !role || EVERYONE) return "";
     try {
       const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
-      return found && !found.mentionable ? TEXT.roleNotMentionable.replace("{role}", `<@&${role}>`) : "";
-    } catch {
-      return TEXT.roleMaybe.replace("{role}", `<@&${role}>`);
+      return found && !found.mentionable ? TEXT.roleNotMentionable : "";
+    } catch (error) {
+      if (isBusy(error)) throw error;
+      return TEXT.roleMaybe;
     }
   },
 });

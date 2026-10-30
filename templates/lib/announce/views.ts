@@ -3,7 +3,8 @@
 // post's colour and layout in postMessage.
 import type { Button, InteractionEvent, Ctx, LayoutComponent, LayoutContainer, Message, PickerSelect, Row } from "camel-bots";
 import { COLORS, fillTemplate, fitText, joinList, userMention, zonedParts, type Repeat } from "../core/index.ts";
-import { ROTATION, TEXT } from "./config.ts";
+import { ZONES } from "../core/panel.ts";
+import { EVERYONE, ROLE_PINGS, ROTATION, TEXT } from "./config.ts";
 
 export const say = (text: string, values: Record<string, string | number> = {}) => fillTemplate(text, values);
 export const button = (customId: string, label: string, style: Button["style"] = "secondary", extra: Partial<Button> = {}): Button => ({ type: "button", customId, label: fitText(label, 80), style, ...extra });
@@ -15,12 +16,8 @@ export const jump = (guild: string, channel: string, message: string) => `https:
 /** A private card: one container, its text and rows. */
 export const panel = (text: string, rows: Row[] = [], color: number = COLORS.muted): Message =>
   ({ layout: [{ type: "container", accentColor: color, components: [{ type: "text", content: text }, ...rows] }], ephemeral: true });
-/** A click's answer: its own message edited in place (through the interaction; an edit can't say ephemeral), or a new private one. */
-export function show(event: InteractionEvent, ctx: Ctx, message: Message) {
-  if (!event.message || typeof message === "string") return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message);
-  const { ephemeral: _, ...edit } = message;
-  return ctx.discord.edit(event.message.id, edit as Message);
-}
+/** A click's answer: its own message edited in place (through the interaction), or a new private one. */
+export const show = (event: InteractionEvent, ctx: Ctx, message: Message) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
 /** Copy that names one of announce's commands ({post}, {posts}, {remind}, {reminders}), as people type it in this bot. */
 export const named = (core: { command(name: string): string }, text: string) => text.replace(/\{(post|posts|remind|reminders)\}/g, (_, name: string) => `/${core.command(name)}`);
 
@@ -46,27 +43,15 @@ const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 =
 export function describeRule(rule: Repeat): string {
   if (rule.kind === "hours") return rule.every === 1 ? "every hour" : `every ${rule.every} hours`;
   const at = `at ${clockText(rule.time)}`;
-  if (rule.kind === "daily") return `every day ${at}`;
+  if (rule.kind === "daily") return `every ${(rule.every ?? 1) > 1 ? `${rule.every} days` : "day"} ${at}`;
   if (rule.kind === "weekdays") return `every weekday ${at}`;
   if (rule.kind === "monthly") return `every month on the ${ordinal(rule.day)} ${at}`;
   return `every ${rule.every === 2 ? "other " : ""}${joinList(rule.days.map(day => DAY_NAMES[day]!))} ${at}`;
 }
 
-/** The zones people pick from, labelled with the places people know (events.md §5.5); the value is its IANA name. */
-const ZONES = [
-  "UTC|UTC", "Pacific/Honolulu|Honolulu", "America/Anchorage|Anchorage", "America/Los_Angeles|Los Angeles", "America/Denver|Denver", "America/Chicago|Chicago",
-  "America/New_York|New York", "America/Mexico_City|Mexico City", "America/Bogota|Bogotá and Lima", "America/Sao_Paulo|São Paulo and Brasília",
-  "America/Argentina/Buenos_Aires|Buenos Aires", "Europe/London|London and Lisbon", "Europe/Paris|Paris, Berlin and Madrid", "Europe/Athens|Athens, Helsinki and Kyiv",
-  "Europe/Istanbul|Istanbul", "Europe/Moscow|Moscow", "Asia/Riyadh|Riyadh", "Asia/Dubai|Dubai", "Asia/Karachi|Karachi", "Asia/Kolkata|India",
-  "Asia/Bangkok|Bangkok and Jakarta", "Asia/Shanghai|China, Singapore and Manila", "Asia/Tokyo|Tokyo and Seoul", "Australia/Sydney|Sydney", "Pacific/Auckland|Auckland",
-];
-
-/** The time zone select: each zone with its time now ("New York · 3:15 PM"), so people pick the clock they see. */
+/** The time zone select (core's list, as /settings > General has it): each zone with its time now, so people pick the clock they see. */
 export function zoneSelect(customId: string, placeholder: string = TEXT.pickZone): Row {
-  const options = ZONES.map(zone => {
-    const [value, label] = zone.split("|") as [string, string];
-    return { value, label: `${label} · ${new Intl.DateTimeFormat("en-US", { timeZone: value, hour: "numeric", minute: "2-digit" }).format(Date.now())}` };
-  });
+  const options = ZONES.map(([value, label]) => ({ value, label: `${label} · ${new Intl.DateTimeFormat("en-US", { timeZone: value, hour: "numeric", minute: "2-digit" }).format(Date.now())}` }));
   return row({ type: "select", customId, placeholder, options });
 }
 
@@ -79,7 +64,7 @@ export function variantsOf(body: string): string[] {
 export interface PostLook {
   title: string; body: string; picture: string; variant: number; zone: string; style: string;
   /** The 🔔 button, when this post pings the ping list; a role to ping at its top. */
-  bell: boolean; role?: string | null;
+  bell: boolean; role?: string | null; preview?: boolean;
 }
 
 /** A post as it is sent: a card (or plain), its placeholders ({date}, {time}, {count}) filled for when it goes out. */
@@ -88,17 +73,25 @@ export function postMessage(look: PostLook, at: number, count: number): Message 
   const index = ROTATION === "random" ? Math.floor(Math.random() * variants.length) : look.variant % variants.length;
   const parts = zonedParts(at, look.zone);
   const date = new Intl.DateTimeFormat("en-US", { timeZone: look.zone, weekday: "long", month: "long", day: "numeric" }).format(at);
-  const text = say(variants[index]!, { date, time: clockText(`${parts.hour}:${parts.minute}`), count });
+  const quiet = (text: string) => {
+    const roles = !ROLE_PINGS || look.preview ? text.replace(/<@&\d+>/g, "@role") : text;
+    return !EVERYONE || look.preview ? roles.replace(/@(everyone|here)\b/g, "@\u200b$1") : roles;
+  };
+  const text = quiet(say(variants[index]!, { date, time: clockText(`${parts.hour}:${parts.minute}`), count }));
+  const title = quiet(look.title);
   const role = look.role ? `<@&${look.role}>` : "";
+  const image = /^https:\/\//i.test(look.picture) ? look.picture : "";
+  const link = image ? "" : look.picture;
   const bell = look.bell ? [row(button("announce:bell", TEXT.bell))] : [];
   if (look.style === "plain") {
-    const content = [role, look.title ? `**${look.title}**` : "", text].filter(Boolean).join("\n");
-    return { content: fitText(content, 2000), ...(look.picture ? { embeds: [{ image: { url: look.picture } }] } : {}), components: bell };
+    const content = [role, title ? `**${title}**` : "", text, link].filter(Boolean).join("\n");
+    return { content: fitText(content, 2000), ...(image ? { embeds: [{ image: { url: image } }] } : {}), components: bell };
   }
   const inner: LayoutComponent[] = [
     ...(role ? [{ type: "text" as const, content: role }] : []),
-    { type: "text", content: fitText(`${look.title ? `## ${look.title}\n` : ""}${text}`, 3_400) },
-    ...(look.picture ? [{ type: "gallery" as const, items: [{ url: look.picture }] }] : []),
+    { type: "text", content: fitText(`${title ? `## ${title}\n` : ""}${text}`, 3_400) },
+    ...(image ? [{ type: "gallery" as const, items: [{ url: image }] }] : []),
+    ...(link ? [{ type: "text" as const, content: link }] : []),
     ...bell,
   ];
   return { layout: [{ type: "container", accentColor: COLORS.brand, components: inner as LayoutContainer["components"] }] };
