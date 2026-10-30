@@ -617,7 +617,7 @@ features' events for a minute or two. That's why the Join path stays this small.
 | Request | Where |
 |---|---|
 | Different words: the winner message, the post, the button | `/settings` (Winner message); `config.ts` (texts, button label and emoji); `views.ts` (the look) |
-| Only Manage Server can start | `COMMANDS` in `index.ts`: add `requires: ["manageServer"]` to `start` (and the others), and drop their `core.isStaff` check |
+| Only Manage Server can run giveaways | `index.ts`, in three places. In `COMMANDS`, add `requires: ["manageServer"]` to all four staff commands (`start`, `end`, `reroll` and `cancel`); their descriptions can lose "Staff:" (Discord hides them from members). Drop the `core.isStaff` line in `command`, which guards all four at once. Then change the other `core.isStaff` check, in `interaction` for the Cancel it and Cancel giveaway buttons, to `(await ctx.discord.memberPermissions(guild, event.user.id))?.includes("manageServer")`: buttons have no `requires`, and anyone can send a button's id, so that check stays. It needs `roles: true` in the manifest (servers are then asked for Manage Roles) |
 | DM the winners | `GIVEAWAYS_DM = true` in `config.ts` (adds `messages: true`, so servers are asked for Manage Messages) |
 | Give winners a role | `onWin` in `prizes.ts`: queue `addRole` in the `moderation` lane, plus a `winnerRole` setting in `settings.ts` and `roles: true` in the manifest (servers are then asked for Manage Roles). The bot's role must be above it |
 | Coins as the prize, or entries that cost coins | `onWin` in `prizes.ts` (`economy:reward`); an entry cost in `enter.ts` before the insert (`economy:charge`, entering only on `ok`) |
