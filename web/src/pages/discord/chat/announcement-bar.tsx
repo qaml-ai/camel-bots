@@ -5,7 +5,7 @@ import { api, type Bot, type Me } from "@/api";
 import { keys, useMe, useBuilderBudget } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy } from "@/lib/announcement";
-import { openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
+import { messagesLeft, openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
 import { UsageBar } from "./usage-bar";
 import type { LiveBarState } from "@/lib/live-bar";
 import { cn } from "@/lib/utils";
@@ -53,7 +53,7 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   const usage = usageLevel({ budget: budget.data, budgetDay: budget.dataUpdatedAt ? utcDay(budget.dataUpdatedAt) : null, credits: me?.credits ?? null, outOn, lowClosedOn });
   const bar = boxBar({ live, me, usage, closed: closedHere, now: Date.now() });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
-  if (bar?.kind === "usage") return <UsageBar level={bar.level} />;
+  if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;
   return bar ? <AnnouncementBar announcement={bar.announcement} bot={bot} bots={bots} /> : null;
 }
 

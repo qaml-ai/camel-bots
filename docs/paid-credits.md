@@ -7,6 +7,9 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 
 - **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
   voice calls; about 5 minutes of a voice call). Free spend comes first.
+- **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
+  (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the message box, below. Only a message:
+  nothing is limited, and the model isn't told.
 - **Credits**: 1 credit = 1 US cent of what we charge. Spent once a free amount is used up, by camel-builder and by
   every bot of the person who holds them. A camel-builder message is about 8 credits.
 - **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,000 for $9.99, 2,500 for $24.99.
@@ -133,8 +136,8 @@ midnight UTC." Only the last message offers “Get more AI”, when the balance 
 stops for credit opens the paywall when the balance is zero or negative; loading history never opens it. Once credits
 arrive, the dialog offers to send the refused message.
 
-Above the message box, after any LiveBar and before an announcement, a bar says “You've used most of today's free
-AI” at 80% used, or “You're out of free AI for today” at 99% or after a refused send. Each says when it comes back and
+Above the message box, after any LiveBar and before an announcement, a bar says “About 3 messages of today's free
+AI left” at 80% used, counted as they spend, or “You're out of free AI for today” at 99% or after a refused send. Each says when it comes back and
 has “Get more AI”. The low bar can be dismissed for that UTC day. Neither shows with credits held or an unread balance.
 The bars never stop typing. The paywall's headlines are “Get more AI” from the menu, “You're out of free AI for today”
 when out, and “You've used most of today's free AI” when low. Purchases happen in Discord; it shows the final price and

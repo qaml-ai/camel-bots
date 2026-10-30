@@ -4,7 +4,7 @@ import type { MeCredits } from "@/api/types";
 
 vi.mock("@/api", () => ({ api: { paywallEvent: vi.fn().mockResolvedValue(undefined) } }));
 import { api } from "@/api";
-import { backIn, paywallOffers, usageLevel } from "./paywall";
+import { backIn, messagesLeft, paywallOffers, usageBarText, usageLevel } from "./paywall";
 
 const NOW = Date.parse("2026-10-30T19:00:00Z");
 const today = "2026-10-30";
@@ -100,5 +100,19 @@ describe("automatic opening", () => {
     expect(wall.outOfFreeAi(NOW)).toBe(false);
     expect(() => wall.closeLowBar(NOW)).not.toThrow();
     expect(wall.outOfFreeAi(NOW + 86_400_000)).toBe(true);
+  });
+});
+
+describe("the bar's words", () => {
+  it("counts the messages left, at least one", () => {
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.8 })).toBe(4);
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.85 })).toBe(3);
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.99 })).toBe(1);
+  });
+  it("says them, one message or many, and when it comes back", () => {
+    const at = Date.parse("2026-10-30T20:30:00Z");
+    expect(usageBarText("low", 3, at)).toBe("About 3 messages of today's free AI left. It comes back in 4 hours.");
+    expect(usageBarText("low", 1, at)).toBe("About 1 message of today's free AI left. It comes back in 4 hours.");
+    expect(usageBarText("out", 1, at)).toBe("You're out of free AI for today. It comes back in 4 hours.");
   });
 });

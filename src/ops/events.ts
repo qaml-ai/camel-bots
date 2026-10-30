@@ -64,7 +64,9 @@ export type OpsEventKind =
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"
-  | "referral_refused";
+  | "referral_refused"
+  // The team read a bot's code (src/ops/bot-code.ts): who, how, which version and path; never the content.
+  | "ops_code_read";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
@@ -108,9 +110,10 @@ const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
 const kindCount = new Map<OpsEventKind, number>();
 /**
  * Kinds outside PER_MINUTE: a node writes one an hour at most, holding counts it has already let go of, so a flood of
- * other kinds at that minute mustn't drop it.
+ * other kinds at that minute mustn't drop it; and the record of the team reading a bot's code, which only the team can
+ * cause.
  */
-const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth"]);
+const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read"]);
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
 export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";

@@ -42,7 +42,7 @@ test("a refused send opens it once; after that the failed message offers it", as
 test("the low bar at 85% dismisses for the day; the out bar at 100% stays", async ({ page }) => {
   await open(page, "&mockBudget=0.85");
   await mochi(page);
-  const low = page.getByRole("status").filter({ hasText: "You've used most of today's free AI." });
+  const low = page.getByRole("status").filter({ hasText: "About 3 messages of today's free AI left." });
   await expect(low).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
   await low.getByRole("button", { name: "Dismiss" }).click();

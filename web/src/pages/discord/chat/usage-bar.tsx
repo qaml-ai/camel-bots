@@ -7,10 +7,10 @@ import { closeLowBar, openPaywall, usageBarText } from "@/lib/paywall";
  * of it, until they close it for the day, and once it's used up, for as long as that's true. It only tells: nothing here
  * stops them typing, and the paywall opens only from its button.
  */
-export function UsageBar({ level }: { level: "low" | "out" }) {
+export function UsageBar({ level, left }: { level: "low" | "out"; left: number }) {
   return (
     <div role="status" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
-      <span className="min-w-0 flex-1 text-dc-text">{usageBarText(level)}</span>
+      <span className="min-w-0 flex-1 text-dc-text">{usageBarText(level, left)}</span>
       <Button variant="blurple" size="sm" className="h-7 px-3" onClick={() => openPaywall(level)}>
         Get more AI
       </Button>

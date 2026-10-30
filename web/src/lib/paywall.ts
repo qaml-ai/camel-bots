@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "@/api";
 import type { BuilderBudget, MeCredits } from "@/api/types";
-import { aboutMessages, CREDIT_OFFERS, type CreditProduct, type PaywallAction, type PaywallTrigger } from "@shared/paywall";
+import { aboutMessages, CREDIT_OFFERS, CREDITS_PER_MESSAGE, creditsOfCostUsd, type CreditProduct, type PaywallAction, type PaywallTrigger } from "@shared/paywall";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
@@ -133,9 +133,16 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   made_with: { title: "Take “Made with camelAI” off your bots", line: () => "camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot." },
 };
 
-/** The bar above the box. */
-export const usageBarText = (level: "low" | "out", now?: number) =>
-  level === "out" ? `You're out of free AI for today. It comes back ${backIn(now)}.` : `You've used most of today's free AI. It comes back ${backIn(now)}.`;
+/** About how many camel-builder messages are left of the day's free AI: at least 1, as the bar only asks before it's used up. */
+export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd">): number {
+  return Math.max(1, Math.round(creditsOfCostUsd(budget.dailyUsd - budget.spentUsd) / CREDITS_PER_MESSAGE));
+}
+
+/** The bar above the box. `left`: messagesLeft, for the low bar. */
+export function usageBarText(level: "low" | "out", left: number, now?: number): string {
+  if (level === "out") return `You're out of free AI for today. It comes back ${backIn(now)}.`;
+  return `About ${left} ${left === 1 ? "message" : "messages"} of today's free AI left. It comes back ${backIn(now)}.`;
+}
 
 /** One thing to buy, as a card or a line in the dialog. */
 export interface Offer {

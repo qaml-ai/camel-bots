@@ -69,6 +69,7 @@ const USERS = {
   zg: { id: "300000000000000036", username: "zg", global_name: "Zg", avatar: null },
   // Paid credits'.
   pc: { id: "300000000000000038", username: "pc", global_name: "Pc", avatar: null },
+  lo: { id: "300000000000000039", username: "lo", global_name: "Lo", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -79,10 +80,10 @@ const DMS: Record<Who, string> = {
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
-  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038",
+  zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc"];
+const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1858,6 +1859,72 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     delete options.builder.config.paidCredits;
     camelRun.endUser(USERS.pc.id).spent.builder = 0;
     refusePremium = false;
+  }
+});
+
+test("paid credits on: camel-builder's free AI nearly used up is said once a UTC day, in a DM's footnote or the web's budget, never to the model", async () => {
+  const paidCredits: PaidCredits = { skus: parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!, applicationId: APP, wallet: async () => ({ credits: 0, plan: null }), spend: async () => false };
+  const options = (node.builderDm as unknown as { options: { paidCredits?: PaidCredits; builder: { config: { paidCredits?: PaidCredits } } } }).options;
+  options.paidCredits = options.builder.config.paidCredits = paidCredits;
+  const words = /^About 4 messages of today's free AI left\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.$/;
+  const person = camelRun.endUser(USERS.lo.id);
+  const turn = async (text: string) => {
+    dm("lo", text);
+    const prompt = await prompted("lo", text);
+    assert.doesNotMatch(prompt.text, /About 4 messages/);
+    await camelRun.say(agentOf("lo")!.id, prompt.requestId, "Done.");
+    camelRun.end(agentOf("lo")!.id, prompt.requestId, { reply: "Done." });
+    await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+    const answer = (await turnOf(prompt.requestId)).stream.messages[0].id;
+    return edits("lo").filter(edit => edit.path.endsWith(`/${answer}`)).at(-1)?.body.content ?? posts("lo").at(-1)!.body.content;
+  };
+  const budget = async () => (await call(await signIn("lo"), "GET", "/api/builder/budget")).body;
+  const nextDay = () => db.query("update builder_agents set free_low_day = free_low_day - 1 where owner = $1", [USERS.lo.id]);
+  const footnoted = (content: string) => content.startsWith("Done.\n\n-# ") && words.test(content.slice("Done.\n\n-# ".length));
+  try {
+    // Plenty left: nothing.
+    assert.equal(await turn("make me a dice bot"), "Done.");
+    assert.equal((await budget()).freeLow, undefined);
+
+    // Under $0.20 left, with no credits: a DM's answer says so once, and the web's read today doesn't again.
+    person.spent.builder = 4_850_000;
+    assert.ok(footnoted(await turn("and a counter")));
+    assert.equal(await turn("and a timer"), "Done.");
+    assert.equal((await budget()).freeLow, undefined);
+
+    // The next UTC day: the web's read takes it, once, and a DM's answer doesn't say it again.
+    await nextDay();
+    assert.match((await budget()).freeLow, words);
+    assert.equal((await budget()).freeLow, undefined);
+    assert.equal(await turn("and a poll"), "Done.");
+
+    // Exactly $0.20 left isn't under it.
+    await nextDay();
+    person.spent.builder = 4_800_000;
+    assert.equal((await budget()).freeLow, undefined);
+
+    // A person with paid credit never sees it.
+    person.spent.builder = 4_850_000;
+    person.balance = 100;
+    assert.equal(await turn("and a quiz"), "Done.");
+    assert.equal((await budget()).freeLow, undefined);
+    person.balance = 0;
+
+    // Nothing left: the used-up words instead (the message is refused), and no warning.
+    person.spent.builder = 5_000_000;
+    assert.equal((await budget()).freeLow, undefined);
+
+    // Paid credits off: there is nothing to buy.
+    person.spent.builder = 4_850_000;
+    delete options.paidCredits;
+    delete options.builder.config.paidCredits;
+    assert.equal((await budget()).freeLow, undefined);
+    assert.equal(await turn("and a raffle"), "Done.");
+  } finally {
+    delete options.paidCredits;
+    delete options.builder.config.paidCredits;
+    person.spent.builder = 0;
+    person.balance = 0;
   }
 });
 

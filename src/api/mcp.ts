@@ -147,6 +147,22 @@ class ToolError extends Error {
 }
 
 const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
+/**
+ * How a turn ended, for the logs alone: a credit stop reads `done` to the client, but `refused` here. A symbol, so it
+ * goes through the spreads to `call` and never into what the client is sent (JSON leaves symbols out).
+ */
+const ENDED = Symbol("ended");
+interface TurnEnd { outcome?: string; code?: string; status?: string; partial?: boolean; reason?: string; stopped?: string }
+
+/** Why a turn failed, as a code: camelRun's, or the class of its error, never the error's words (they can echo a message). */
+function failureReason(record: { outcome?: { error?: unknown; result?: { error?: unknown; code?: unknown; stopped?: unknown; modelError?: { errorClass?: unknown } } } }): string {
+  const { error, result } = record.outcome ?? {};
+  for (const name of [result?.code, result?.modelError?.errorClass, result?.stopped]) if (typeof name === "string" && name) return name;
+  if (refusedAtStart(error)) return `refused_${refusedAtStart(error)}`;
+  if (/Compaction failed|Summarization failed/i.test(String(result?.error ?? error ?? ""))) return "compaction";
+  return error ? "runtime" : "unknown";
+}
+
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
@@ -260,15 +276,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       [requestId, owner.id, agent])),
     polled: async (owner: Owner, requestId: string) => (await turns.safely("polled", () => db.query(
       "update mcp_turns set polls = polls + 1 where request_id = $1 and owner = $2 returning polls", [requestId, owner.id])))?.rows[0]?.polls as number | undefined ?? null,
-    delivered: async (owner: Owner, result: { requestId: string; status: string; asks?: Array<{ kind: string; action?: string }>; files?: unknown[] }) => {
+    delivered: async (owner: Owner, result: { requestId: string; status: string; asks?: Array<{ kind: string; action?: string }>; files?: unknown[]; [ENDED]?: TurnEnd }) => {
       if (result.status === "working") return;
+      const ended = result[ENDED] ?? {};
+      const status = ended.status ?? result.status;
       const found = await turns.safely("delivered", () => db.query(`
         update mcp_turns set delivered_at = now(), status = $3 where request_id = $1 and owner = $2 and delivered_at is null
-        returning polls, extract(epoch from now() - started_at) * 1000 as wait_ms, abandoned_at is not null as late`, [result.requestId, owner.id, result.status]));
+        returning polls, extract(epoch from now() - started_at) * 1000 as wait_ms, abandoned_at is not null as late`, [result.requestId, owner.id, status]));
       const row = found?.rows[0];
       if (!row) return;
       console.log(JSON.stringify({
-        type: "mcp_turn_delivered", owner: owner.id, client: owner.client, request: result.requestId, status: result.status, polls: row.polls, waitMs: Math.round(Number(row.wait_ms)),
+        type: "mcp_turn_delivered", owner: owner.id, client: owner.client, request: result.requestId, ...ended, status, polls: row.polls, waitMs: Math.round(Number(row.wait_ms)),
         ...(result.asks?.length ? { asks: result.asks.map(ask => ask.action ? `${ask.kind}:${ask.action}` : ask.kind) } : {}), ...(result.files?.length ? { files: result.files.length } : {}), ...(row.late ? { late: true } : {}),
       }));
     },
@@ -393,15 +411,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       // monthly cap) is not the person's day: it fails as before, with nothing to buy.
       const result = record.outcome?.result;
       if (paidCredits && (creditStopped(result) || refusedAtStart(record.outcome?.error) === "budget")) {
-        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed() };
+        return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, result), note: dayUsed(), [ENDED]: { outcome: "refused", code: "credits", status: "refused", ...(reply ? { partial: true } : {}) } };
+      }
+      // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on. camelRun gives this stop an
+      // `error` too, so it comes before failures. Not context_too_large, also stopped turn_limit: "continue" can't fix that.
+      const code = record.outcome?.result?.code;
+      if (code === "turn_limit" || (!code && (record.outcome?.result?.stopped ?? record.stopped) === "turn_limit")) {
+        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, ...await presentedFiles(agent, record.outcome?.result), note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder.", [ENDED]: { stopped: "turn_limit" } };
       }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
-      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
-      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
-      // Out of time (BUILDER_TURN_SECONDS): what it wrote, or that it stopped, and how to go on.
-      if ((record.outcome?.result?.stopped ?? record.stopped) === "turn_limit" || record.outcome?.result?.code === "turn_limit") {
-        return { requestId, status: "done", reply: reply ?? TURN_LIMIT_REPLY, ...await presentedFiles(agent, record.outcome?.result), note: "camel-builder reached its time limit for one answer. To go on, send it \"continue\" with message_builder." };
-      }
+      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE, [ENDED]: { reason: "provider_refusal" } };
+      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed"), [ENDED]: { reason: failureReason(record) } };
       return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, record.outcome?.result) };
     }
   };
@@ -743,9 +763,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /**
    * One tools/call, logged once as `mcp_call`: the tool, who, their client, how long, and the outcome: `ok`; `refused`
-   * (answered, with what it couldn't do: add_to_channel's private channel); `tool_error` with its `code` (ToolError's,
+   * (answered, with what it couldn't do: add_to_channel's private channel; a turn its end user's credit stopped, with code
+   * `credits`, though the client reads status done); `tool_error` with its `code` (ToolError's,
    * an ApiError's, or invalid_args, no_tool); `failed` (ours: mcp_tool_failed has the error). A turn's `status` and
-   * `request`, and get_builder_reply's `poll` (its number for that request).
+   * `request`, its `reason` if it failed, `stopped` if its time ran out, and get_builder_reply's `poll` (its number for that request).
    */
   const call = async (owner: Owner, name: string, args: unknown) => {
     const started = Date.now();
@@ -778,9 +799,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         ({ text, structured, log } = await tool.run(owner, parsed.data));
         if (building) structured = { ...structured, building };
       }
-      const turn = structured.builder as { status?: string; requestId?: string } | undefined;
-      const { outcome = "ok", ...fields } = log ?? {};
-      logged(String(outcome), { ...(turn ? { status: turn.status, request: turn.requestId } : {}), ...(building ? { firstBuild: true } : {}), ...fields });
+      const turn = structured.builder as { status?: string; requestId?: string; [ENDED]?: TurnEnd } | undefined;
+      const { outcome = turn?.[ENDED]?.outcome ?? "ok", ...fields } = log ?? {};
+      logged(String(outcome), { ...(turn ? { status: turn.status, request: turn.requestId, ...turn[ENDED] } : {}), ...(building ? { firstBuild: true } : {}), ...fields });
       return { content: [{ type: "text", text: text ? `${text}\n${JSON.stringify(structured)}` : JSON.stringify(structured) }], structuredContent: structured };
     } catch (error) {
       if (error instanceof ToolError || error instanceof ApiError) {

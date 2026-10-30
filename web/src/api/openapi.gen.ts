@@ -2346,6 +2346,8 @@ export interface components {
             spentUsd: number;
             /** @description What the previews' AI spent of it today */
             previewsUsd: number;
+            /** @description Its free AI is nearly used up and they have no credits: words to show them, in one answer a UTC day (shared with their DMs) */
+            freeLow?: string;
         };
         TeamMessage: {
             id: string;

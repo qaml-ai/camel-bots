@@ -486,6 +486,7 @@ export const BuilderBudget = z.object({
   dailyUsd: z.number().describe("The day's budget (UTC)"),
   spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),
   previewsUsd: z.number().describe("What the previews' AI spent of it today"),
+  freeLow: z.string().optional().describe("Its free AI is nearly used up and they have no credits: words to show them, in one answer a UTC day (shared with their DMs)"),
 }).meta({ id: "BuilderBudget" });
 
 export const TeamMessage = z.object({

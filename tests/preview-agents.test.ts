@@ -235,6 +235,11 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   assert.equal(tick.actions[0].message.content, "fired tick null once=false");
   // Said to be by hand (#216): it shows the handler, not that it goes off by itself.
   assert.match(tick.firedByHand, /not that it goes off by itself/);
+  // No kind: its field names it, and it's said to be by hand all the same.
+  const named = await tool("preview", { bot: "timer", schedule: "tick" });
+  assert.equal(named.request.kind, "schedule");
+  assert.equal(named.ranAs, undefined);
+  assert.match(named.firedByHand, /not that it goes off by itself/);
   assert.ok((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt >= before);
   assert.equal((await tool("preview", { bot: "timer", kind: "schedule", schedule: "daily" })).actions[0].message.content, "fired daily null once=false");
   assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "nope" }),
@@ -556,6 +561,15 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.equal(textOnly.request.kind, "message");
   assert.equal(textOnly.request.content, "hello");
   assert.equal(textOnly.ranAs, "kind message, as its fields say (not interaction)");
+  // #276: no kind at all runs what the fields identify, with no ranAs: nothing was contradicted.
+  const noKind = await tool("preview", { bot: "people", content: "hello" });
+  assert.equal(noKind.request.kind, "message");
+  assert.equal(noKind.ranAs, undefined);
+  const formNoKind = await tool("preview", { bot: "people", command: "apply", fields: { why: "since" } });
+  assert.equal(formNoKind.request.kind, "interaction");
+  assert.equal(formNoKind.ranAs, undefined);
+  assert.match(await tool("preview", { bot: "people", as: "alex" }), /kind: which event to run\. No field names one/);
+  assert.match(await tool("preview", { bot: "people", command: "give", content: "hello" }), /kind: command and content name different events: send kind to say which/);
   const formAsMessage = await tool("preview", { bot: "people", kind: "message", command: "apply", fields: { why: "test" } });
   assert.equal(formAsMessage.request.kind, "interaction");
   assert.deepEqual(formAsMessage.actions[0].message, { content: `form {"why":"test"}`, ephemeral: true });

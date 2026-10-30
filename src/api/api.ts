@@ -1150,7 +1150,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // camel-builder: one chat per user, about all their bots.
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
-  route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id)));
+  route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id, true)));
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
   route("POST", "/api/builder/files", async (request, _params, context) => ok(S.BuilderFile, await builder().uploadFile(signedIn(context).user.id, {
     name: decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file", contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
