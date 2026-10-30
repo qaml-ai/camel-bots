@@ -55,7 +55,8 @@ async function rig(t: TestContext, input: { files?: Record<string, string>; orig
   const env = { TEMPLATE_AUTO_UPDATES: "on" };
   // Most tests treat every real fix as a safety fix, so a bot built at version 1 is ready for an automatic update: the real
   // changelog marks versions 6 and 7 normal, which holds such a bot for its owner's request (`real: true` keeps that).
-  const config = input.config ?? (input.real ? {} : { changelog: { ...readChangelog(), entries: readChangelog().entries.map(entry => ({ ...entry, kind: "safety" as const })) } });
+  const safety = { ...readChangelog(), entries: readChangelog().entries.map(entry => ({ ...entry, kind: "safety" as const })) };
+  const config = input.config?.changelog || input.real ? input.config ?? {} : { changelog: safety, ...input.config };
   const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, ...config, ...extra });
   async function save(bot: string, files: Record<string, string>) {
     const volume = await drafts.volume(bot);
@@ -342,12 +343,12 @@ test("data fixes cannot be applied automatically or on request", options, async 
 });
 
 test("a mixed bot moves its old core and newer module together", options, async t => {
-  const files = await v1(["character"]);
-  Object.assign(files, templateFiles("character"));
+  const files = await v1(["dice"]);
+  Object.assign(files, templateFiles("dice"));
   const w = await rig(t, { files });
   assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => path.startsWith("lib/core/"))).map(fix => fix.version));
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
-  assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["character"])).files);
+  assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["dice"])).files);
 });
 
 test("two concurrent sweeps make one release", options, async t => {
@@ -530,7 +531,7 @@ test("a later template target is eligible after an undo", options, async t => {
   const panel = `${templateFiles("core")[PANEL]}\n// Next safety fix\n`;
   writeFileSync(join(dir, PANEL), panel);
   const released = readReleased();
-  const changelog = readChangelog();
+  const changelog = { ...readChangelog(), entries: readChangelog().entries.map(entry => ({ ...entry, kind: "safety" as const })) };
   const next = (changelog.entries.at(-1)?.version ?? changelog.baseline) + 1;
   released.versions[next] = { ...latestOf(released), [PANEL]: fileHash(panel) };
   changelog.entries.push({ version: next, kind: "safety", data: false, files: [PANEL], summary: "Apply the next safety fix." });
