@@ -66,7 +66,7 @@ import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
-import { clip as clipError, opsEvent, routeOf } from "../ops/events.ts";
+import { clip as clipError, flushLimitHits, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
@@ -93,6 +93,7 @@ import { RobloxLinks } from "./roblox-links.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { cloudWatch } from "../ops/triage-alarms.ts";
 import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /** The routes that take file uploads (src/api/api.ts): a test channel's, and the camel-builder chat's. */
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
@@ -397,6 +398,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     breaker: new BotChatBreaker({
       tripped: note => {
         console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
+        for (const bot of note.bots) limitHit(`bot_chat_${note.scope}`, bot, null);
         void db.query("insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot", [note.bots, note.message])
           .catch(error => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: (error as Error).message })));
       },
@@ -1278,6 +1280,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void aiStats.flush(db, config.node).catch(error => console.error(JSON.stringify({ type: "ai_stats_failed", error: (error as Error).message })));
     void oauthCounts.flush();
     void fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));
+    void flushLimitHits(db, config.node);
   };
   const aiStatsTimer = setInterval(flushStats, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;

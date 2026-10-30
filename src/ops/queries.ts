@@ -361,13 +361,13 @@ export async function reachableUsers(db: Db): Promise<{ users: number; guilds: n
 /** Actionable findings and recent resolutions; opt into waiting rows, or inspect all history under explicit keys. */
 export async function findings(db: Db, days = 7, keys?: string[], includeWaiting = false) {
   const { rows } = await db.query(`
-    select id, key, "check", severity, class, state, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
+    select id, key, "check", severity, class, state, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at, hits
     from ops_findings where case when $2::text[] is null then (resolved_at is null or resolved_at > now() - make_interval(days => $1)) and ($3 or state <> 'waiting_on_owner') else key = any($2) end
     order by resolved_at is null desc, opened_at desc limit 100`, [days, keys ?? null, includeWaiting]);
   return rows.map(row => ({
     id: Number(row.id), state: (row.resolved_at ? (row.state === "abandoned" ? "abandoned" : "resolved") : row.state) as "open" | "waiting_on_owner" | "resolved" | "abandoned", key: row.key as string, check: row.check as string, severity: row.severity as string, class: row.class as string, summary: row.summary as string,
     detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),
-    emailed: Boolean(row.emailed_at),
+    emailed: Boolean(row.emailed_at), hits: row.hits as number | null,
   }));
 }
 
@@ -547,9 +547,9 @@ export async function dashboardBots(db: Db, team: string[]) {
       coalesce(w.n, 0) as events_7d, coalesce(w.quiet, 0) as quiet_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d,
       coalesce(w.untracked, 0) as untracked_7d,
       coalesce(w.people, 0) as people_reached_7d, coalesce(w.others, 0) as people_reached_others_7d,
-      (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event, sl.limits as safety_limits
+      (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event, sl.limits as safety_limits, sn.bytes as database_bytes
     from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
-      left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot)
+      left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot) left join bot_snapshots sn using (bot)
     order by b.created_at desc`, [team]);
   return rows.map(row => ({
     id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string, team: row.team as boolean,
@@ -559,6 +559,7 @@ export async function dashboardBots(db: Db, team: string[]) {
     untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, people_reached_others_7d: row.people_reached_others_7d as number,
     last_event: iso(row.last_event), paused: Boolean(row.paused),
     raised_safety_limits: row.safety_limits ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
+    database_mb: row.database_bytes === null ? null : Math.round(Number(row.database_bytes) / 104857.6) / 10,
   }));
 }
 

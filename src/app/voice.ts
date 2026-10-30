@@ -57,6 +57,8 @@ import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, recordOptions, RECORDING, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
 import { botVoice, callVoice, DEFAULT_VOICE, OPENAI_VOICES, type VoiceCharacter } from "../shared/voices.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { opsEvent } from "../ops/events.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
@@ -675,6 +677,7 @@ export class VoiceCalls {
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_test_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
+      if (status === 402) limitHit("builder_budget", input.bot, input.owner);
       throw new HostError(status === 400 || status === 404 ? "Live voice tests aren't available yet: type what someone says"
         : status === 402 ? "Your camel-builder budget for today is used up: tests come back tomorrow (midnight UTC)" : "The live call couldn't start; try again");
     }
@@ -705,6 +708,7 @@ export class VoiceCalls {
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_preview_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
+      if (status === 402) limitHit("builder_budget", input.bot, input.owner);
       throw new HostError(status === 404 ? "Voice previews aren't available yet"
         : status === 402 ? "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)"
         : status === 400 && code !== "SPEECH_UNAVAILABLE" ? "camel couldn't say that line: try other words" : "The preview couldn't be made; try again");
@@ -896,6 +900,9 @@ export class VoiceCalls {
       if (!session) {
         const { status, code } = error as CamelRunError;
         console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
+        void opsEvent(this.#options.db, "voice_session_refused", bot, { status: status ?? null, code: code ?? null }, this.#options.node);
+        if (creditRefused(error)) limitHit("ai_budget", bot, null);
+        else if (status === 429 && code === "VOICE_SESSION_LIMIT") limitHit("voice_sessions", bot, null);
         return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
           : status === 429 && code === "VOICE_SESSION_LIMIT" ? "camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes"
           : status === 402 ? creditRefused(error) ? "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"

@@ -97,6 +97,7 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **The ops CLI is read-only except three commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), and `referral void <friend> [reason...]` (removes referral credits). Run those only with the
   operator's own words, when they ask.
+- **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the
   file you are in.
 

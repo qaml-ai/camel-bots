@@ -11,6 +11,7 @@ import { helpConfirmationEmail, helpInternalEmail, type HelpContext, type HelpRo
 import { ApiError, tooMany } from "./http.ts";
 import { camelBotsFrom, type Mailer } from "./mail.ts";
 import type { HelpRequest, HelpSent as HelpSentSchema } from "./schemas.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /**
  * Get help (POST /api/help): a request to the camel bots team from the web app's ? button. Stored first, as an issue
@@ -409,6 +410,7 @@ async function underLimit(db: Db | Sql, owner: string) {
     from issue_reports where owner = $1 and kind = 'help' and created_at > now() - interval '1 hour'`, [owner]);
   if (recent.n < HELP_PER_HOUR) return;
   const wait = Number(recent.wait);
+  limitHit("help_requests", null, owner, HELP_PER_HOUR);
   throw tooMany("help_rate_limited", `You've sent a lot of requests in the last hour. Try again in ${Math.max(1, Math.ceil(wait / 60))} min, or ask in the camelAI Discord.`, wait);
 }
 

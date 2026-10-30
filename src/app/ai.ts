@@ -6,6 +6,7 @@ import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCredit, decideBucket, creditRefused, creditStopped, type Credit } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -339,7 +340,10 @@ export class CamelRunAi implements Ai {
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "transcribe_failed", bot, status, code, error: (error as Error).message }));
-      if (creditRefused(error)) throw new HostError(wallet.used, "day");
+      if (creditRefused(error)) {
+        limitHit("ai_budget", bot, null);
+        throw new HostError(wallet.used, "day");
+      }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       // camelRun's own words for audio it won't take: too large or long, a format it can't read, a URL it can't fetch.
@@ -387,7 +391,10 @@ export class CamelRunAi implements Ai {
       console.error(JSON.stringify({ type: "image_failed", bot, status, code, error: message }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new HostError(`The image was refused: ${message}`);
-      if (creditRefused(error)) throw new HostError(wallet.used, "day");
+      if (creditRefused(error)) {
+        limitHit("ai_budget", bot, null);
+        throw new HostError(wallet.used, "day");
+      }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       if (code === "IMAGE_UNAVAILABLE") throw new HostError("Making images is not available right now");
@@ -459,7 +466,10 @@ export class CamelRunAi implements Ai {
         throw new HostError(DECIDE_TOO_SLOW);
       }
       // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused it.
-      if (creditRefused(error)) throw new HostError(wallet.used, "day");
+      if (creditRefused(error)) {
+        limitHit("ai_budget", bot, null);
+        throw new HostError(wallet.used, "day");
+      }
       // Past what a heal attempt has left (its maxUsd), or the tenant's monthly cap.
       if (status === 402 && left !== undefined) throw new HostError(HEAL_BUDGET_USED);
       if (status === 402) {
@@ -599,7 +609,10 @@ export class CamelRunAi implements Ai {
         throw new HostError(AI_TOO_SLOW);
       }
       // The bot's (or the preview's camel-builder's) day, used: camelRun's end-user credit refused the run.
-      if (creditRefused(result.refused)) throw new HostError(wallet.used, "day");
+      if (creditRefused(result.refused)) {
+        limitHit("ai_budget", bot, null);
+        throw new HostError(wallet.used, "day");
+      }
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
       if (status === 402) {
         failed("service");
@@ -613,6 +626,7 @@ export class CamelRunAi implements Ai {
     const { run } = result;
     if (creditStopped(run.error)) {
       console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: "end_user", cost: spent }));
+      limitHit("ai_budget", bot, null);
       throw new HostError(wallet.used, "day");
     }
     if (run.error?.code === "spend_limit") {

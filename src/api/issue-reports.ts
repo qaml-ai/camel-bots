@@ -3,6 +3,7 @@ import { transaction, type Db } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
 import { EFFECTIVE_EMAIL_SQL } from "./contact-email.ts";
 import type { Mailer } from "./mail.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 // The mailer moved to mail.ts; these stay importable from here.
 export { sesMailer, type Mailer, type OutgoingMail } from "./mail.ts";
@@ -106,6 +107,7 @@ export class IssueReports {
       const { rows: [{ count }] } = await sql.query<{ count: number }>(
         `select count(*)::int as count from issue_reports where owner = $1 and kind <> 'help' and created_at > now() - interval '${RATE_WINDOW}'`, [input.owner]);
       if (count >= REPORTS_PER_HOUR) {
+        limitHit("issue_reports", null, input.owner, REPORTS_PER_HOUR);
         throw new Error(`Not sent: this person has sent ${REPORTS_PER_HOUR} reports in the last hour, the most there can be. Tell them it can be sent again in a while, or they can write to the camel-bots team directly.`);
       }
       const { rows: [user] } = await sql.query(`select u.id, u.name, ${EFFECTIVE_EMAIL_SQL("u")} as email from users u where u.id = $1`, [input.owner]);

@@ -12,6 +12,7 @@ import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { DATA_POLICY } from "./camelrun.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
@@ -534,7 +535,10 @@ export class BotAgents {
           preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null]);
       return false;
     });
-    if (busy) throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
+    if (busy) {
+      limitHit(preview ? "preview_turns" : "agent_turns", bot, null, limit);
+      throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
+    }
 
     // Pictures alone go with a few neutral words: camelRun refuses files without text, unless it transcribed audio among
     // them. A stopgap until it takes image-only prompts.
@@ -552,7 +556,10 @@ export class BotAgents {
       console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
-      if (creditRefused(error)) throw new HostError(turn.credit.used, "day");
+      if (creditRefused(error)) {
+        limitHit(turn.credit.bucket === BUILDER_BUCKET ? "builder_budget" : "ai_budget", bot, null);
+        throw new HostError(turn.credit.used, "day");
+      }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       // camelRun's own words for images it won't take: a link it can't fetch (400), files over its size limits (413).
@@ -581,7 +588,10 @@ export class BotAgents {
     const known = await db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, voice.name, key]);
     if (!known.rows[0]) {
       const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
-      if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+      if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
+        limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
+        throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+      }
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
@@ -618,7 +628,10 @@ export class BotAgents {
     const known = await db.query("update bot_agents set last_used_at = now() where bot = $1 and name = $2 and key = $3 returning agent_id", [bot, name, key]);
     if (known.rows[0]) return known.rows[0].agent_id;
     const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
-    if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+    if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
+      limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
+      throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+    }
     let definition = (await db.query("select definition_id from bot_agent_definitions where bot = $1 and name = $2", [bot, name])).rows[0]?.definition_id;
     if (!definition) {
       // Released before its agents were set up (or their setup failed then): set them up now.
@@ -772,7 +785,10 @@ export class BotAgents {
     const known = await db.query("select agent_id from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5", [bot, generation, code, name, key]);
     if (!known.rows[0]) {
       const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
-      if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
+      if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) {
+        limitHit("preview_agents", bot, null, TURN_LIMITS.previewAgentsPerBot);
+        throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
+      }
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's). Its key is not the

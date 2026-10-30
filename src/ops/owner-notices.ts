@@ -1056,10 +1056,10 @@ export class OwnerNotices {
           else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
           results.push(`${channel}: sent`);
           sent++;
-          console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel }));
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel }));
         } catch (error) {
           results.push(`${channel}: ${clip(error, 120)}`);
-          console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel, error: clip(error, 200) }));
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel, error: clip(error, 200) }));
         }
       }
       await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);

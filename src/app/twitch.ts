@@ -19,6 +19,7 @@ import type pg from "pg";
 import { transaction } from "../db.ts";
 import { HostError, SendLimiter } from "../discord/index.ts";
 import type { BotManifest, TwitchAction, TwitchChannel, TwitchClip, TwitchEvent, TwitchFollow, TwitchHost, TwitchStream, TwitchVideo } from "../types.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const TWITCH_LIMITS = Object.freeze({
   /** Channels one bot hears (its manifest's and those its code follows). */
@@ -314,9 +315,11 @@ export class Twitch {
       select (select count(*) from twitch_follows where bot = $1)::int as bot,
         (select count(*) from twitch_follows f join app_bots b using (bot) where b.owner = (select owner from app_bots where bot = $1))::int as owner`, [bot]);
     if (counts.bot > this.limits.channelsPerBot) {
+      limitHit("twitch_channels", bot, null, this.limits.channelsPerBot);
       throw new HostError(`a bot hears ${this.limits.channelsPerBot} Twitch channels at most, and this one would hear ${counts.bot} (${why()}): unfollow some (ctx.twitch.unfollow)`);
     }
     if (counts.owner > this.limits.channelsPerOwner) {
+      limitHit("twitch_channels_owner", bot, null, this.limits.channelsPerOwner);
       throw new HostError(`one person's bots hear ${this.limits.channelsPerOwner} Twitch channels at most together, and theirs would hear ${counts.owner}: unfollow some`);
     }
   }
@@ -380,7 +383,10 @@ export class Twitch {
     const hit = this.#cache.get(key);
     if (hit && hit.until > Date.now()) return hit.value as T;
     if (bot) this.#reads.take(bot);
-    if (this.#options.api.low()) throw new HostError("Twitch is busy for camel right now: try again in a minute");
+    if (this.#options.api.low()) {
+      limitHit("twitch_budget", bot ?? null, null);
+      throw new HostError("Twitch is busy for camel right now: try again in a minute");
+    }
     let value: T;
     try { value = await load(); }
     catch (error) {

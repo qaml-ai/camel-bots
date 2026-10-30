@@ -46,6 +46,7 @@ gives it with each row (`problem`), so the agent never invents one.
 | `bot_failures:<bot>`, the handler's failures | `bot_failures:handler` |
 | `bot_failures:<bot>`, the runtime's (a platform fault) | `bot_failures:runtime` |
 | `moderation_breaker:<bot>` on the shared app (ours) | `moderation_breaker:<kind>:platform` |
+| `paying_person_limited:<person>:<signal>:<day>` | `paying_person_limited:<signal>` |
 | `funnel:<user>`, `gateway:missing`, `http_5xx` | `funnel_drop`, `gateway_missing`, `http_5xx` |
 
 - **Occurrences are ours** (`triage_occurrences`): one row per finding key, kept in step with the watcher: the bot

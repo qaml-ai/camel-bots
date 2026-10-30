@@ -28,6 +28,7 @@ import { aboutMeFits, aboutMeForDiscord, aboutMeTooLong, LEGACY_MADE_WITH_LINES,
 import { LINE_OFF_SQL } from "./made-with-off.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
 export const AppFlags = {
@@ -611,6 +612,7 @@ export class DiscordApps {
       const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
       const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
       if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) {
+        limitHit("apps", null, owner, MAX_APPS_PER_OWNER);
         throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications. Remove one you don't use first (an app deleted on Discord doesn't count).`);
       }
       if (existing && existing.owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");

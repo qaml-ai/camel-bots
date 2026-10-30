@@ -7,6 +7,7 @@ import { HostError } from "../discord/index.ts";
 import { Outbound } from "../app/outbound.ts";
 import { MAX_BYTES, SourcePackets, bedrockRequest, minecraftRequest, parseBedrock, parseFivem, parseMinecraft, parseSource, parseSourcePlayers } from "./protocols.ts";
 import type { GameKind, GameQuery, GameStatus } from "../types.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const GAME_LIMITS = Object.freeze({ timeoutMs: 3000, cacheMs: 45_000, cacheEntries: 1024, botPerMinute: 60, ownerPerMinute: 300, globalPerMinute: 1000, queriesPerMinute: 300, concurrent: 32 });
 const PORTS: Record<GameKind, number> = { minecraft: 25565, bedrock: 19132, source: 27015, fivem: 30120 };
@@ -49,10 +50,13 @@ export class Games {
   private active = 0;
   constructor(options: Options = {}) { this.options = options; this.policy = options.policy ?? new Outbound(); }
   /** Checks every window before counting any, so a caller over its own limit spends nobody else's. */
-  private take(limits: Array<[key: string, max: number]>, now: number) {
+  private take(limits: Array<[key: string, max: number]>, now: number, bot: string, owner: string) {
     for (const [key, max] of limits) {
       const old = this.recent.get(key);
-      if (old && now - old.at < 60_000 && old.count >= max) throw new HostError("games.status rate limit exceeded; try again in a minute");
+      if (old && now - old.at < 60_000 && old.count >= max) {
+        limitHit("games_status", bot, owner, max);
+        throw new HostError("games.status rate limit exceeded; try again in a minute");
+      }
     }
     for (const [key] of limits) {
       const old = this.recent.get(key);
@@ -65,13 +69,16 @@ export class Games {
   async status(bot: string, owner: string, input: unknown): Promise<GameStatus> {
     const q = gameQuery(input), now = (this.options.now ?? Date.now)();
     // Calls that hit the cache still count; bots cannot flood the bridge for free.
-    this.take([["global", GAME_LIMITS.globalPerMinute], [`owner:${owner}`, GAME_LIMITS.ownerPerMinute], [`bot:${bot}`, GAME_LIMITS.botPerMinute]], now);
+    this.take([["global", GAME_LIMITS.globalPerMinute], [`owner:${owner}`, GAME_LIMITS.ownerPerMinute], [`bot:${bot}`, GAME_LIMITS.botPerMinute]], now, bot, owner);
     const useSrv = q.kind === "minecraft" && (input as GameQuery).port === undefined;
     const key = JSON.stringify([q, useSrv]);
     const cached = this.cache.get(key);
     if (cached && cached.until > now) return structuredClone(await cached.result);
-    if (this.active >= GAME_LIMITS.concurrent) throw new HostError("games.status is busy; try again shortly");
-    this.take([["queries", GAME_LIMITS.queriesPerMinute]], now);
+    if (this.active >= GAME_LIMITS.concurrent) {
+      limitHit("games_status_busy", bot, owner, GAME_LIMITS.concurrent);
+      throw new HostError("games.status is busy; try again shortly");
+    }
+    this.take([["queries", GAME_LIMITS.queriesPerMinute]], now, bot, owner);
     this.active++;
     const result = this.query(q, useSrv).finally(() => { this.active--; });
     this.cache.delete(key);

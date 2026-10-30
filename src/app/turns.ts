@@ -17,6 +17,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
 import type { Dispatched } from "./dispatcher.ts";
 import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export interface TurnsOptions {
   db: pg.Pool;
@@ -405,6 +406,7 @@ export class Turns {
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
       ...logged,
     }));
+    if (end.error?.code === "budget" || end.stopped === "budget") limitHit(row.preview ? "builder_budget" : "ai_budget", row.bot, null);
     await this.deliver(ended);
   }
 

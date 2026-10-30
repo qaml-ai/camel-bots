@@ -51,6 +51,7 @@ import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
 import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secrets.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -1245,6 +1246,7 @@ export class Builder {
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
     if (recent.n >= messages) {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
+      limitHit("builder_messages", null, owner, messages);
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
     let user;
@@ -2291,7 +2293,10 @@ export class Builder {
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
-      if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) throw new Error(`This person has ${MAX_APPS_PER_OWNER} Discord apps connected, the most there can be: one they don't use can go first (remove_app; list_apps shows which run no bot)`);
+      if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) {
+        limitHit("apps", null, caller.owner, MAX_APPS_PER_OWNER);
+        throw new Error(`This person has ${MAX_APPS_PER_OWNER} Discord apps connected, the most there can be: one they don't use can go first (remove_app; list_apps shows which run no bot)`);
+      }
       await db.query(`
         insert into builder_token_requests (id, owner, agent, bot, app, purpose, expires_at)
         values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) on conflict (id) do nothing`,

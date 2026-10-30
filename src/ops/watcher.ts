@@ -18,6 +18,7 @@ import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { raisedText, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
+import { DEFAULT_LIMITS } from "../storage/local-db.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -67,6 +68,10 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   camelrun_definitions: "platform_fault",
   /** camelRun refusing runs for the tenant's busy agents at once: bots', previews' and camel-builder's turns. */
   camelrun_busy_refused: "platform_fault",
+  /** Someone who bought credits held back by a limit: emailed as it opens, once per person, signal and UTC day. */
+  paying_person_limited: "platform_fault",
+  /** A bot's database near its size cap (src/storage/local-db.ts): at the cap its writes fail. */
+  bot_storage: "product_signal",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
   /** Many owners' bots failing at once: ours, whatever each bot's own finding says. */
@@ -110,6 +115,9 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
  * opening (reconcile adds each round's to the last), so triage can count a day's distinct people across windows.
  */
 const MAX_PEOPLE = 100;
+
+/** Days of the last 30 on which someone with a live bot used camel-builder, from which the digest calls them serious. */
+const LIMITS_SERIOUS_DAYS = 3;
 
 /** A finding's class: its own, else its check's; a check missing from CHECK_CLASS is a product_signal (never emailed alone). */
 export const classOf = (finding: Pick<Finding, "check" | "class">): FindingClass => finding.class ?? CHECK_CLASS[finding.check] ?? "product_signal";
@@ -187,6 +195,10 @@ export const THRESHOLDS = Object.freeze({
    * CAMELRUN_DEFINITIONS_LIMIT, or the one its latest refusal named): at `warn`, then `critical`, before releases fail.
    */
   camelRunDefinitions: { limit: 5_000, warn: 0.8, critical: 0.95 },
+  /** Someone who bought credits refused by a limit: any hit in `windowMin` opens it (docs/operations/observability.md, `paying_person_limited`). */
+  payingLimited: { windowMin: 15 },
+  /** A bot's database, as of its latest snapshot, at `warn` of its size cap. */
+  botStorage: { warn: 0.8 },
   /** Runs camelRun refused for the tenant's busy agents at once (BUSY_AGENT_LIMIT) in `windowMin`: any, then `critical`. */
   camelRunBusyRefused: { windowMin: 30, critical: 10 },
   /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
@@ -218,7 +230,7 @@ export interface ExternalReads {
   usage?: (days: number) => Promise<UsageDay[]>;
   appReach?: () => Promise<AppReach>;
   /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing), read every round. */
-  busyAgents?: () => Promise<{ busy: number; limit: number }>;
+  busyAgents?: () => Promise<{ busy: number; limit: number | null }>;
   /** How many definitions camelRun has for the tenant (GET /v1/definitions). */
   definitions?: () => Promise<number>;
   /** The tenant's definitions limit (THRESHOLDS.camelRunDefinitions.limit by default). */
@@ -347,6 +359,8 @@ export interface Finding {
   once?: boolean;
   /** Emailed only when it has lasted this long. */
   confirmMs?: number;
+  /** How many times it happened, for a check that counts it: the row keeps the most it was told (ops_findings.hits). */
+  hits?: number;
 }
 
 /**
@@ -357,7 +371,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
+  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now)]);
   return results.flat();
 }
 
@@ -669,6 +683,7 @@ async function moderationBreakers(db: Db): Promise<Finding[]> {
     key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
     summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
     detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips, raised: row.raised },
+    hits: row.trips as number,
   }));
 }
 
@@ -953,7 +968,7 @@ async function builder(db: Db): Promise<Finding[]> {
     if (!entry.recent) continue;
     findings.push({
       key: `builder_refusals:${user}:${day}`, check: "builder_refusals", severity: "warn", once: true,
-      summary: `camel-builder: the model provider blocked ${entry.n} of ${entry.name ?? user}'s requests today (safety filter)`, detail: { user, blocked: entry.n },
+      summary: `camel-builder: the model provider blocked ${entry.n} of ${entry.name ?? user}'s requests today (safety filter)`, detail: { user, blocked: entry.n }, hits: entry.n,
     });
   }
   return findings;
@@ -1109,11 +1124,13 @@ export async function signupsQuiet(db: Db, now = new Date(), team: string[] = []
 
 async function budget(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select e.subject, u.name, max(e.at) as at, max((e.detail->>'dailyUsd')::numeric) as usd from ops_events e left join users u on u.id = e.subject
+    select e.subject, u.name, max(e.at) as at, max((e.detail->>'dailyUsd')::numeric) as usd,
+      (select count(*)::int from ops_events d where d.kind = 'builder_budget' and d.subject = e.subject and d.at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc') as hits
+    from ops_events e left join users u on u.id = e.subject
     where e.kind = 'builder_budget' and e.at > now() - interval '15 minutes' group by 1, 2`);
   return rows.map(row => ({
     key: `budget:${row.subject}:${(row.at as Date).toISOString().slice(0, 10)}`, check: "builder_budget", severity: "warn", once: true,
-    summary: `${row.name ?? row.subject} hit today's camel-builder budget${row.usd ? ` ($${Number(row.usd)})` : ""}`, detail: { user: row.subject },
+    summary: `${row.name ?? row.subject} hit today's camel-builder budget${row.usd ? ` ($${Number(row.usd)})` : ""}`, detail: { user: row.subject }, hits: row.hits as number,
   }));
 }
 
@@ -1159,9 +1176,10 @@ export async function camelRunSpend(db: Db, now = new Date()): Promise<Finding[]
  * bots' agents get 429 BUSY_AGENT_LIMIT. One finding per day and level, closed quietly when the day turns.
  */
 export async function camelRunBusy(db: Db, now = new Date()): Promise<Finding[]> {
-  const read = await external<{ day: string; busy: number; peak: number; limit: number }>(db, "camelrun_busy");
+  const read = await external<{ day: string; busy: number; peak: number; limit: number | null }>(db, "camelrun_busy");
   const day = now.toISOString().slice(0, 10);
-  if (!read || read.day !== day || !(read.limit > 0)) return [];
+  // No limit (camelRun's internal tier): the peak is kept, and nothing to warn of.
+  if (!read || read.day !== day || read.limit === null || !(read.limit > 0)) return [];
   const { warn, critical } = THRESHOLDS.camelRunBusy;
   const share = read.peak / read.limit;
   if (share < warn) return [];
@@ -1199,6 +1217,90 @@ export async function camelRunBusyRefused(db: Db): Promise<Finding[]> {
     summary: `camelRun refused ${row.n} run${row.n === 1 ? "" : "s"} in ${windowMin} min for the tenant's busy agents at once (BUSY_AGENT_LIMIT), for ${row.wheres.join(", ")}: people were told it's busy. camelRun's limit for the tenant needs raising`,
     detail: { refused: row.n, subjects: row.subjects, where: row.wheres, windowMin },
   }];
+}
+
+/** Who has bought credits, and since when: real purchases granted and not refunded. Credits granted as a gift or a referral aren't bought. */
+const PAYING_SQL = `select owner, min(granted_at) as since from credit_purchases where granted_at is not null and not test and not deleted group by owner`;
+
+/** A builder_turn_error that is the person's credit, not a failure. As refusedAtStart reads them, on the clipped text the event keeps. */
+const CREDIT_TURN_SQL = `detail->>'error' ~ '^(This end user|This agent has reached its spend limit)'`;
+
+/**
+ * Someone who bought credits held back by a limit, from what is on record, after their first purchase: camel-builder's
+ * budget, a turn stopped for credit, a voice call refused, their bot's breaker tripped, their bot's events out of wall
+ * or CPU time. It opens within `windowMin` of a hit, once per person, signal and UTC day, and is emailed as a platform
+ * fault: our first paying customer was stopped for hours at a cap and nothing said so. `hits`: the day's, but for
+ * wall and cpu, the window's (bot_events is too big to count a day of on every round).
+ */
+export async function payingPersonLimited(db: Db): Promise<Finding[]> {
+  const { windowMin } = THRESHOLDS.payingLimited;
+  const { rows } = await db.query(`
+    with day as (select date_trunc('day', now() at time zone 'utc') at time zone 'utc' as start, now() - make_interval(mins => $1) as recent),
+    paying as (${PAYING_SQL}),
+    hits as (
+      select e.subject as owner, 'builder_budget' as signal, e.at from ops_events e, day
+      where e.kind = 'builder_budget' and e.at >= day.start
+      union all select e.subject, 'builder_credit', e.at from ops_events e, day
+      where e.kind = 'builder_turn_error' and e.at >= day.start and e.${CREDIT_TURN_SQL}
+      union all select b.owner, 'voice_refused', e.at from ops_events e join app_bots b on b.bot = e.subject, day
+      where e.kind = 'voice_session_refused' and e.at >= day.start
+      union all select b.owner, 'moderation_breaker', m.tripped_at from moderation_breakers m join app_bots b using (bot), day
+      where m.tripped_at >= day.start
+      union all select b.owner, e.reason, e.at from bot_events e join app_bots b using (bot), day
+      where e.at > day.recent and not e.ok and e.reason in ('wall', 'cpu')
+    )
+    select h.owner, u.name, h.signal, count(*)::int as hits, max(h.at) as last_at, p.since
+    from hits h join paying p using (owner) left join users u on u.id = h.owner, day
+    where h.at >= p.since group by 1, 2, 3, p.since, day.recent having max(h.at) > day.recent order by 1, 3`, [windowMin]);
+  const today = new Date().toISOString().slice(0, 10);
+  return rows.map(row => ({
+    key: `paying_person_limited:${row.owner}:${row.signal}:${today}`, check: "paying_person_limited", severity: "critical", once: true, hits: row.hits as number,
+    summary: `${row.name ?? row.owner}, who bought credits, was held back: ${row.signal} ${row.hits} time${row.hits === 1 ? "" : "s"} today`,
+    detail: { user: row.owner, signal: row.signal, hits: row.hits, lastAt: (row.last_at as Date).toISOString(), bought: (row.since as Date).toISOString() },
+  }));
+}
+
+/** Bots whose database, as of its latest snapshot, is at THRESHOLDS.botStorage.warn of DEFAULT_LIMITS.maxBytes: past the cap their writes fail. */
+async function botStorage(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select s.bot, d.name, s.bytes::bigint as bytes, b.owner from bot_snapshots s left join discord_bots d using (bot) left join app_bots b using (bot)
+    where s.bytes >= $1`, [Math.floor(THRESHOLDS.botStorage.warn * DEFAULT_LIMITS.maxBytes)]);
+  return rows.map(row => {
+    const mb = Math.round(Number(row.bytes) / 1048576);
+    return {
+      key: `bot_storage:${row.bot}`, check: "bot_storage", severity: "warn",
+      summary: `@${row.name ?? row.bot}: its database is ${mb} MB of ${DEFAULT_LIMITS.maxBytes / 1048576} MB; past that its writes fail`,
+      detail: { bot: row.bot, owner: row.owner, bytes: Number(row.bytes), max: DEFAULT_LIMITS.maxBytes },
+    };
+  });
+}
+
+/**
+ * The digest's line: yesterday's (UTC) limit hits by limit, the 5 that held back the most people first. From limit_hits
+ * (src/ops/limit-hits.ts), the budget and credit events, and events out of wall or CPU time. `serious`: people with a
+ * live bot who used camel-builder on at least LIMITS_SERIOUS_DAYS of the last 30 days. `paying`: as PAYING_SQL.
+ */
+export async function limitsYesterday(db: Db, now = new Date()): Promise<string> {
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const start = new Date(end.getTime() - 86_400_000);
+  const { rows } = await db.query(`
+    with hits as (
+      select h."limit", h.n, coalesce(h.owner, b.owner) as owner
+      from ops_events e cross join lateral jsonb_to_recordset(e.detail->'hits') as h("limit" text, bot text, owner text, n int) left join app_bots b on b.bot = h.bot
+      where e.kind = 'limit_hits' and e.at >= $1 and e.at < $2
+      union all select 'builder_budget', 1, subject from ops_events where kind = 'builder_budget' and at >= $1 and at < $2
+      union all select 'builder_budget', 1, subject from ops_events where kind = 'builder_turn_error' and at >= $1 and at < $2 and ${CREDIT_TURN_SQL}
+      union all select 'event_' || e.reason, 1, b.owner from bot_events e left join app_bots b using (bot) where e.at >= $1 and e.at < $2 and not e.ok and e.reason in ('wall', 'cpu')
+    ), people as (select distinct owner from hits where owner is not null),
+    serious as (
+      select p.owner from people p where exists (select 1 from app_bots a join bot_releases r using (bot) where a.owner = p.owner)
+        and (select count(distinct d.day) from builder_daily d where d.owner = p.owner and d.day > $2::timestamptz::date - 30) >= $3
+    ), paying as (${PAYING_SQL})
+    select h."limit", sum(h.n)::int as hits, count(distinct h.owner)::int as people,
+      count(distinct h.owner) filter (where s.owner is not null)::int as serious, count(distinct h.owner) filter (where p.owner is not null)::int as paying
+    from hits h left join serious s using (owner) left join paying p using (owner)
+    group by 1 order by people desc, hits desc limit 5`, [start, end, LIMITS_SERIOUS_DAYS]);
+  return `Limits yesterday: ${rows.map(row => `${row.limit} ${row.hits} (${row.people} ${row.people === 1 ? "person" : "people"}, ${row.serious} serious, ${row.paying} paying)`).join(" · ") || "none"}`;
 }
 
 /**
@@ -1328,8 +1430,8 @@ export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS
           select $1, $2, $3, $4, $5, $6, false, now() where not exists (select 1 from ops_findings where key = $1)
           returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail])
       : await db.query(`
-          insert into ops_findings (key, "check", severity, class, summary, detail, notify_after) values ($1, $2, $3, $4, $5, $6, now() + $7 * interval '1 millisecond')
-          on conflict (key) where resolved_at is null do update set last_seen_at = now(), summary = excluded.summary,
+          insert into ops_findings (key, "check", severity, class, summary, detail, notify_after, hits) values ($1, $2, $3, $4, $5, $6, now() + $7 * interval '1 millisecond', $9)
+          on conflict (key) where resolved_at is null do update set last_seen_at = now(), summary = excluded.summary, hits = greatest(ops_findings.hits, excluded.hits),
             -- Who a windowed finding was about (detail.people): every round's of this opening, not only the last window's.
             detail = case when jsonb_typeof(ops_findings.detail->'people') = 'array' and jsonb_typeof(excluded.detail->'people') = 'array'
               then excluded.detail || jsonb_build_object('people', (select coalesce(jsonb_agg(p), '[]') from (select p from (
@@ -1340,7 +1442,9 @@ export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS
             waiting_detail = case when $8 then null else ops_findings.waiting_detail end,
             severity = case when excluded.severity = 'critical' then 'critical' else ops_findings.severity end,
             class = case when excluded.class = 'platform_fault' then 'platform_fault' else ops_findings.class end
-          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail, notifyAfter, worsened]);
+          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, classOf(finding), finding.summary, detail, notifyAfter, worsened, finding.hits ?? null]);
+    // A one-off opens once, but what it counts goes on: its row hears the count. (Its summary keeps its first words.)
+    if (finding.once && finding.hits !== undefined) await db.query("update ops_findings set hits = greatest(hits, $2) where key = $1", [finding.key, finding.hits]);
     if (abandoned) await db.query("update ops_findings set state = 'abandoned', resolved_at = now() where key = $1 and resolved_at is null and class <> 'platform_fault'", [finding.key]);
     if (!abandoned && (rows[0]?.inserted || worsened)) opened.push({ key: finding.key, summary: finding.summary });
   }
@@ -1403,10 +1507,10 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "raised_safety_limits": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "raised_safety_limits": case "missing_permissions": case "hidden_channels": case "bot_storage": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
-    case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
+    case "builder_budget": case "builder_refusals": case "paying_person_limited": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "builder_mistakes": case "http_5xx": return "scripts/ops.ts errors --since 24h";
     case "ai_calls_failing": case "bots_failing_wide": case "end_user_credits": return "scripts/ops.ts errors --since 1h";
@@ -1453,8 +1557,13 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   const now = options.now ?? new Date();
   const since = options.since ?? new Date(now.getTime() - 86_400_000);
   const day = 86400;
-  const [signups, errors, totals, found, reportRows, turnErrors] = await Promise.all([
+  const [signups, errors, limitsLine, totals, found, reportRows, turnErrors] = await Promise.all([
     Q.signups(db, day), Q.errors(db, day),
+    // A line of the digest: never why there is none.
+    limitsYesterday(db, now).catch(error => {
+      console.error(JSON.stringify({ type: "ops_limits_digest_failed", error: clip(error, 200) }));
+      return "Limits yesterday: not read";
+    }),
     db.query(`
       select (select count(*)::int from users) as users,
         (select count(*)::int from users where last_seen_at > now() - interval '24 hours') as active,
@@ -1469,7 +1578,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
         (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'untracked') as untracked,
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
     db.query(`
-      select "check", class, summary, detail, opened_at, resolved_at from ops_findings
+      select "check", class, summary, detail, opened_at, resolved_at, hits from ops_findings
       where state <> 'waiting_on_owner' and (opened_at > $1 or resolved_at is null or resolved_at > $1) order by opened_at desc limit 2000`, [since]),
     db.query(`
       select r.id, r.kind, r.summary, r.owner, u.name from issue_reports r left join users u on u.id = r.owner
@@ -1505,7 +1614,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     sections.push([
       title,
       `  ${[...checks].sort((a, b) => b[1].n - a[1].n).map(([check, entry]) => `${check} ${entry.n}${entry.fresh && entry.fresh < entry.n ? ` (${entry.fresh} new)` : ""}`).join(" · ")}`,
-      ...top.map(row => `  ${isNew(row) ? "new    " : "ongoing"} ${row.summary}${row.resolved_at ? " (resolved)" : ""}\n          → ${fixFor(row.check, row.detail)}`),
+      ...top.map(row => `  ${isNew(row) ? "new    " : "ongoing"} ${row.summary}${row.hits > 1 ? ` (${row.hits} times)` : ""}${row.resolved_at ? " (resolved)" : ""}\n          → ${fixFor(row.check, row.detail)}`),
       ...(rows.length > top.length ? [`  and ${rows.length - top.length} more: scripts/ops.ts findings`] : []),
     ].join("\n"));
   }
@@ -1541,6 +1650,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     `Bot events: ${t.events}, ${t.failed} failed${pct(t.failed, t.events)}. Of the rest, used: ${t.used} (a command or button, or a message, reaction, join or schedule a bot did something for), ${t.quiet} of them quietly (saved data, called an outside service or used AI without posting); AI working: ${t.ai} (agents' turns and tool calls); only heard: ${t.heard}; not tracked yet: ${t.untracked} (from before what bots did was recorded).`,
     `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap${pct(spend.spentUsd, spend.capUsd)}` : "not read"}. camel app servers: ${servers ? (servers.verified === true ? `${servers.count} (verified)` : `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)`) : "not read"}; users it reaches: up to ${reached.users} of the ${THRESHOLDS.reach.review} review line.`,
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
+    limitsLine,
     `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${turnCounts.failed}; blocked by the provider's safety filter: ${turnCounts.blocked}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
     "",
     ...sections.flatMap(section => [section, ""]),

@@ -5,6 +5,7 @@ import { HostError } from "../discord/index.ts";
 import type { BotManifest, FeedEvent, FeedItem, FeedSubscription, Feeds as FeedHost } from "../types.ts";
 import { Outbound } from "./outbound.ts";
 import { FEED_LIMITS, feedUrl, parseFeed } from "./feed-parser.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 type Sql = pg.Pool | pg.PoolClient;
 type Row = { url: string; items: FeedItem[]; etag: string | null; modified: string | null; fetched_at: Date | null; failures: number; next_at: Date };
@@ -58,7 +59,10 @@ export class Feeds {
     const { rowCount } = await sql.query("update feeds set touched_at = now() where url = $1", [url]);
     if (rowCount) return;
     const { rows } = await sql.query("select count(*)::int n from feeds");
-    if (rows[0].n >= FEED_LIMITS.distinct) throw new HostError("The platform feed limit is full; try again later");
+    if (rows[0].n >= FEED_LIMITS.distinct) {
+      limitHit("feeds_platform", null, null, FEED_LIMITS.distinct);
+      throw new HostError("The platform feed limit is full; try again later");
+    }
     await sql.query("insert into feeds(url) values ($1)", [url]);
   }
 
@@ -75,6 +79,7 @@ export class Feeds {
     const counts = await sql.query(`select (select count(*) from bot_feeds where bot = $1 and url <> $2)::int bot,
       (select count(*) from bot_feeds f join app_bots b using (bot) where b.owner = $3 and not (f.bot = $1 and f.url = $2))::int owner`, [bot, url, owner]);
     if (counts.rows[0].bot >= FEED_LIMITS.perBot || counts.rows[0].owner >= FEED_LIMITS.perOwner) {
+      limitHit("feeds", bot, owner, counts.rows[0].bot >= FEED_LIMITS.perBot ? FEED_LIMITS.perBot : FEED_LIMITS.perOwner);
       throw new HostError(`Feed limit: ${FEED_LIMITS.perBot} per bot and ${FEED_LIMITS.perOwner} per owner`);
     }
     // watch does not turn a manifest entry dynamic (unwatch would then remove what the manifest declares).
@@ -119,7 +124,10 @@ export class Feeds {
         reads = case when feed_reads.window_at < now() - interval '1 minute' then 1 else feed_reads.reads + 1 end,
         window_at = case when feed_reads.window_at < now() - interval '1 minute' then now() else feed_reads.window_at end
         where feed_reads.reads < $2 or feed_reads.window_at < now() - interval '1 minute' returning owner`, [owner, FEED_LIMITS.readsPerMinute]);
-      if (!quota.rowCount) throw new HostError(`Feed reads are limited to ${FEED_LIMITS.readsPerMinute} per owner per minute`);
+      if (!quota.rowCount) {
+        limitHit("feed_reads", bot, owner, FEED_LIMITS.readsPerMinute);
+        throw new HostError(`Feed reads are limited to ${FEED_LIMITS.readsPerMinute} per owner per minute`);
+      }
       await this.admit(sql, url);
       return (await sql.query<Row>("select * from feeds where url = $1", [url])).rows[0]!;
     });

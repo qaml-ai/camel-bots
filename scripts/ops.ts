@@ -348,7 +348,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (asJson) return void console.log(JSON.stringify(findings, null, 2));
     table(`${findings.filter((finding: any) => !finding.resolvedAt && finding.state !== "waiting_on_owner").length} open, ${findings.filter((finding: any) => finding.resolvedAt).length} resolved in 7 days`, findings.map((finding: any) => ({
       state: finding.state ?? (finding.resolvedAt ? "resolved" : "open"), class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
-      opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
+      opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed, hits: finding.hits ?? "",
     })), 90);
   },
   async "template-updates"() {

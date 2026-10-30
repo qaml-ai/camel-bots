@@ -1,5 +1,6 @@
 import type { Db } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
+import { takeLimitHits } from "./limit-hits.ts";
 
 /**
  * Operational events (ops_events, migrations/035_ops.sql): what the operator API and the watcher read that was only a
@@ -66,7 +67,11 @@ export type OpsEventKind =
   | "credit_skus_wrong" | "purchase_event_abandoned"
   | "referral_refused"
   // The team read a bot's code (src/ops/bot-code.ts): who, how, which version and path; never the content.
-  | "ops_code_read";
+  | "ops_code_read"
+  // camelRun refused a voice call for a bot (src/app/voice.ts): its status and code, for the paying_person_limited check.
+  | "voice_session_refused"
+  // The limits people hit on a node, a minute's counts by limit and bot or owner (src/ops/limit-hits.ts): the digest's "Limits yesterday".
+  | "limit_hits";
 
 /**
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
@@ -110,10 +115,10 @@ const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
 const kindCount = new Map<OpsEventKind, number>();
 /**
  * Kinds outside PER_MINUTE: a node writes one an hour at most, holding counts it has already let go of, so a flood of
- * other kinds at that minute mustn't drop it; and the record of the team reading a bot's code, which only the team can
- * cause.
+ * other kinds at that minute mustn't drop it; the record of the team reading a bot's code, which only the team can
+ * cause; and a node's limit hits, one event a minute at most, for the same reason as the first.
  */
-const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read"]);
+const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read", "limit_hits"]);
 
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
 export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";
@@ -172,6 +177,12 @@ export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, det
     failed(error);
     return Promise.resolve();
   }
+}
+
+/** The hits since the last flush, as one event; none, none. Never throws, as opsEvent. */
+export async function flushLimitHits(db: Db, node: string | null = null): Promise<void> {
+  const hits = takeLimitHits();
+  if (hits.length) await opsEvent(db, "limit_hits", null, { hits }, node);
 }
 
 export async function pruneOpsEvents(db: Db): Promise<void> {

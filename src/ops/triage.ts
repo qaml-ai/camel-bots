@@ -208,6 +208,7 @@ const CAUSES: Record<string, (finding: { key: string; class: string; detail?: an
   app_gateway: finding => slug(finding.detail?.state),
   bot_failures: finding => finding.class === "platform_fault" ? "runtime" : "handler",
   moderation_breaker: finding => slug(finding.detail?.kind),
+  paying_person_limited: finding => slug(finding.detail?.signal),
   builder_tool: finding => slug(finding.detail?.tool ?? finding.key.split(":")[1]),
 };
 

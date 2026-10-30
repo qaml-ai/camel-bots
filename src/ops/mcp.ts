@@ -110,7 +110,7 @@ function scrubbed(value: unknown, depth = 0): unknown {
 function findingRow(finding: Awaited<ReturnType<typeof Q.findings>>[number]) {
   return {
     id: finding.id, check: finding.check, severity: finding.severity, class: finding.class, summary: scrub(finding.summary, 300), state: finding.state,
-    opened_at: finding.openedAt, last_seen_at: finding.lastSeenAt, resolved_at: finding.resolvedAt, emailed: finding.emailed,
+    opened_at: finding.openedAt, last_seen_at: finding.lastSeenAt, resolved_at: finding.resolvedAt, emailed: finding.emailed, hits: finding.hits,
     key: scrub(finding.key, 200), detail: scrubbed(finding.detail),
   };
 }
@@ -171,7 +171,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "bots", title: "Bots",
-    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included), paused, and raised_safety_limits (null: everyone's defaults; else the safety limits its owner raised for it, in words: its moderation rate and the moderation breaker's limits, up to 5 times the defaults).`,
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; people_reached_others_7d (of those people, the ones other than the bot's owner); last_event (its latest event of any kind, one it only saw included), paused, and raised_safety_limits (null: everyone's defaults; else the safety limits its owner raised for it, in words: its moderation rate and the moderation breaker's limits, up to 5 times the defaults) and database_mb (its database's size at its latest snapshot, against a 100 MB cap past which its writes fail; null: no snapshot yet).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
@@ -214,7 +214,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
   define({
     name: "findings", title: "Watcher findings",
-    description: "What the ops watcher found wrong: actionable open findings first, then ones resolved in the last days. Waiting-on-owner findings are excluded by default; include_waiting lists them without counting them as open. Abandoned silent bots are resolved history. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open, waiting_on_owner, resolved or abandoned), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
+    description: "What the ops watcher found wrong: actionable open findings first, then ones resolved in the last days. Waiting-on-owner findings are excluded by default; include_waiting lists them without counting them as open. Abandoned silent bots are resolved history. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open, waiting_on_owner, resolved or abandoned), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings), hits (how many times it happened, for the checks that count it: a person's refusals that day, a breaker's trips; else null) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
     input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)"), include_waiting: z.boolean().default(false).describe("Include waiting_on_owner findings; these are not open team work") }),
     async run(args) { return { rows: (await Q.findings(db, args.days, undefined, args.include_waiting)).map(findingRow) }; },
   });

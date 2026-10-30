@@ -5,6 +5,7 @@ import { HostError } from "../discord/index.ts";
 import { transaction } from "../db.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const SCHEDULE_LIMITS = Object.freeze({
   dynamicPerBot: 100, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
@@ -150,6 +151,7 @@ export class Schedules {
     });
     if (rows.length) return;
     const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest'", [bot, name]);
+    if (!manifest.rowCount) limitHit(source === "alarm" ? "alarms" : "schedules", bot, null, limit);
     throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : full);
   }
 

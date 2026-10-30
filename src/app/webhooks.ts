@@ -6,6 +6,7 @@ import { ApiError, errorResponse } from "../api/http.ts";
 import { ClientLimit } from "../api/client-limit.ts";
 import { clientIp } from "../api/oauth.ts";
 import type { BotEvent, BotManifest, WebhookEvent } from "../types.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const WEBHOOK_LIMITS = Object.freeze({ perBot: 10, perOwner: 100, bodyBytes: 256 * 1024,
   headerBytes: 16 * 1024, headers: 64, queryBytes: 8192, hookMinute: 30, botMinute: 60, ownerMinute: 120,
@@ -85,7 +86,10 @@ export class Webhooks {
   private async room(sql: pg.PoolClient, bot: string, owner: string) {
     const { rows: [row] } = await sql.query(`select count(*) filter (where h.bot = $1)::int as bot, count(*)::int as owner
       from bot_webhooks h join app_bots b using(bot) where b.owner = $2`, [bot, owner]);
-    if (row.bot >= WEBHOOK_LIMITS.perBot || row.owner >= WEBHOOK_LIMITS.perOwner) throw refused(429, "Webhook limit: 10 per bot, 100 per owner");
+    if (row.bot >= WEBHOOK_LIMITS.perBot || row.owner >= WEBHOOK_LIMITS.perOwner) {
+      limitHit("webhooks", bot, owner, row.bot >= WEBHOOK_LIMITS.perBot ? WEBHOOK_LIMITS.perBot : WEBHOOK_LIMITS.perOwner);
+      throw refused(429, "Webhook limit: 10 per bot, 100 per owner");
+    }
   }
   async rotate(bot: string, name: string) {
     webhookName(name);
@@ -122,7 +126,10 @@ export class Webhooks {
       const match = /^\/hooks\/([^/]+)\/([a-z][a-z0-9_-]{0,63})\/([\w-]{43})$/.exec(new URL(request.url).pathname);
       if (!match) throw refused(404, "Webhook not found");
       if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST", "cache-control": "no-store" } });
-      if (!this.#clients.take(clientIp(request))) throw refused(429, "Too many webhook requests from this address");
+      if (!this.#clients.take(clientIp(request))) {
+        limitHit("webhook_address", null, null);
+        throw refused(429, "Too many webhook requests from this address");
+      }
       const [, bot, name, supplied] = match;
       const { rows: [hook] } = await this.db.query(`select h.token, b.owner, b.paused, r.version from bot_webhooks h
         join app_bots b using(bot) left join bot_releases r using(bot) where h.bot=$1 and h.name=$2`, [bot,name]);
@@ -142,7 +149,10 @@ export class Webhooks {
         const { rows: [pending] } = await sql.query(`select count(*) filter (where split_part(i.key, ':', 2) = $1)::int as bot, count(*)::int as owner
           from event_inbox i join app_bots b on b.bot = split_part(i.key, ':', 2)
           where i.done_at is null and i.key like 'webhook:%' and b.owner = $2`, [bot, hook.owner]);
-        if (pending.bot >= WEBHOOK_LIMITS.pendingBot || pending.owner >= WEBHOOK_LIMITS.pendingOwner) throw refused(429, "Webhook queue is full");
+        if (pending.bot >= WEBHOOK_LIMITS.pendingBot || pending.owner >= WEBHOOK_LIMITS.pendingOwner) {
+          limitHit("webhook_queue", bot!, hook.owner, pending.bot >= WEBHOOK_LIMITS.pendingBot ? WEBHOOK_LIMITS.pendingBot : WEBHOOK_LIMITS.pendingOwner);
+          throw refused(429, "Webhook queue is full");
+        }
         for (const [scope, minute, daily] of [[`owner:${hook.owner}`, WEBHOOK_LIMITS.ownerMinute, WEBHOOK_LIMITS.ownerDaily],
           [`bot:${bot}`, WEBHOOK_LIMITS.botMinute, WEBHOOK_LIMITS.botDaily], [`hook:${bot}:${name}`, WEBHOOK_LIMITS.hookMinute, WEBHOOK_LIMITS.botDaily]] as const) {
           const { rowCount } = await sql.query(`insert into webhook_budgets(scope,requests,daily) values($1,1,1)
@@ -151,7 +161,10 @@ export class Webhooks {
             daily=case when webhook_budgets.day=current_date then webhook_budgets.daily+1 else 1 end
             where (webhook_budgets.minute<>date_trunc('minute',now()) or webhook_budgets.requests<$2)
               and (webhook_budgets.day<>current_date or webhook_budgets.daily<$3) returning 1`, [scope,minute,daily]);
-          if (!rowCount) throw refused(429, "Webhook rate or daily limit reached");
+          if (!rowCount) {
+            limitHit("webhook_rate", bot!, hook.owner, minute);
+            throw refused(429, "Webhook rate or daily limit reached");
+          }
         }
         return accept(`webhook:${bot}:${randomUUID()}`, [event], sql);
       });

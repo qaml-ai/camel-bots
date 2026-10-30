@@ -314,11 +314,11 @@ export class CamelRun {
     return usage?.days ?? [];
   }
 
-  /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing `busyAgents`). */
-  async busyAgents(): Promise<{ busy: number; limit: number }> {
-    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number } }>("GET", "/v1/billing", { signal: AbortSignal.timeout(40_000) });
+  /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing `busyAgents`); null on camelRun's internal tier, which has no limit. */
+  async busyAgents(): Promise<{ busy: number; limit: number | null }> {
+    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number | null } }>("GET", "/v1/billing", { signal: AbortSignal.timeout(40_000) });
     const { busy, limit } = billing?.busyAgents ?? {};
-    if (typeof busy !== "number" || typeof limit !== "number") throw new Error("camelRun's billing has no busyAgents");
+    if (typeof busy !== "number" || (typeof limit !== "number" && limit !== null)) throw new Error("camelRun's billing has no busyAgents");
     return { busy, limit };
   }
 

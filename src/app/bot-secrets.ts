@@ -11,6 +11,7 @@
 import type { Db } from "../db.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import type { BotHost } from "../types.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const SECRET_LIMITS = Object.freeze({
   /** Secrets per bot. */
@@ -106,7 +107,10 @@ export class BotSecrets {
         or (select count(*) from bot_secrets where bot = $1) < $4
       on conflict (bot, name) do update set sealed = excluded.sealed, updated_at = now()
       returning name, updated_at`, [bot, name, sealed, SECRET_LIMITS.count]);
-    if (!row) throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
+    if (!row) {
+      limitHit("secrets", bot, null, SECRET_LIMITS.count);
+      throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
+    }
     return { name: row.name, updatedAt: (row.updated_at as Date).toISOString() };
   }
 

@@ -16,6 +16,7 @@ import type pg from "pg";
 import type { BotEvent } from "../types.ts";
 import type { Place } from "./bot-order.ts";
 import type { Dispatched } from "./dispatcher.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export const INBOX_LIMITS = Object.freeze({ attempts: 20, maxAgeMs: 14 * 60_000, backoffMs: 1_000, maxBackoffMs: 15_000, batch: 50, perBot: 20 });
 
@@ -218,7 +219,9 @@ export class Inbox {
 
   async #giveUp(row: Row, reason: string): Promise<void> {
     await this.#options.db.query(`update event_inbox set done_at = now(), node = null, session = null, dropped = $2, events = case when key like 'webhook:%' then ${STRIPPED_EVENTS} else events end where key = $1`, [row.key, reason]);
-    console.error(JSON.stringify({ type: "event_given_up", key: row.key, attempts: row.attempts - 1, reason }));
+    const bots = [...new Set(row.events.map(event => event.bot))];
+    console.error(JSON.stringify({ type: "event_given_up", key: row.key, attempts: row.attempts - 1, reason, bots }));
+    if (reason === "expired") for (const bot of bots) limitHit("inbox_expired", bot, null, this.#limits.maxAgeMs);
     for (const event of row.events) await this.#options.onGiveUp?.(event).catch(() => {});
   }
 }

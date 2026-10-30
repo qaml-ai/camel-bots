@@ -35,6 +35,7 @@ import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 export { HostError };
 
@@ -73,7 +74,9 @@ export class SendLimiter {
 
   /** `limit`: this bot's own (its owner raised it: src/shared/safety-limits.ts), else the limiter's. */
   take(bot: string, limit = this.#limit): void {
-    if (!this.tryTake(bot, limit)) throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${this.#more}`);
+    if (this.tryTake(bot, limit)) return;
+    limitHit(`rate:${this.#what}`, bot, null, limit);
+    throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${this.#more}`);
   }
 
   /** As `take`, but false (and nothing taken) past the limit. */
@@ -556,6 +559,7 @@ export class DiscordBotHost implements DiscordHost {
       if (this.#pingLimiter.tryTake(`${this.#bot}:${channel}`)) parse.push("everyone");
       else {
         console.log(JSON.stringify({ type: "metric", name: "everyone_ping_held", bot: this.#bot, channel }));
+        limitHit("everyone_pings", this.#bot, null, MANAGE_LIMITS.everyonePingsPerHour);
         this.#log(`a message in channel ${channel} went without its @everyone/@here ping: a bot pings everyone in ${MANAGE_LIMITS.everyonePingsPerHour} messages per channel an hour`, "warn");
       }
     }
@@ -1541,6 +1545,7 @@ export class DiscordBotHost implements DiscordHost {
       this.#log(breakerMessage(trip, this.#breaker));
     }
     if (fresh) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+    limitHit("moderation_breaker", this.#bot, null, trip.kind);
     throw new HostError(breakerMessage(trip, this.#breaker));
   }
 
