@@ -740,6 +740,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.builderPrompt ? { prompt: config.camelRun.builderPrompt } : {}),
       ...(config.bioTest ? { bioTest: true } : {}),
       ...(madeWithOff ? { madeWithOff: true } : {}),
+      ...(config.referrals?.mode === "on" ? { referrals: true } : {}),
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(twitch ? { twitch: true } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),

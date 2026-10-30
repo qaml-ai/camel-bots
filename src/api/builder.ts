@@ -147,6 +147,11 @@ export interface BuilderConfig {
    */
   madeWithOff?: boolean;
   /**
+   * Referrals are on for everyone (REFERRALS=on, src/app/referrals.ts): creditsNote says how inviting friends earns
+   * credits. Not while they're off or for the team only: the prompt is everyone's.
+   */
+  referrals?: boolean;
+  /**
    * camelRun's end-user credits (src/app/credits.ts), which keep each person's camel-builder day (bucket "builder": their
    * builder's turns, its workers, drawings, pictures described and previews' AI) and refuse or stop their work at the
    * line. Their agent has no spend limit of its own, and `admit` only reads the day.
@@ -207,12 +212,13 @@ const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toF
  * instructions: the free amounts as configured (`free`: BUILDER_DAILY_USD and AI_DAILY_USD), where credits are bought,
  * and never to promise free AI it can't give.
  */
-export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }) => [
+export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
   "## Free AI and credits",
   `- Free AI comes every UTC day: ${dollars(free.builderUsd)} of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${dollars(free.botUsd)} for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   `- Past that, credits keep you and all their bots going. They are used after the free AI, and a day uses ${CREDIT_DAILY_LIMIT} credits at most.`,
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
-  "- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits.",
+  ...(referrals ? ["- Anyone with a published bot can also invite friends: `/camel invite` in Discord, or Invite friends in the web's account menu. A friend who signs up with their link gets 500 credits; they get 500 once that friend's bots are used by 3 other people or the friend buys credits, for up to 10 friends a month."] : []),
+  `- Never promise free AI you can't give, or more of it. When they ask how to get more, say credits${referrals ? " (and invites); never promise credits for anything else" : ""}.`,
 ].join("\n");
 
 /** Why a message isn't taken now (Builder.admit): the words for the person, and why camelRun's credit stops it (null: the rate). */
@@ -757,7 +763,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web, this.config.twitch === true), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts())}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? LEAN_BUILDER_INSTRUCTIONS : builderInstructions(web, this.config.twitch === true), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true)}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
