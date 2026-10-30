@@ -18,3 +18,6 @@
 16. `ctx.decide` needs its own small daily allowance (decision 14). Without it the crisis check fails with the agent's
     budget, and the character falls back to crisis words. (character)
 17. Machine-readable error codes on every `ctx.decide` and `ctx.agent().send` failure. (character)
+18. Core: `core.cooldownLeft(guild, user, name)`, a read-only check (tickets reads `core_cooldowns` itself); a retry for
+    clicks that throw busy (only timers and jobs retry); a `card()` option to give one paragraph more room. (tickets)
+19. Harness: `rig.click` with `files`, and a file stub for `host.fetch`. (tickets)

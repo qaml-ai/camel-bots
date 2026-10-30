@@ -75,11 +75,11 @@ as a commit starting "WIP (<module>)", which may not build.
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
 | moderation + logs | ae7ddddc2d917711d | 203 KB, logs 13.7 KB | 33 + 6 | Critic r1: 8 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
-| tickets | a3fb922212ee316df | 118 KB | 18 | Critic r1: 4 blockers. **Fix r1 running** (Sonnet, from 23:23 UTC) | Then critic r2 (Opus) |
+| tickets | a1d7a78dba5f34cc3 (was a3fb922212ee316df) | 126 KB | 18 + 20 | r1 fixed, every item (cc389fb8). **Critic r2 running** (Opus) | Ship, or fix r2 |
 | character | af6462742adf8bb4b (was aa745ef6f24026dc7) | 91 KB | 19 + 23 | r2 fixed (12c2812b): crisis words in 5 languages, helpline on every path with decide out of budget. **Critic r3 running** (Opus, the last round) | Fix what r3 finds, then merge |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
-| giveaways | a2c125bb371661b22 | 68 KB | 23 | r1 fixed (5b7c4559). **Check r2 running** (Sonnet) | Then an Opus ship review, or fixes |
+| giveaways | a2c125bb371661b22, fixes on a new branch | 68 KB | 23 | Check r2: all r1 fixes verified, ship after S1-S4 (`work/findings.md`). **Fix r2 running** (Sonnet) | Opus ship review, then merge |
 | voice | a9fec3989ae1c0976 | 53 KB | 22 | r1 fixed (df247ce8). Critic r2 was stopped | Critic r2 |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
