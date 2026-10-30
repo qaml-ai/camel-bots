@@ -4,7 +4,7 @@
 import type { CommandEvent, Ctx, Message, ToolCall, VoiceCall } from "camel-bots";
 import { errorText, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
-import { BUSY_CALL_MS, GREET_ON_JOIN, TALKS } from "./config.ts";
+import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDOWN_MS, TALKS } from "./config.ts";
 import { CALL, JOIN, resting, TOOL } from "./copy.ts";
 import { fromCall } from "./people.ts";
 import type { VoiceCore } from "./settings.ts";
@@ -67,6 +67,8 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
   // Moving away from a call people are using would cut them off.
   const stored = here ? await getCall(ctx, guild) : null;
   if (here && stored?.channel_id === here.channel && Date.now() - stored.last_speech_at < BUSY_CALL_MS) return ctx.reply(privately(JOIN.elsewhere(here.channel)));
+  // Joining and leaving over and over would say hello each time, on the shared AI budget.
+  if (await core.cooldown(guild, event.user.id, "join", JOIN_COOLDOWN_MS)) return ctx.reply(privately(JOIN.tooSoon));
   const ignore = await ignoreList(ctx, guild);
   try {
     // No style or voice: calls it joins by itself take none, so every call sounds the same.
@@ -82,7 +84,10 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
   await armQuiet(core, guild, now, settings.idleLeave);
   if (here) return ctx.reply(JOIN.moved(target));
   // It can speak first now (ctx.voice.prompt): a hello in its own words, so people hear it arrive.
-  if (TALKS && GREET_ON_JOIN) await ctx.voice.prompt(CALL.greeting, { guild }).catch(error => core.log("no greeting:", errorText(error)));
+  // At most one hello every few minutes a server, whoever brings it in.
+  if (TALKS && GREET_ON_JOIN && !(await core.cooldown(guild, "server", "greet", GREET_EVERY_MS))) {
+    await ctx.voice.prompt(CALL.greeting, { guild }).catch(error => core.log("no greeting:", errorText(error)));
+  }
   return ctx.reply(JOIN.joined(target, settings.notes, commandWords(core)));
 }
 
@@ -122,8 +127,9 @@ export async function quietTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
   if (!TALKS || idleLeave <= 0 || !live) return;
   const stored = await getCall(ctx, guild);
   const from = Number((timer.data as { from?: number } | null)?.from ?? 0);
-  // A clock of an earlier call (it left, and camel joined again by itself): this call's own runs from when it began.
-  if (live.since > from) return armQuiet(core, guild, live.since, idleLeave);
+  // A clock of an earlier call (it left, and camel joined again by itself): this call's own runs from when it began. A
+  // few seconds' leeway, since the call's start is camel's clock and `from` is this code's.
+  if (live.since > from + CLOCK_SKEW_MS) return armQuiet(core, guild, live.since, idleLeave);
   const lastTalk = Math.max(from, stored?.channel_id === live.channel ? stored.last_addressed_at : 0);
   // Judged by when it was due (a preview fires timers early), not the clock.
   if (timer.due - lastTalk < idleLeave) return armQuiet(core, guild, lastTalk, idleLeave);

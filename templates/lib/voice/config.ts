@@ -23,6 +23,10 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** Joining and leaving over and over would spend the shared AI budget: a person joins this often at most, a server is greeted this often. */
+export const JOIN_COOLDOWN_MS = 30_000;
+export const GREET_EVERY_MS = 5 * MINUTE;
+
 /** Notes it keeps about one person (the oldest go first), and a note's length. */
 export const NOTES_PER_PERSON = 30;
 export const NOTE_CHARS = 200;
@@ -42,6 +46,8 @@ export const CRISIS_EVERY_MS = HOUR;
 export const IGNORE_MAX = 40;
 /** `voice join` won't move it away from a call where someone spoke this recently. */
 export const BUSY_CALL_MS = 5 * MINUTE;
+/** Two clocks (camel's, this code's) are taken to agree within this. */
+export const CLOCK_SKEW_MS = 5_000;
 /** A call quiet this long may have ended: the next speech asks camel (ctx.voice.list) whether it is a new one. */
 export const QUIET_CALL_MS = MINUTE;
 /** Call notes: lines kept this long, the summary written this long after the last speech, from this many characters. */

@@ -39,6 +39,7 @@ export const JOIN = {
   moved: (channel: string) => `I moved to ${channelMention(channel)}.`,
   elsewhere: (channel: string) => `I'm in a call in ${channelMention(channel)} right now. Come over, or ask them to send me away first.`,
   notInVoice: "Join a voice channel first, or pick one with `channel`.",
+  tooSoon: "I only just did that. Give me a moment, then try again.",
   refused: (reason: string) => `I can't join. ${reason.trim().replace(/[.;:,]*$/, "")}.`,
   bye: (words: CommandWords) => `Bye! I'll stay out for 10 minutes unless someone uses ${words.join}.`,
   notInCall: "I'm not in a voice call here.",

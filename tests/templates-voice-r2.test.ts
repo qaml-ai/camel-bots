@@ -473,5 +473,43 @@ test("S6, a move keeps camel's call start but starts a new record: the new chann
   } finally { rig.close(); }
 });
 
+// ---- S7. join and leave over and over burn the shared AI budget (every fresh join greets).
+
+test("S7, joining and leaving over and over: a person joins once in 30 seconds and a server is greeted once in 5 minutes", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    let prompts = 0, joins = 0;
+    for (let cycle = 0; cycle < 6; cycle++) {
+      rig.inVoice.set(IDS.ada, IDS.lounge);
+      const joined = await rig.command("voice join", {}, { user: ada });
+      ok(joined);
+      prompts += voiceCalls(joined, "prompt").length;
+      joins += voiceCalls(joined, "join").length;
+      if (cycle > 0) assert.deepEqual([replies(joined), voiceCalls(joined, "join")], [["I only just did that. Give me a moment, then try again."], []]);
+      inCall(rig, IDS.lounge, Date.now());
+      ok(await rig.command("voice leave", {}, { user: ada }));
+    }
+    assert.deepEqual([joins, prompts], [1, 1], "6 cycles: one join, one hello");
+    // Someone else brings it in a minute later: it joins, and says nothing aloud (the server was greeted).
+    rig.inVoice.set(IDS.bo, IDS.lounge);
+    const second = await rig.command("voice join", {}, { user: bo });
+    ok(second);
+    assert.deepEqual([voiceCalls(second, "join").length, voiceCalls(second, "prompt").length], [1, 0]);
+    assert.match(replies(second)[0] ?? "", /^I'm in <#200000000000000021>\./);
+    // 5 minutes on, the next is greeted again.
+    rig.exec("update core_cooldowns set until = ? where name = 'greet'", Date.now() - 1);
+    inCall(rig, IDS.lounge, Date.now());
+    ok(await rig.command("voice leave", {}, { user: bo }));
+    rig.inVoice.set(IDS.cy, IDS.lounge);
+    const third = await rig.command("voice join", {}, { user: cy });
+    assert.deepEqual([voiceCalls(third, "join").length, voiceCalls(third, "prompt").length], [1, 1]);
+    // After the 30 seconds, the same person joins again.
+    rig.exec("update core_cooldowns set until = ? where name = 'join'", Date.now() - 1);
+    inCall(rig, IDS.lounge, Date.now());
+    ok(await rig.command("voice leave", {}, { user: cy }));
+    assert.equal(voiceCalls(await rig.command("voice join", {}, { user: cy }), "join").length, 1);
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
-void [setVoice, bo, quietRow];
+void [setVoice, quietRow];

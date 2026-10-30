@@ -689,7 +689,8 @@ test("A silent call: the quiet timer leaves after Leaves a quiet call after, unl
     ok(out);
     assert.deepEqual(voiceCalls(out, "leave").map(call => call.args[0]), [IDS.guildA]);
     assert.equal(sends(out, IDS.lounge)[0]?.args[1], "I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back.");
-    // After it left some other way: nothing.
+    // After it left some other way: nothing. (Joining again within 30 seconds waits: a later test of its own.)
+    rig.exec("delete from core_cooldowns where name = 'join'");
     ok(await rig.command("voice join", {}, { user: ada }));
     rig.calls.delete(IDS.guildA);
     const gone = (await rig.alarm())!;
