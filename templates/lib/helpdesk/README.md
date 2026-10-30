@@ -16,15 +16,25 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
   says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
 - **No AI when it can't.** Past the daily written answers (Written answers a day), when the bot's AI allowance is
-  used, or when decisions are unavailable, it shows a note as written when the words match clearly.
+  used (every server's row says `ai_off` for the day), or when decisions are unavailable, it shows a note as written
+  when the words match clearly. The AI service saying it is busy is a different thing: nothing is guessed, the asker is
+  told to ask again (a help channel stays quiet), a turn waits in line, and an answer the after-check couldn't judge is
+  judged again 30 s later (`recheck`) until its 2-minute `late` timer ends it. It never shows an unchecked answer.
+- **Safety.** `DANGER` in check.ts says "a real person at risk, not a game, a joke, a story or a server problem", and
+  the line is `THRESHOLDS.danger` (0.75). Over it, the fixed reply (never AI-written) and an alert to the help requests
+  channel. The check needs the AI, so it doesn't run while the AI is paused or busy.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
   mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
+  A file's note of the same title (any case) changes in place, so export, edit and import again never makes doubles;
+  rename a note with Replace, since a changed title in a file is a new note. A short numbered rule ("1. No ads.") or a
+  `Q:` line is a note; loose text under 20 characters is not. An import checks each author for a staff role once (30
+  authors at most), and one that runs short of platform calls (a note costs 3, a change 4) goes on from an `import` timer.
 - **Cost.** A message outside help channels, not addressed: nothing beyond core's two queries. A help-channel message
-  the skip rules catch: nothing. A question: about 17 more (9 on its tables; kv, the cooldown and its timer the rest), one
-  `ctx.decide`, and (written) one agent turn.
+  the skip rules catch: nothing. A question: 13 queries in all (core's 2, 6 on its tables, the cooldown, the timer's 3;
+  an addressed one has no cooldown), one `ctx.decide`, and (written) one agent turn that ends in 11 more.
 
 ## Where to change what
 
@@ -38,9 +48,10 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | Ping @Support when it can't answer | Set `ROLE_PINGS = true` in `config.ts` (it turns on `mentionRoles`, which makes every module's role mentions ping, so the help desk then drops role mentions from everything else it posts), then staff pick Ping a role in /settings (the role must let everyone mention it) and set Tell staff to "Each one". Without `ROLE_PINGS`, staff press Ping me on a card to be mentioned by name |
 | A name and personality | `PERSONA` in `config.ts` (one line for the agent) |
 | Open a ticket instead | `TICKETS_TYPE = "support"` in `config.ts`, with the tickets module in the bot |
-| Only verified members can ask | the start of `ask` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
+| Only verified members can ask | the start of `judge` in `ask.ts`: `if (!hasAnyRole((await core.member(q.guild, q.user.id))?.roles ?? [], [role])) return false;` with verification's `core.module("verification")?.verifiedRole(guild)` |
 | Answer in voice too | voice-character: add `search_notes` and `ask_staff` (tools.ts) to its agent's tools |
 | It answers too much or too little | the How sure setting; `THRESHOLDS` in `config.ts` |
+| Who counts as at risk (the safety reply) | `DANGER` in `check.ts`, and the line `THRESHOLDS.danger` in `config.ts` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
 | Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
@@ -56,12 +67,15 @@ sync), `views.ts` (private lists, the /settings lines), `tools.ts`, `api.ts`.
 
 ## Tables and keys
 
-`helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added), `helpdesk_terms` (the word index),
-`helpdesk_questions` (30 days, swept daily), `helpdesk_pings`, `helpdesk_days` (180 days). kv: `helpdesk:ai-off`,
-`helpdesk:checks:<guild>:<user>`, `helpdesk:limit:<guild>:<user>`, `helpdesk:sync:<guild>:<channel>` (who is trusted
-in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended), `drain`
-(the waiting line), `weekly` (Mondays 10:00 in the server's time zone). Add a column with a new migration at the end
-of `MIGRATIONS`.
+`helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the day the AI
+allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 days, swept daily; `handoff_at` is Ask the
+staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks today,
+and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers (`next_question`)
+are never used twice, so an old card can't act on a newer question. kv: `helpdesk:sync:<guild>:<channel>` only (who is
+trusted in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended),
+`recheck` (an answer the after-check was too busy to judge), `drain` (the waiting line), `card` (a help request Discord was
+too busy for), `import` (a long import going on), `weekly` (Mondays 10:00 in the server's time zone). Add a column with a
+new migration at the end of `MIGRATIONS`.
 
 ## For other modules
 
