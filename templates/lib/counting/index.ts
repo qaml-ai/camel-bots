@@ -10,7 +10,7 @@ import { SETTINGS, type CountingCore } from "./settings.ts";
 import { MIGRATIONS, findChannel, getChannel, saveChannel, topCounters } from "./store.ts";
 
 const COMMANDS: Command[] = [
-  { name: "stats", group: "count", description: "The count, its best run and top counters" },
+  { name: "stats", group: "count", description: "The count, best run and top counters" },
   {
     name: "restore", group: "count", description: "Set where the count is", requires: ["manageServer"], ephemeral: true,
     options: [{ name: "number", description: "The last number counted", type: "integer", required: true }],

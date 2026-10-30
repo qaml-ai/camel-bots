@@ -30,6 +30,10 @@ export const QUIET_STOP = 3;
 export const MAX_ROUNDS = 3;
 /** A round this long past its next step is stuck (the bot was away): the next event that touches it ends it. */
 export const STUCK_MS = 60_000;
+/** The sweep ends stuck rounds one at a time while it has this many platform calls left. */
+export const SWEEP_KEEPS = 250;
+/** Blank messages in a row in a typed round before /settings says the bot can't read messages. */
+export const BLANKS_TO_WARN = 3;
 /** A typed guess's settle step runs this soon after the first guess worth judging. */
 export const SETTLE_MS = 1_000;
 /** The AI was busy (or camel was): ask again this soon. The question's last check is asked once more, then code decides. */

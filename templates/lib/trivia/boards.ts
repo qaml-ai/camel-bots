@@ -54,8 +54,8 @@ export async function boardCard(ctx: Ctx, core: TriviaCore, guild: string, which
 
 /** My stats: this week's and all-time points with ranks, answers right, best streaks. Private. */
 export async function statsCard(ctx: Ctx, core: TriviaCore, guild: string, user: string): Promise<LayoutMessage> {
-  const [me] = await ctx.sql.query<{ points: number; correct: number; answered: number; best_streak: number; daily_streak: number; daily_best: number }>(
-    "select points, correct, answered, best_streak, daily_streak, daily_best from trivia_scores where guild_id = ? and user_id = ?", guild, user);
+  const [me] = await ctx.sql.query<{ points: number; correct: number; answered: number; best_streak: number; daily_streak: number; daily_best: number; daily_last: number }>(
+    "select points, correct, answered, best_streak, daily_streak, daily_best, daily_last from trivia_scores where guild_id = ? and user_id = ?", guild, user);
   if (!me || (!me.points && !me.answered && !me.daily_best)) return card({ title: COPY.statsTitle, text: COPY.statsNone(core.command("play")), ephemeral: true });
   const week = (await periodOf(core, guild, "w"))!;
   const [mine] = await ctx.sql.query<{ points: number }>("select points from trivia_periods where guild_id = ? and period = ? and user_id = ?", guild, week, user);
@@ -63,12 +63,16 @@ export async function statsCard(ctx: Ctx, core: TriviaCore, guild: string, user:
   const [weekRank] = await ctx.sql.query<{ rank: number; count: number }>(
     "select sum(points > ?) + 1 as rank, sum(points > 0) as count from trivia_periods where guild_id = ? and period = ?", weekPoints, guild, week);
   const [allRank] = await ctx.sql.query<{ rank: number }>("select count(*) + 1 as rank from trivia_scores where guild_id = ? and points > ?", guild, me.points);
+  // A daily streak is alive until a day is missed: the latest question's day or the one before it was answered.
+  const [latest] = await ctx.sql.query<{ day: number | null }>("select max(day) as day from trivia_daily where guild_id = ?", guild);
+  const streak = me.daily_last >= (latest?.day ?? 0) - 1 ? me.daily_streak : 0;
   return card({
     title: COPY.statsTitle, ephemeral: true,
     text: [
-      COPY.statsPoints(weekPoints, weekRank?.rank ?? 1, Math.max(weekRank?.count ?? 0, weekPoints > 0 ? 1 : 0), me.points, allRank?.rank ?? 1),
+      weekPoints > 0 ? COPY.statsPoints(weekPoints, weekRank?.rank ?? 1, Math.max(weekRank?.count ?? 0, 1), me.points, allRank?.rank ?? 1)
+        : me.points > 0 ? COPY.statsNoWeek(me.points, allRank?.rank ?? 1) : COPY.statsNoPoints,
       COPY.statsRight(me.correct, me.answered, me.best_streak),
-      me.daily_best ? COPY.statsDaily(me.daily_streak, me.daily_best) : "",
+      me.daily_best ? COPY.statsDaily(streak, me.daily_best) : "",
     ],
   });
 }

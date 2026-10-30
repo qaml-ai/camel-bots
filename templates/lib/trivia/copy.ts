@@ -1,6 +1,6 @@
 // Every word trivia says, in one place: change the voice or translate here. `name`s come in escaped already; channels,
 // users and times come as mentions and Discord timestamps.
-import { formatNumber as n } from "../core/index.ts";
+import { formatNumber as n, plural } from "../core/index.ts";
 
 /** A command as people type it: `/trivia play`, or `/play` in a bot of trivia alone (callers pass core.command's). */
 const cmd = (command: string) => `\`/${command}\``;
@@ -8,6 +8,8 @@ const cmd = (command: string) => `\`/${command}\``;
 /** "2.4 seconds", "2 seconds". */
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} seconds`;
 const DIFFICULTY_WORDS: Readonly<Record<string, string>> = { mixed: "easy ones first", easy: "all easy", medium: "all medium", hard: "all hard" };
+/** "10 questions, easy ones first." ("5 questions." with no difficulty to say). */
+const howMany = (count: number, difficulty: string) => `${plural(count, "question")}${DIFFICULTY_WORDS[difficulty] ? `, ${DIFFICULTY_WORDS[difficulty]}` : ""}.`;
 export const DIFFICULTY_NAMES = { e: "Easy", m: "Medium", h: "Hard" } as const;
 const period = { w: "this week", m: "this month", a: "in all" } as const;
 
@@ -20,16 +22,17 @@ export const COPY = {
   away: "This round stopped because I was away for a bit. Points so far are kept.",
   threeOn: "Three rounds are already on in this server. Join one, or wait for one to end.",
   aiOff: "AI rounds are off in this server. Pick a category instead.",
-  aiUsedUp: (rounds: number) => `This server has used its ${n(rounds)} AI rounds for today. Pick a category instead, or try again tomorrow.`,
+  aiUsedUp: (rounds: number) => `This server has used its ${plural(rounds, "AI round")} for today. Pick a category instead, or try again tomorrow.`,
   topicRefused: "I can't make questions about that topic. Try another one.",
   topicBusy: "I couldn't check that topic just now. Try again in a minute.",
   aiOffToday: "AI rounds are off for today. Pick a category instead, or try again tomorrow.",
+  noOwnButtons: "This server's questions are all typed, and I can't read typed answers here. Add questions with wrong options, or turn on Message Content Intent.",
   noOwn: (questions: string) => `This server has no questions of its own yet. Staff add them with ${cmd(questions)}.`,
 
   // The lobby
   lobbyTitle: { category: (name: string) => `${name} trivia`, topic: (topic: string) => `Trivia about ${topic}`, own: "Trivia with our questions" },
-  lobbyButtons: (count: number, difficulty: string) => `${count} questions, ${DIFFICULTY_WORDS[difficulty]}. Pick your answer from the buttons. Faster right answers score more.`,
-  lobbyTyped: (count: number, difficulty: string) => `${count} questions, ${DIFFICULTY_WORDS[difficulty]}. Type your answers in this channel. The first right answer wins each question.`,
+  lobbyButtons: (count: number, difficulty: string) => `${howMany(count, difficulty)} Pick your answer from the buttons. Faster right answers score more.`,
+  lobbyTyped: (count: number, difficulty: string) => `${howMany(count, difficulty)} Type your answers in this channel. The first right answer wins each question.`,
   firstComes: (at: string) => `The first question comes ${at}.`,
   writing: "I'm writing the questions now. The first one comes in about 20 seconds.",
   startedBy: (name: string, stop: string) => `-# Started by ${name}. They can stop it with ${cmd(stop)}.`,
@@ -39,7 +42,7 @@ export const COPY = {
   cantPost: (problem: string) => `I can't post in this channel. ${problem}`,
 
   // Stopping
-  onlyStarter: (starter: string, total: number) => `Only ${starter} or the server's owner can stop this round. It ends after question ${total}, or by itself when nobody answers.`,
+  onlyStarter: (starter: string, total: number) => `Only ${starter}, staff or the server's owner can stop this round. It ends after question ${total}, or by itself when nobody answers.`,
   noRound: "There's no trivia round in this channel.",
 
   // A question (5.3)
@@ -72,6 +75,7 @@ export const COPY = {
   placeLine: (place: number, name: string, points: number, right: number) => `**${place}.** ${name} · ${n(points)} points · ${right} right`,
   played: (count: number) => `-# ${count} played.`,
   bestStreak: (name: string, streak: number) => ` ${name} had the best streak, ${streak} in a row.`,
+  stoppedFirst: (name: string) => `${name} stopped the round before the first question.`,
   stoppedBy: (name: string, number: number) => `${name} stopped the round after question ${number}. Points so far are kept.`,
   playAgain: "Play again",
   leaderboard: "Leaderboard",
@@ -97,8 +101,7 @@ export const COPY = {
   dailyClosed: (channel: string) => `This question has closed. Today's is in ${channel}.`,
   notifyOn: "Done. I'll mention you when each daily question posts. Press 🔔 again to stop.",
   notifyOff: "Done. No more mentions for the daily question.",
-  // Plain text, not formatNumber: it would start Intl (about 8 ms) as every event loads this file.
-  notifyFull: "The list is full, sorry. 40 people get mentioned at most.",
+  notifyFull: (most: number) => `The list is full, sorry. ${n(most)} people get mentioned at most.`,
 
   // Leaderboards (5.8)
   boardTitle: "Trivia leaderboard",
@@ -111,6 +114,8 @@ export const COPY = {
   statsTitle: "Your trivia",
   statsPoints: (week: number, weekRank: number, weekOf: number, all: number, allRank: number) =>
     `This week you have **${n(week)} points** (#${weekRank} of ${weekOf}). In all you have **${n(all)} points** (#${allRank}).`,
+  statsNoWeek: (all: number, allRank: number) => `You have no points this week yet. In all you have **${plural(all, "point")}** (#${allRank}).`,
+  statsNoPoints: "You have no points yet.",
   statsRight: (right: number, answered: number, best: number) => `You've got ${n(right)} of ${n(answered)} questions right (${answered ? Math.round((right / answered) * 100) : 0}%). Your best streak in a round is ${best}.`,
   statsDaily: (streak: number, best: number) => `Your daily streak is ${streak} days. Your best is ${best}.`,
   statsNone: (play: string) => `You have no trivia points yet. Play a round with ${cmd(play)}, or answer the daily question.`,
@@ -122,7 +127,7 @@ export const COPY = {
 
   // Staff: the server's own questions (5.9)
   ownTitle: "This server's questions",
-  ownCount: (count: number) => `You have **${n(count)}** questions. They play when someone picks Our questions, and in the daily question when it's set to use them.`,
+  ownCount: (count: number) => `You have **${n(count)}** ${count === 1 ? "question" : "questions"}. They play when someone picks Our questions, and in the daily question when it's set to use them.`,
   ownNone: "You have no questions yet. Add one, or import a file of them.",
   ownBenched: (count: number) => `**${n(count)} benched.** People reported them, so they're out of rounds until you keep or remove them.`,
   ownLine: (id: number, question: string, answer: string, benched: boolean) => `**${id}.** ${question} · ${answer}${benched ? " · benched" : ""}`,
@@ -140,7 +145,7 @@ export const COPY = {
   wrongIsRight: "One of the wrong options is the right answer.",
   duplicate: (id: number) => `That question is in your list already (question ${id}).`,
   full: "You have 500 questions, the most a server can keep. Remove some first.",
-  imported: (count: number, skipped: number) => `Imported ${n(count)} questions. Skipped ${n(skipped)}.`,
+  imported: (count: number, skipped: number) => `Imported ${plural(count, "question")}. Skipped ${n(skipped)}.`,
   importTwoWrong: (line: number) => `Line ${line} has two wrong options, so give three or none.`,
   importWrongCount: (line: number, count: number) => `Line ${line} has ${count} wrong options, so give three or none.`,
   importDuplicate: (line: number) => `Line ${line} is in your list already.`,
@@ -154,14 +159,14 @@ export const COPY = {
   dropped: "Removed. It won't be asked here again.",
 
   // Staff: points (5.10)
-  pointsNow: (mention: string, all: number, week: number) => `${mention} has ${n(all)} points now (${n(week)} this week).`,
+  pointsNow: (mention: string, all: number, week: number) => `${mention} has ${plural(all, "point")} now (${n(week)} this week).`,
   pointsAmount: "Give an amount from 1 to 100,000.",
   pointsPickMember: "Pick a member, or pick Reset with nobody to reset everyone.",
   pointsReset: (mention: string) => `${mention}'s trivia points and streaks are reset.`,
   resetAllTitle: "Reset everyone's trivia points?",
   resetAllText: "Every member goes back to 0 points, this week's and this month's too. Streaks start again. This can't be undone.",
   resetAllButton: "Reset everyone",
-  resetAllDone: (count: number) => `Trivia points reset for ${n(count)} members.`,
+  resetAllDone: (count: number) => `Trivia points reset for ${plural(count, "member")}.`,
   noBots: "Bots don't play trivia.",
 
   // /settings and problems

@@ -11,13 +11,21 @@ month and all time, weekly results, and staff tools for questions and points. Sp
 - Answers are timed by Discord's clock (`event.at`, and the card's id), so a pick made in time counts even if the bot
   handles it late. One pick a person a question, private replies. From question 2, a question closes a second after
   everyone who answered the one before has answered (`CLOSE_EARLY`).
-- Typed questions: code judges first (`judge.ts`: case, accents, small typos, other right answers), then one
-  `ctx.decide` call for what's left (`settle` in `rounds.ts`). The earliest right guess wins. A hint shows at half time.
+- Typed questions: code judges first (`judge.ts`: case, accents, other right answers, and a typo only inside a word of 5
+  letters or more that keeps its first letter; numbers, Roman numerals and short words match exactly). A guess that says
+  one of the question's wrong options, or is as near to one as to the right answer, is wrong without asking the AI. Then
+  one `ctx.decide` call for what's left (`settle` in `rounds.ts`). The earliest right guess wins. A hint shows at half
+  time, and half points start once the hint is on the card.
+- A busy AI (slow down, briefly out) is never a verdict: the guess waits and is asked again in 3 seconds; at the close it
+  is asked once more, then code decides and the reveal says the check was missed. Only the budget turns AI judging off
+  for the round. A busy daily answer records nothing. A busy post or edit (a question, a reveal, the end card, the daily
+  question, the weekly results) is tried again by a timer (`POST_AGAIN_MS`, `POST_TRIES` in `config.ts`).
 - The reveal edits the card, gives points (`pointsFor` in `rounds.ts`), and asks the next question 5 s later. Three
   questions in a row with no answers end the round. The end card has Play again, the leaderboard and Report.
 - At a round's end, `trivia:points` goes out on the bus for each scorer (economy turns points into coins).
-- Every step is a core timer keyed by the channel (`ask`, `close`, `hint`, `settle`, `gen`), safe to run twice. A round
-  the bot left stuck (a minute past its next step) is ended by the next play there or the hourly sweep.
+- Every step is a core timer keyed by the channel (`ask`, `close`, `hint`, `settle`, `gen`, and the retries `show`, `end`,
+  `pay`), safe to run twice. The daily question has `daily`, `week`, `dpost` and `wpost`. A round the bot left stuck (a
+  minute past its next step) is ended by the next play there or the hourly sweep, which stops when calls run short.
 
 ## Commands (group `trivia`; a bot of trivia alone has them without the group: `/play`)
 
@@ -37,7 +45,8 @@ a day, Daily question channel and time, Daily questions from, Daily topic, Weekl
   CLOSE_EARLY, QUIET_STOP, MAX_ROUNDS, AI_* caps, WRITER_PROMPT, CHECKS, JUDGE and its thresholds).
 - **Every word**: `copy.ts` (a translation is that one file; set `language` in `settings.ts` too, and `dailySource`
   "topic", since the bank is English). Cards' layout: `cards.ts` (rounds), `boards.ts`, `daily.ts`, `staff.ts`.
-- **Longer rounds, more time, harder**: the `questions`, `questionTime` and `difficulty` defaults in `settings.ts`.
+- **Longer rounds, more time, harder**: the `questions` (its `max` is the most a round may have, in `play` and in the
+  command's words), `questionTime` and `difficulty` defaults in `settings.ts`.
 - **Trivia about our game or server**: staff add questions with `/trivia questions`. For AI on a fixed topic, set the
   `dailySource` and `dailyTopic` defaults in `settings.ts`, and give `play` a default topic in `index.ts`
   (`options.topic ?? "Minecraft"`).
@@ -48,8 +57,10 @@ a day, Daily question channel and time, Daily questions from, Daily topic, Weekl
 - **Only staff start rounds**: `requires: ["manageMessages"]` on `play` in `index.ts`, and in the `again` branch of
   `interaction` (index.ts) check `core.isStaff` first.
 - **Who may stop a round**: `canStop` in `rounds.ts` (the starter, staff roles, the owner).
-- **A round by itself every few hours**: a timer kind `auto` in `index.ts`'s `timer` that calls `startRound` and sets
-  itself again, with `autoChannel` (channel) and `autoEvery` (duration) settings in `settings.ts`.
+- **A round by itself every few hours**: a timer kind `auto` in `index.ts`'s `timer` that calls `startRound` with
+  `post: true` (a timer has no event to answer, so the lobby is posted in the channel) and sets itself again, with
+  `autoChannel` (channel) and `autoEvery` (duration) settings in `settings.ts`. For example
+  `startRound(ctx, core, { guild: timer.guild, channel: timer.key, user: { id: "", name: "Trivia" }, at: Date.now(), post: true }, {})`.
 - **A leaderboard that stays in a channel**: after `endRound`, edit one stored message with `boardCard` (`boards.ts`).
 - **Categories, the bank's questions**: `bank.ts`. It is data: search it (by id like `sci07`, or words), never read it
   whole. One question a line, `id|category|difficulty|kind|question|answer|wrong;…|other answers;…|why`. A wrong
@@ -65,7 +76,8 @@ a day, Daily question channel and time, Daily questions from, Daily topic, Weekl
 
 ## Tables (`store.ts`, append-only migrations)
 
-`trivia_questions` (own questions; `guild_id ''` is the bot-wide AI cache, 3,000 at most), `trivia_seen` (no repeats
+`trivia_questions` (own questions; `guild_id ''` is the bot-wide AI cache, 3,000 at most), `trivia_ids` (the last id given,
+so a removed question's id never comes back), `trivia_seen` (no repeats
 until a pool runs out), `trivia_benched`, `trivia_reports`, `trivia_rounds` (one row a channel), `trivia_round_questions`,
 `trivia_answers`, `trivia_guesses` (people's messages: deleted at the reveal), `trivia_scores`, `trivia_periods`
 (`w2026-44`, `m2026-10`), `trivia_daily`, `trivia_daily_answers`, `trivia_usage`, `trivia_weeks`.
@@ -74,7 +86,7 @@ until a pool runs out), `trivia_benched`, `trivia_reports`, `trivia_rounds` (one
 
 A message in a channel with no typed question open costs one query here, and no Discord call. A typed guess adds a
 read and an insert. AI: a topic round is about $0.002 (two batches of 7 and their checks); a judged guess about
-$0.00001. Caps per server a day: 20 AI rounds, 2,000 AI checks. When the AI budget runs out, AI rounds play the bank,
-typed answers are judged by code alone, and nothing fails.
+$0.00001. Caps per server a day: 20 AI rounds, 2,000 AI checks. When the AI budget runs out, AI rounds are off for the
+day, typed answers are judged by code alone, and nothing fails.
 
 Permissions: `history` (the check that the bot is added to a channel). The champion role adds `roles`.

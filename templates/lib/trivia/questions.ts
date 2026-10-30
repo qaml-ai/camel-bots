@@ -52,32 +52,38 @@ export async function questionByKey(ctx: Ctx, guild: string, key: string): Promi
 /** A topic's cache key: "Volcanoes!" and "volcanoes" are one topic. */
 export const topicKey = (topic: string) => normalize(topic).slice(0, 100);
 
+/** When this server was last asked each question (by key), read once for a pick. */
+async function seenAt(ctx: Ctx, guild: string): Promise<Map<string, number>> {
+  return new Map((await ctx.sql.query<{ qkey: string; at: number }>("select qkey, at from trivia_seen where guild_id = ?", guild)).map(row => [row.qkey, row.at]));
+}
+
 /** Every question of a pool this server may be asked (not benched or removed here), unseen ones first, oldest seen next. */
-async function candidates(ctx: Ctx, guild: string, pool: Pool): Promise<Question[]> {
+async function candidates(ctx: Ctx, guild: string, pool: Pool, seen: ReadonlyMap<string, number>): Promise<Question[]> {
   let all: Question[];
   if (pool.from === "bank") all = bank().filter(question => pool.category === "mixed" || question.cat === CATEGORIES[pool.category as keyof typeof CATEGORIES]);
   else if (pool.from === "own") all = (await ctx.sql.query<Row>("select * from trivia_questions where guild_id = ? and source = 'own'", guild)).map(fromRow);
   else all = (await ctx.sql.query<Row>("select * from trivia_questions where guild_id = '' and source = 'ai' and topic = ? and language = ?", topicKey(pool.topic), pool.language)).map(fromRow);
   const benched = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_benched where guild_id = ? and state <> 'kept'", guild)).map(row => row.qkey));
-  const seen = new Map((await ctx.sql.query<{ qkey: string; at: number }>("select qkey, at from trivia_seen where guild_id = ?", guild)).map(row => [row.qkey, row.at]));
   return shuffle(all.filter(question => !benched.has(question.key))).sort((a, b) => (seen.get(a.key) ?? 0) - (seen.get(b.key) ?? 0));
 }
 
 /** How many of a pool's questions this server hasn't seen yet. */
 export async function unseenCount(ctx: Ctx, guild: string, pool: Pool): Promise<number> {
-  const seen = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_seen where guild_id = ?", guild)).map(row => row.qkey));
-  return (await candidates(ctx, guild, pool)).filter(question => !seen.has(question.key)).length;
+  const seen = await seenAt(ctx, guild);
+  return (await candidates(ctx, guild, pool, seen)).filter(question => !seen.has(question.key)).length;
 }
 
 /**
- * A round's questions: `count` of them, unseen first, a typed round without true/false or choice-only ones. The
+ * A round's questions: `count` of them, unseen first. `typed`: a typed round, without true/false or choice-only ones.
+ * `noTyped`: a round that can't take typed answers (no Message Content), without typed-only ones. The
  * difficulty setting: "mixed" is 40% easy, 40% medium, 20% hard, in that order; else all of one, others filling in.
  * Mixed takes at most 2 a category in 10. `repeats`: the pool ran out, so some were seen before (`unseenOnly`: then
  * fewer come, as the AI cache does, which writes fresh ones instead).
  */
-export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: number, difficulty: string, typed: boolean, unseenOnly = false): Promise<{ questions: Question[]; repeats: boolean }> {
-  const seen = new Set((await ctx.sql.query<{ qkey: string }>("select qkey from trivia_seen where guild_id = ?", guild)).map(row => row.qkey));
-  const all = (await candidates(ctx, guild, pool)).filter(question => (!typed || question.kind === "any" || question.kind === "typed") && !(unseenOnly && seen.has(question.key)));
+export async function pickQuestions(ctx: Ctx, guild: string, pool: Pool, count: number, difficulty: string, how: { typed?: boolean; noTyped?: boolean; unseenOnly?: boolean } = {}): Promise<{ questions: Question[]; repeats: boolean }> {
+  const seen = await seenAt(ctx, guild);
+  const all = (await candidates(ctx, guild, pool, seen)).filter(question =>
+    (!how.typed || question.kind === "any" || question.kind === "typed") && !(how.noTyped && question.kind === "typed") && !(how.unseenOnly && seen.has(question.key)));
   const want: Difficulty[] = difficulty === "mixed"
     ? [...Array(Math.round(count * 0.4)).fill("e"), ...Array(Math.round(count * 0.4)).fill("m"), ...Array(count - 2 * Math.round(count * 0.4)).fill("h")]
     : Array(count).fill(difficulty[0] as Difficulty);

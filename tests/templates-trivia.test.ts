@@ -184,7 +184,7 @@ test("rounds: quiet rounds stop, one a channel and three a server, stop, no repe
     assert.equal(reply(await rig.command("trivia play", {}, { channel: "200000000000000004" })), "Three rounds are already on in this server. Join one, or wait for one to end.");
 
     // 18: Cy can't stop Bo's round; Bo can; the owner (Ada) can stop Cy's.
-    assert.equal(reply(await rig.command("trivia stop", {}, { user: cy })), "Only Bo or the server's owner can stop this round. It ends after question 10, or by itself when nobody answers.");
+    assert.equal(reply(await rig.command("trivia stop", {}, { user: cy })), "Only Bo, staff or the server's owner can stop this round. It ends after question 10, or by itself when nobody answers.");
     const stopped = await rig.command("trivia stop", {}, { user: bo });
     assert.match(reply(stopped), /^## Round stopped\nBo stopped the round after question 1\. Points so far are kept\./);
     assert.ok(components(lastMessage(stopped)).some(component => String(component.customId).startsWith("trivia:again:")));

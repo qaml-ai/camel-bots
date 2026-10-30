@@ -3,7 +3,7 @@
 // Points go out on the bus as `trivia:points` (economy turns them into coins). README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
 import { channelMention, defineModule, localDate, privately, timestamp } from "../core/index.ts";
-import { AI_CACHE_MAX, STUCK_MS, TRIVIA_CHAMPION } from "./config.ts";
+import { AI_CACHE_MAX, STUCK_MS, SWEEP_KEEPS, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { boardCard, statsCard, type Which } from "./boards.ts";
 import { answerDaily, armDaily, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
@@ -23,18 +23,18 @@ const COMMANDS: Command[] = [
     options: [
       { name: "category", description: "A category (Mixed if empty)", type: "string", choices: CATEGORY_CHOICES },
       { name: "topic", description: "Or any topic, written by AI", type: "string" },
-      { name: "questions", description: "How many (3 to 20)", type: "integer" },
-      { name: "mode", description: "Buttons or typed answers", type: "string", choices: [{ name: "Buttons", value: "buttons" }, { name: "Typed", value: "typed" }] },
+      { name: "questions", description: `How many (${SETTINGS.questions.min} to ${SETTINGS.questions.max})`, type: "integer" },
+      { name: "mode", description: "Buttons or typed", type: "string", choices: [{ name: "Buttons", value: "buttons" }, { name: "Typed", value: "typed" }] },
     ],
   },
-  { name: "stop", group: "trivia", description: "Stop the round in this channel" },
+  { name: "stop", group: "trivia", description: "Stop the round here" },
   { name: "scores", group: "trivia", description: "The trivia leaderboard" },
-  { name: "questions", group: "trivia", description: "Add, import or remove this server's questions", requires: ["manageServer"], ephemeral: true },
+  { name: "questions", group: "trivia", description: "Add, import or remove questions", requires: ["manageServer"], ephemeral: true },
   {
     name: "points", group: "trivia", description: "Give, take or reset trivia points", requires: ["manageServer"], ephemeral: true,
     options: [
       { name: "action", description: "What to do", type: "string", required: true, choices: [{ name: "Give", value: "give" }, { name: "Take", value: "take" }, { name: "Reset", value: "reset" }] },
-      { name: "member", description: "Who (empty with Reset resets everyone)", type: "user" },
+      { name: "member", description: "Who (empty with Reset: everyone)", type: "user" },
       { name: "amount", description: "How many points", type: "integer" },
     ],
   },
@@ -79,7 +79,7 @@ export default defineModule({
     if (!event.guild || event.message.fromBot || event.message.forOtherBot) return;
     const live = await typedQuestion(ctx, event.guild, event.channel);
     if (!live) return;
-    const blank = !event.message.content && !event.message.attachments?.length && !event.message.embeds?.length;
+    const blank = !event.message.content && !event.message.attachments?.length && !event.message.embeds?.length && !event.message.stickers?.length;
     return typedMessage(ctx, core, live, { ...event.message, blank }, event.user, event.at);
   },
 
@@ -181,8 +181,12 @@ export default defineModule({
 
   // Hourly: end rounds the bot left stuck, delete leftover guesses (people's messages), and old rows.
   async sweep(sweep, ctx, core) {
-    const stuck = await ctx.sql.query("select * from trivia_rounds where state <> 'done' and due_at < ? limit 20", sweep.at - STUCK_MS);
-    for (const round of stuck) await postEnd(ctx, core, round as never, "away");
+    const stuck = await ctx.sql.query("select * from trivia_rounds where state <> 'done' and due_at < ? order by due_at limit 20", sweep.at - STUCK_MS);
+    // Each ending costs an end card and a points event a scorer: with calls running short, the rest wait for the next hour.
+    for (const round of stuck) {
+      if (core.callsLeft() < SWEEP_KEEPS) break;
+      await postEnd(ctx, core, round as never, "away");
+    }
     await ctx.sql.exec("delete from trivia_guesses where at < ?", sweep.at - 3_600_000);
     if (!sweep.daily) return;
     const day = 86_400_000;
@@ -197,5 +201,9 @@ export default defineModule({
     await ctx.sql.exec("delete from trivia_weeks where period < ?", old.week);
     // The bot-wide AI cache keeps its 3,000 most recently used questions.
     await ctx.sql.exec("delete from trivia_questions where guild_id = '' and id not in (select id from trivia_questions where guild_id = '' order by used_at desc limit ?)", AI_CACHE_MAX);
+    // What a server has seen or benched of questions that are gone (evicted from the cache, removed by staff) goes too.
+    await ctx.sql.exec("delete from trivia_seen where qkey like 'a:%' and cast(substr(qkey, 3) as integer) not in (select id from trivia_questions where guild_id = '')");
+    await ctx.sql.exec("delete from trivia_benched where qkey like 'a:%' and cast(substr(qkey, 3) as integer) not in (select id from trivia_questions where guild_id = '')");
+    await ctx.sql.exec("delete from trivia_seen where qkey like 'q:%' and not exists (select 1 from trivia_questions q where q.guild_id = trivia_seen.guild_id and q.source = 'own' and 'q:' || q.id = trivia_seen.qkey)");
   },
 });

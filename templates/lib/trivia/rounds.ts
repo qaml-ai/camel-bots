@@ -5,7 +5,7 @@
 import type { Ctx, LayoutMessage } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
 import {
-  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_NEEDS_MS, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
+  AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_NEEDS_MS, BLANKS_TO_WARN, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
   GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, POST_AGAIN_MS, POST_TRIES, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
 } from "./config.ts";
 import { COPY } from "./copy.ts";
@@ -14,6 +14,7 @@ import { aiTrouble, judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
 import { codeMatches, looksLikeAnswer, namesWrongOption, normalize } from "./judge.ts";
 import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, type Asked, type Difficulty, type Pool, type Question } from "./questions.ts";
 import type { TriviaCore } from "./settings.ts";
+import { SETTINGS } from "./settings.ts";
 import { addPoints, addUsage, usageToday } from "./store.ts";
 import { categoryFor, categoryName } from "./bank.ts";
 
@@ -28,8 +29,8 @@ export interface Round {
 interface RoundQuestion { n: number; qkey: string; snap: string; asked_at: number; closes_at: number; time_ms: number; revealed: number; message_id: string }
 /** What a round's timers carry: the round and question they were set for. */
 export interface Step { round: string; n?: number; again?: number }
-/** Who starts a round, where, and when (a command, or Play again). */
-export interface Starter { guild: string | null; channel: string; user: { id: string; name: string }; at: number }
+/** Who starts a round, where, and when (a command, or Play again). `post`: there is no event to answer (a timer starts it), so it posts. */
+export interface Starter { guild: string | null; channel: string; user: { id: string; name: string }; at: number; post?: boolean }
 /** `trivia play`'s choices. */
 export interface PlayOptions { category?: string; topic?: string; questions?: number; mode?: string }
 
@@ -98,7 +99,7 @@ function choose(options: PlayOptions): { pool: "bank" | "own" | "ai"; category: 
 
 /** `trivia play` (and Play again): the checks, in order, each a private reply; else a new round and its lobby, publicly. */
 export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, options: PlayOptions): Promise<void> {
-  const say = (text: string) => ctx.reply(privately(text));
+  const say = async (text: string) => { if (who.post) core.log(text); else await ctx.reply(privately(text)); };
   const guild = who.guild;
   if (!guild) return void (await say(COPY.inServers));
   const settings = await core.settings(guild);
@@ -132,7 +133,8 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   }
   const blankMessages = (await ctx.kv.get<boolean>(`trivia:blank:${guild}`)) === true;
   const mode = blankMessages ? "buttons" : options.mode === "typed" || options.mode === "buttons" ? options.mode : settings.answerMode;
-  const want = Math.min(20, Math.max(3, Math.round(options.questions ?? settings.questions)));
+  const { min, max } = SETTINGS.questions;
+  const want = Math.min(max, Math.max(min, Math.round(options.questions ?? settings.questions)));
   const round: Round = {
     guild_id: guild, channel_id: who.channel, round_id: randomId(), started_by: who.user.id, starter_name: who.user.name, mode, source: choice.pool,
     category: choice.category, topic: choice.topic, difficulty: settings.difficulty, want, total: want, n: 0, state: choice.pool === "ai" ? "writing" : "lobby",
@@ -141,8 +143,8 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   };
   if (choice.pool !== "ai") {
     const pool: Pool = choice.pool === "own" ? { from: "own" } : { from: "bank", category: choice.category };
-    const { questions, repeats } = await pickQuestions(ctx, guild, pool, want, settings.difficulty, mode === "typed");
-    if (!questions.length) return void (await say(COPY.noOwn(core.command("questions"))));
+    const { questions, repeats } = await pickQuestions(ctx, guild, pool, want, settings.difficulty, { typed: mode === "typed", noTyped: blankMessages });
+    if (!questions.length) return void (await say(choice.pool === "own" && blankMessages ? COPY.noOwnButtons : COPY.noOwn(core.command("questions"))));
     round.total = questions.length;
     if (repeats) round.note = COPY.repeats(categoryName(choice.category));
     await clearChannel(ctx, guild, who.channel);
@@ -154,8 +156,15 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   await saveRound(ctx, round);
   if (choice.pool === "ai") await core.timers.set({ guild, kind: "gen", key: who.channel, when: 1_000, data: { round: round.round_id } });
   else await core.timers.set({ guild, kind: "ask", key: who.channel, when: new Date(round.due_at), data: { round: round.round_id } });
-  const lobby = await ctx.reply(lobbyCard(round, namesOf(core)));
-  if (lobby.id) await setRound(ctx, round, { lobby_id: lobby.id });
+  // A timer's round has no event to answer: the lobby is posted in the channel.
+  let lobbyId: string | null;
+  if (who.post) {
+    const posted = await core.post({ guild, channel: who.channel, purpose: "trivia-round" }, lobbyCard(round, namesOf(core)));
+    lobbyId = posted.ok ? posted.id : null;
+  } else {
+    lobbyId = (await ctx.reply(lobbyCard(round, namesOf(core)))).id;
+  }
+  if (lobbyId) await setRound(ctx, round, { lobby_id: lobbyId });
 }
 
 /** A channel's last round's questions, answers and guesses, gone before a new round there. */
@@ -194,7 +203,7 @@ export async function writeForRound(ctx: Ctx, core: TriviaCore, guild: string, c
   const typed = round.mode === "typed";
   const pool: Pool = { from: "ai", topic: round.topic, language: settings.language };
   const have = await questionCount(ctx, round);
-  const cached = (await pickQuestions(ctx, guild, pool, round.want - have, round.difficulty, typed, true)).questions;
+  const cached = (await pickQuestions(ctx, guild, pool, round.want - have, round.difficulty, { typed, unseenOnly: true })).questions;
   await addToRound(ctx, round, cached, now);
   if (cached.length) {
     await ctx.sql.exec("update trivia_questions set used_at = ? where guild_id = '' and id in (select value from json_each(?))", now, JSON.stringify(cached.map(question => Number(question.key.slice(2)))));
@@ -241,7 +250,7 @@ function batchMix(difficulty: string): Record<Difficulty, number> {
 /** The AI couldn't write enough: Mixed bank questions, and the lobby says so. */
 async function fallBack(ctx: Ctx, core: TriviaCore, round: Round, now: number): Promise<void> {
   await clearChannel(ctx, round.guild_id, round.channel_id);
-  const { questions } = await pickQuestions(ctx, round.guild_id, { from: "bank", category: "mixed" }, round.want, round.difficulty, round.mode === "typed");
+  const { questions } = await pickQuestions(ctx, round.guild_id, { from: "bank", category: "mixed" }, round.want, round.difficulty, { typed: round.mode === "typed" });
   await addToRound(ctx, round, questions, now);
   await setRound(ctx, round, { source: "bank", total: questions.length, state: "lobby", due_at: now + 1_000, note: COPY.aiFailed(escapeMarkdown(round.topic)) });
   await core.timers.set({ guild: round.guild_id, kind: "ask", key: round.channel_id, when: 1_000, data: { round: round.round_id } });
@@ -379,12 +388,14 @@ export async function typedMessage(ctx: Ctx, core: TriviaCore, live: Round & { s
   if (message.replyTo && !toCard) return;
   if (message.blank) {
     await setRound(ctx, live, { blanks: live.blanks + 1 });
-    if (live.blanks === 3) {
+    if (live.blanks === BLANKS_TO_WARN) {
       await core.problem(live.guild_id, "message-content", COPY.noContent);
       await ctx.kv.set(`trivia:blank:${live.guild_id}`, true);
     }
     return;
   }
+  // The bot reads text here: the blank run starts over.
+  if (live.blanks) await setRound(ctx, live, { blanks: 0 });
   await submitGuess(ctx, core, live, { id: message.id, user: user.id, name: user.name, text: message.content, at });
   return toCard ? STOP : undefined;
 }

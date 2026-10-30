@@ -45,10 +45,10 @@ async function pickDaily(ctx: Ctx, guild: string, settings: TriviaSettings): Pro
   const difficulty = settings.difficulty !== "mixed" ? settings.difficulty : roll < 0.4 ? "easy" : roll < 0.8 ? "medium" : "hard";
   const pools: Pool[] = settings.dailySource === "own" ? [{ from: "own" }] : settings.dailySource === "topic" && settings.dailyTopic ? [{ from: "ai", topic: settings.dailyTopic, language: settings.language }] : [];
   for (const pool of pools) {
-    const [question] = (await pickQuestions(ctx, guild, pool, 1, difficulty, false, true)).questions;
+    const [question] = (await pickQuestions(ctx, guild, pool, 1, difficulty, { unseenOnly: true })).questions;
     if (question) return question;
   }
-  return (await pickQuestions(ctx, guild, { from: "bank", category: "mixed" }, 1, difficulty, false)).questions[0] ?? null;
+  return (await pickQuestions(ctx, guild, { from: "bank", category: "mixed" }, 1, difficulty)).questions[0] ?? null;
 }
 
 /** The `daily` timer: close yesterday's question, post today's (with the Notify me list's mentions). */
@@ -170,7 +170,7 @@ export async function toggleNotify(ctx: Ctx, guild: string, user: { id: string; 
     return COPY.notifyOff;
   }
   const [count] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_scores where guild_id = ? and notify = 1", guild);
-  if ((count?.count ?? 0) >= NOTIFY_MAX) return COPY.notifyFull;
+  if ((count?.count ?? 0) >= NOTIFY_MAX) return COPY.notifyFull(NOTIFY_MAX);
   await ctx.sql.exec("insert into trivia_scores (guild_id, user_id, name, notify) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set notify = 1", guild, user.id, user.name);
   return COPY.notifyOn;
 }

@@ -19,10 +19,12 @@ const categoryTitle = (round: Round) =>
 
 export function lobbyCard(round: Round, names: Names): LayoutMessage {
   const describe = round.mode === "typed" ? COPY.lobbyTyped : COPY.lobbyButtons;
+  // The server's own questions have no difficulty to speak of.
+  const level = round.category === "own" ? "" : round.difficulty;
   return card({
     title: categoryTitle(round),
     text: [
-      describe(round.total, round.difficulty),
+      describe(round.total, level),
       round.state === "writing" ? COPY.writing : COPY.firstComes(timestamp(round.due_at)),
       ...round.note.split("\n"),
       COPY.startedBy(escapeMarkdown(round.starter_name), names.stop),
@@ -74,7 +76,7 @@ export function endCard(round: Round, results: readonly Result[], asked: Readonl
   const top = results[0];
   const scored = results.filter(result => result.points > 0);
   const title = how === "done" ? (results.length >= 2 && top && top.points > 0 ? COPY.wins(escapeMarkdown(top.name)) : COPY.roundOverTitle) : COPY.roundStoppedTitle;
-  const intro = how === "stopped" ? COPY.stoppedBy(escapeMarkdown(by ?? ""), round.n) : how === "quiet" ? COPY.quiet(names.play) : how === "away" ? COPY.away
+  const intro = how === "stopped" ? (round.n === 0 ? COPY.stoppedFirst(escapeMarkdown(by ?? "")) : COPY.stoppedBy(escapeMarkdown(by ?? ""), round.n)) : how === "quiet" ? COPY.quiet(names.play) : how === "away" ? COPY.away
     : results.length === 1 && top ? COPY.soloScore(escapeMarkdown(top.name), top.points, top.correct, round.n) : "";
   const lines = results.length < 2 ? [] : scored.slice(0, 10).map((result, index) => COPY.placeLine(index + 1, escapeMarkdown(result.name), result.points, result.correct));
   const streaker = [...results].sort((a, b) => b.streak - a.streak)[0];
