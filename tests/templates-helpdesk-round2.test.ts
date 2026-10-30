@@ -498,14 +498,21 @@ export default defineModule({
   },
 });`;
 
-test("B3. a file imported again at the notes cap keeps the notes it made before, pairs the rest, and says the cap's words", { skip, timeout: 60_000 }, async () => {
+/** A bot with the help desk and the probe, `merge text:` run once so the server's state exists. */
+async function startMerge(): Promise<TemplateRig> {
   const { files, modules } = await assembleTemplate(["helpdesk"]);
   files["lib/probe/index.ts"] = MERGE_PROBE;
   files["bot.ts"] = botTs([...modules, "probe"]);
   const rig = await TemplateRig.start(files, pool);
+  ok(await rig.command("help"));
+  ok(await rig.command("faq notes"));
+  return rig;
+}
+const merged = async (rig: TemplateRig, file: string) => JSON.parse(text((await rig.command("merge", { text: file })).actions[0])).said as string;
+
+test("B3. a file imported again at the notes cap keeps the notes it made before, pairs the rest, and says the cap's words", { skip, timeout: 60_000 }, async () => {
+  const rig = await startMerge();
   try {
-    ok(await rig.command("help"));
-    ok(await rig.command("faq notes"));
     const section = (n: number, answer = `Answer number ${n}.`) => `## Topic ${n}\n${answer}`;
     const sections = Array.from({ length: 10 }, (_, i) => section(i + 1)).join("\n\n");
     ok(await rig.command("merge", { text: sections }));
@@ -585,5 +592,25 @@ test("S2. a channel @everyone can't see says everyone can get answers made from 
     CHANNELS.set(RULES, { overwrites: [{ role: IDS.roleA, allow: [], deny: ["view"] }, { role: IDS.guildA, allow: [], deny: ["send"] }] });
     const other = await rig.command("faq import-notes", { channel: RULES });
     assert.doesNotMatch(text(replies(other)[0]), /Only some people can see/);
+  } finally { rig.close(); }
+});
+
+// ---- S3: a file read again changes nothing it already holds.
+
+test("S3. a file imported again is unchanged: a title with extra spaces is the same note, and a long \"Also asked as\" is not an update", { skip, timeout: 60_000 }, async () => {
+  const rig = await startMerge();
+  try {
+    const long = Array.from({ length: 60 }, (_, i) => `word${i}`).join(", ");
+    const file = `## Opening   hours\nWe're open 9 to 5.\nAlso asked as: ${long}\n\n## Refunds\nAsk the staff.`;
+    assert.match(await merged(rig, file), /^Made \*\*2\*\* notes from/);
+    const held = () => rig.query<{ id: number; title: string; also: string; updated_at: number }>("select id, title, also, updated_at from helpdesk_notes order by id");
+    const before = held();
+    assert.deepEqual(before.map(row => row.title), ["Opening hours", "Refunds"]);
+    assert.ok(before[0]!.also.length <= 300 && before[0]!.also.length > 250, `the other ways are cut to 300 when saved: ${before[0]!.also.length}`);
+    assert.match(await merged(rig, file), /^Nothing changed\./);
+    assert.deepEqual(held(), before, "the same notes, none remade or saved again");
+    // Different spacing and case in the title still pair with the note, and a real change still updates it.
+    assert.match(await merged(rig, file.replace("## Opening   hours", "##  opening hours ").replace("9 to 5", "9 to 6")), /^Updated 1, added 0 and removed 0 notes/);
+    assert.deepEqual(held().map(row => row.id), before.map(row => row.id));
   } finally { rig.close(); }
 });

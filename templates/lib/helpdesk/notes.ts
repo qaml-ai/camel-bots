@@ -20,7 +20,8 @@ export interface NoteInput {
 /** How long a server's name is kept before it is read again. */
 const NAME_KEPT_MS = 86_400_000;
 
-const clean = (note: { title: string; body: string; also?: string }) =>
+/** A note's words as they are stored (an import compares these, not the text it read). */
+export const clean = (note: { title: string; body: string; also?: string }) =>
   ({ title: fitText(note.title.replace(/\s+/g, " ").trim(), 100), body: fitText(note.body.trim(), LIMITS.noteChars), also: fitText((note.also ?? "").trim(), 300) });
 
 /**

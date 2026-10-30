@@ -7,7 +7,7 @@ import { channelMention, escapeMarkdown, fillTemplate, fitText, isBusy, privatel
 import { COPY, IMPORT_FROM, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { allNotes, notesFromMessage, type Note } from "./store.ts";
-import { changeNote, ensureState, removeNotes, saveNote, tipFor } from "./notes.ts";
+import { changeNote, clean, ensureState, removeNotes, saveNote, tipFor } from "./notes.ts";
 import { named } from "./views.ts";
 
 export interface Piece { title: string; body: string; also: string }
@@ -199,7 +199,7 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
     hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", more ? COPY.importMore : ""].filter(Boolean).join("\n");
 }
 
-const sameTitle = (title: string) => title.trim().toLowerCase();
+const sameTitle = (title: string) => clean({ title, body: "" }).title.toLowerCase();
 
 /**
  * A file's notes against the server's: a note of the same title changes in place (an export, edited, then imported;
@@ -221,7 +221,9 @@ export async function mergeFile(ctx: Ctx, core: Pick<HelpdeskCore, "callsLeft" |
     const same = open.get(sameTitle(piece.title))?.shift();
     if (same) {
       paired.add(same.id);
-      if (same.body !== piece.body || same.also !== piece.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
+      // Compared as stored (an "Also asked as" over 300 characters is cut when saved), so a file read again changes nothing.
+      const stored = clean(piece);
+      if (same.body !== stored.body || same.also !== stored.also) { await changeNote(ctx, guild, same.id, piece, same.source === "import"); counts.u++; }
     } else if (!counts.full) {
       // At the cap a new piece is skipped, and the rest are still paired, so the notes this file made before stay.
       if ((await saveNote(ctx, guild, { ...piece, source: "file", file: fileName, author: by })) === null) counts.full = true;
