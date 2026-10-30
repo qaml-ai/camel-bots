@@ -384,7 +384,7 @@ test("21, 43, 44, 46: the rules panel: change what happens, change the words (a 
     for (let n = 1; n <= 5; n++) await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: `Rule ${n}`, meaning: `Rule number ${n}.` } });
     assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n, 5);
     const refused = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
-    assert.equal(replyText(refused), "This server has 12 AI rules, the most one check can ask. Turn one off or delete one first.");
+    assert.equal(replyText(refused), "This server has 12 AI rules on, the most one check can ask. Turn one off or delete one first.");
     const notStaff = await rig.click("moderation:rules:onoff:respect", { messageId: id, user: BO });
     assert.equal(replyText(notStaff), "Changing the rules needs Manage Server.");
   } finally { rig.close(); }

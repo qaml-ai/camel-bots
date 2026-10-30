@@ -4,8 +4,8 @@
 // writes the Strike steps setting). Changes need Manage Server, as the command does.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row, Select } from "camel-bots";
 import { card, COLORS, escapeMarkdown, fitText, privately, timestamp } from "../core/index.ts";
-import { MAX_AI_RULES, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
-import { RESPONSES, dateStamp, lengthWords, quoted } from "./copy.ts";
+import { MAX_AI_RULES, MINORS_DELETE_AT_ONCE, SENSITIVITY, TRIAL_MS, type Response, type Sensitivity } from "./config.ts";
+import { RESPONSES, RULE_FIXED, dateStamp, lengthWords, quoted } from "./copy.ts";
 import { actLine, deleteRow, gentleUntil, readServer, rowOf, rulesOf, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { runCheck, type Facts } from "./checks.ts";
 import { outcome, questionsFor } from "./ai.ts";
@@ -16,6 +16,14 @@ import type { ModCore, ModSettings } from "./settings.ts";
 const SENSE_WORDS: Readonly<Record<Sensitivity, string>> = { strict: "Strict", balanced: "Balanced", relaxed: "Relaxed" };
 const LENGTHS: ReadonlyArray<[string, number]> = [["5 minutes", 300_000], ["1 hour", 3_600_000], ["1 day", 86_400_000], ["1 week", 604_800_000], ["28 days", 28 * 86_400_000]];
 const id = (...parts: Array<string | number>) => `moderation:rules:${parts.join(":")}`;
+
+/** Rules whose response is fixed by what they are (respond.ts): Protect minors, and Check on people at risk. */
+const FIXED_RULES = ["minors", "selfharm"];
+const alwaysText = (rule: string) => (rule === "minors" ? (MINORS_DELETE_AT_ONCE ? RULE_FIXED.minors : RULE_FIXED.minorsHeld) : RULE_FIXED.selfharm);
+
+/** AI rules that count against the most one check can ask: those turned on. */
+const aiRulesOn = (server: Server) => server.rules.filter(rule => rule.kind === "ai" && rule.on).length;
+const tooMany = `This server has ${MAX_AI_RULES} AI rules on, the most one check can ask. Turn one off or delete one first.`;
 
 /** "Delete it and time them out (1 hour)". */
 const responseText = (rule: Pick<Rule, "response" | "timeoutFor">) => `${RESPONSES[rule.response]}${rule.response === "timeout" ? ` (${lengthWords(rule.timeoutFor)})` : ""}`;
@@ -70,7 +78,7 @@ async function rulePage(ctx: Ctx, server: Server, rule: Rule, notice?: string): 
     ...LENGTHS.map(([label, ms]) => ({ label: `Delete it and time them out (${label})`, value: `timeout:${ms}` })),
   ] };
   const rows: Row[] = [
-    { type: "row", components: [what] },
+    ...(FIXED_RULES.includes(rule.id) ? [] : [{ type: "row" as const, components: [what] }]),
     { type: "row", components: [button(id("onoff", rule.id), rule.on ? "Turn off" : "Turn on"), button(id("test"), "Test a message", "secondary", "moderation-test"), ...(ai ? [button(id("words", rule.id), "Change the words", "secondary", "moderation-rule")] : []), button(id("back"), "Back")] },
   ];
   if (ai) rows.push({ type: "row", components: [{ type: "select", customId: id("sens", rule.id), placeholder: `How sure the AI must be: ${SENSE_WORDS[rule.sensitivity]}`, options: (Object.keys(SENSITIVITY) as Sensitivity[]).map(value => ({ label: SENSE_WORDS[value], value, description: `Acts from ${Math.round(SENSITIVITY[value].act * 100)}% sure, asks from ${Math.round(SENSITIVITY[value].ask * 100)}%.` })) }] });
@@ -90,6 +98,7 @@ async function rulePage(ctx: Ctx, server: Server, rule: Rule, notice?: string): 
     text: [
       ...(notice ? [notice] : []),
       rule.meaning,
+      ...(FIXED_RULES.includes(rule.id) ? [alwaysText(rule.id)] : []),
       `-# ${ai ? `Checked by the AI · ${SENSE_WORDS[rule.sensitivity]} · removes from ${removes}% sure` : "A built-in check"}${counts?.n ? ` · ${counts.n} this week${counts.undone ? `, ${counts.undone} undone` : ""}` : ""}`,
       ...(ai && (rule.nudge || learned.length) ? [`It now removes from ${removes}% sure (${SENSE_WORDS[rule.sensitivity]} starts at ${base}%).${learned.length ? `\n${learned.join("\n")}` : ""}`] : []),
       ...(rule.trialUntil > Date.now() ? ["For the next 24 hours this rule asks staff before acting."] : []),
@@ -133,10 +142,15 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   }
   if (!rule) return void (await show(await rulesPanel(ctx, server, "That rule is gone.")));
   let notice = "Saved.";
+  const fixed = FIXED_RULES.includes(rule.id);
   if (what === "resp") {
     const [response, ms] = (value[0] ?? "").split(":");
-    await saveRule(ctx, server, rule.id, { response: response as Response, ...(ms ? { timeoutFor: Number(ms) } : {}) });
-  } else if (what === "onoff") await saveRule(ctx, server, rule.id, { on: !rule.on });
+    if (fixed) notice = alwaysText(rule.id);
+    else await saveRule(ctx, server, rule.id, { response: response as Response, ...(ms ? { timeoutFor: Number(ms) } : {}) });
+  } else if (what === "onoff") {
+    if (!rule.on && rule.kind === "ai" && aiRulesOn(server) >= MAX_AI_RULES) notice = tooMany;
+    else await saveRule(ctx, server, rule.id, { on: !rule.on });
+  }
   else if (what === "sens") await saveRule(ctx, server, rule.id, { sensitivity: (value[0] ?? "balanced") as Sensitivity });
   else if (what === "skiproles") await saveRule(ctx, server, rule.id, { skipRoles: value.slice(0, 10) });
   else if (what === "skipch") await saveRule(ctx, server, rule.id, { skipChannels: value.slice(0, 10) });
@@ -146,7 +160,7 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   else if (what === "forgetone") await saveRule(ctx, server, rule.id, { examples: rule.examples.filter((_, index) => String(index) !== value[0]) });
   else if (what === "words") {
     const name = (event.fields?.name ?? "").trim(), meaning = (event.fields?.meaning ?? "").trim();
-    const response = event.selected?.response?.[0] as Response | undefined;
+    const response = fixed ? undefined : event.selected?.response?.[0] as Response | undefined;
     await saveRule(ctx, server, rule.id, { ...(name ? { name: fitText(name, 40) } : {}), ...(meaning ? { meaning: fitText(meaning, 300) } : {}), ...(response ? { response } : {}), ...(name || meaning ? { reworded: true, trialUntil: Date.now() + TRIAL_MS } : {}) });
     if (name || meaning) notice = "Saved. For the next 24 hours this rule asks staff before acting.";
   } else if (what === "del" && rule.own) {
@@ -173,7 +187,7 @@ function stepsWith(steps: readonly Step[], at: number, choice: string): string {
 async function addRule(event: InteractionEvent, ctx: Ctx, server: Server, show: (message: LayoutMessage) => Promise<unknown>): Promise<void> {
   const name = (event.fields?.name ?? "").trim(), meaning = (event.fields?.meaning ?? "").trim();
   if (!name || !meaning) return void (await ctx.reply(privately("A new rule needs a name and what it means.")));
-  if (server.rules.filter(rule => rule.kind === "ai").length >= MAX_AI_RULES) return void (await ctx.reply(privately(`This server has ${MAX_AI_RULES} AI rules, the most one check can ask. Turn one off or delete one first.`)));
+  if (aiRulesOn(server) >= MAX_AI_RULES) return void (await ctx.reply(privately(tooMany)));
   const n = Math.max(0, ...server.rules.filter(rule => rule.own).map(rule => Number(rule.id.slice(7)) || 0)) + 1;
   const response = (event.selected?.response?.[0] as Response | undefined) ?? "strike";
   await saveRule(ctx, server, `custom-${n}`, { name: fitText(name, 40), meaning: fitText(meaning, 300), response, trialUntil: Date.now() + TRIAL_MS, n });
@@ -202,7 +216,8 @@ export async function testMessage(ctx: Ctx, server: Server, settings: ModSetting
   lines.push(code ? `**${escapeMarkdown(code.name)}** caught it.` : "No built-in check matched.");
   const hit = code ?? verdict?.rule;
   const act = code || verdict?.act;
-  const result = !hit ? "Nothing would happen." : !act || hit.response === "watch" ? "This would stay up, and staff would be asked."
+  const result = !hit ? "Nothing would happen." : hit.id === "selfharm" ? RULE_FIXED.testSelfharm : hit.id === "minors" ? (MINORS_DELETE_AT_ONCE ? RULE_FIXED.testMinors : RULE_FIXED.testMinorsHeld)
+    : !act || hit.response === "watch" ? "This would stay up, and staff would be asked."
     : hit.response === "strike2" ? "This would be removed, with 2 strikes." : hit.response === "strike" ? "This would be removed, with a strike."
       : hit.response === "timeout" ? `This would be removed, and they'd be timed out for ${lengthWords(hit.timeoutFor)}.` : "This would be removed.";
   lines.push(`**${result}**`, "-# Tests aren't kept and don't count against anyone.");
@@ -224,7 +239,7 @@ async function importRules(event: InteractionEvent, ctx: Ctx, core: ModCore, ser
     const found = rowOf<{ rules: Array<{ name: string; meaning: string }> } | null>(server.rows, "import", null);
     let added = 0;
     for (const rule of found?.rules ?? []) {
-      if (server.rules.filter(one => one.kind === "ai").length >= MAX_AI_RULES) break;
+      if (aiRulesOn(server) >= MAX_AI_RULES) break;
       const n = Math.max(0, ...server.rules.filter(one => one.own).map(one => Number(one.id.slice(7)) || 0)) + 1;
       await saveRule(ctx, server, `custom-${n}`, { name: rule.name, meaning: rule.meaning, response: "strike", trialUntil: Date.now() + TRIAL_MS, n });
       added++;

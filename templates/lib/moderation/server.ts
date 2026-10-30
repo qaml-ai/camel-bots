@@ -68,11 +68,10 @@ function ruleFrom(base: RuleBase, row: RuleRow, own: boolean): Rule {
     nudge: 0, examples: [], trialUntil: 0, instructions: base.instructions ?? "", criteria: base.criteria ?? {}, skipNsfw: base.skipNsfw ?? false, own,
   };
   Object.assign(rule, row);
-  // The server's own words make its own question (a reworded built-in rule too).
-  if (own || row.reworded) {
-    rule.instructions = `${OWN_RULE.instructions} ${rule.name}. ${rule.meaning}`;
-    rule.criteria = { false: OWN_RULE.notLike };
-  }
+  // The server's own words make its own question. A reworded built-in rule asks with those words but keeps the built-in
+  // rule's criteria (what counts and what doesn't, which took work to get right); a rule of its own has only the generic one.
+  if (own || row.reworded) rule.instructions = `${OWN_RULE.instructions} ${rule.name}. ${rule.meaning}`;
+  if (own) rule.criteria = { false: OWN_RULE.notLike };
   return rule;
 }
 

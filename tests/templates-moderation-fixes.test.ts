@@ -480,6 +480,56 @@ test("S4: when the bot's AI budget is used, every server it is in gets the pause
   } finally { rig.close(); }
 });
 
+// ── Should fix: the rules ──
+
+test("S5: rewording a built-in rule asks with the new words but keeps the built-in rule's criteria", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const asked = decideWith(rig, {});
+    await message(rig, "anyone up for ranked tonight", { user: CY });
+    const base = asked[0]!.questions.respect as { instructions: string; criteria: { false?: string } };
+    assert.ok(base.criteria.false && base.criteria.false.length > 20, "the built-in rule has criteria");
+    setRow(rig, IDS.guildA, "rule:respect", { reworded: true, name: "Be kind", meaning: "No being mean to each other." });
+    asked.length = 0;
+    await message(rig, "what a lovely day it is today", { user: BO });
+    const reworded = asked[0]!.questions.respect as { instructions: string; criteria: { false?: string } };
+    assert.match(reworded.instructions, /Be kind\. No being mean to each other\./);
+    assert.equal(reworded.criteria.false, base.criteria.false, "the criteria stay");
+  } finally { rig.close(); }
+});
+
+test("S5: Protect minors and Check on people at risk don't offer what happens (it is fixed), and a crafted choice is refused; AI rules count when on", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const panel = await rig.command("mod rules");
+    const id = rig.lastMessageId(panel);
+    for (const [rule, text] of [["minors", /always does the same\. It removes the message, times them out for 1 day and alerts staff\./], ["selfharm", /never removes a message or punishes anyone\./]] as const) {
+      const page = await rig.click("moderation:rules:pick", { messageId: id, values: [rule] });
+      const shown = JSON.stringify(calls(page, "edit")[0]!.args);
+      assert.match(shown, text);
+      assert.doesNotMatch(shown, new RegExp(`moderation:rules:resp:${rule}`));
+      const crafted = await rig.click(`moderation:rules:resp:${rule}`, { messageId: id, values: ["delete"] });
+      assert.equal(rowValue(rig, IDS.guildA, `rule:${rule}`), undefined, "nothing was saved");
+      assert.match(JSON.stringify(calls(crafted, "edit")[0]!.args), text);
+    }
+    const tested = await rig.click("moderation:rules:test", { modal: "moderation-test", fields: { text: "something about a kid" } });
+    decideWith(rig, { minors: 0.97 });
+    const again = await rig.click("moderation:rules:test", { modal: "moderation-test", fields: { text: "something about a kid" } });
+    ok(tested);
+    assert.match(replyText(again), /\*\*This would be removed, they'd be timed out for 1 day and staff would be alerted\.\*\*/);
+
+    // Seven AI rules ship on; turning some off leaves room for more than 12 rules in all.
+    for (const rule of ["hate", "sexual"]) await rig.click(`moderation:rules:onoff:${rule}`, { messageId: id });
+    for (let n = 1; n <= 7; n++) await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: `Rule ${n}`, meaning: `Rule number ${n}.` } });
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from moderation_server where key like 'rule:custom-%'")[0]!.n, 7, "12 on: 5 built-in and 7 of its own");
+    const full = await rig.click("moderation:rules:add", { messageId: id, modal: "moderation-rule", fields: { name: "Too many", meaning: "One more." } });
+    assert.match(replyText(full), /^This server has 12 AI rules on/);
+    const on = await rig.click("moderation:rules:onoff:hate", { messageId: id });
+    assert.match(JSON.stringify(calls(on, "edit")[0]!.args), /12 AI rules on/);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:hate").on, false, "it stays off");
+  } finally { rig.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 

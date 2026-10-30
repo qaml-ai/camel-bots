@@ -163,6 +163,16 @@ export const CARD = {
 export const RESPONSES: Readonly<Record<string, string>> = {
   watch: "Leave it and ask staff", delete: "Delete it", strike: "Delete it and give a strike", strike2: "Delete it and give 2 strikes", timeout: "Delete it and time them out",
 };
+/** What the rules that always do the same say on their page, in place of the choice of what happens. */
+export const RULE_FIXED = {
+  minors: "This rule always does the same. It removes the message, times them out for 1 day and alerts staff.",
+  minorsHeld: "This rule always does the same. It times them out for 1 day and alerts staff. The message stays up for 10 minutes so staff can report it, then it's deleted.",
+  selfharm: "This rule never removes a message or punishes anyone. It alerts staff, and the message stays up.",
+  testMinors: "This would be removed, they'd be timed out for 1 day and staff would be alerted.",
+  testMinorsHeld: "This would stay up for 10 minutes. They'd be timed out for 1 day and staff would be alerted.",
+  testSelfharm: "This would stay up, and staff would be alerted.",
+};
+
 /** "deletes it and gives a strike" (an Unsure card's Remove it). */
 export const RESPONSE_DOES: Readonly<Record<string, string>> = {
   watch: "deletes it", delete: "deletes it", strike: "deletes it and gives a strike", strike2: "deletes it and gives 2 strikes", timeout: "deletes it and times them out",
