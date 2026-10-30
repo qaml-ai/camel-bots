@@ -1,4 +1,4 @@
-// Round 3 of the character module (docs/templates/work/findings.md, "character: round 3"): a helpline that Discord or camel
+// The character module, after its third review: a helpline that Discord or camel
 // said to wait on is sent again and not logged as sent, the words that stand in for the crisis check when the AI budget is
 // out, and the smaller fixes. Helpers are copied from tests/templates-character-round2.test.ts.
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
-// ---- Blocker 2: the words. The critic's lists (docs/templates/work/critic/character-r3/crisis-words.test.ts).
+// ---- Blocker 2: the words. The reviewer's lists of everyday and crisis phrases.
 
 /** Plain, common phrasings a fallback must catch (not the ambiguous ones like "i can't do this anymore"). */
 const MUST_MATCH = [

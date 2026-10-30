@@ -152,7 +152,7 @@ test("with moderation: the bot's own deletes aren't logged; an edit is checked a
   } finally { rig.close(); }
 });
 
-// ── The critic's round 1 (docs/templates/work/findings.md, "moderation + logs"): B8, the flush ──
+// ── From the first review: B8, the flush ──
 
 /** Ten long edits are buffered, as in a busy channel. */
 async function longEdits(rig: TemplateRig, count = 10): Promise<void> {

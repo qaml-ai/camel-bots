@@ -1,4 +1,4 @@
-// Trivia, after the critic's round 1 (docs/templates/work/findings.md, "games"): the typed-answer matcher against the
+// Trivia, after its first review: the typed-answer matcher against the
 // bank's own wrong options, and the bank's edits. The busy AI is in -busy, the busy posts in -posts, AI rounds in -ai,
 // the smaller fixes in -fixes; their helpers are in tests/templates-games-rig.ts.
 import { test } from "node:test";

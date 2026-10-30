@@ -1,7 +1,7 @@
-// The help desk's follow-up after a crisis (docs/templates/work/findings.md, "helpdesk: throttle review", item 1): an
+// The help desk's follow-up after a crisis: an
 // AI-only danger follow-up inside the 10 minutes reaches the staff even when it is a reply, when a friend has replied to
 // the first message (the step-back), when it is short, or when the person is past their day's answers. The first two
-// tests are the critic's probe (critic/helpdesk-throttle/followup-gated.test.ts). Bo writes, Cy is a friend.
+// tests are the reviewer's probe. Bo writes, Cy is a friend.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

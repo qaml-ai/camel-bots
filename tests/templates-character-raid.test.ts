@@ -1,4 +1,4 @@
-// The character's focused check (docs/templates/work/findings.md, "character: focused check"): a person who says they
+// The character's crisis check under load: a person who says they
 // want to die gets a helpline even in a raid with hundreds of messages queued. Blocker 1 (a message that waits behind a
 // running turn), blocker 2 (the waiting rows' size against the 1 MiB result), S3 (no rest line for someone just helped),
 // the words that stand in for the AI, and the crisis timer in a backlog. Helpers are copied from

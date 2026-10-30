@@ -1,5 +1,5 @@
-// The tickets template, critic round 1: one test for each finding it fixed (docs/templates/work/findings.md, "tickets:
-// round 1"), run through the real runtime like tests/templates-tickets.test.ts. Its helpers are a smaller copy of that
+// The tickets template, after its first review: one test for each finding it fixed,
+// run through the real runtime like tests/templates-tickets.test.ts. Its helpers are a smaller copy of that
 // file's. The rig's test server has no channels of its own, so getChannel and fetchMember are given what a scenario needs.
 import { test } from "node:test";
 import assert from "node:assert/strict";

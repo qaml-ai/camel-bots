@@ -1,5 +1,5 @@
-// The tickets template, the ship review's last fixes (docs/templates/work/findings.md, "tickets: ship review"), one test
-// each, run through the real runtime like the other tickets test files. SF1: a transcript over an event's 32 files waits
+// The tickets template, the last fixes before it shipped, one test each, run through the real runtime like the other
+// tickets test files. SF1: a transcript over an event's 32 files waits
 // for the next event, never dropped. SF2: the staff channel's access problem and Move's are two. SF3: a rate-limited
 // rename keeps the old name and the Move goes on. Then the small ones. The helpers are a smaller copy of round 2's.
 import { test } from "node:test";

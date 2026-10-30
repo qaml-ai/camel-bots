@@ -1,4 +1,4 @@
-// Counting, after the critic's round 1 (docs/templates/work/findings.md, "games"): a refused reaction or reply never
+// Counting, after its first review: a refused reaction or reply never
 // undoes the count, a number is judged once, no save is spent at 0, an edited last count is forgiven once, restore and
 // the look-back set the record's time, blank runs, counting by 2s, and the smaller fixes.
 import { test } from "node:test";

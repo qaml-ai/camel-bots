@@ -1,6 +1,6 @@
-// The moderation template after the critic's second round (docs/templates/work/findings.md, "moderation + logs: round 2"):
+// The moderation template after its second review:
 // one test per finding, each failing before its fix. Test names start with the finding's tag (B1 is blocker 1, S2 the
-// second should-fix, N the nice-to-haves); W-numbers are the critic's scenarios (critic/moderation-r2). The rig is the
+// second should-fix, N the nice-to-haves); W-numbers are the reviewer's scenarios. The rig is the
 // acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";

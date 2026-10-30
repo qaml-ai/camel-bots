@@ -1,4 +1,4 @@
-// Dice, after the critic's round 1 (docs/templates/work/findings.md, "games"): what a pick says back can't ping
+// Dice, after its first review: what a pick says back can't ping
 // everyone or a role and keeps member mentions, long text is cut, and big totals read with commas.
 import { test } from "node:test";
 import assert from "node:assert/strict";

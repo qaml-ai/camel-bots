@@ -1,4 +1,4 @@
-// Welcome, round 1 of the critic's review (docs/templates/work/findings.md, "welcome: round 1"): the 12 probes it wrote,
+// Welcome, after its first review: the 12 probes the reviewer wrote,
 // then each fix's own tests. The theme is "wait" (isBusy): when Discord or camel says wait, a name is never posted
 // unchecked, a join is never lost, and Discord and the database never end up out of step. Each test names the finding it
 // covers (B1-B3 blockers, S1-S10 should-fixes, N1-N6 nice-to-haves). The test server is "Server A" as in the main file.

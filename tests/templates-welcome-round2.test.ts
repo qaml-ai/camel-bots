@@ -1,7 +1,6 @@
-// Welcome, round 2 of the critic's review (docs/templates/work/findings.md, "welcome: round 2"): the blocker's probe
-// (critic/welcome-r2/decide-failures.test.ts, here as assertions), then a test for each fix. B1 is the blocker, S1 and S2
-// the should-fixes, N1-N6 the nice-to-haves in the order the findings list them (the spec lines are docs only). The
-// test server is "Server A".
+// Welcome, after its second review: what the welcome check does when camel's AI call fails (the blocker's probe, here as
+// assertions), then a test for each fix. B1 is the blocker, S1 and S2 the should-fixes, N1-N6 the nice-to-haves in the
+// order the review listed them. The test server is "Server A".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

@@ -1,10 +1,9 @@
-// The character's final crisis review (docs/templates/work/findings.md, "character: final crisis review"): B1 (a message
+// The character's final crisis review: B1 (a message
 // that waits behind a turn is checked by the AI, not by words alone), B2 (a DM's helpline that was told to wait is owed
 // to the person), S1 (a raid's crisis messages get one combined line), S2 (a helpline reply that fails for any reason is
 // not sent, and the timer posts it), S3 (the words), S4 (one helpline post), and the three small fixes (the rest line for
 // the others, the crisis timer's due time, the waiting people's line as a post). Helpers are copied
-// from tests/templates-character-raid.test.ts. The review's own failing tests (docs/templates/work/critic/character-final)
-// are in B1 and B2 below, pointed at this worktree.
+// from tests/templates-character-raid.test.ts. The review's own failing tests are in B1 and B2 below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

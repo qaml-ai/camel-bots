@@ -1,5 +1,4 @@
-// The moderation template after the Opus ship review (docs/templates/work/findings.md, "moderation + logs: ship
-// review"): one test per finding, each failing before its fix. Test names start with the finding's tag (B1 is the
+// The moderation template after its review before it shipped: one test per finding, each failing before its fix. Test names start with the finding's tag (B1 is the
 // blocker, S1-S4 the should-fixes, N the nice-to-haves); the probes P1-P5 and P9 of the review are folded in. The rig
 // is the acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";

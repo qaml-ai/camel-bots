@@ -1,4 +1,4 @@
-// Round 2 of the character module (docs/templates/work/findings.md, "character: round 2"): a crisis gets the helpline
+// The character module, after its second review: a crisis gets the helpline
 // even when the day's AI budget is used up, the batch overflow, the rest only for the day's budget, and the smaller
 // fixes. ctx.decide shares the AI budget with the agent, so these tests make it throw what camel says when that is out.
 // Helpers are copied from tests/templates-character.test.ts.

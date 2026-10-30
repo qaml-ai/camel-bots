@@ -1,4 +1,4 @@
-// The moderation template after the critic's first round (docs/templates/work/findings.md, "moderation + logs: round 1"):
+// The moderation template after its first review:
 // one test per finding, each failing before its fix. Test names start with the finding's tag (B1 is blocker 1, S3 the
 // third should-fix group, N the nice-to-haves). The rig is the acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";

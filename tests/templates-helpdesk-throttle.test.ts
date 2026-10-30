@@ -1,4 +1,4 @@
-// The help desk's crisis throttle (docs/templates/work/findings.md, "helpdesk: focused check"): a worse message inside
+// The help desk's crisis throttle: a worse message inside
 // the 10 minutes still reaches the staff, only a reply that went and a card that posted are noted, and the words of
 // danger are heard before a message for another bot is passed over, and in threads under a help channel. Bo writes, Cy
 // is staff, Ada owns the server. #general is the help channel and #levels the help requests channel.

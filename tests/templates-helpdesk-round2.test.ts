@@ -1,4 +1,4 @@
-// The help desk, critic round 2 (docs/templates/work/findings.md, "helpdesk: round 2"): one test for each finding fixed,
+// The help desk, after its second review: one test for each finding fixed,
 // run through the real runtime like tests/templates-helpdesk-round1.test.ts. Bo asks, Cy is staff or another member, Ada
 // owns the server. #general is the help channel, #levels the help requests channel, #spam the rules channel.
 import { test } from "node:test";

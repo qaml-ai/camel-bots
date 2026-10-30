@@ -1,4 +1,4 @@
-// lib/giveaways, the ship review's fixes (docs/templates/work/findings.md, "giveaways: ship review"): each one, as the
+// lib/giveaways, the fixes from its review before it shipped: each one, as the
 // server would meet it. The other two files have the acceptance scenarios (templates-giveaways.test.ts) and round 2's
 // fixes (templates-giveaways-r2.test.ts).
 import { test } from "node:test";

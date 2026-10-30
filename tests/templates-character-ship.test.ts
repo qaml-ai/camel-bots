@@ -1,4 +1,4 @@
-// The character's ship review (docs/templates/work/findings.md, "character: ship review"): the crisis paths that could
+// The character's review before it shipped: the crisis paths that could
 // leave someone without a helpline (B1-B3, S3), the words that stand in for the crisis check (S1-S2), and the small
 // fixes. Helpers are copied from tests/templates-character-round3.test.ts.
 import { test } from "node:test";

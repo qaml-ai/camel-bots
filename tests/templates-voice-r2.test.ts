@@ -1,8 +1,8 @@
-// The voice template's round-2 fixes (docs/templates/work/findings.md, "voice: round 2"): a person in crisis always gets the
-// helpline (S1), nobody outside the call controls it (S2), no identifying details in notes (S3), forgetting and tuning out
-// delete what was said (S4), a leave that fails is not announced (S5), a move starts a new call record (S6), joining
-// can't burn the budget (S7), and `voice forget` with many chats (S8). The checker's probes are in this file's tests
-// (docs/templates/work/critic/voice-r2/). Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
+// The voice template, after its second review: a person in crisis always gets the helpline (S1), nobody outside the call
+// controls it (S2), no identifying details in notes (S3), forgetting and tuning out delete what was said (S4), a leave
+// that fails is not announced (S5), a move starts a new call record (S6), joining can't burn the budget (S7), and
+// `voice forget` with many chats (S8). The reviewer's probes are among this file's tests. Ada, Bo and Cy; the call is in
+// `lounge`, a voice channel of guild A.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

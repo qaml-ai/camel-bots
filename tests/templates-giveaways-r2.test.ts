@@ -1,5 +1,5 @@
-// lib/giveaways, critic round 2 (docs/templates/work/findings.md, "giveaways: round 2"): each fix, as the server would
-// meet it. The first file (templates-giveaways.test.ts) has the acceptance scenarios; this one has what round 2 found.
+// lib/giveaways, after its second review: each fix, as the server would
+// meet it. The first file (templates-giveaways.test.ts) has the acceptance scenarios; this one has what the second review found.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

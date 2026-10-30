@@ -1,5 +1,5 @@
-// The tickets template, critic round 2: one test for each finding it fixed (docs/templates/work/findings.md, "tickets:
-// round 2"), run through the real runtime like the other two tickets test files. The theme: a click changes Discord, then
+// The tickets template, after its second review: one test for each finding it fixed,
+// run through the real runtime like the other two tickets test files. The theme: a click changes Discord, then
 // something throws busy ("slow down", "fetch failed", "timed out"), core undoes the click's writes, and Discord keeps
 // the change. So a click writes first and acts after, and once a Discord change can't be undone nothing after it throws
 // busy: it sets a timer instead. The helpers are a smaller copy of the round-1 file's.

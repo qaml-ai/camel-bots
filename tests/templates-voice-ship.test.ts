@@ -1,8 +1,8 @@
-// The voice template's ship-review fixes (docs/templates/work/findings.md, "voice: ship review"). A teen who says they want
+// The voice template's fixes from its review before it shipped. A teen who says they want
 // to die, or that they are being hurt, in a call or typed to it, always gets the helpline (B1, B2, S1), and its call notes never
-// publish what someone deleted or disclosed (B3). P2, P3, P4 and P5 are the reviewer's probes (docs/templates/work/critic/
-// voice-ship/ship.test.ts) with their prints turned into assertions. Two things differ from the originals, because the
-// originals could not pass as written: P2's rig answers the crisis check "not a crisis" unless told otherwise, and the rig's
+// publish what someone deleted or disclosed (B3). P2, P3, P4 and P5 are the reviewer's probes
+// with their prints turned into assertions. Two things differ from the probes as first written, because they
+// could not pass as written: P2's rig answers the crisis check "not a crisis" unless told otherwise, and the rig's
 // `message` turns `guild: null` into guild A, so P2's DM was a channel message; P5's AI stub answered "Elm Street" whatever
 // it was shown. Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
 import { test } from "node:test";
