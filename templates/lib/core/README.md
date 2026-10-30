@@ -123,15 +123,20 @@ a stream of changes can't keep pushing back, or arming a daily timer once). `cor
   and 4 minutes later (`timer.tries` says how many failed), then is dropped with a problem on the module's /settings
   page. So make a handler safe to run twice: check the state it acts on first. One that hits Discord's or camel's
   "wait" (busy) runs again 30 s later, uncounted.
-- An alarm starts due timers for 8 s, oldest first, then the rest go on a second later: keep each handler to one
-  thing (well under a second or two), so a burst never holds the bot's other events up. Judge by `timer.due`, not
-  `Date.now()`: in a preview, fire the `core:timer` schedule by hand and timers due by its time run early.
+- An alarm starts due timers for 8 s or 600 platform calls (below), oldest first, then the rest go on a second
+  later: keep each handler to one thing (well under a second or two, a dozen calls or so), so a burst never holds the
+  bot's other events up. Judge by `timer.due`, not `Date.now()`: in a preview, fire the `core:timer` schedule by hand
+  and timers due by its time run early.
+- If the write that sets a failed timer to run again can't be made, core logs that and drops the timer; the other
+  timers still run.
 
 ## The sweep
 
 `sweep(sweep, ctx, core)` runs hourly for every module that has one, from one manifest schedule (`core:sweep`; a bot has
 25 schedules in all). `sweep.daily` is true on the first one of each UTC day. Tidy up, delete old rows, catch what a
-timer missed, across every server (its tables have `guild_id`). A sweep cut short goes on a second later.
+timer missed, across every server (its tables have `guild_id`). A sweep cut short goes on a second later: core runs
+each module's sweep in turn while the run has time and has made under 600 platform calls, and the modules left go on
+from a core timer. A sweep over many rows checks `core.callsLeft()` as well as `core.timeLeft()`.
 
 ## The queue
 
@@ -139,7 +144,8 @@ timer missed, across every server (its tables have `guild_id`). A sweep cut shor
 (`job.data` is the item). Lanes and jobs a minute: `dm` 8, `moderation` 25 (roles, kicks, timeouts), `delete` 50,
 `send` 30, `other` 60: under camel's caps, with room for direct actions. A job runs in its own transaction; one that
 throws is tried again (3 tries, then dropped and counted). "Slow down" and rate limits wait a minute without counting,
-a backlog's fail-fast 15 s. Use it for anything done to many members.
+a backlog's fail-fast 15 s. Use it for anything done to many members. A drain runs jobs for 8 s or until 600 platform
+calls, the rest a second later: keep each job to a few calls.
 
 ## Raid mode
 
@@ -160,11 +166,58 @@ message waves; welcome, the AI modules and tickets go quiet while it is on.
 An event has 30 s. `core.timeLeft()` is what is left of it (6 s kept back to answer): stop a loop below 3,000 and
 continue from a timer or the queue.
 
+## Platform calls
+
+An event may make 1,000 platform calls, and past that it fails with "Codemode tool call limit exceeded" and every write
+it made is undone. Every `ctx.sql` query or exec, Discord call, `ctx.ai`, `ctx.decide`, `ctx.fetch`, agent send, and so
+on is one call (a transaction is two: its begin and commit; `ctx.log` and `ctx.secrets` are none). A loop that makes a
+dozen calls a turn gets there in under 85 turns. `core.callsLeft()` is how many an event may still make (core keeps the
+last 100 for retrying a failure, setting the alarm and answering).
+
+**A loop over many rows or members stops early and goes on in a timer.** Check `core.callsLeft()` as `core.timeLeft()`
+is checked, below what one more turn costs plus a margin, save where it got to, set a timer a second out
+(`core.timers.set({ guild, kind, key, when: 1_000, data: { after } })`) and return. A big batch of one call is better:
+`json_each` for many rows in one statement, `ctx.decide` for many items.
+
+```ts
+for (const row of rows) {
+  if (core.callsLeft() < 150 || core.timeLeft() < 3_000) {
+    await core.timers.set({ guild, kind: "scan", key: "next", when: 1_000, data: { after: row.id } });
+    return;
+  }
+  await handle(row);   // up to 100 calls
+}
+```
+
+Core does the same between the items it runs from one alarm: due timers, queue jobs and the sweep's modules start no
+more once the run has made 600 calls (or run 8 s), and the rest wait for the next alarm, a second later. So a timer
+or job starts with 300 or more calls left. One handler of its own that needs more than that stops itself with
+`callsLeft()`. Listeners of an emitted event are part of their emitter's item and always run, unless the event has
+used its calls: then the bus skips the rest of them, logs it and lets the emitter finish.
+
 Times in a zone (`time.ts`; the sandbox's V8 has ICU time zones): `zonedParts(at, zone)` (the wall clock there),
 `zonedTime({ year, month, day, hour, minute }, zone)` (when it happens: a skipped time moves forward by the gap, a
 doubled one is the first), `localDate(at, zone)` ("today" there), `nextRepeat(repeat, after, zone)` (daily,
 weekdays, weekly on days, every other week, monthly on a day, every N hours: the same local time across daylight
-saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.ts`'s, still to come (time.ts's TODO).
+saving), `canonicalZone(typed)`.
+
+Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what people type, in English, as a `When`
+(`{ at, zone, repeat?, ambiguous?: "ampm", length? }`) or a `WhenError` (`{ error, text, suggest? }`). Check with
+`"error" in result`.
+
+- From now: `in 10 minutes`, `10m`, `in an hour`, `in 1h 30m`. A clock time: `5pm`, `at 17:00`, `noon` (today if
+  ahead, else tomorrow). A day: `tomorrow 9am`, `tonight` (8 PM), `fri 8pm`, `nov 15`, `15/11`, `2026-11-15 18:00`,
+  `the 20th` (9:00, or `time`, when none is given).
+- Repeats, as wall-clock times in the zone: `every day 9am`, `weekdays 8:30`, `every mon and thu 7pm`, `fridays`,
+  `every 2 weeks fri 8pm`, `every month on the 1st`, `every 6 hours` (anchored at its first time). Show the next one
+  after that with `nextRepeat(when.repeat, when.at, when.zone)`.
+- A zone in the text wins over `zone`: `9am EST` (New York's clock), `21:00 CET`, `9am UTC+2`, `9am london`.
+- A length, for events: `fri 8pm for 3h`, `sat 2-5pm`, `8pm until 11pm`.
+- An hour 1-11 with no am or pm (`at 7`) sets `ambiguous: "ampm"`. `ampm` says how to read it: `"soon"` (the default)
+  takes the sooner, `"am"` reads it as written (posts, mostly mornings), `"pm"` adds 12 (game nights). Offer the other
+  reading by parsing again with the other choice.
+- `error`: `"unknown"` (can't tell), `"past"` (`suggest`: a day or a year later), `"month"` (`11/12`: write the month as
+  a word), `"far"` (over a year), `"often"` (repeats more than hourly). `text` is a plain sentence for each.
 
 ## Helpers (from `../core/index.ts`)
 
@@ -173,8 +226,13 @@ saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.t
   `core.mayActOn(guild, actor, target, verb)` (null, or why not: not themselves, never the owner, else by the order of
   roles; needs `roles` or `moderation`), `core.staffRoles(guild)`, `hasAnyRole(memberRoles, roles)`,
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
+- Other modules: `core.module(id)` is its api or null; `core.has(id)` is whether it is in the bot at all (for a setting
+  shown only beside it, when it has no api).
 - Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
   "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Errors: `isBusy(error)` is true for a Discord or camel call that threw because it was slowed down or briefly out:
+  stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
+  "unchecked". `classifyRefusal(text)` says why Discord refused a post.
 - Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
   choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
   an embed (embeds never ping).
@@ -183,6 +241,7 @@ saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.t
   `LIMITS`.
 - Layouts: `card({ title, text, color, thumbnail, rows, footer, ephemeral })`, `privately(text)`, `COLORS`,
   `pager(prefix, page, pages)` with `pageOf(customId, prefix)`, `idParts(customId)`, `fitMessage(message)`.
+- `core.timeLeft()` and `core.callsLeft()` are what an event has left to work with, in ms and in platform calls.
 - `core.id` is the module's id; `core.log(...)` logs with it.
 
 ## Rules every module keeps
@@ -190,3 +249,4 @@ saving), `canonicalZone(typed)`. Reading typed times ("tomorrow 9am") is `when.t
 - Everything is per server: `guild_id` first in every table's primary key; Discord ids as TEXT; values in `?`.
 - No `let`, `var` or empty `[]`/`{}`/`Map`/`Set` at a file's top level: each event runs in a fresh sandbox.
 - The message handler runs for every message: few queries, no Discord call unless it acts.
+- A loop over many rows or members checks `core.callsLeft()` (and `core.timeLeft()`) and goes on in a timer.

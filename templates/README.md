@@ -52,7 +52,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    25 schedules in all; `sooner: true` for a debounce; a Date for a deadline, as a number over a year throws); a
    `sweep` hook for hourly tidying (never a manifest schedule of its own); `core.queue.add` with a `job` handler for
    actions on many members or under a cap (DMs, roles, moderation, deletes). Each timer handler does one short thing:
-   an alarm starts due timers for 8 s, then the rest wait a second. A loop that may run long checks `core.timeLeft()`.
+   an alarm starts due timers for 8 s, then the rest wait a second. A loop that may run long checks `core.timeLeft()`
+   and `core.callsLeft()` (an event makes 1,000 platform calls at most, and past that every write is undone), stops
+   early, and goes on from a timer.
 8. **The message handler is the hot path**: a bot's events run one at a time across all its servers. Core costs two
    queries per message; add at most one or two, and no Discord call unless acting on the message. Return `STOP` only
    when later modules must not see it (it was deleted). A module that answers skips `event.message.forOtherBot`; one
@@ -75,8 +77,10 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
 13. **README.md**: what it does, its commands, settings and tables, and where to change what. The builder reads it.
 14. **catalog/<id>.json**: its entry, with `order` (moderation and filters early, since they can STOP; leveling 50; AI chat
     late).
-15. **Size**: a module's bundle is 40 KB at most of its own (its bot's bundle less core alone's 77 KB), so seven
-    modules and core fit in 360 KB of the 512 KB limit. `tests/templates.test.ts` checks it and prints each.
+15. **Size**: a module's own bundle (its bot's bundle less core alone's) aims for its tier in docs/templates/seams.md
+    (90, 60 or 45 KB) and may reach 1.5 times it with only must-haves left; moderation, the flagship, has 190 KB. The
+    commonest all-in-one leaves 64 KB of the 1 MB limit for the bot's own code. `tests/templates.test.ts` checks it and
+    prints each.
 16. **Tests** in `tests/templates-<id>.test.ts`, with `tests/template-harness.ts` (below). `tests/templates.test.ts`
     already checks every catalog entry (bundle, typecheck, draft-lint: no problems and no warnings; command limits;
     typecheck time; the bundle budget). draft-lint judges each module apart: its `message` handler (and the functions
@@ -130,7 +134,7 @@ Measured on this machine (tests/templates.test.ts prints them): typecheck in a w
 | core + tickets | 34 | 171 KB | 101 KB | 0.59 s / 0.18 s | 394 of 8,000 |
 | core + welcome | 32 | 157 KB | 90 KB | 0.59 s / 0.17 s | 389 of 8,000 |
 | core + moderation | 36 | 189 KB | 112 KB | 0.60 s / 0.19 s | 721 of 8,000 |
-| every module at once | | | 184 KB (35% of 512 KB) | 0.15 s warm | |
+| every module at once (before the full builds) | | | 184 KB (35% of the old 512 KB) | 0.15 s warm | |
 
 Core v2 (the bus, raid mode, the time helpers, failures, the General page) added 20 KB to every bot's bundle and no
 measurable typecheck time (warm, before and after: core 0.12/0.09 s, the four modules at once 0.16/0.15 s). A bundle

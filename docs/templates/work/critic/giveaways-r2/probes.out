@@ -1,0 +1,210 @@
+TAP version 13
+# (node:71935) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# === Bo claims while the log channel is rate-capped (ok=true)
+# --- reply (private)
+# You claimed **Nitro**. Ada will be in touch.
+# winner status: [{"user_id":"300000000000000002","status":"claimed","round":1,"reason":"","replaces":null,"out_round":null,"claim_by":1793322440291}]
+# any later run that tells the host? 0 | queue: []
+# Subtest: P1 a claim whose host notice Discord slowed down: is the host ever told?
+ok 1 - P1 a claim whose host notice Discord slowed down: is the host ever told?
+  ---
+  duration_ms: 146.948833
+  type: 'test'
+  ...
+# === Bo (not staff) presses ask-cancel (ok=true)
+# --- reply (private)
+# \#\# Cancel giveaway \#1?
+# **Nitro** gets no winner, and its 0 entries are dropped. This can't be undone.
+# Cancel giveaway
+# [Cancel giveaway|giveaways:cancel:1]
+# === Bo (not staff) presses cancel (ok=true)
+# --- edit 1565517426422211800
+# \#\# 🎁 Nitro
+# This giveaway was cancelled. Nobody won.
+# -\# Giveaway \#1
+# --- reply (private)
+# Giveaway \#1 is cancelled.
+# status: cancelled
+# Subtest: P2 cancel buttons: a non-staff member sending the customId
+ok 2 - P2 cancel buttons: a non-staff member sending the customId
+  ---
+  duration_ms: 73.473166
+  type: 'test'
+  ...
+# end log: 🏁 Giveaway \#1 ended. 1 entered. Won by <@&400000000000000003\\> hi.
+# giveaway-1-entries.csv
+# first winner: sneaky 
+# reroll sends: channel: 🎉 Congratulations <@300000000000000003>! You won **Nitro** in place of <@&400000000000000003\\> hi. Staff drew a new winner.
+#    log: 🔁 Ada redrew giveaway \#1. Cy replaces <@&400000000000000003\\> hi.
+# Subtest: P3 a display name that carries a role mention: where does it reach plain content?
+ok 3 - P3 a display name that carries a role mention: where does it reach plain content?
+  ---
+  duration_ms: 180.747625
+  type: 'test'
+  ...
+# trial 0: drawn 51, won 1, skipped 50
+# announcement: 🎉 Congratulations <@300000000000001075>! You won **Nitro**.
+# log: 🏁 Giveaway \#1 ended. 1000 entered. Won by M75. / Skipped M88, who no longer had the giveaway's role. / Skipped M729, who no longer had the giveaway's role. / Skipped M695, who no longer had the giveaway's role.
+# trial 1: drawn 50, won 0, skipped 50
+# trial 2: drawn 52, won 2, skipped 50
+# trial 3: drawn 51, won 1, skipped 50
+# Subtest: P4 the 50-skip cap with real eligible members left (1000 entrants, 40 keep the role, 3 winners), 4 trials
+ok 4 - P4 the 50-skip cap with real eligible members left (1000 entrants, 40 keep the role, 3 winners), 4 trials
+  ---
+  duration_ms: 628.126084
+  type: 'test'
+  ...
+# log: 🏁 Giveaway \#1 ended. 2 entered. Won by Cy.
+# Skipped Ada, who couldn't win this one.
+# giveaway-1-entries.csv
+# [{"user_id":"300000000000000001","status":"skipped","round":1,"reason":"staff","replaces":null,"out_round":null,"claim_by":null},{"user_id":"300000000000000003","status":"won","round":1,"reason":"","replaces":null,"out_round":null,"claim_by":null}]
+# Subtest: P5 the staff-can't-win recipe: a reason log.ts doesn't know gets its plain line; the reroll note
+ok 5 - P5 the staff-can't-win recipe: a reason log.ts doesn't know gets its plain line; the reroll note
+  ---
+  duration_ms: 86.807042
+  type: 'test'
+  ...
+# === Bo join (ok=true)
+# --- reply (private)
+# You're in! Good luck.
+# Leave
+# [Leave|giveaways:leave:1]
+# --- edit 1565517430476452476
+# \#\# 🎁 Nitro
+# Ends <t:1793405241:R> (<t:1793405241:f>).
+# **1** winner. Hosted by Ada.
+# **1** entered.
+# **Who can enter**
+# • Discord accounts at least 7 days old
+# Join
+# -\# Giveaway \#1
+# [🎉Join|giveaways:join:1]
+# === Bo join again (ok=true)
+# --- reply (private)
+# You're already in. Good luck!
+# Leave
+# [Leave|giveaways:leave:1]
+# === Bo leave (from the private reply) (ok=true)
+# --- edit 900000000000009999
+# You left the giveaway for **Nitro**.
+# Join again
+# [Join again|giveaways:join:1]
+# === Bo join (from the private reply) (ok=true)
+# --- edit 900000000000009999
+# You're in! Good luck.
+# Leave
+# [Leave|giveaways:leave:1]
+# === Cy join (ok=true)
+# --- reply (private)
+# You're in! Good luck.
+# Leave
+# [Leave|giveaways:leave:1]
+# === Bo /list (ok=true)
+# --- reply (private)
+# \#\# Giveaways
+# **\#1 · Nitro** in <\#200000000000000001>. Ends <t:1793405241:R>. 2 entered. [Go to it](<https://discord.com/channels/100000000000000001/200000000000000001/1565517430476452476>)
+# === Ada end (ok=true)
+# --- edit 1565517430476452476
+# \#\# 🎁 Nitro
+# Ended early by Ada <t:1793318841:R>. **2** entered.
+# 🏆 Won by <@300000000000000002>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000002>! You won **Nitro**.
+# Ada will be in touch about your prize.
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565517430476452476>) · 2 entered
+# --- reply (private)
+# Giveaway \#1 ended. Won by <@300000000000000002>.
+# === Bo results (ok=true)
+# --- reply (private)
+# \#\# Giveaway \#1
+# **Nitro**. 2 people entered.
+# You were in.
+# 🏆 Won by <@300000000000000002>.
+# -\# Drawn <t:1793318841:f>. Every draw and redraw shows here.
+# === Ada reroll (ok=true)
+# --- edit 1565517430476452476
+# \#\# 🎁 Nitro
+# Ended early by Ada <t:1793318841:R>. **2** entered.
+# 🏆 Won by <@300000000000000003>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000001
+# 🎉 Congratulations <@300000000000000003>! You won **Nitro** in place of Bo. Staff drew a new winner.
+# Ada will be in touch about your prize.
+# -\# [Giveaway \#1](<https://discord.com/channels/100000000000000001/200000000000000001/1565517430476452476>) · 2 entered
+# --- reply (private)
+# Drew <@300000000000000003> in place of Bo.
+# === Ada reroll again (everyone drawn) (ok=true)
+# --- reply (private)
+# Everyone who entered has been drawn already, so there's nobody new to draw.
+# Subtest: P6 small server day one with the right post ids
+ok 6 - P6 small server day one with the right post ids
+  ---
+  duration_ms: 154.124416
+  type: 'test'
+  ...
+# === Bo /list (ok=true)
+# --- reply (private)
+# \#\# Giveaways
+# No giveaways are running. Staff start one with /giveaway start.
+# === Ada reroll while running (ok=true)
+# --- reply (private)
+# No giveaway has ended yet.
+# === Ada cancel an ended one (ok=true)
+# --- reply (private)
+# Giveaway \#1 has ended already. To change a winner, use /giveaway reroll.
+# Subtest: P7 composed bot (with tickets): copy names commands as typed
+ok 7 - P7 composed bot (with tickets): copy names commands as typed
+  ---
+  duration_ms: 89.276958
+  type: 'test'
+  ...
+# === reroll of the claimed winner, nobody else can win (ok=true)
+# --- edit 1565517431494214396
+# \#\# 🎁 Nitro
+# Ended early by Ada <t:1793318841:R>. **2** entered.
+# 🏆 Won by <@300000000000000002>.
+# Results
+# -\# Giveaway \#1
+# [📋Results|giveaways:results:1]
+# --- send \#200000000000000002
+# 🔁 Ada redrew giveaway \#1. Nobody else who entered could win, so Bo keeps the prize.
+# Skipped Cy, who has a role that can't enter.
+# --- reply (private)
+# Nobody else who entered could win, so Bo keeps the prize.
+# rows: [{"user_id":"300000000000000002","status":"claimed","round":1,"reason":"","replaces":null,"out_round":2,"claim_by":1793322441613},{"user_id":"300000000000000003","status":"skipped","round":2,"reason":"blocked","replaces":null,"out_round":null,"claim_by":null}] round/step: 2 
+# === second reroll (ok=true)
+# --- reply (private)
+# Everyone who entered has been drawn already, so there's nobody new to draw.
+# rows: [{"user_id":"300000000000000002","status":"claimed","round":1,"reason":"","replaces":null,"out_round":2,"claim_by":1793322441613},{"user_id":"300000000000000003","status":"skipped","round":2,"reason":"blocked","replaces":null,"out_round":null,"claim_by":null}]
+# timers: [{"kind":"claim","key":"1:1","due":1793322441613},{"kind":"purge","key":"1","due":1795910841612}]
+# results (winner view):
+# === Results (ok=true)
+# --- reply (private)
+# \#\# Giveaway \#1
+# **Nitro**. 2 people entered.
+# You were in.
+# 🏆 Won by <@300000000000000002>.
+# <@300000000000000002> claimed it.
+# 1 person drawn was skipped. They had left the server or no longer met the rules.
+# -\# Drawn <t:1793318841:f>. Every draw and redraw shows here.
+# Subtest: P8 reroll restore: a CLAIMED winner whose reroll found nobody; then rerolled again once someone can win
+ok 8 - P8 reroll restore: a CLAIMED winner whose reroll found nobody; then rerolled again once someone can win
+  ---
+  duration_ms: 141.404458
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1944.395167

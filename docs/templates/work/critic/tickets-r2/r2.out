@@ -1,0 +1,69 @@
+TAP version 13
+# PROBE busy open: ok=false threads made=["support-1"] rows after=0 replies=["Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff."]
+# PROBE retry: ok=true threads made=["support-1"] number=1
+# Subtest: busy after the thread is made (a click): the row is undone, the thread stays, and the retry makes a second support-1
+ok 1 - busy after the thread is made (a click): the row is undone, the thread stays, and the retry makes a second support-1
+  ---
+  duration_ms: 108.149167
+  type: 'test'
+  ...
+# PROBE keep busy: ok=false request card now="Okay. It stays open, and the staff will be with you." buttons=[] close_asked_at still set=true last_side=staff
+# PROBE a day later: status=closed reason=Closed because nobody wrote for 2 days. sent=["Closed because nobody wrote for 2 days."]
+# PROBE human busy: ok=false AI card buttons now=[] ai_state=answering asked_at=0 staff pinged=1
+# Subtest: I still need help, then I need a person, with the staff channel busy: the card loses its buttons but nothing is saved
+ok 2 - I still need help, then I need a person, with the staff channel busy: the card loses its buttons but nothing is saved
+  ---
+  duration_ms: 135.85525
+  type: 'test'
+  ...
+# PROBE role in thread: ["🔔 <@300000000000000001> <@&400000000000000002>, a new ticket is waiting."] (a role mention in a private thread adds that role's members)
+# Subtest: ROLE_PINGS on, no staff channel: the role is mentioned inside a member's private Report thread
+ok 3 - ROLE_PINGS on, no staff channel: the role is mentioned inside a member's private Report thread
+  ---
+  duration_ms: 49.414
+  type: 'test'
+  ...
+# PROBE stats: open in db=1, rows=5001; card: \#\# Tickets of all time / **5000** opened · **5000** closed · **0** open now
+# Subtest: stats over more than 5,000 rows: the oldest open ticket is left out of 'open now'
+ok 4 - stats over more than 5,000 rows: the oldest open ticket is left out of 'open now'
+  ---
+  duration_ms: 209.132292
+  type: 'test'
+  ...
+# PROBE transcript busy: jobs ok=[true] transcript_message_id=staff card? true edit calls=1 logs=["info: [tickets] ticket \#1: a card wasn't updated: slow down: a bot can make 200 Discord actions per 10 s"] queued again=0
+# Subtest: the transcript onto the staff card (no Transcripts channel), with the edit busy: lost, never retried
+ok 5 - the transcript onto the staff card (no Transcripts channel), with the edit busy: lost, never retried
+  ---
+  duration_ms: 79.062625
+  type: 'test'
+  ...
+# PROBE long welcome: ok=true sends in thread (text length)=[5139,50] message_id="" logs=["info: [tickets] ticket \#1: not sent in its thread: invalid message: layout[0].components[2].content is 4898 characters; the limit is 4000"]
+# Subtest: a builder-added type with five paragraph questions: the welcome card can pass 4,000 characters
+ok 6 - a builder-added type with five paragraph questions: the welcome card can pass 4,000 characters
+  ---
+  duration_ms: 48.417
+  type: 'test'
+  ...
+# PROBE reopen busy: ok=true status=open editThread tried=1 (refused, swallowed) said=["🔓 <@300000000000000002> reopened this ticket."]
+# Subtest: reopen while editThread is busy: open in the database, the thread stays locked
+ok 7 - reopen while editThread is busy: open in the database, the thread stays locked
+  ---
+  duration_ms: 67.531042
+  type: 'test'
+  ...
+# PROBE move: in ticket=["This ticket was moved to Report a member. The right team will help.","↪️ Support \#1 was moved to Report a member. 🔔 <@300000000000000001>"] addMember=[] pinged=["300000000000000001","300000000000000004"] reminder=["⏰ <@300000000000000001>, this ticket has waited 1 hour for an answer."]
+# Subtest: Move with no staff channel: the new type's team isn't let in, so the ping names only who is already there
+ok 8 - Move with no staff channel: the new type's team isn't let in, so the ping names only who is already there
+  ---
+  duration_ms: 72.84225
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1186.640459

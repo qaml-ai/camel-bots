@@ -106,7 +106,7 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 
 One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no npm packages, no Node or browser APIs
 (`setTimeout`, `process`; to act later, `ctx.schedule.at`). At most 200 files, 256 KB each, 2 MB in all, bundled to
-512 KB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
+1 MB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
 read all its parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
 old probes (`Object.keys(ctx)`); never conclude an API is missing without rereading. Import them with `import type`;
 type the manifest and handlers with `satisfies` (an example: `read_guide` module).

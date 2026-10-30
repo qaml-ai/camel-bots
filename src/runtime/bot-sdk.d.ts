@@ -990,7 +990,7 @@ declare module "camel-bots" {
   export interface DiscordMessages {
     /** Post in one of the bot's channels (or the event's). */
     send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
-    /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. */
+    /** Edit one of the bot's own messages (anyone else's throws): on a component's event, `edit(event.message.id, …)` updates its message. `ephemeral` is ignored: a message stays as private as it was sent. */
     edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
     /**
      * Delete one of the bot's own messages: `delete(event.message.id)` removes a component's message. Anyone else's,

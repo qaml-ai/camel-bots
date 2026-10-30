@@ -13,9 +13,10 @@ export const BUSY: unique symbol = Symbol("busy");
 /** What `isolated` gives back for a run that threw (logged and counted). */
 export const FAILED: unique symbol = Symbol("failed");
 
-/** Discord's or camel's "wait": rate limits, camel's caps ("slow down"), a backlog's fail-fast ("try it again later"). */
+/** Discord's or camel's "wait": rate limits, camel's caps ("slow down"), a backlog's fail-fast ("try it again later"), and
+ * the AI service's own 429 ("The AI service is busy; try again in a moment"). */
 export function isBusy(error: unknown): boolean {
-  return /rate.?limit|slow down|try it again later|failed: 5\d\d|timed out|ECONNRESET|fetch failed/i.test(errorText(error));
+  return /rate.?limit|slow down|try it again later|service is busy|try again in a moment|failed: 5\d\d|timed out|ECONNRESET|fetch failed/i.test(errorText(error));
 }
 
 /** Run `run` as `module`'s part of the event: its result, or BUSY or FAILED (its writes undone, logged, counted). */

@@ -1,0 +1,129 @@
+TAP version 13
+# \#\# 'let's hit the boss after school' deleted: 1
+# \#\# 'let's hit the boss after school' notes: ["<@300000000000000002>, I removed your message. It has a word that isn't allowed here."]
+# \#\# 'my pen is out of ink lol' deleted: 1
+# \#\# 'my pen is out of ink lol' notes: []
+# \#\# cases: [["words",1],["words",1]]
+# Subtest: W1 a server's own blocked words and the spaced-letter join: ordinary sentences
+ok 1 - W1 a server's own blocked words and the spaced-letter join: ordinary sentences
+  ---
+  duration_ms: 141.608
+  type: 'test'
+  ...
+# \#\# deleted: 1
+# \#\# cases: []
+# \#\# timeout jobs: 0
+# \#\# logs: ["warn: [moderation] message: Discord or camel asked to wait (tried again later where it can): Discord rate limited this request (try it again later)"]
+# Subtest: W2 a busy member read after the delete (raid mode, a new account's slur): case, card, record
+ok 2 - W2 a busy member read after the delete (raid mode, a new account's slur): case, card, record
+  ---
+  duration_ms: 60.973792
+  type: 'test'
+  ...
+# \#\# waiting: [{"n":40}]
+# \#\# batch calls total: 164
+# \#\# batch calls by method: {"getServer":2,"fetchMember":60,"memberPermissions":30,"deleteMessages":9,"timeout":30,"send":33}
+# \#\# cases now: 0
+# \#\# still waiting: [{"n":10}]
+# \#\# ai decide items asked again next batch (cost): [{"cost":0.0029688015}]
+# Subtest: W3 the batch: 40 waiting AI hits from 40 members with a strike each, Discord calls in one batch event
+ok 3 - W3 the batch: 40 waiting AI hits from 40 members with a strike each, Discord calls in one batch event
+  ---
+  duration_ms: 677.462125
+  type: 'test'
+  ...
+# \#\# deleted per message: [0,0,0,0,3]
+# \#\# raid rows: [{"signs":"5 accounts sent the same message.","raiders":"[\\"1561181049893945432\\",\\"1561905825625145431\\",\\"1558281946969145433\\"]","state":"on"}]
+# \#\# timeout jobs: [{"user":"1561181049893945432","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1561905825625145431","ms":86400000,"reason":"Raid: sent the raid's message"},{"user":"1558281946969145433","ms":86400000,"reason":"Raid: sent the raid's message"}]
+# \#\# raid card: ["Possible raid"]
+# Subtest: W4 big server: five people say 'hi' in a minute, three of them 10-day-old accounts on their first messages
+ok 4 - W4 big server: five people say 'hi' in a minute, three of them 10-day-old accounts on their first messages
+  ---
+  duration_ms: 128.29875
+  type: 'test'
+  ...
+# \#\# createChannel calls: 1
+# \#\# dms: ["I removed a message in **Test server**, but I have no place to tell staff. Run /setup there to pick a channel. I couldn't make a \#mod-alerts channel. The bot needs Manage Channels."]
+# \#\# problems: [{"purpose":"ai-budget","detail":"The AI check is paused until <t:1793325367:t> (midnight UTC). This bot used today's AI budget. The built-in checks still run. They catch scam links, invites, blocked words, mass mentions, flooding and repeats."},{"purpose":"alerts","detail":"The bot has no Mod alerts channel, and it couldn't make \#mod-alerts. It needs Manage Channels. Or pick a channel in /setup."}]
+# Subtest: W5 the bot's AI budget is used; a quiet server with no Mod alerts and no Manage Channels: what its owner is told
+ok 5 - W5 the bot's AI budget is used; a quiet server with no Mod alerts and no Manage Channels: what its owner is told
+  ---
+  duration_ms: 56.468583
+  type: 'test'
+  ...
+# \#\# card why: ["Removed and timed out · No flooding","They sent  messages in 8 seconds."]
+# \#\# card why: ["2 messages removed · No flooding","They sent  messages in 8 seconds."]
+# \#\# notes: ["<@300000000000000002>, I removed your message and timed you out for 5 minutes. You sent too many messages too fast."]
+# Subtest: W6 a flood while the bot runs behind: the batch's card says why
+ok 6 - W6 a flood while the bot runs behind: the batch's card says why
+  ---
+  duration_ms: 172.897667
+  type: 'test'
+  ...
+# \#\# undo reply: Undone by you <t:1793321768:R>. the strike is gone.
+# Couldn't put it back in <\#200000000000000031>. Here's what it said.
+# ```
+# you absolute retard
+# ```
+# Allow this word
+# \#\# card handled: ["Undone by <@300000000000000001> <t:1793321768:R>. the strike is gone."]
+# Subtest: W7 Undo where the channel won't take the message back: the card's Handled line
+ok 7 - W7 Undo where the channel won't take the message back: the card's Handled line
+  ---
+  duration_ms: 68.685416
+  type: 'test'
+  ...
+# \#\# bans: ["300000000000000003"]
+# \#\# dms: ["Your message in Test server was removed.","You were banned from Test server."]
+# \#\# undo reply: Undone by you <t:1793321768:R>. The message is back, the strike is gone.
+# Allow this word
+# \#\# unbans: 0
+# \#\# cases: [[500,"remove","open"],[501,"remove","undone"],[502,"ban","right"]]
+# \#\# undo dm jobs: ["Sorry about that. Your message in **Test server** was removed by mistake. Staff put it back, and the strike is gone."]
+# Subtest: W8 a strike step's ban, then Undo on its strike card: is the member still banned, and what are they told
+ok 8 - W8 a strike step's ban, then Undo on its strike card: is the member still banned, and what are they told
+  ---
+  duration_ms: 84.233875
+  type: 'test'
+  ...
+# \#\# case: ["unsure","open"]
+# \#\# press 1 reply: Couldn't delete it. The bot needs Manage Messages in <\#200000000000000031>. 
+# \#\# press 2 reply: Couldn't delete it. The bot needs Manage Messages in <\#200000000000000031>. 
+# \#\# cases after: [[1,"unsure","open"],[2,"unsure","open"],[3,"unsure","open"]]
+# Subtest: W9 Remove it on an Unsure card where the bot can't delete: History afterwards
+ok 9 - W9 Remove it on an Unsure card where the bot can't delete: History afterwards
+  ---
+  duration_ms: 83.677458
+  type: 'test'
+  ...
+# \#\# notes: ["<@300000000000000002>, I removed your message. It breaks the rule **Be respectful**.","<@300000000000000003>, I removed your message. It has an invite to another server. This time it's only a warning. Next time it's a strike."]
+# \#\# posted: {"content":"<@300000000000000001>, this is where the bot tells staff what it does.","title":"Moderation cards"}
+# \#\# posted: {"title":"Removed · Be respectful","fields":["Member: <@300000000000000002> Bo","Strikes: 1 now · next at 2, a 10-minute timeout","Flagged: Once in 30 days","Account: Made 9 years ago · joined 1 month ago","Why: The AI was 95% sure.","Done: Deleted. Gave strike 1. Told them in the channel and by DM."]}
+# \#\# posted: {"title":"Removed · No invites to other servers","fields":["Member: <@300000000000000003> Cy","Strikes: 0 now · next at 2, a 10-minute timeout","Flagged: Once in 30 days","Account: Made 9 years ago · joined 1 month ago","Why: Found discord.gg/abc123.","Done: Deleted. Only a warning this time, so no strike. Told them in the channel."]}
+# \#\# dms: [{"title":"Your message in Test server was removed.","description":"It breaks the rule **Be respectful**. No insults, bullying or harassment aimed at a member, and no telling someone to hurt or kill themselves.\\n```\\ngg you're trash at this game lol\\n```\\nYou have 1 strike now. Each one goes away 30 days after it was given.\\nAt 2 strikes you'll be timed out for 10 minutes.\\nIf this was a mistake, press **Appeal**.","color":15548997}]
+# Subtest: W10 day one, a 10-member server nobody set up: what everyone reads
+ok 10 - W10 day one, a 10-member server nobody set up: what everyone reads
+  ---
+  duration_ms: 107.682958
+  type: 'test'
+  ...
+# \#\# raid: {"raiders":12,"counts":{"deleted":8,"timedOut":12,"held":0,"banned":0,"ban":0}}
+# \#\# ban press reply: Ban 12 accounts and delete their messages from the last day?
+# Ban them
+# Cancel
+# \#\# ban press buttons: ["Ban them","Cancel"]
+# Subtest: W11 the raid card's Ban on a large raid: Discord calls in the raid-ban press and the queue
+ok 11 - W11 the raid card's Ban on a large raid: Discord calls in the raid-ban press and the queue
+  ---
+  duration_ms: 223.417958
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2235.576125
