@@ -224,9 +224,11 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   await builder({ templates: false, prompt: "lean" }).definitionId();
   assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false, false), leanBuilderInstructions(false)]);
   // The tools: off, no use_template, and create_bot takes no templates; read_guide doesn't name the topic.
-  const on = builder().toolset() as unknown as Record<string, { description: string; input: { properties: Record<string, unknown> } }>;
+  const on = builder().toolset() as unknown as Record<string, { description: string; timeoutMs?: number; input: { properties: Record<string, unknown> } }>;
   const off = builder({ templates: false }).toolset() as unknown as typeof on;
   assert.ok(on.use_template && on.create_bot!.input.properties.templates);
+  // Writing a template's files (up to about 160) takes longer than the 60 s default: create_bot has use_template's 120 s with templates, its own without.
+  assert.deepEqual([on.use_template!.timeoutMs, on.create_bot!.timeoutMs, off.create_bot!.timeoutMs], [120_000, 120_000, undefined]);
   assert.match(on.create_bot!.description, /`templates`: it starts from those \(use_template's\), when the request matches them/);
   assert.match(on.read_guide!.description, /\btemplates\b/);
   assert.equal(off.use_template, undefined);

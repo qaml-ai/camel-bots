@@ -2772,6 +2772,8 @@ export class Builder {
           app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out for a bot on the camel app" })),
           ...(templates ? { templates: schema.Optional(templateList) } : {}),
         }),
+        // Its templates are up to about 160 files written to camelRun, as use_template's are.
+        ...(templates ? { timeoutMs: 120_000 } : {}),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
           // Ids checked before the bot is made: a wrong one makes no bot.
