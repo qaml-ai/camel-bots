@@ -319,6 +319,43 @@ test("4. the transcript DM is made from the job's one read and never has the sta
   } finally { rig.close(); }
 });
 
+test("an overflow category isn't kept for good: tickets go back to the category once it has room", { skip, timeout: 60_000 }, async () => {
+  const CATEGORY = "200000000000000031";
+  let full = true;
+  const createChannel = RecordingDiscordHost.prototype.createChannel;
+  RecordingDiscordHost.prototype.createChannel = async function (this: RecordingDiscordHost, options) {
+    if (full && options.category === CATEGORY) throw new Error("Maximum number of channels in category reached (50) (30013)");
+    return createChannel.call(this, options);
+  };
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    CHANNELS.set(CATEGORY, { type: "category", name: "Tickets" });
+    const { panelId } = await panel(rig);
+    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5 });
+    const first = await openSupport(rig, panelId);
+    ok(first);
+    const overflow = rig.query<{ overflow: string }>("select overflow from tickets_state")[0]!.overflow.replace(/[[\]"]/g, "");
+    assert.equal(ticket(rig).parent_id, overflow, "the first ticket went to the overflow");
+    // Closed channels were deleted: the category has room again.
+    full = false;
+    rig.exec("delete from core_cooldowns");
+    const second = await openSupport(rig, panelId);
+    ok(second);
+    assert.equal(ticket(rig, 2).parent_id, CATEGORY);
+    assert.deepEqual(called(second, "createChannel").map(call => (call.args[0] as { category?: string }).category), [CATEGORY]);
+    // Full again: the overflow takes it, no new category made.
+    full = true;
+    rig.exec("delete from core_cooldowns");
+    const third = await openSupport(rig, panelId);
+    ok(third);
+    assert.equal(ticket(rig, 3).parent_id, overflow);
+    assert.deepEqual(called(third, "createChannel").map(call => (call.args[0] as { category?: string }).category), [CATEGORY, overflow]);
+  } finally {
+    rig.close();
+    RecordingDiscordHost.prototype.createChannel = createChannel;
+  }
+});
+
 test("a busy Discord is no refusal, and a try that fails doesn't start the cooldown", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

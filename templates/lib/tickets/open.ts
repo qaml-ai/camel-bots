@@ -48,19 +48,27 @@ function refusal(error: unknown, kind: string, where: string): { member: string;
   return { member, fix: fill(TEXT.fixPermission, { permission, channel: where }) };
 }
 
-/** A ticket channel in the category, or its overflow ("Tickets 2", then 3) once Discord's 50 there are full. */
+/**
+ * A ticket channel in the category, or in its overflow ("Tickets 2", then 3) once Discord's 50 there are full. The
+ * category is tried first every time, so tickets go back to it when closed ones have been deleted.
+ */
 async function makeChannel(ctx: Ctx, core: TicketsCore, guild: string, s: TicketSettings, state: State, options: Parameters<Ctx["discord"]["createChannel"]>[0]) {
-  const category = state.overflow.at(-1) ?? s.category ?? undefined;
-  try {
-    return { id: (await ctx.discord.createChannel({ ...options, category })).id, parent: category ?? "" };
-  } catch (error) {
-    if (!s.category || state.overflow.length >= 2 || !/category|30013/i.test(errorText(error))) throw error;
-    const name = `${(await ctx.discord.getChannel(s.category)).name} ${state.overflow.length + 2}`;
-    const made = (await ctx.discord.createChannel({ name, type: "category", private: false })).id;
-    await saveState(ctx, guild, { overflow: [...state.overflow, made] });
-    await core.problem(guild, "overflow", fill(TEXT.overflow, { category: channelMention(s.category), overflow: channelMention(made) }));
-    return { id: (await ctx.discord.createChannel({ ...options, category: made })).id, parent: made };
+  const categories = s.category ? [s.category, ...state.overflow] : [undefined];
+  let full: unknown;
+  for (const category of categories) {
+    try {
+      return { id: (await ctx.discord.createChannel({ ...options, category })).id, parent: category ?? "" };
+    } catch (error) {
+      if (!s.category || isBusy(error) || !/category|30013/i.test(errorText(error))) throw error;
+      full = error;
+    }
   }
+  if (!s.category || state.overflow.length >= 2) throw full;
+  const name = `${(await ctx.discord.getChannel(s.category)).name} ${state.overflow.length + 2}`;
+  const made = (await ctx.discord.createChannel({ name, type: "category", private: false })).id;
+  await saveState(ctx, guild, { overflow: [...state.overflow, made] });
+  await core.problem(guild, "overflow", fill(TEXT.overflow, { category: channelMention(s.category), overflow: channelMention(made) }));
+  return { id: (await ctx.discord.createChannel({ ...options, category: made })).id, parent: made };
 }
 
 /** The thread or channel for a new ticket, with its opener (and the pinged let in, `addNow`). Throws as Discord refuses. */
