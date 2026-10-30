@@ -655,7 +655,7 @@ export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "d
       round.guild_id, JSON.stringify(results.map(result => ({ user: result.user_id, name: result.name, won: result.user_id === winner ? 1 : 0, streak: result.streak }))),
     );
   }
-  await payOut(core, round, results, 0);
+  await payOut(core, round, results);
   return endCardOf(ctx, core, round, results, how, by);
 }
 
@@ -663,23 +663,28 @@ export async function endRound(ctx: Ctx, core: TriviaCore, round: Round, how: "d
 const PAY_KEEPS = 150;
 
 /**
- * `trivia:points` for each scorer from `from` on (economy turns them into coins). Short of calls for this event, it stops
- * and the `pay` timer goes on from there.
+ * `trivia:points` for each scorer (economy turns them into coins). Short of calls for this event, it stops and the `pay`
+ * timer carries who is still unpaid (`only`: those). It carries people, not a place in the list: a late answer can move
+ * the ranking while it waits.
  */
-async function payOut(core: TriviaCore, round: Round, results: readonly Result[], from: number): Promise<void> {
-  for (let index = from; index < results.length; index++) {
-    const result = results[index]!;
-    if (core.callsLeft() < PAY_KEEPS) return void (await core.timers.set({ guild: round.guild_id, kind: "pay", key: round.channel_id, when: 1_000, data: { round: round.round_id, from: index } }));
-    if (result.points > 0) await core.emit("trivia:points", { guild: round.guild_id, user: result.user_id, name: result.name, points: result.points, reason: "round", players: results.length, rank: index + 1 });
+async function payOut(core: TriviaCore, round: Round, results: readonly Result[], only?: ReadonlySet<string>): Promise<void> {
+  const owed = (result: Result) => result.points > 0 && (!only || only.has(result.user_id));
+  for (const [index, result] of results.entries()) {
+    if (!owed(result)) continue;
+    if (core.callsLeft() < PAY_KEEPS) {
+      const unpaid = results.slice(index).filter(owed).map(left => left.user_id);
+      return void (await core.timers.set({ guild: round.guild_id, kind: "pay", key: round.channel_id, when: 1_000, data: { round: round.round_id, users: unpaid } }));
+    }
+    await core.emit("trivia:points", { guild: round.guild_id, user: result.user_id, name: result.name, points: result.points, reason: "round", players: results.length, rank: index + 1 });
   }
 }
 
-/** The `pay` timer: a round's points that didn't all go out in its last event, from where it stopped. */
+/** The `pay` timer: a round's points that didn't all go out in its last event, to the people still unpaid. */
 export async function payAgain(ctx: Ctx, core: TriviaCore, timer: Timer): Promise<void> {
-  const data = (timer.data ?? {}) as { round?: string; from?: number };
+  const data = (timer.data ?? {}) as { round?: string; users?: string[] };
   const round = await getRound(ctx, timer.guild, timer.key);
   if (!round || round.round_id !== data.round || round.state !== "done") return;
-  await payOut(core, round, await roundResults(ctx, round), data.from ?? 0);
+  await payOut(core, round, await roundResults(ctx, round), new Set(data.users ?? []));
 }
 
 /** `trivia stop`: whoever started the round, staff or the owner end it now. */

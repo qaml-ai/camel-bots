@@ -223,9 +223,25 @@ test("S11: one round with more scorers than an event has calls for: the points g
     ok(await rig.schedule("core:sweep"));
     const first = rig.query<{ count: number }>("select count(*) as count from probe_paid")[0]!.count;
     assert.ok(first > 50 && first < 200, `${first} paid in the first event`);
-    assert.equal(JSON.parse(rig.query<{ data: string }>("select data from core_timers where module = 'trivia' and kind = 'pay'")[0]!.data).from, first);
+    assert.equal(JSON.parse(rig.query<{ data: string }>("select data from core_timers where module = 'trivia' and kind = 'pay'")[0]!.data).users.length, 200 - first, "the timer carries who is unpaid");
     for (let i = 0; i < 4 && rig.query("select 1 from core_timers where module = 'trivia' and kind = 'pay'").length; i++) ok(await rig.alarm());
     assert.deepEqual(rig.query("select count(*) as count, max(n) as most from probe_paid"), [{ count: 200, most: 1 }]);
+  } finally { rig.close(); }
+});
+
+test("round 2: a late answer while the round's points are still going out is paid once, and moves nobody else's turn", { skip, timeout: 240_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbe(), pool);
+  try {
+    await rig.command("help");
+    stuckRound(rig, IDS.general, 200, "77");
+    ok(await rig.schedule("core:sweep"));
+    const first = rig.query<{ count: number }>("select count(*) as count from probe_paid")[0]!.count;
+    assert.ok(first > 50 && first < 200);
+    // Cy answers in time, quickly (so Cy ranks first), while the rest is still unpaid: Cy's points go out once, on their own.
+    rig.exec("update trivia_round_questions set asked_at = ?, closes_at = ? where n = 1", Date.now() - 1_000, Date.now() + 60_000);
+    assert.match(reply(await rig.click("trivia:a:77:1:0", { user: cy })), /^Locked in\./);
+    for (let i = 0; i < 4 && rig.query("select 1 from core_timers where module = 'trivia' and kind = 'pay'").length; i++) ok(await rig.alarm());
+    assert.deepEqual(rig.query("select count(*) as count, max(n) as most from probe_paid"), [{ count: 201, most: 1 }]);
   } finally { rig.close(); }
 });
 
