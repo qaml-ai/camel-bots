@@ -81,7 +81,7 @@ export const IMPORT_FROM: "trusted" | "anyone" = "trusted";
  * note as written from this confidence.
  */
 export const THRESHOLDS = {
-  danger: 0.75, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
+  danger: 0.6, asks: 0.6, greeting: 0.4, thanks: 0.8, unhappy: 0.7, staff: 0.7, offTopic: 0.3,
   confidence: { careful: 0.85, balanced: 0.7, eager: 0.55 },
   byTitle: 0.6, refuses: 0.7, supported: 0.6, quote: 0.7,
 } as const;
