@@ -63,8 +63,9 @@ assembled bot with the real pipeline, and `npx tsc -p templates` checks them in 
    that acts only on messages addressed to the bot sets `messageEvents: "addressed"` in its manifest (compose skips it
    for the rest, and the whole bot asks for only those when every such module does); a passive one (XP, logs) says in a
    comment why it reads them all.
-9. **Who may**: commands use `requires`; staff buttons and selects (which have no `requires`) check
-   `core.isStaff(guild, user, roles?)` and set `staff: true` on the module; acting on a member checks
+9. **Who may**: commands use `requires`; buttons, selects and form submits check `event.permissions` for Discord
+   permissions (no lookup or manifest flag). For configured staff roles, check `core.isStaff(guild, user, roles?)` and
+   set `staff: true` on the module; acting on a member checks
    `core.mayActOn(guild, actor, target, verb)` first. Read members with `core.member(guild, user)` (once per event for
    every module; no manifest flag), not ctx.discord.fetchMember.
 10. **Flags** the module uses in its `manifest` (`roles`, `messages`, `moderation`, …). compose ORs them and sets the

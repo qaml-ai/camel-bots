@@ -141,7 +141,7 @@ export function resolveModules(ids: readonly string[], catalog: readonly Catalog
   return { modules: placed, problems };
 }
 
-/** lib/core's version in a version.ts's text (`export const CORE_VERSION = 2`), or null without one. */
+/** lib/core's version in a version.ts's text (`export const CORE_VERSION = 3`), or null without one. */
 export function coreVersion(versionTs: string | undefined): number | null {
   const found = /\bCORE_VERSION\s*=\s*(\d+)/.exec(versionTs ?? "");
   return found ? Number(found[1]) : null;

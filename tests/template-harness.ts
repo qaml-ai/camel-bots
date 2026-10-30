@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
+import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
@@ -30,6 +31,7 @@ export const IDS = {
 /** Who owns the test servers (getServer's owner, and every command's permissions): Ada, the person, as in a preview. */
 export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
+const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
@@ -249,7 +251,7 @@ export class TemplateRig {
     if (!command && second === undefined && groups.length > 1) throw new Error(`/${first} is in more than one group (${groups.join(", ")}): name it with its group`);
     const user = at.user ?? { id: IDS.ada, name: "Ada" };
     if (command && user.id !== OWNER) {
-      const bits = (at.permissions ?? []).reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
+      const bits = permissionBits(at.permissions ?? []);
       const denied = deniedCommand(command, { permissions: String(bits) });
       if (denied) return Promise.resolve(this.skipped("refused", denied));
     }
@@ -273,10 +275,14 @@ export class TemplateRig {
     } as BotEvent);
   }
 
-  /** A click (or a form's submit, with `modal` and `fields`) on a component of the bot's message `messageId`. */
-  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; guild?: string; channel?: string; user?: Person } = {}): Promise<Run> {
+  /** A click or form submit: Ada has every permission, Bo/Cy none; explicit `permissions: undefined` omits the field. */
+  click(customId: string, options: { messageId?: string; values?: string[]; modal?: string; fields?: Record<string, string>; guild?: string; channel?: string; user?: Person; permissions?: CommandPermission[] } = {}): Promise<Run> {
+    const user = options.user ?? { id: IDS.ada, name: "Ada" };
+    const permissions = Object.hasOwn(options, "permissions") ? options.permissions
+      : interactionPermissions(String(permissionBits(user.id === OWNER ? ["administrator"] : [])));
     return this.run({
-      kind: "interaction", bot: BOT, guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, user: options.user ?? { id: IDS.ada, name: "Ada" }, at: Date.now(),
+      kind: "interaction", bot: BOT, guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, user, at: Date.now(),
+      ...(permissions !== undefined ? { permissions } : {}),
       customId, interaction: { id: this.id(), token: "rig" }, ...(options.messageId ? { message: { id: options.messageId } } : {}),
       ...(options.values ? { values: options.values } : {}), ...(options.modal ? { modal: options.modal } : {}), ...(options.fields ? { fields: options.fields } : {}),
     } as BotEvent);

@@ -6,6 +6,8 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { avatarUrl } from "../src/discord/api.ts";
+import { PREVIEW_EVERYONE } from "../src/app/preview.ts";
+import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -624,9 +626,9 @@ const FORMS = `
       ] });
     },
     async interaction(event, ctx) {
-      const { customId, modal, values, fields, selected, checked, resolved } = event;
+      const { customId, modal, values, fields, selected, checked, resolved, permissions } = event;
       const files = event.files && Object.fromEntries(Object.entries(event.files).map(([id, list]) => [id, list.map(file => file.name)]));
-      await ctx.reply(JSON.stringify({ customId, modal, values, fields, selected, checked, files, resolved }));
+      await ctx.reply(JSON.stringify({ customId, modal, values, fields, selected, checked, files, resolved, permissions }));
     },
   } satisfies Bot;`;
 
@@ -661,6 +663,7 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   assert.deepEqual(got(submitted), {
     customId: "apply:1", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { vouch: ["200000000000000102", "100000000000000011"] }, checked: { rules: true },
     files: { proof: ["cat.png"] },
+    permissions: [...COMMAND_PERMISSIONS],
     resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
   });
   assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)\)/);
@@ -687,8 +690,21 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   const picked = await tool("preview", { bot: "former", kind: "interaction", customId: "roles", messageId, values: ["moderator", "member"] });
   assert.deepEqual(got(picked), {
     customId: "roles", values: ["100000000000000011", "100000000000000012"],
+    permissions: [...COMMAND_PERMISSIONS],
     resolved: { roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" }, "100000000000000012": { id: "100000000000000012", name: "Member" } } },
   });
+  // The owner, Alex and Sam get the same permissions on clicks, selects and form submits as the test server gives them.
+  for (const as of [undefined, "alex", "sam"]) {
+    for (const input of [
+      { customId: "plain", messageId },
+      { customId: "roles", messageId, values: ["member"] },
+      { customId: "apply:1", messageId, modal: "apply", fields: { why: "Because", team: "mods" } },
+    ]) {
+      const run = await tool("preview", { bot: "former", kind: "interaction", ...input, ...(as ? { as } : {}) });
+      assert.equal(run.outcome.ok, true, run.outcome.error);
+      assert.deepEqual(got(run).permissions, [...(as ? PREVIEW_EVERYONE : COMMAND_PERMISSIONS)]);
+    }
+  }
   // A button naming a form the manifest doesn't have is refused as the live host refuses it.
   const broken = await tool("preview", { bot: "former", kind: "command", command: "broken" });
   assert.match(broken.outcome.error, /the manifest has no modal "missing" \(its modals: apply\)/);

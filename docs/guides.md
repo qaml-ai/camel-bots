@@ -38,6 +38,8 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
   app's until its app is added again), then add the channels.
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
   `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
+- Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name (all for
+  the owner or an Administrator; absent in DMs). Check them for restricted actions; no lookup or manifest flag.
 
 ## Previews
 <!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->

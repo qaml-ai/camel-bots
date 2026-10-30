@@ -18,6 +18,7 @@ import type { BotModal, CommandEvent, InteractionEvent, Snowflake } from "../typ
 import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
 import { deniedCommand, findCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
+import { interactionPermissions } from "./manage.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import { ValidationError, formChoices, parseCustomId, parseFormCustomId, withChoices } from "./validate.ts";
@@ -391,7 +392,8 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
 export function dmButtonEvent(interaction: RawInteraction, bot: string, customId: string): InteractionEvent | null {
   const base = eventBase(interaction);
   if (!base) return null;
-  return { kind: "interaction", bot, ...base, customId, ...(interaction.message ? { message: { id: interaction.message.id } } : {}), dmOpened: true };
+  const permissions = base.guild ? interactionPermissions(interaction.member?.permissions) : undefined;
+  return { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), customId, ...(interaction.message ? { message: { id: interaction.message.id } } : {}), dmOpened: true };
 }
 
 type Base = NonNullable<ReturnType<typeof eventBase>>;
@@ -418,7 +420,8 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
   const denied = command && deniedCommand(command, interaction.member);
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
-  return { ok: true, event: { kind: "interaction", bot, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
+  const permissions = base.guild ? interactionPermissions(interaction.member?.permissions) : undefined;
+  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
 }
 
 /**
@@ -439,10 +442,12 @@ async function component(directory: BotDirectory, bot: string, base: Base, inter
   }
   const resolved = !submit ? readResolved(interaction.data?.resolved, interaction.guild_id) : undefined;
   const own = form ? formChoices(form.id) : null;
+  const permissions = interaction.guild_id ? interactionPermissions(interaction.member?.permissions) : undefined;
   const event: InteractionEvent = {
     kind: "interaction",
     bot,
     ...base,
+    ...(permissions !== undefined ? { permissions } : {}),
     customId: own?.id ?? parseCustomId(customId)!.id,
     ...(form ? { modal: form.modal } : {}),
     ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : own?.values ? { values: own.values } : {}),
