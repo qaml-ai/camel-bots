@@ -79,7 +79,7 @@ async function checks(ctx: Ctx, core: ModCore, server: Server, settings: ModSett
   const [seen] = await ctx.sql.query<{ n: number }>("select count(distinct channel_id) as n from moderation_messages where guild_id = ? and at > ?", guild, Date.now() - 86_400_000);
   const lines = [
     settings.alertChannel ? `✅ Cards go to ${channelMention(settings.alertChannel)}.` : "⚠️ No Mod alerts channel yet. The bot makes a private #mod-alerts on its first card.",
-    staff.length ? `✅ Staff are ${joinList(staff.map(roleMention))}.` : "⚠️ No staff roles yet. Only the owner can press the buttons on cards.",
+    staff.length ? `✅ Staff are ${joinList(staff.map(roleMention))}.` : "⚠️ No staff roles yet. Only the owner and those with Discord's moderator permissions can press the buttons on cards.",
     `✅ ${server.rules.filter(rule => rule.on).length} rules on, ${ai} of them checked by the AI.`,
     `✅ The bot has seen messages in ${seen?.n ?? 0} channels in the last day. To see every message, the bot must be in all channels. Pick All channels on its page at bots.camelai.com.`,
     rowOf<number>(server.rows, "timeout_refused", 0) ? "⚠️ The bot couldn't time someone out. Drag its role above your members' roles (Server Settings > Roles)." : "Tip. Keep the bot's role above your members' roles (Server Settings > Roles), or it can't time them out.",
