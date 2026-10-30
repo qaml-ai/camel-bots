@@ -123,6 +123,10 @@ const node = await createNode({
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   turnsTickMs: 1_000,
+  // As production (VOICE=on): without it a voice bot's join and speech fail in a preview ("VOICE isn't on"), and
+  // camel-builder would see an error that production's previews never give. A preview joins no call and calls no
+  // voice API; the webhook secret is never used.
+  voice: { webhookSecret: "eval" },
 });
 const base = node.url;
 
