@@ -982,3 +982,20 @@ dice parser. **The bank:** 0 wrong in a seeded sample of 180 (15 per category, t
 `isBusy` (with the AI service's 429) in `settle`, `typedRight`, `topicIsFine` and both `gen`s; `classifyRefusal` so only
 the budget sets `ai_note`; `core.callsLeft()` in the sweep's stuck loop, `endRound`'s emits and import; `formatNumber`
 for dice and `notifyFull`.
+
+## helpdesk: focused check (Sonnet, 2026-10-29): merged; one throttle gap for a follow-up fix and an Opus look
+Merged in 1b683ded. Every danger case gets one 988 reply and one staff alert across all six AI states; the game lines stay
+quiet; the throttle, dead-card, merge-cap and S2 pass. The checker's probes were untracked `tests/zz-r2-*` in
+`.claude/worktrees/agent-a32f91df4c5daae17/` (read them there).
+
+**Should fix**
+- **The throttle drops a worse follow-up** (ask.ts:247, :106). A second message within 10 minutes that the AI scores as
+  danger ("i just took a bottle of pills") gets no reply and no staff update; the same after staff press Done. While
+  throttled, still post "Bo wrote again: <quote>" to the staff channel (at most one a minute a person), keep the member
+  reply held; after staff press Done, a new danger message is a new alert.
+- `reply_at` is stamped when Discord refuses the reply for a non-busy reason, such as a missing permission (ask.ts:258):
+  stamp only a reply that went.
+- `alert_at` is stamped when the card is only queued as busy (ask.ts:253): if the retry is later refused for good, nobody
+  is alerted while the member heard "I've told the staff". Stamp when the card posts; a card refused for good raises a
+  problem and tries the owner's DM.
+- `forOtherBot` (ask.ts:52) returns before the crisis check: run the words check first. Check messages in threads too.

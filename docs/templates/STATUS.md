@@ -83,7 +83,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | moderation + logs | a4c9bade3a9446dca (was a4ba5b4583cd5eb8c, adb149df2276f4729, ae7ddddc2d917711d) | 213,905 B of 215,040; logs 15.2 KB | 33 + 33 + 19 + 16, logs 11 | **Shipped: merged** (f0708f74), tests pass on the templates branch. Rules import cut; punycode not decoded | In PR 1 |
 | tickets | aad723ea6db141858 (was a41abe570d3d44585, a1d7a78dba5f34cc3, a3fb922212ee316df) | 132.0 KB | 18 + 20 + 23 + 10 | **Shipped: merged** (efaecb90), tests pass on the templates branch. N2 left: a busy retry asks the AI for the summary again | In PR 1 |
 | character | ab4c8e20719f9ec04 (was aa832c317a0217d4c and four before) | 104 KB | 19 + 23 + 26 + 14 + 32 + 38 | **Shipped: merged** (925f6ce9, `crisis_owed` in the create 4a4c9879); tests pass on the templates branch | In PR 1 |
-| helpdesk | a51976daf5299a899 (was ace11d3f6c9cd53d2, a13ce09170ecfc61e) | 132 KB | 21 + 44 + 24 | r2 fixed (64355feb): crisis words copied from the character, every danger-probe line gets 988 and a staff alert. **Adding a 10-minute per-person throttle** (Sonnet) | Focused crisis check, then merge |
+| helpdesk | a51976daf5299a899 (was ace11d3f6c9cd53d2, a13ce09170ecfc61e) | 133.7 KB | 21 + 44 + 28 | Focused check passed; **merged** (1b683ded). Follow-up: a worse message inside the 10-minute throttle reaches no one. **Fix running** (Sonnet) | Opus look at the throttle; then in PR 1 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
 | voice | a66861cd8cc9bce58 (was a22e29546e19740a4, a9fec3989ae1c0976) | 73.7 KB | 22 + 22 + 20 | **Shipped: merged** (1eec4c37); tests pass on the templates branch. Unaddressed speech unchecked (founder question) | In PR 1 |
@@ -113,6 +113,8 @@ These are in the briefs.
 - Not passed, but on the templates branch: leveling (never reviewed), announce and events (round-1 blockers open). PR 1
   keeps them out of the catalog unless they pass first.
 - Builder eval tasks for every template, then one eval session (and stop it after).
+- `main` has moved: merging it into the templates branch conflicts in src/api/bot-workers.ts, builder.ts, guides.ts
+  and tests/builder-guides.test.ts (seen 2026-10-29). Sync with `sync_with_base_branch` before the PR.
 - One PR, a code-review agent, one push. Then the founder merges, which deploys.
 
 ## Open for the founder
