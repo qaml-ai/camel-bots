@@ -76,7 +76,7 @@ as a commit starting "WIP (<module>)", which may not build.
 
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
-| moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
+| moderation + logs | a4ba5b4583cd5eb8c (was adb149df2276f4729, ae7ddddc2d917711d) | 212,010 B of 215,040; logs 15.2 KB | 33 + 33 + 19, logs 11 | r2 fixed, every item (e2dd65ad); rules import cut to fit. **Ship review running** (Opus) | Merge on ship; then the spec says rules import is cut and fixes its @everyone row (~379) |
 | tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | Ship review: ship after SF1-SF3 once core's call-limit fix lands (SF1 done in core, d5d6192f). **Last fixes running** (Sonnet) | Merge after core's fix |
 | character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | Ship review: ship after B1-B3 and S3 (crisis paths), with S1-S2 (words). **Last fixes running** (Sonnet) | One focused check, then merge (after core's call-limit fix) |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
