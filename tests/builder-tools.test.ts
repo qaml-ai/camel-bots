@@ -711,3 +711,58 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.ok(result.value.conflicts.files.includes("bot.ts"), JSON.stringify(result.value));
   assert.equal(await text(racing, "bot.ts"), "// the agent's\n");
 });
+
+test("use_template when camelRun refuses a file: nothing is taken after it, bot.ts and NOTES.md stay as they were, the answer says what was written, and calling again finishes", async () => {
+  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const template = { ...templateFiles("core"), ...templateFiles("dice") };
+  const refuse = (path: string) => camelRun.fail("PUT", new RegExp(`^/v1/volumes/vol_[0-9a-f]{24}/files/${path.replace(/[./]/g, "\\$&")}$`), 500);
+  const finished = async (bot: string, call: Awaited<ReturnType<typeof tool>>) => {
+    assert.equal(call.error, false, call.value);
+    assert.deepEqual([call.value.modules, call.value.botTs, call.value.conflicts], [["dice"], "bot.ts composes dice", undefined]);
+    assert.equal(await text(bot, "bot.ts"), botTs(["dice"]));
+    for (const [path, content] of Object.entries(template)) assert.equal(await text(bot, path), content, path);
+    assert.match((await text(bot, "NOTES.md"))!, /## Modules\n[\s\S]*\*\*Dice\*\*/);
+  };
+
+  // A module's file refused: no module's index.ts, bot.ts or NOTES.md is written (a module with its index.ts counts as
+  // there, so a retry would never offer its missing file; bot.ts and NOTES.md say what the bot is made of).
+  const half = (await tool("create_bot", { description: "Half", name: "halfway" })).value.bot.id;
+  refuse("lib/dice/notation.ts");
+  const stopped = await tool("use_template", { bot: "halfway", templates: ["dice"] });
+  assert.equal(stopped.error, true);
+  assert.equal(await text(half, "bot.ts"), TEMPLATE);
+  assert.doesNotMatch((await text(half, "NOTES.md")) ?? "", /## Modules/);
+  assert.equal(await text(half, "lib/dice/index.ts"), undefined);
+  assert.equal(await text(half, "lib/dice/notation.ts"), undefined);
+  assert.match(stopped.value, /^Error: Writing the draft stopped at lib\/dice\/notation\.ts: .*\. Written: lib\/core\/.*\. Not written: NOTES\.md, bot\.ts, .*\. Call use_template again with the same templates: it writes what is missing\.$/);
+  // Called again (a bot still at the starter is made from the template whole), it writes what is missing.
+  await finished(half, await tool("use_template", { bot: "halfway", templates: ["dice"] }));
+
+  // bot.ts refused, after every module file: the answer says the modules are not composed.
+  const late = (await tool("create_bot", { description: "Late", name: "latecomer" })).value.bot.id;
+  refuse("bot.ts");
+  const uncomposed = await tool("use_template", { bot: "latecomer", templates: ["dice"] });
+  assert.equal(uncomposed.error, true);
+  assert.match(uncomposed.value, /Not written: bot\.ts\./);
+  assert.match(uncomposed.value, /The modules' files are there but bot\.ts doesn't compose them yet\. Call use_template again with the same templates; if it says the modules are already there, add them to bot\.ts by hand\.$/);
+  assert.equal(await text(late, "bot.ts"), TEMPLATE);
+  assert.equal(await text(late, "lib/dice/index.ts"), template["lib/dice/index.ts"]);
+  await finished(late, await tool("use_template", { bot: "latecomer", templates: ["dice"] }));
+
+  // NOTES.md refused, after the rest: the bot composes the module, and the answer says NOTES.md is the one thing left.
+  const noted = (await tool("create_bot", { description: "Noted", name: "noted" })).value.bot.id;
+  refuse("NOTES.md");
+  const unlisted = await tool("use_template", { bot: "noted", templates: ["dice"] });
+  assert.equal(unlisted.error, true);
+  assert.match(unlisted.value, /Not written: NOTES\.md\. The modules' files are there, but NOTES\.md doesn't list them yet: add them to its ## Modules section by hand\.$/);
+  assert.equal(await text(noted, "bot.ts"), botTs(["dice"]));
+
+  // create_bot's templates: the bot is made, and its answer says what was written.
+  refuse("lib/dice/notation.ts");
+  const made = await tool("create_bot", { description: "Made", name: "madeup", templates: ["dice"] });
+  assert.equal(made.error, false, made.value);
+  assert.equal(made.value.opened, true);
+  assert.match(made.value.template.error, /^The bot is made\. Writing the draft stopped at lib\/dice\/notation\.ts: /);
+  assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
+});

@@ -23,7 +23,7 @@ import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
 import { offeredCatalog } from "../templates/assemble.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
-import { DraftProject, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
@@ -2013,7 +2013,10 @@ export class Builder {
     const { draft, versions } = await this.drafts.readVersions(bot.id);
     if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
     const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE });
-    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 })));
+    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 }))).catch((error: unknown) => {
+      if (error instanceof DraftWriteError) console.log(JSON.stringify({ type: "builder_template_stopped", bot: bot.id, mode: plan.mode, asked: templateIds(ids), failed: error.path, written: error.written.length, notWritten: error.notWritten.length }));
+      throw error;
+    });
     console.log(JSON.stringify({ type: "builder_template", bot: bot.id, mode: plan.mode, asked: templateIds(ids), added: plan.added, written: outcome.written.length, conflicts: plan.conflicts.length + outcome.changed.length }));
     return { bot, ...await templateAnswer(plan, outcome) };
   }
@@ -2814,7 +2817,10 @@ export class Builder {
             let made: { template?: Record<string, unknown> } = {};
             if (asked.length) {
               try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
-              catch (error) { made = { template: { error: `${(error as Error).message}. The bot is made, from the starter: call use_template once that is fixed` } }; }
+              catch (error) {
+                // A write that stopped part way leaves some of the template's files: the answer says which.
+                made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${error.message}` :`${(error as Error).message}. The bot is made, from the starter: call use_template once that is fixed` } };
+              }
             }
             try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal), ...made }; }
             catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.`, ...made }; }
