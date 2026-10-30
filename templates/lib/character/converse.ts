@@ -87,6 +87,8 @@ export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard:
   const { guild, convo } = place;
   if (turnRunning(convo, heard.at)) {
     await addPending(ctx, guild, convo.key, heard);
+    // The turn's end sends it. If that agent event is lost, the turn counts as gone after STALE_MS, and the drain timer sends it.
+    if (guild) await core.timers.set({ guild, kind: "drain", key: convo.key, when: STALE_MS + 15_000, sooner: true });
     return { result: "queued" };
   }
   return sendTurn(ctx, core, place, { waiting: await listPending(ctx, guild, convo.key), fresh: [heard], stream, kind, known: person ? [person] : [] });

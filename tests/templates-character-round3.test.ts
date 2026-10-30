@@ -550,3 +550,46 @@ test("should-fix 5: a send that fails tells nothing, so the server's notes and a
     assert.match(sent.agentSends[0]!.text, /⟦bot⟧ About Alex\. plays the cello\./);
   } finally { rig.close(); }
 });
+
+// ---- Should-fix 6: a message queued behind a running turn is not stranded when that turn's agent event is lost.
+
+test("should-fix 6: a channel's message queued behind a running turn has a drain timer for when the turn counts as gone; a turn that ends in time leaves it nothing to do", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    const first = await rig.message("mochi, hello", { user: jo, channel: TRY, mentionsBot: true });
+    assert.equal(first.agentSends.length, 1);
+    // The turn's end never comes (a lost or crashed agent event). Alex writes while it runs.
+    const queued = await rig.message("mochi, are you there?", { user: alex, channel: TRY, mentionsBot: true });
+    assert.equal(queued.agentSends.length, 0);
+    assert.equal(pendingRows(rig), 1);
+    const [timer] = rig.query<{ kind: string; key: string; due: number }>("select kind, key, due from core_timers");
+    assert.deepEqual([timer?.kind, timer?.key], ["drain", `c:${TRY}`]);
+    const wait = timer!.due - Date.now();
+    assert.ok(wait > 3 * MINUTE && wait <= 3 * MINUTE + 15_000, `due in ${wait} ms: after the turn counts as gone (3 minutes) and a moment more`);
+    // Soon after, the turn still counts as running: the timer finds it so and does nothing.
+    const early = await rig.alarm();
+    assert.ok(early);
+    assert.deepEqual([early!.agentSends.length, pendingRows(rig)], [0, 1]);
+    // Three minutes on, it counts as gone: a timer sends what waited.
+    await rig.message("mochi, hello?", { user: alex, channel: TRY, mentionsBot: true });
+    rig.exec("update character_convos set busy_at = busy_at - ?", 4 * MINUTE);
+    const [again] = rig.query<{ due: number }>("select due from core_timers");
+    assert.ok(again, "the second queued message has a timer too");
+    const late = await rig.alarm();
+    assert.ok(late);
+    assert.equal(late!.agentSends.length, 1);
+    assert.match(late!.agentSends[0]!.text, /Alex: mochi, are you there\?[^]*Alex: mochi, hello\?/);
+    assert.equal(pendingRows(rig), 0);
+  } finally { rig.close(); }
+});
+
+test("should-fix 6: a DM's message queued behind a running turn gets no timer (a timer can't post into a DM)", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await dm(rig, "hello", jo);
+    const second = await dm(rig, "are you there?", jo);
+    assert.equal(second.agentSends.length, 0);
+    assert.deepEqual(rig.query("select * from core_timers where kind = 'drain'"), []);
+  } finally { rig.close(); }
+});
