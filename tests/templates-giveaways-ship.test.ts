@@ -357,3 +357,49 @@ test("NH5 skips in all are capped as well as skips in a row: 20 winners, 1 entra
     assert.ok(logLines(runs).includes("⚠️ The draw for giveaway #1 stopped after 2,000 people who couldn't win. Check who can enter, then use /reroll to draw again."), logLines(runs).join("\n"));
   } finally { rig.close(); }
 });
+
+// A run may make 1,000 platform calls, and a pick costs about 4 (the pool's tickets, the pick, the member read, the save).
+// So a draw that needs hundreds of picks (most entrants can't win) stops every PICKS_PER_RUN picks and goes on 2 s later.
+const PICKS = "export const PICKS_PER_RUN = 100;";
+/** The bot's files with giveaways, PICKS_PER_RUN set to `picks`. */
+async function withPicks(picks: number): Promise<Record<string, string>> {
+  const { files: made } = await assembleTemplate(["giveaways"]);
+  const config = "lib/giveaways/config.ts";
+  assert.ok(made[config]!.includes(PICKS), "config.ts has PICKS_PER_RUN");
+  made[config] = made[config]!.replace(PICKS, `export const PICKS_PER_RUN = ${picks};`);
+  return made;
+}
+/** What the draw saved, in the order it was drawn (drawn_at is strictly later for each), with everything about each row. */
+const rows = (rig: TemplateRig) => rig.query<Row>("select user_id, name, round, status, reason, replaces, out_round, joined_at, claim_by from giveaways_winners where guild_id = ? and number = 1 order by round, drawn_at", IDS.guildA);
+const congrats = (runs: readonly Run[]) => runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.general && /Congratulations/.test(textOf(send.message))).length;
+
+test("CL1 a draw that needs more picks than one run can make goes on in the next: 600 entrants, 3 eligible, 3 winners, all found", { skip, timeout: 300_000 }, async () => {
+  const entrants = everyone(600);
+  const order = drawOrder(entrants, 1, 600);
+  // Wins at the 121st, 261st and 401st pick: 400 picks and 397 skips before the third (never 200 in a row), which one run
+  // can't make in 1,000 calls.
+  const eligible = new Set([order[120]!, order[260]!, order[400]!]);
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    setGiveaways(rig, { logChannel: IDS.levels });
+    const post = await crowd(rig, 600, { winners: 3 });
+    for (const id of eligible) rig.roles.set(id, new Set([IDS.roleA]));
+    const end = await rig.command("giveaway end");
+    ok(end);
+    assert.match(said(end), /^Giveaway #1 is ending\./m, "the first run stops with the draw unfinished");
+    assert.equal(giveaway(rig).step, "draw");
+    assert.ok(timers(rig).find(t => t.kind === "end")!.due <= Date.now() + 2_500, "and goes on 2 s later");
+    const runs = [end, ...(await fireUntil(rig, ended(rig)))];
+    assert.ok(runs.length >= 4, `${runs.length} runs`);
+    // Exactly the rows an uncut draw makes, in its order.
+    assert.deepEqual(rows(rig).map(row => [row.user_id, row.status]), order.slice(0, 401).map(id => [id, eligible.has(id) ? "won" : "skipped"]));
+    assert.deepEqual([giveaway(rig).status, giveaway(rig).step, giveaway(rig).tries], ["ended", "", 0]);
+    assert.deepEqual(problems(rig), []);
+    const shown = postEdits(runs, post).pop()!;
+    assert.match(textOf(shown.type === "edit" ? shown.message : null), new RegExp(`🏆 Won by ${[...eligible].map(id => `<@${id}>`).join(", ").replace(/, (<@\d+>)$/, " and $1")}\\.`));
+    assert.equal(congrats(runs), 1, "one announcement");
+    assert.equal(runs.flatMap(sends).filter(send => send.type === "send" && send.channel === IDS.levels).length, 1, "one log");
+    assert.doesNotMatch(announced(runs), /stopped|Only \d+ could win/);
+    assert.ok(!timers(rig).some(t => t.kind === "end"));
+  } finally { rig.close(); }
+});
