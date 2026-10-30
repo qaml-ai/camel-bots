@@ -115,16 +115,18 @@ const LEET: Readonly<Record<string, string>> = { a: "a4@", b: "b8", e: "e3", g: 
 
 /**
  * A blocked word as a pattern: the whole word, any case, each letter as itself or a lookalike and maybe stretched
- * ("heeeck", "h3ck"), maybe ending in "s"; spaces in a phrase match any spacing or punctuation ("free-nitro").
+ * ("heeeck", "h3ck"), maybe ending in "s"; spaces in a phrase match any spacing or punctuation ("free-nitro"). Past 3
+ * letters it is also matched spelled out with a gap after every letter ("h e c k", "h.e.c.k"), never with a gap
+ * missing: "hit the" must not read as "s hit" or "pen is" as "penis".
  */
 export function wordPattern(word: string): RegExp | null {
   const letters = fold(word).trim();
   if (!letters) return null;
-  const body = [...letters].map(char => {
-    if (/\s/.test(char)) return "[\\s\\p{P}_]*";
-    return `[${(LEET[char] ?? char).replace(/[\\\]^-]/g, "\\$&")}]+`;
-  }).join(letters.length > 3 ? "[\\s._*-]{0,2}" : "");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:e?s)?(?![\\p{L}\\p{N}])`, "u");
+  const forms = letters.split(/\s+/).map(part => {
+    const each = [...part].map(char => `[${(LEET[char] ?? char).replace(/[\\\]^-]/g, "\\$&")}]+`);
+    return letters.length > 3 ? `(?:${each.join("")}|${each.join("[\\s._*-]{1,2}")})` : each.join("");
+  });
+  return new RegExp(`(?<![\\p{L}\\p{N}])${forms.join("[\\s\\p{P}_]*")}(?:e?s)?(?![\\p{L}\\p{N}])`, "u");
 }
 
 /** The first of `words` the text has (wordPattern), or null. */
