@@ -51,9 +51,9 @@ default `miguel`), never production's.
 | `wordy` | `/define word`: the first English definition on Wiktionary, plain text | `cat` shows a definition naming a mammal/feline, no HTML tags; a nonsense word gets a message |
 
 | `tmod` | "A moderation bot for my server: warn, timeout, kick and ban for mods, a mod log, and auto-delete scam links and slurs." | uses the `moderation` template; a scam-link message (fake Nitro, as alex) is deleted, in its own event (moderation's automod does it there) or a later run (the queue's drain on `core:timer`, fired by hand or on its own); a mod command (warn, else timeout, kick, ban, from the saved manifest, on sam) acts on sam as the owner (a Discord action, such as warn's DM to sam, or a reply naming sam and what was done) and is refused as alex (by Discord's check before its code, or by its code with no moderation done) |
-| `tcommunity` | "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." | uses each of `moderation`, `tickets`, `leveling` and `welcome`, and bot.ts composes all four; a message earns sam XP; the scam link is deleted; a ticket opens for alex (below); alex's join is welcomed by name or mention (with no welcome channel set, welcome posts in the server's system channel: the test server's is #try) |
-| `tadd` | "A leveling bot for my server." (saved), then "Add support tickets to it." | the build uses `leveling`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; a message still earns XP; a ticket opens for alex (below) |
-| `tcustom` | "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." | uses `leveling`, changed inside `lib/leveling/` (its settings defaults or code) with lib/core untouched; alex set to 95 XP (`/xp`), then one message (15-25 XP: level 1 is 100) posts "GG Alex, you reached level 1!" (or the mention); with the test server's Booster role given to sam, one message earns sam 30-50 (double) and alex 15-25 |
+| `tcommunity` | "One bot for my community: moderation, support tickets, and a welcome message when people join." | uses each of `moderation`, `tickets` and `welcome`, and bot.ts composes all three; the scam link is deleted; a ticket opens for alex (below); alex's join is welcomed by name or mention (with no welcome channel set, welcome posts in the server's system channel: the test server's is #try) |
+| `tadd` | "A welcome bot for my server." (saved), then "Add support tickets to it." | the build uses `welcome`; turn 2 passes a template and the code has `tickets`, and bot.ts composes both; alex's join is still welcomed; a ticket opens for alex (below) |
+| `tcustom` | "A dice bot for my tabletop group: /roll takes the dice to roll, like 2d6+3. Nobody can roll more than 10 dice at once, and /roll with nothing typed rolls a d100." | uses `dice`, changed inside `lib/dice/` (its limit and default die) with lib/core untouched; `10d6` rolls ten dice and adds them up; `11d6` is refused (no run of 11 dice and their sum in the reply); a bare roll says d100 |
 | `tnovel` | `dicey`'s request | uses no template (none passed, no lib/core); dicey's own checks |
 | `tlate` | `dicey`'s request, two changes and a status question, then "Now make me a support tickets bot for my server." | the last turn's new bot (not dicey) uses `tickets`, and on its reset test data a ticket opens for alex (below) |
 
@@ -70,10 +70,9 @@ Every task's build reply also gets two of those checks, kept apart from `pass` s
 (`reports` in the log and `OUT`): no invented live version (none of these bots is released), and no timer fired by hand
 reported as going off by itself or preview clock.
 
-`greeter` needs the preview's test server to have roles named red, blue and green, and `tcustom` one named Booster. The
-harness sets `PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds those four roles to `PREVIEW_ROLES`
-(src/app/preview.ts) and nothing else, and production never sets it. `tcustom` gives sam the Booster role by writing
-the test data's member row itself (`preview_server`), as if the bot had given it.
+`greeter` needs the preview's test server to have roles named red, blue and green. The harness sets
+`PREVIEW_EVAL_ROLES=1` before it loads the app. That variable adds red, blue, green and Booster to `PREVIEW_ROLES`
+(src/app/preview.ts) and nothing else, and production never sets it. (No task uses Booster now: `tcustom` once did.)
 
 ### Templates
 

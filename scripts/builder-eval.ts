@@ -15,8 +15,8 @@
 // (builder_worker_tasks) ended and camel-builder's turn for each notification ended too, before the bot is checked:
 // `seconds` is all of it, `firstReplySeconds` camel-builder's first answer, `workers` what each task took and cost.
 // Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
-// The greeter task needs the preview's test server to have red, blue and green roles, tcustom a Booster role: this
-// script sets PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
+// The greeter task needs the preview's test server to have red, blue and green roles: this script sets
+// PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
 //
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
@@ -531,7 +531,7 @@ const TASKS: Record<string, Task> = {
       return out;
     },
   },
-  ...templateTasks({ call, db }),
+  ...templateTasks({ call }),
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */

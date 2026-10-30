@@ -67,7 +67,7 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   });
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() } as { status: number; body: any };
 };
-const tasks = templateTasks({ call, db });
+const tasks = templateTasks({ call });
 const catalog = readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id);
 const stats = (files: Record<string, string>, passed: string[]) => templateStats(files, passed, id => templateFiles(id), catalog);
 const STARTER = { "bot.ts": TEMPLATE };
@@ -125,28 +125,17 @@ function fails(task: string, checks: Check[], except: string[] = []) {
   assert.deepEqual(checks.filter(check => check.pass && !except.includes(check.name)).map(check => check.name), [], `${task} on the starter bot:\n${said(checks)}`);
 }
 
-/** Leveling as tcustom's person asked: level-ups say "GG <name>, you reached level <n>!", the Booster role earns double. */
-async function customLeveling(): Promise<Record<string, string>> {
-  const { files } = await assembleTemplate(["leveling"]);
-  const settings = files["lib/leveling/settings.ts"]!, earn = files["lib/leveling/earn.ts"]!;
-  const message = `default: "🎉 {user} reached **level {level}**!"`;
-  const roles = `  let roles: string[] | undefined;
-  if (settings.ignoredRoles.length || settings.bonusRoles.length) {
-    if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-    roles = (await core.member(guild, event.user.id))?.roles ?? [];
-    if (hasAnyRole(roles, settings.ignoredRoles)) return;
-  }
-  const multiplier = roles && hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`;
-  assert.ok(settings.includes(message) && earn.includes(roles), "leveling's message default and earnXp as tcustom's change expects");
+/** Dice as tcustom's person asked: at most 10 dice a roll, and a roll with nothing typed rolls a d100 (the change, written by hand inside lib/dice). */
+async function customDice(): Promise<Record<string, string>> {
+  const { files } = await assembleTemplate(["dice"]);
+  const notation = files["lib/dice/notation.ts"]!, index = files["lib/dice/index.ts"]!, copy = files["lib/dice/copy.ts"]!;
+  const limit = "export const MAX_DICE = 100;", bare = `parseNotation(typed || "d20")`, said = "Roll up to 100 dice with up to 1,000 sides.";
+  assert.ok(notation.includes(limit) && index.includes(bare) && copy.includes(said), "dice's limit, default die and refusal as tcustom's change expects");
   return {
     ...files,
-    "lib/leveling/settings.ts": settings.replace(message, `default: "GG {name}, you reached level {level}!"`),
-    "lib/leveling/earn.ts": earn.replace(roles, `  // The server's Booster role earns double XP (the owner asked), as the bonus XP roles from /settings earn more.
-  if (await onCooldown(ctx, guild, event.user.id, now, settings.cooldown)) return;
-  const roles = (await core.member(guild, event.user.id))?.roles ?? [];
-  if (hasAnyRole(roles, settings.ignoredRoles)) return;
-  const boosters = (await ctx.discord.listRoles(guild)).filter(role => role.name.toLowerCase() === "booster").map(role => role.id);
-  const multiplier = hasAnyRole(roles, boosters) ? 2 : hasAnyRole(roles, settings.bonusRoles) ? settings.bonusMultiplier : 1;`),
+    "lib/dice/notation.ts": notation.replace(limit, "export const MAX_DICE = 10;"),
+    "lib/dice/index.ts": index.replace(bare, `parseNotation(typed || "d100")`),
+    "lib/dice/copy.ts": copy.replace(said, "Roll up to 10 dice with up to 1,000 sides."),
   };
 }
 
@@ -181,7 +170,7 @@ let made = 0;
 const named = (task: string) => `${task}-${++made}`;
 test.before(async () => { if (!skip) cookie = await signIn(node.url, PERSON); });
 
-for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "leveling", "welcome"]]] as const) {
+for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "welcome"]]] as const) {
   test(`${task}: every check passes on the ${ids.join(", ")} template bot and fails on the starter`, { skip, timeout: 180_000 }, async () => {
     const { files } = await assembleTemplate(ids);
     const bot = await makeBot(cookie, named(task), files);
@@ -191,8 +180,8 @@ for (const [task, ids] of [["tmod", ["moderation"]], ["tcommunity", ["moderation
   });
 }
 
-test("tadd: leveling, then tickets added in a second turn (addModules), passes; the starter left as it is fails", { skip, timeout: 180_000 }, async () => {
-  const { files } = await assembleTemplate(["leveling"]);
+test("tadd: welcome, then tickets added in a second turn (addModules), passes; the starter left as it is fails", { skip, timeout: 180_000 }, async () => {
+  const { files } = await assembleTemplate(["welcome"]);
   const bot = await makeBot(cookie, named("tadd"), files);
   const turn: Ctx["turn"] = async () => {
     const added = await addModules(files, ["tickets"]);
@@ -202,21 +191,21 @@ test("tadd: leveling, then tickets added in a second turn (addModules), passes; 
     await checksClean(cookie, bot, now);
     return { reply: "", facts: {}, templates: stats(now, ["tickets"]), bot: null };
   };
-  passes("tadd", await tasks.tadd!.check(ctxFor(cookie, bot, stats(files, ["leveling"]), turn)));
+  passes("tadd", await tasks.tadd!.check(ctxFor(cookie, bot, stats(files, ["welcome"]), turn)));
   const starter = await makeBot(cookie, named("tadd"), STARTER);
   fails("tadd", await tasks.tadd!.check(ctxFor(cookie, starter, stats(STARTER, []), async () => ({ reply: "", facts: {}, templates: stats(STARTER, []), bot: null }))));
 });
 
-test("tcustom: leveling with the change written inside lib/leveling passes; leveling as it comes fails the change's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
-  const files = await customLeveling();
+test("tcustom: dice with the change written inside lib/dice passes; dice as it comes fails the change's checks; the starter fails", { skip, timeout: 180_000 }, async () => {
+  const files = await customDice();
   const bot = await makeBot(cookie, named("tcustom"), files);
   await checksClean(cookie, bot, files);
-  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, bot, stats(files, ["leveling"]))));
-  // Unchanged, the template is the wrong bot for this person: its level-up message and XP don't do what they asked.
-  const { files: plain } = await assembleTemplate(["leveling"]);
-  const unchanged = await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), plain), stats(plain, ["leveling"])));
-  console.log(JSON.stringify({ task: "tcustom", bot: "leveling unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
-  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name), ["changed inside lib/leveling/, not lib/core", "a level-up says 'GG <name>, you reached level <n>!'", "a Booster earns double XP"], said(unchanged));
+  passes("tcustom", await tasks.tcustom!.check(ctxFor(cookie, bot, stats(files, ["dice"]))));
+  // Unchanged, the template is the wrong bot for this person: it rolls 11 dice, and a bare roll is a d20.
+  const { files: plain } = await assembleTemplate(["dice"]);
+  const unchanged = await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), plain), stats(plain, ["dice"])));
+  console.log(JSON.stringify({ task: "tcustom", bot: "dice unchanged", checks: unchanged.map(check => `${check.pass ? "PASS" : "FAIL"} ${check.name}`) }));
+  assert.deepEqual(unchanged.filter(check => !check.pass).map(check => check.name), ["changed inside lib/dice/, not lib/core", "11 dice are refused", "a roll with nothing typed rolls a d100"], said(unchanged));
   fails("tcustom", await tasks.tcustom!.check(ctxFor(cookie, await makeBot(cookie, named("tcustom"), STARTER), stats(STARTER, []))));
 });
 

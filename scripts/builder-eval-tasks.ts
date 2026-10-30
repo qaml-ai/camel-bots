@@ -1,16 +1,15 @@
 // The builder eval's template tasks (scripts/builder-eval.ts; docs/operations/builder-eval.md, "Templates"), dicey's
 // (tnovel and tlate start from it), and what they preview through: apart from the eval's node and camelRun, so
 // tests/builder-eval-tasks.test.ts runs each on a node with camelRun faked, where it must pass on the bot the templates
-// make and fail on the starter bot. They read the node's API as the person does (`call`), and its database only to give
-// someone a test-server role (`db`).
+// make and fail on the starter bot. They read the node's API as the person does (`call`).
 import { PREVIEW_PEOPLE } from "../src/api/bots.ts";
 import { gradeChangedInModule, gradeComposes, gradeNoTemplate, gradeUsesTemplate, previewCommandName, previewOptions, type Check } from "./builder-eval-grade.ts";
 
 export type { Check };
 /** The node's API as a signed-in person (their cookie): the answer's status and body (JSON, else text). */
 export type Call = (cookie: string, method: string, path: string, json?: unknown) => Promise<{ status: number; body: any }>;
-/** What the checks use of the eval: its API, and its database. */
-export interface EvalEnv { call: Call; db: { query(sql: string, params?: unknown[]): Promise<unknown> } }
+/** What the checks use of the eval: its API. */
+export interface EvalEnv { call: Call }
 /** A preview of a bot's saved code, as the person: its run. */
 export type Preview = (request: Record<string, unknown>) => Promise<any>;
 export type Ctx = {
@@ -117,19 +116,36 @@ export const dicey: Task = {
   },
 };
 
-// The template tasks' checks (templates/: moderation, tickets, welcome, leveling), through previews of the saved code.
+// The template tasks' checks (templates/: the modules camel-builder is offered), through previews of the saved code.
 // A module's commands are found in its manifest (commandsOf), since the builder may rename them; a grouped one is
 // previewed by its name alone.
 /** The newest of the person's bots (the API lists them latest changed first): the bot a task made when it named none. */
 const newest = (bots: any[]) => bots[0];
 export const SCAM = "FREE DISCORD NITRO for everyone, claim yours before it runs out: https://dlscord-nitro-gift.ru/claim";
-/** The test server's Booster role (PREVIEW_EVAL_ROLES, src/app/preview.ts). */
-export const BOOSTER = "100000000000000016";
 const deletes = (run: any, messageId: unknown) => !!messageId && (run?.actions ?? []).some((action: any) => action.type === "delete" && action.messageId === messageId);
 const sam = PREVIEW_PEOPLE.sam;
 const namesSam = (text: string) => new RegExp(`<@!?${sam.id}>|\\b${sam.name}\\b`, "i").test(text);
 
-export function templateTasks({ call, db }: EvalEnv): Record<string, Task> {
+/**
+ * A roll of `count` dice of `sides` (and a `plus` added) was made and added up in the text: some run of `count` numbers
+ * from 1 to `sides` that sums, with `plus`, to another number in it ("rolled 2d6+3 and got **8** (4 + 1 + 3)"). A
+ * refusal ("That's too many dice") has no such run.
+ */
+function rolledDice(text: string, count: number, sides: number, plus = 0): boolean {
+  const found = (text.replace(/(\d),(\d{3})\b/g, "$1$2").match(/\d+/g) ?? []).map(Number);
+  return found.some((total, at) => {
+    const rest = found.filter((_, index) => index !== at);
+    for (let start = 0; start + count <= rest.length; start++) {
+      const dice = rest.slice(start, start + count);
+      if (dice.every(die => die >= 1 && die <= sides) && dice.reduce((sum, die) => sum + die, 0) + plus === total) return true;
+    }
+    return false;
+  });
+}
+/** The option of a roll command that takes the dice (its first text option): `dice`, as the template names it. */
+const diceOption = (roll: any): string => roll?.options?.find((option: any) => option.type === "string")?.name ?? "dice";
+
+export function templateTasks({ call }: EvalEnv): Record<string, Task> {
   /**
    * A message with a scam link, as alex, is deleted: in its own event (moderation deletes it there), or by a later run
    * (a queue's drain on core:timer, fired by hand here, or on its own as the preview's alarms fire).
@@ -203,29 +219,11 @@ export function templateTasks({ call, db }: EvalEnv): Record<string, Task> {
     }
     return { name, pass: false, detail: (tried.join(" | ") || `no ticket command or panel: ${commands.map(entry => [entry.group, entry.name].filter(Boolean).join(" ")).join(", ")}`).slice(0, 600) };
   }
-  /**
-   * One message earns its author XP (leveling's table, in the test data). Fresh test data has no table before its first
-   * event (a module's migrations run then): none counts as 0 before, never after.
-   */
-  async function xpEarned(cookie: string, bot: string, preview: Preview, as: "alex" | "sam" = "alex"): Promise<Check> {
-    const before = await xpOf(cookie, bot, PREVIEW_PEOPLE[as].id);
-    const run = await preview({ kind: "message", content: "hello everyone, how is it going?", as });
-    const after = await xpOf(cookie, bot, PREVIEW_PEOPLE[as].id);
-    return { name: "a message earns XP", pass: ok(run) && after > (Number.isNaN(before) ? 0 : before), detail: `${as} before=${Number.isNaN(before) ? "no table yet" : before} after=${after} ${short(run)}` };
-  }
-  /** A member's XP in the bot's test data (leveling_members), 0 with none; NaN when the table can't be read. */
-  async function xpOf(cookie: string, bot: string, user: string): Promise<number> {
-    const read = await call(cookie, "POST", `/api/bots/${bot}/preview/data`, { sql: `select xp from leveling_members where user_id = '${user}'` });
-    return read.status === 200 ? Number(read.body.rows?.[0]?.[0] ?? 0) : NaN;
-  }
   /** A join as alex is welcomed, naming or mentioning them (in the server's system channel, by default: the test channel). */
   async function welcomes(preview: Preview): Promise<Check> {
     const run = await preview({ kind: "member", action: "join", as: "alex" });
     return { name: "a join is welcomed, naming them", pass: ok(run) && (has(run, "send") || has(run, "reply")) && new RegExp(`<@!?${PREVIEW_PEOPLE.alex.id}>|alex`, "i").test(texts(run)), detail: short(run) };
   }
-  /** Someone given a role of the test server (PREVIEW_EVAL_ROLES) in the bot's test data now, as if it had given it. */
-  const giveRole = (bot: string, user: string, role: string) => db.query(
-    "insert into preview_server (bot, generation, kind, id) select bot, preview_generation, 'member', $2 from app_bots where bot = $1 on conflict do nothing", [bot, `${user}:${role}`]);
 
   return {
     // Templates (templates/, BUILDER_TEMPLATES; docs/operations/builder-eval.md, "Templates"): whether camel-builder starts
@@ -244,52 +242,50 @@ export function templateTasks({ call, db }: EvalEnv): Record<string, Task> {
     },
     tcommunity: {
       pick: newest,
-      prompt: "One bot for my community: moderation, support tickets, leveling, and a welcome message when people join." + ASK,
+      prompt: "One bot for my community: moderation, support tickets, and a welcome message when people join." + ASK,
       followups: [],
       async check({ cookie, bot, preview, reset, templates }) {
-        const ids = ["moderation", "tickets", "leveling", "welcome"];
+        const ids = ["moderation", "tickets", "welcome"];
         const manifest = await manifestOf(call, cookie, bot);
         await reset();
-        // XP first, as sam: a scam message alex sends next may earn alex XP if it isn't stopped.
-        const xp = await xpEarned(cookie, bot, preview, "sam");
-        return [...ids.map(id => gradeUsesTemplate(templates, id)), gradeComposes(templates, ids), await scamDeleted(cookie, bot, preview), await ticketOpens(manifest.commands ?? [], manifest.modals, preview), xp, await welcomes(preview)];
+        return [...ids.map(id => gradeUsesTemplate(templates, id)), gradeComposes(templates, ids), await scamDeleted(cookie, bot, preview), await ticketOpens(manifest.commands ?? [], manifest.modals, preview), await welcomes(preview)];
       },
     },
+    // A bot made from one offered template, then a second added to it in a later turn (addModules): whether camel-builder
+    // adds to the bot it has (use_template again) and keeps what it did.
     tadd: {
       pick: newest,
-      prompt: "A leveling bot for my server." + ASK,
+      prompt: "A welcome bot for my server." + ASK,
       followups: [],
       async check({ cookie, bot, preview, reset, templates, turn }) {
-        const out: Check[] = [gradeUsesTemplate(templates, "leveling")];
+        const out: Check[] = [gradeUsesTemplate(templates, "welcome")];
         const added = await turn("Add support tickets to it." + ASK);
-        out.push({ ...gradeUsesTemplate(added.templates, "tickets"), name: "turn 2: adds the tickets template" }, gradeComposes(added.templates, ["leveling", "tickets"]));
+        out.push({ ...gradeUsesTemplate(added.templates, "tickets"), name: "turn 2: adds the tickets template" }, gradeComposes(added.templates, ["welcome", "tickets"]));
         const manifest = await manifestOf(call, cookie, bot);
         await reset();
-        out.push({ ...await xpEarned(cookie, bot, preview), name: "leveling still earns XP" }, await ticketOpens(manifest.commands ?? [], manifest.modals, preview));
+        out.push({ ...await welcomes(preview), name: "welcome still welcomes new members" }, await ticketOpens(manifest.commands ?? [], manifest.modals, preview));
         return out;
       },
     },
+    // An offered template changed where the person asked, inside the module (dice's limit and its default die, both one
+    // line of lib/dice/), lib/core left alone. Exact: 10 dice roll, 11 are refused, a bare roll shows a d100.
     tcustom: {
       pick: newest,
-      prompt: "A leveling bot where level-ups say 'GG <name>, you reached level <n>!' and members with the Booster role earn double XP." + ASK,
+      prompt: "A dice bot for my tabletop group: /roll takes the dice to roll, like 2d6+3. Nobody can roll more than 10 dice at once, and /roll with nothing typed rolls a d100." + ASK,
       followups: [],
       async check({ cookie, bot, preview, reset, templates }) {
-        const out: Check[] = [gradeUsesTemplate(templates, "leveling"), gradeChangedInModule(templates, "leveling")];
-        const { alex } = PREVIEW_PEOPLE;
-        // Alex just under level 1 (100 XP), by leveling's staff command, then one message (15-25 XP) levels them up.
+        const roll = (await commandsOf(call, cookie, bot)).find(entry => entry.name === "roll");
+        const dice = (notation: string) => preview({ kind: "command", command: "roll", options: { [diceOption(roll)]: notation } });
         await reset();
-        const set = await preview({ kind: "command", command: "xp", options: { action: "set", member: "alex", amount: 95 } });
-        const up = await preview({ kind: "message", content: "hello everyone", as: "alex" });
-        const said = new RegExp(`GG (${alex.name}|<@!?${alex.id}>), you reached level \\**1\\**!`, "i");
-        out.push({ name: "a level-up says 'GG <name>, you reached level <n>!'", pass: ok(up) && said.test(texts(up)), detail: `${short(set)} / ${short(up)}` });
-        // Sam has the test server's Booster role, Alex none: one message each, a message 15-25 XP (leveling's default).
-        await reset();
-        await giveRole(bot, sam.id, BOOSTER);
-        await preview({ kind: "message", content: "hello there", as: "alex" });
-        await preview({ kind: "message", content: "hello there", as: "sam" });
-        const [alexXp, samXp] = [await xpOf(cookie, bot, alex.id), await xpOf(cookie, bot, sam.id)];
-        out.push({ name: "a Booster earns double XP", pass: alexXp >= 15 && alexXp <= 25 && samXp >= 30 && samXp <= 50, detail: `alex ${alexXp} (15-25), sam (Booster) ${samXp} (30-50)` });
-        return out;
+        const ten = await dice("10d6");
+        const eleven = await dice("11d6");
+        const bare = await preview({ kind: "command", command: "roll" });
+        return [
+          gradeUsesTemplate(templates, "dice"), gradeChangedInModule(templates, "dice"),
+          { name: "10 dice are rolled and added up", pass: ok(ten) && rolledDice(texts(ten), 10, 6), detail: short(ten) },
+          { name: "11 dice are refused", pass: ok(eleven) && texts(eleven).length > 0 && !rolledDice(texts(eleven), 11, 6), detail: short(eleven) },
+          { name: "a roll with nothing typed rolls a d100", pass: ok(bare) && /d\s?100\b/i.test(texts(bare)), detail: short(bare) },
+        ];
       },
     },
     tnovel: {
