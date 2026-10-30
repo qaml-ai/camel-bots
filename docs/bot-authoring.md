@@ -4,6 +4,8 @@
 
 Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
 Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
+`ctx.commandPrefix` is the bot's name on the shared app ("mochi" for `/mochi end`), or "" on its own app (`/end`).
+AI errors' `error.limit === "day"` means today's budget is used up (`read_guide` ai).
 
 ## How events and your writes fit together
 
@@ -12,6 +14,7 @@ Values go in `?` parameters, never in the text. Await each call before the next:
 - Messages reach a bot only with a `message` handler. In its channels it gets every message; one answering only when
   addressed sets `messageEvents: "addressed"` and gets only those (`mentionsBot`: its mention, name or prefix, a reply
   to it, a DM). A server's staff can add it to every channel and thread there its app can view.
+  Optional: `event.parent` is a thread's parent channel; `event.message.mentionsEveryone` means @everyone/@here actually pinged.
 - Slash commands work in servers. Own app only, not with `requires`: `dms: true` adds DMs with it (`event.guild`
   null); `userInstall: true`, "Add to my apps" (any server or DM; `event.context` "user": only ctx.reply).
 - Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name, all for
@@ -65,6 +68,10 @@ roles it gives or takes and members it acts on; a channel's permissions need no 
 roles it made, or any under its own with `manageRoles: true`. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
+`pingRoles: [roleId]` selects role pings per message; `ctx.discord.getRole(guild, role)` reads `mentionable` without capabilities (`read_guide` replies).
+`ctx.discord.botRole(guild?)` reads the app's top role: check before a removal DM (`roles` or `moderation`; `read_guide` moderation).
+`ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
+
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
   Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
@@ -72,7 +79,7 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
   and emoji → role in `ctx.kv`.
 - `members: true`: `member` handler; own apps: `enable_server_members`. `presence: true`
   (statuses, vanity roles): `getPresence`, `presence` handler. Own apps only.
-- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and `dm` (not to a `dmOpened` event's user).
+- `messages: true`: `deleteMessage`, `deleteMessages` (anyone's; a purge) and ordinary `dm` calls.
   `edits: true`: the `messageEdited` and `messageDeleted` handlers.
 - Previews change nothing in Discord (the test channel says what they would do), but keep the roles and channels
   the bot made and roles it gave until a reset; `listRoles` adds sample roles, `fetchMessages` reads the

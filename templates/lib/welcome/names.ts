@@ -8,7 +8,7 @@
 // Avatars aren't checked (ctx.decide reads text): that is why group cards show at most GALLERY_MAX of them and wave
 // cards none.
 import type { Ctx, Questions } from "camel-bots";
-import { errorText, escapeMarkdown, fitText, isBusy } from "../core/index.ts";
+import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy } from "../core/index.ts";
 import { NAME_LINE } from "./config.ts";
 
 const NAME_CHECK = {
@@ -57,7 +57,7 @@ export async function hiddenNames(ctx: Ctx, people: ReadonlyArray<{ name: string
     return { hidden, unchecked };
   } catch (error) {
     // Anything but the budget (a 429, an outage, a timeout, decisions down) is camel not answering now: wait, don't guess.
-    if (isBusy(error) || !BUDGET_OR_REFUSED.test(errorText(error))) return "busy";
+    if ((isBusy(error) && !isDayBudget(error)) || !isDayBudget(error, BUDGET_OR_REFUSED)) return "busy";
     console.warn(`[welcome] the name check had no answer, so names were checked by the pattern only: ${errorText(error)}`);
     return { hidden, unchecked };
   }

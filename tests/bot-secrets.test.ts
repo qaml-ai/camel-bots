@@ -98,7 +98,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   };
 
   const bot = (await api(ana, "POST", "/api/bots", { name: "payments", description: "Takes payments" })).body.id as string;
-  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/secrets`)).body, { secrets: [], max: 10, available: true });
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/secrets`)).body, { secrets: [], max: 25, available: true });
 
   // Added on its page: checked, sealed, and only its name comes back.
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/stripe-key`, { value: KEY })).body.error.code, "invalid_name");
@@ -120,12 +120,12 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   await assert.rejects(store.values(bot, ["OTHER"]), /does not open/);
   await pool().query("delete from bot_secrets where bot = $1 and name = 'OTHER'", [bot]);
   assert.deepEqual(await store.values(bot, ["STRIPE_KEY", "NOPE"]), { STRIPE_KEY: KEY });
-  // At most 10.
-  for (let index = 1; index < 10; index++) assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_${index}`, { value: `value-${index}` })).status, 200);
-  assert.deepEqual([(await api(ana, "PUT", `/api/bots/${bot}/secrets/ELEVENTH`, { value: "value-11" })).status], [409]);
+  // At most 25.
+  for (let index = 1; index < 25; index++) assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_${index}`, { value: `value-${index}` })).status, 200);
+  assert.deepEqual([(await api(ana, "PUT", `/api/bots/${bot}/secrets/ONE_TOO_MANY`, { value: "value-26" })).status], [409]);
   // A new value for one set is no new secret.
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_1`, { value: "value-1b" })).status, 200);
-  for (let index = 1; index < 10; index++) assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/secrets/KEY_${index}`)).status, 204);
+  for (let index = 1; index < 25; index++) assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/secrets/KEY_${index}`)).status, 204);
   assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/secrets/KEY_1`)).status, 404);
 
   // camel-builder sees names only.

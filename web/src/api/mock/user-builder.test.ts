@@ -314,3 +314,12 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(state.bots.map((entry) => entry.bot.name)).toEqual(["mochi", "quizzy"]);
   });
 });
+
+
+it("mockOutOfAi refuses a send as the chat client reports it: a failed message with the server's code", async () => {
+  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search: "?mockOutOfAi" } });
+  const { chat } = setup();
+  const sent = await chat.send("hello");
+  expect(chat.getSnapshot().messages.find((message) => message.id === sent!.id)).toMatchObject({ status: "failed", error: { code: "free_ai_used", status: 429 } });
+  vi.unstubAllGlobals();
+});

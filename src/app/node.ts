@@ -65,6 +65,7 @@ import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue
 import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
+import { invitePreview } from "./invite-preview.ts";
 import { clip as clipError, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
@@ -126,7 +127,7 @@ export interface NodeConfig {
   /** Where the edge looks bots up; by default the Postgres one, on `database`. */
   directory?: BotDirectory;
   camelRun: {
-    url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    url: string; apiKey: string; dailyUsd?: number; decideDailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
     /** Says what pictures show for a camel-builder model that can't see them (BUILDER_VISION_MODEL; Builder's default otherwise). */
     builderVisionModel?: string;
     /** How hard camel-builder's model thinks (BUILDER_THINKING); the model's own default without it. */
@@ -465,7 +466,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // camelRun's end-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
-  const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
+  const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
     monthlyUsd: config.referrals?.monthlyUsd ?? 500, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
     ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
@@ -703,7 +704,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
-    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL });
+    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL,
+      preview: invitePreview({ referrals, publicUrl: config.web.publicUrl }) });
     // This build's code files beside earlier builds', for pages of either during and after a deploy.
     void publishAssets(staticDir, config.objects)
       .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))
@@ -783,7 +785,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const builderCamelRun = new CamelRun(camelRunConfig);
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
+      db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
       ...(config.builderDmGather ? { gatherMs: config.builderDmGather.ms, ...(config.builderDmGather.maxMs ? { gatherMaxMs: config.builderDmGather.maxMs } : {}) } : {}),
       ...(paidCredits ? { paidCredits } : {}),
@@ -880,7 +882,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     winBack: config.ownerNotices?.winBack === true,
   }) : undefined;
   const ownerNotices = apps && config.web ? new OwnerNotices({
-    db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
+    db, ownership, rest, referrals: config.referrals?.mode === "on", publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
     ...(tips ? { tips, sendTips: config.ownerNotices?.tips !== false } : {}),

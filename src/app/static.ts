@@ -51,12 +51,14 @@ export async function publishAssets(dir: string, objects: ObjectStore, now = Dat
  * The web app (`web/`, built to dist/web): its files under /, and index.html for any other GET a browser navigates to
  * (the app routes on the client). Hashed files under /assets are cached for good; index.html never is. A hashed file
  * of another build comes from the object store (publishAssets), when it's there. `staging` (any node but production's):
- * the blue icons for the usual ones.
+ * the blue icons for the usual ones. `preview` can rewrite the index fallback's HTML for a GET.
  */
-export function serveWeb(dir: string, options: { objects?: ObjectStore; staging?: boolean } = {}): (request: Request) => Promise<Response | null> {
+export function serveWeb(dir: string, options: {
+  objects?: ObjectStore; staging?: boolean; preview?: (request: Request, path: string) => Promise<((html: string) => string) | null>;
+} = {}): (request: Request) => Promise<Response | null> {
   const root = normalize(dir);
-  const send = async (file: string, method: string) => {
-    const body = method === "HEAD" ? null : await readFile(file);
+  const send = async (file: string, method: string, rewrite?: ((html: string) => string) | null) => {
+    const body = method === "HEAD" ? null : rewrite ? rewrite(await readFile(file, "utf8")) : await readFile(file);
     const immutable = file.startsWith(join(root, "assets") + sep);
     return new Response(body, {
       headers: {
@@ -90,6 +92,8 @@ export function serveWeb(dir: string, options: { objects?: ObjectStore; staging?
     // during a rolling deploy a node of the other build may answer for a moment, and the next ask should find it.
     if (extname(path)) return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
     const index = join(root, "index.html");
-    return (await isFile(index)) ? send(index, request.method) : null;
+    if (!await isFile(index)) return null;
+    const rewrite = request.method === "GET" ? await options.preview?.(request, path) : null;
+    return send(index, request.method, rewrite);
   };
 }

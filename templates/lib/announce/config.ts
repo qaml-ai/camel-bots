@@ -4,8 +4,8 @@
 
 /** Reminders by DM too (a `privately` option on remind). Adds `messages: true`: servers are asked for Manage Messages. */
 export const DMS = false;
-/** Posts may ping a role (the Ping a role setting). Adds `mentionRoles: true` (founder decision #16). */
-export const ROLE_PINGS = true;
+/** Posts may ping a role (the Ping a role setting), and role mentions in a post ping. Adds `mentionRoles: true` (founder decision #16), which makes every module's role mentions ping. */
+export const ROLE_PINGS = false;
 /** Ping a role may be @everyone, and @everyone in a post pings. Adds `mentionEveryone: true`: servers are asked for Mention Everyone. */
 export const EVERYONE = false;
 /** Who may use post and posts (Discord hides them from others; admins change it in Server Settings > Integrations). [] lets everyone. */
@@ -37,11 +37,15 @@ export const TEXT = {
   postsIn: "**Posts in** {channel} · **When** {when}", now: "now",
   repeats: " · **Repeats** {rule}",
   zoneLine: "-# {zone} time. On your own clock that's {clock}.",
+  noZoneMember: "-# Times are in UTC because this server has no time zone yet. The server's owner sets it in /settings.",
   noZone: "-# Times are in UTC because this server has no time zone yet. Pick yours below. It becomes the server's time zone.",
   canPost: "✅ The bot can post in {channel}.",
-  pingsList: "🔔 Pings the {count} on the ping list.",
-  pingsRole: "📣 Pings {role}.",
-  everyoneText: "-# @everyone and @here show, but don't notify anyone. Use Ping a role, or the 🔔 ping list.",
+  pingsList: "🔔 Pings the {count} on the ping list.", pingsNobody: "🔔 Nobody is on the ping list yet. Members join it with 🔔 Ping me for posts.",
+  pingsRole: "📣 Pings the role set in /settings.",
+  everyoneText: "-# @everyone and @here show, but don't notify anyone.",
+  rolesPing: "-# Role mentions in the text ping those roles.", rolesQuiet: "-# Role mentions show as @role and don't notify anyone.",
+  listStill: "-# People on the 🔔 ping list are pinged.",
+  badPicture: "⚠️ The picture link must be a web address that starts with https.",
   variantsTip: "-# Tip. To post something different each time, put a line with only --- between the messages.",
   variantsShown: "-# Message 1 of {count} shown. Each post uses the next one, then starts again.",
   discordPicture: "⚠️ That picture is a Discord file link, which stops working after a day. Use a link from somewhere else, or post it now.",
@@ -56,6 +60,7 @@ export const TEXT = {
   copied: "Here's the text. Copy it, change it, then press Change and paste it in.",
   unclear: "I couldn't tell when that is. Try something like “in 2 hours”, “fri 6pm” or “every monday 9am”.",
   past: "That time has already passed. Did you mean {when}?", yesThat: "Yes, that",
+  pastType: "That time has already passed. Did you mean {when}? Type it that way to use it.",
   month: "Write the month as a word, like “Nov 12”, so the day and month don't get mixed up.",
   farPost: "Posts can be scheduled up to a year ahead.",
   oftenPost: "A repeating post can go out once an hour at most.",
@@ -64,10 +69,13 @@ export const TEXT = {
   // The posts list and a post's card
   postsTitle: "Posts", scheduledHeading: "**Scheduled**", sentHeading: "**Sent in the last 30 days**",
   noPosts: "No posts yet. Write one with `{post}`.", pickPost: "Pick a post to change it", back: "◀ Back",
-  listNext: "next {when}", listPaused: "Paused. {reason}",
-  postLine: "**Post #{id}** · {rule}", postRepeat: "🔁 {rule}, {zone} time · next {when}", postOnce: "🕒 {when}",
+  listNext: "next {when}", listPaused: "Paused. {reason}", listPausedHand: "Paused.",
+  postLine: "**Post #{id}** · {rule}", postRepeat: "🔁 {rule}, {zone} time · next {when}", postRepeatPaused: "🔁 {rule}, {zone} time", postOnce: "🕒 {when}",
   madeBy: "Posts in {channel}. Made by {author} {made}.{posted}", postedTimes: " Posted {count}, last {last}.", changedBy: " Changed by {who} {when}.",
   pausedReason: "⏸️ Paused {when}. {reason}", failedReason: "⚠️ Didn't go out {when}. {reason}",
+  pausedHand: "⏸️ Paused {when}. It won't post until someone presses Resume.",
+  missedCard: "⚠️ Missed {when}. The bot couldn't run then, so it wasn't posted late.",
+  gaveUp: "This post has stopped trying. Use Post now in {posts} to send it.",
   missedNote: "-# Missed {when}. The bot couldn't run then.",
   pause: "Pause", resume: "Resume", del: "Delete", editMessage: "Edit the message", deleteMessage: "Delete the message", postAgain: "Post again", remove: "Remove from list",
   notAddedHere: "-# The bot isn't added to {channel}. Edit or delete this message by running `{posts}` in {channel}.",
@@ -81,17 +89,21 @@ export const TEXT = {
   notAdded: "⚠️ The bot isn't added to {channel}. Someone who manages the server adds it there with /camel add, or on the bot's page on camelBots. Then press Check again.",
   noAccess: "⚠️ The bot can't see {channel}. Give its role View Channel there, then press Check again.",
   channelGone: "⚠️ That channel was deleted. Pick another one.",
-  checkBusy: "-# The bot couldn't check {channel} just now. If its first post there fails, you'll be told.",
+  checkLater: "-# The bot couldn't check {channel} just now. Try again in a minute.",
+  checkRetry: "-# The bot couldn't check {channel} just now. It tries again in a minute.",
+  busyLater: "Discord is busy. The bot tries again in a minute.",
+  checkBusy: "-# The bot couldn't check {channel} just now. Press Check again in a minute.",
   // Alerts to staff when a post fails
   alertFirst: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} It tries again {when}.",
   alertSecond: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} It tries once more {when}.",
   alertPaused: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} It's paused now, so it won't try again until someone presses Resume.",
   alertGaveUp: "⚠️ {author} Post #{id} (“{name}”) didn't go out in {channel}. {reason} The bot tried 3 times and gave up.",
   alertMissed: "⚠️ {author} Post #{id} (“{name}”) was due {when}, but the bot couldn't run then. It wasn't posted late.",
+  alertClosed: "Post #{id} was changed, so this alert is closed.",
   alertWorked: "✅ Post #{id} went out in {channel} after all. Nothing to do.",
   alertMore: "⚠️ More posts couldn't go out. Open `{posts}` to see them.",
   somewhereElse: "Post it somewhere else",
-  onlyAuthor: "Only {author} or the server's staff can do that here. Staff can also use `{posts}`.",
+  onlyAuthor: "Only {author} or the server's staff can change this post. The server's owner picks staff roles in /settings.",
   /** Why a post didn't go out, one sentence per refusal (alerts). */
   reasons: {
     not_added: "The bot isn't added there.", no_access: "It can't see that channel.", no_permission: "Its role needs Send Messages and Embed Links there.",
@@ -132,6 +144,6 @@ export const TEXT = {
   deleteAll: "Delete all", confirmDeleteAll: "Delete all {count} of your reminders?", deleteThem: "Delete them", keepThem: "Keep them",
   noReminders: "You have no reminders. Set one with `{remind}`.",
   // The settings page
-  roleNotMentionable: "⚠️ {role} can't be pinged, because the server doesn't let everyone mention it. Turn on Allow anyone to @mention this role in Server Settings > Roles, or pick another role.",
-  roleMaybe: "-# {role} is pinged only if the server lets everyone mention it (Server Settings > Roles).",
+  roleNotMentionable: "⚠️ The selected role can't be pinged, because the server doesn't let everyone mention it. Turn on Allow anyone to @mention this role in Server Settings > Roles, or pick another role.",
+  roleMaybe: "-# The selected role is pinged only if the server lets everyone mention it (Server Settings > Roles).",
 } as const;

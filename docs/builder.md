@@ -125,7 +125,7 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - `requires: ["manageMessages"]` keeps a command to members with those permissions (`preview` `as: "alex"` checks it).
 - Keep their words: "everyone" is all (split long lists over messages, never cap them); a refusal names the wrong
   input (the month, not the day); a message matching several rules lists every one.
-- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s in all;
+- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s of its own, not counting waits on the AI, images or Discord, up to 120 s in all;
   `ctx.ai` throws 5 s before the end: catch it and reply.
 
 ## ctx
@@ -136,9 +136,9 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
 - Build panels (tickets, rules, role pickers, dashboards) as layouts (`{ layout: [...] }`), not embeds unless
   asked.
-- `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` bill the owner's daily budget (previews:
-  camel-builder's). `ctx.ai` needs a prompt saying what to do. Moderate or classify with `ctx.decide` (`read_guide`
-  ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
+- `ctx.ai`, `ctx.transcribe` and `ctx.images` bill the bot's AI budget. `ctx.decide` uses its own small daily allowance
+  first, then that budget. Previews use camel-builder's budget. `ctx.ai` needs a prompt saying what to do. Moderate or
+  classify with `ctx.decide` (`read_guide` ai), not `ctx.ai`. A voice message is `content` "" with a `voice` attachment: pass it as `audio`.
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
@@ -153,5 +153,5 @@ with history, the bot's tools, web search and streamed answers. After previewing
 
 - `send` returns at once. `stream: true` writes the answer as the reply; `{ channel }` posts it there; without
   either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.
-- A tool's `run` is an event of its own (30 s; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
+- A tool's `run` is an event of its own (30 s of its own, as a handler's; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
   effects by `call.id`. Agents idle 30 days are deleted.

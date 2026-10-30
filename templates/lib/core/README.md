@@ -89,7 +89,7 @@ channel and role ones may say what `empty` means.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
   permissions are refused.
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
-  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 24
+  (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
   module's settingsChanged hears it): call it only for staff.
@@ -170,6 +170,8 @@ continue from a timer or the queue.
 
 ## Platform calls
 
+An event may make 200 Discord actions, and a read such as `core.member` counts, so a loop over members stops well before that.
+
 An event may make 1,000 platform calls, and past that it fails with "Codemode tool call limit exceeded" and every write
 it made is undone. Every `ctx.sql` query or exec, Discord call, `ctx.ai`, `ctx.decide`, `ctx.fetch`, agent send, and so
 on is one call (a transaction is two: its begin and commit; `ctx.log` and `ctx.secrets` are none). A loop that makes a
@@ -207,12 +209,15 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
 (`{ at, zone, repeat?, ambiguous?: "ampm", length? }`) or a `WhenError` (`{ error, text, suggest? }`). Check with
 `"error" in result`.
 
-- From now: `in 10 minutes`, `10m`, `in an hour`, `in 1h 30m`. A clock time: `5pm`, `at 17:00`, `noon` (today if
-  ahead, else tomorrow). A day: `tomorrow 9am`, `tonight` (8 PM), `fri 8pm`, `nov 15`, `15/11`, `2026-11-15 18:00`,
-  `the 20th` (9:00, or `time`, when none is given).
-- Repeats, as wall-clock times in the zone: `every day 9am`, `weekdays 8:30`, `every mon and thu 7pm`, `fridays`,
-  `every 2 weeks fri 8pm`, `every month on the 1st`, `every 6 hours` (anchored at its first time). Show the next one
-  after that with `nextRepeat(when.repeat, when.at, when.zone)`.
+- From now: `in 10 minutes`, `10m`, `in an hour`, `in 1h 30m`, `2 hours and 30 minutes`. A clock time: `5pm`,
+  `at 17:00`, `8.30`, `noon`, and the 24-hour `9h`, `20h`, `20h30` (`1h`-`4h` alone, or `in 9h`, are from now): today
+  if ahead, else tomorrow. A day: `tomorrow 9am`, `tonight` (8 PM), `fri 8pm`, `nov 15`, `15/11`, `2026-11-15 18:00`,
+  `the 20th` (9:00, or `time`, when none is given). A date more than a month gone means next year's (`jan 5` in
+  November); `the 31st` is the next month that has one.
+- Repeats, as wall-clock times in the zone: `every day 9am` (`everyday`), `weekdays 8:30`, `every mon and thu 7pm` (or
+  `mon and thu 7pm`), `fridays`, `every 2 weeks fri 8pm` (`every other week`, `biweekly`), `every 2 days 9am`, `every
+  month on the 1st`, `every 6 hours` and `every hour` (anchored at the first time). `starting feb 15` (or `tomorrow`)
+  sets the first one. Show the next one after that with `nextRepeat(when.repeat, when.at, when.zone)`.
 - A zone in the text wins over `zone`: `9am EST` (New York's clock), `21:00 CET`, `9am UTC+2`, `9am london`.
 - A length, for events: `fri 8pm for 3h`, `sat 2-5pm`, `8pm until 11pm`.
 - An hour 1-11 with no am or pm (`at 7`) sets `ambiguous: "ampm"`. `ampm` says how to read it: `"soon"` (the default)
@@ -230,14 +235,18 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `core.cooldown(guild, user, name, ms)` (0: go; else ms left). Reading a member needs no manifest flag.
 - Other modules: `core.module(id)` is its api or null; `core.has(id)` is whether it is in the bot at all (for a setting
   shown only beside it, when it has no api).
-- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after the bot's name,
-  "end" in a bot of this module alone and "giveaway end" once there are two. Write "/" + it, never a fixed "giveaway end".
+- Commands in copy: `core.command("end")` is one of the module's own commands as people type it after `/`:
+  "mochi end" on the shared app, "end" on its own app. With two modules it keeps its group: "mochi giveaway end" or
+  "giveaway end". Write "/" + it, never a fixed "giveaway end".
 - Errors: `isBusy(error)` is true for a Discord or camel call that threw because it was slowed down or briefly out:
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
-  "unchecked". `classifyRefusal(text)` says why Discord refused a post.
-- Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
-  choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
-  an embed (embeds never ping).
+  "unchecked". `isDayBudget(error, fallbackRegex)` uses `error.limit` first and the regex only on older platforms
+  without that field; `"turn"` is never the day. `classifyRefusal(text)` says why Discord refused a post.
+- Pings: `mentionRoles` from any module makes every module's role mentions ping. The per-message alternative is
+  `pingRoles: [roleId]`, with `<@&roleId>` in the text; it needs no capability and supports mentionable roles on
+  personas too. Leave `mentionRoles` off to use selected pings. Existing modules still use their manifest flags:
+  mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in an embed
+  (embeds never ping).
 - Text: `fitText`, `escapeMarkdown`, `plural`, `formatNumber`, `joinList`, `progressBar`, `fillTemplate("{user}", …)`,
   `userMention`, `channelMention`, `roleMention`, `timestamp`, `parseDuration("2h 30m")`, `formatDuration(ms)`,
   `LIMITS`.

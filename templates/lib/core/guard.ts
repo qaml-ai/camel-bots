@@ -13,6 +13,15 @@ export const BUSY: unique symbol = Symbol("busy");
 /** What `isolated` gives back for a run that threw (logged and counted). */
 export const FAILED: unique symbol = Symbol("failed");
 
+/** The daily credit field takes precedence; an optional regex checks older platforms by their existing words. */
+export function isDayBudget(error: unknown, fallback?: RegExp): boolean {
+  const data = error && typeof error === "object" ? error as { limit?: unknown; message?: unknown } : undefined;
+  const limit = data?.limit;
+  if (limit !== undefined) return limit === "day";
+  const text = data?.message;
+  return fallback?.test(typeof text === "string" ? text : errorText(error)) ?? false;
+}
+
 /** Discord's or camel's "wait": rate limits, camel's caps ("slow down"), a backlog's fail-fast ("try it again later"),
  * the AI service's own 429 ("The AI service is busy; try again in a moment"), and Discord's DM-opening limit (40003). */
 export function isBusy(error: unknown): boolean {
@@ -20,16 +29,16 @@ export function isBusy(error: unknown): boolean {
 }
 
 /** Run `run` as `module`'s part of the event: its result, or BUSY or FAILED (its writes undone, logged, counted). */
-export async function isolated<T>(scope: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>, failed?: (error: unknown) => Promise<void>): Promise<T | typeof BUSY | typeof FAILED> {
+export async function isolated<T>(s: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>, failed?: (error: unknown) => Promise<void>): Promise<T | typeof BUSY | typeof FAILED> {
   try {
-    return await scope.ctx.sql.transaction(async () => await run());
+    return await s.ctx.sql.transaction(async () => await run());
   } catch (error) {
-    forget(scope);
+    forget(s);
     if (isBusy(error)) {
       console.warn(`[${module.id}] ${what}: Discord or camel asked to wait (tried again later where it can): ${errorText(error)}`);
       return BUSY;
     }
-    const count = await countFailure(scope, module.id, guild ?? "", what, error).catch(() => 0);
+    const count = await countFailure(s, module.id, guild ?? "", what, error).catch(() => 0);
     console.error(`[${module.id}] ${what} failed${count > 1 ? ` (${count} times today in this server)` : ""}:`, error);
     if (failed) await failed(error);
     return FAILED;
@@ -41,8 +50,8 @@ export interface FailureRow { module: string; day: string; count: number; what: 
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** One more failure of `module` in `guild` today: how many today. */
-export async function countFailure(scope: Scope, module: string, guild: string, what: string, error: unknown): Promise<number> {
-  const [row] = await scope.ctx.sql.query<{ count: number }>(
+export async function countFailure(s: Scope, module: string, guild: string, what: string, error: unknown): Promise<number> {
+  const [row] = await s.ctx.sql.query<{ count: number }>(
     `insert into core_failures (guild, module, day, count, what, detail, at) values (?, ?, ?, 1, ?, ?, ?)
      on conflict (guild, module) do update set count = case when core_failures.day = excluded.day then core_failures.count + 1 else 1 end,
        day = excluded.day, what = excluded.what, detail = excluded.detail, at = excluded.at
@@ -53,6 +62,6 @@ export async function countFailure(scope: Scope, module: string, guild: string, 
 }
 
 /** Today's failures in a server, by module. */
-export async function failuresToday(scope: Scope, guild: string): Promise<FailureRow[]> {
-  return scope.ctx.sql.query<FailureRow>("select module, day, count, what, detail, at from core_failures where guild = ? and day = ?", guild, today());
+export async function failuresToday(s: Scope, guild: string): Promise<FailureRow[]> {
+  return s.ctx.sql.query<FailureRow>("select module, day, count, what, detail, at from core_failures where guild = ? and day = ?", guild, today());
 }

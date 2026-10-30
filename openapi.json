@@ -360,6 +360,44 @@
         }
       }
     },
+    "/api/me/paywall": {
+      "post": {
+        "summary": "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product",
+        "operationId": "postApiMePaywall",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaywallEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/camel-bot": {
       "get": {
         "summary": "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say",
@@ -715,7 +753,7 @@
         }
       },
       "post": {
-        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 10, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it",
+        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 25, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it",
         "operationId": "postApiApps",
         "requestBody": {
           "required": true,
@@ -3951,10 +3989,11 @@
             "items": {
               "type": "string",
               "enum": [
+                "invite-2026-10",
                 "voice-2026-10"
               ]
             },
-            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
           },
           "credits": {
             "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
@@ -3998,6 +4037,30 @@
               "store": {
                 "type": "string",
                 "description": "camelBot's store in Discord's App Directory, where credits are bought"
+              },
+              "products": {
+                "description": "Each product in Discord's store; absent from older servers",
+                "type": "object",
+                "properties": {
+                  "pack500": {
+                    "type": "string"
+                  },
+                  "pack1000": {
+                    "type": "string"
+                  },
+                  "pack2500": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pack500",
+                  "pack1000",
+                  "pack2500",
+                  "plan"
+                ]
               }
             },
             "required": [
@@ -4137,12 +4200,50 @@
           "action"
         ]
       },
+      "PaywallEvent": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "buy",
+              "invite"
+            ]
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "out",
+              "low",
+              "menu",
+              "gift",
+              "made_with",
+              "referrals"
+            ]
+          },
+          "product": {
+            "type": "string",
+            "enum": [
+              "pack500",
+              "pack1000",
+              "pack2500",
+              "plan"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "trigger"
+        ]
+      },
       "AnnouncementEvent": {
         "type": "object",
         "properties": {
           "announcement": {
             "type": "string",
             "enum": [
+              "invite-2026-10",
               "voice-2026-10"
             ],
             "description": "Which announcement (one of the signed-in user's announcements)"
@@ -8137,6 +8238,20 @@
         "required": [
           "app",
           "answered"
+        ]
+      },
+      "Ok": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "ok"
         ]
       },
       "ReferralInvite": {

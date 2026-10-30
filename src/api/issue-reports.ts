@@ -20,7 +20,7 @@ export { sesMailer, type Mailer, type OutgoingMail } from "./mail.ts";
  */
 
 /** Reports a user may send per RATE_WINDOW. */
-export const REPORTS_PER_HOUR = 10;
+export const REPORTS_PER_HOUR = 60;
 const RATE_WINDOW = "1 hour";
 export const MAX_SUMMARY = 200;
 export const MAX_DETAILS = 4_000;

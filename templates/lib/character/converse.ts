@@ -8,7 +8,7 @@
 // a channel's is sent again by the `crisis` timer when Discord or camel said wait), and one that waits behind a running
 // turn gets it when it arrives, since the turn that ends may never read it.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
-import { errorText, fillTemplate, fitText, isBusy, timestamp, type Timer } from "../core/index.ts";
+import { isDayBudget, errorText, fillTemplate, fitText, isBusy, timestamp, type Timer } from "../core/index.ts";
 import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
@@ -57,8 +57,8 @@ export const postIn = (core: CharacterCore, to: Pick<Convo, "guild_id" | "channe
   async text => (await core.post({ guild: to.guild_id, channel: to.channel_id, purpose: "chat" }, text)).ok;
 
 // The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
-// ctx.decide is billed to the same budget as the agent, so while it rests, and whenever it fails, the crisis check is
-// CRISIS_WORDS (crisis.ts): a message that may be a crisis gets the helpline even with no AI at all.
+// While resting it keeps using CRISIS_WORDS (crisis.ts), even if decide's separate allowance still has room.
+// These words also cover failed checks: a message that may be a crisis gets the helpline even with no AI at all.
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
   const until = await ctx.kv.get<number>(REST_KEY);
@@ -247,10 +247,10 @@ function turnText(content: string, context: readonly ContextLine[], checks: read
  */
 const DAY_BUDGET = /today's AI budget|own daily limit(?:[^.]|(?<=\d)\.(?=\d))*is used up/i;
 
-/** Why a send failed, by camel's words (its errors have no code yet: README.md, "Platform gaps"). */
+/** Why a send failed: the daily limit field first, with camel's words for older platforms. */
 function sendError(error: unknown): "budget" | "later" | "refused" | "failed" {
   const said = errorText(error);
-  if (DAY_BUDGET.test(said)) return "budget";
+  if (isDayBudget(error, DAY_BUDGET)) return "budget";
   // All of the bot's turns are busy, or camel said wait (a rate limit, a backlog's fail-fast): try again in a moment.
   if (/turns running/i.test(said) || isBusy(error)) return "later";
   return /isn't added|can't (post|see|send)|permission|no channel to stream/i.test(said) ? "refused" : "failed";
@@ -353,8 +353,8 @@ const wordsOnly = (heard: Heard): Flags => ({ crisis: crisisWords(heard.text) ? 
 const stateOf = (heard: Heard) => ({ from: heard.user?.name ?? "", text: clean(heard.text, 2000) });
 
 /**
- * Ask the checks for what is undecided, in one call. When ctx.decide fails (it is billed to the bot's AI budget today,
- * so a used-up day fails it too), CRISIS_WORDS stands in for the crisis check, and the others answer "no". When it
+ * Ask the checks for what is undecided, in one call. When ctx.decide fails (both its allowance and the bot's budget
+ * can run out), CRISIS_WORDS stands in for the crisis check, and the others answer "no". When it
  * said to wait (`isBusy`), the others aren't "no": with `mayDefer` and nobody who may be in crisis, nothing is set and
  * the answer is true, so the turn waits and asks again.
  */
@@ -384,7 +384,7 @@ async function decideFlags(ctx: Ctx, guild: string, settings: CharacterSettings,
 
 /**
  * Only the crisis check, for a message a limit or a rest would otherwise stop (it goes through when it may be one).
- * `ask` false (resting: ctx.decide would fail with the same budget) or ctx.decide failing: CRISIS_WORDS decides. When
+ * `ask` false (resting: no AI is asked) or ctx.decide failing: CRISIS_WORDS decides. When
  * ctx.decide said to wait (`isBusy`), that isn't "no": unless the words say it may be a crisis, the flags stay unset and
  * the message goes through the limit, and its turn asks again.
  */
@@ -441,7 +441,7 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
   if (event.phase === "done") {
     if (data.kind === "chime") await postJoinIn(core, convo, event, now);
     else if (data.to && event.text) Object.assign(convo, { last_reply: fitText(event.text, 300), last_reply_at: now, last_reply_to: JSON.stringify(data.to.split(",")) });
-  } else if (DAY_BUDGET.test(event.error?.message ?? "")) await markRest(ctx, now);
+  } else if (isDayBudget(event.error, DAY_BUDGET)) await markRest(ctx, now);
   // Any other error (one turn's own 10-cent limit is code "budget" too): this turn alone, logged.
   else core.log(`a turn in ${convo.key} ended with ${event.error?.code}: ${event.error?.message}`);
   // After the answer, or instead of one that never came.

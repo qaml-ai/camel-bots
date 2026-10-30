@@ -37,6 +37,7 @@ import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, freeRunningLow, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
+import { creditsOfCostUsd } from "../shared/paywall.ts";
 import { PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
@@ -202,10 +203,10 @@ export const helloForm = (input: Pick<AgentInput, "kind" | "detail">) =>
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
-export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 120, windowMs: 10 * 60_000 });
+export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 600, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
-export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
+export const dailyBuilderLimit = (_usd: number, now = Date.now()) => `camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
 /** camel-builder's free AI used up while paid credits are on: when it comes back, and buying credits keeps it going. */
 export const builderFreeUsed = (now = Date.now()) => `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
@@ -221,7 +222,6 @@ export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: n
 const BUILDER_MESSAGE_USD = 0.05;
 /** Under this much of the day's free AI left, the person is told once (Builder.freeLow): about 4 messages. */
 const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
-const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 
 /**
  * What camel-builder is told of free AI and credits while paid credits are on (docs/paid-credits.md), after its
@@ -230,7 +230,7 @@ const dollars = (usd: number) => Number.isInteger(usd) ? `$${usd}` : `$${usd.toF
  */
 export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false) => [
   "## Free AI and credits",
-  `- Free AI comes every UTC day: ${dollars(free.builderUsd)} of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${dollars(free.botUsd)} for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
+  `- Free AI comes every UTC day: ${Math.round(creditsOfCostUsd(free.builderUsd))} credits of yours (about ${Math.max(1, Math.round(free.builderUsd / BUILDER_MESSAGE_USD))} messages) and ${Math.round(creditsOfCostUsd(free.botUsd))} credits for each of the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC.`,
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
   `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
   ...(referrals ? ["- Anyone with a published bot can also invite friends: `/camel invite` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link, both get 500 credits, for up to 10 friends a month."] : []),

@@ -4,7 +4,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { announcementsFor, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
+import { announcementsFor, INVITE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -14,21 +14,18 @@ import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
 
-test("the voice announcement: builders with a live bot and none that listens in voice, until 2026-11-10, unless closed", () => {
+test("announcements: invite first for live bots through December, voice for those not using voice through November 9", () => {
   const facts = (over: Partial<Parameters<typeof announcementsFor>[0]> = {}) => ({ liveBot: true, voiceBot: false, closed: [], ...over });
-  assert.deepEqual(announcementsFor(facts(), BEFORE_END), [VOICE_ANNOUNCEMENT]);
-  // Still building their first bot: not yet.
+  assert.deepEqual(announcementsFor(facts(), BEFORE_END), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   assert.deepEqual(announcementsFor(facts({ liveBot: false }), BEFORE_END), []);
-  // A bot of theirs uses voice already.
-  assert.deepEqual(announcementsFor(facts({ voiceBot: true }), BEFORE_END), []);
-  // Try it or ×.
-  assert.deepEqual(announcementsFor(facts({ closed: [VOICE_ANNOUNCEMENT] }), BEFORE_END), []);
-  assert.deepEqual(announcementsFor(facts({ closed: ["something-else"] }), BEFORE_END), [VOICE_ANNOUNCEMENT]);
-  // It ends by itself at the start of 2026-11-10 (UTC).
-  assert.equal(VOICE_ANNOUNCEMENT_ENDS, Date.parse("2026-11-10T00:00:00Z"));
-  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS - 1), [VOICE_ANNOUNCEMENT]);
-  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS), []);
-  assert.deepEqual(announcementsFor(facts(), Date.parse("2026-12-01T00:00:00Z")), []);
+  assert.deepEqual(announcementsFor(facts({ voiceBot: true }), BEFORE_END), [INVITE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts({ closed: [VOICE_ANNOUNCEMENT] }), BEFORE_END), [INVITE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts({ closed: [INVITE_ANNOUNCEMENT] }), BEFORE_END), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts({ closed: [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] }), BEFORE_END), []);
+  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS - 1), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS), [INVITE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts(), Date.parse("2026-12-01T00:00:00Z")), [INVITE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts(), INVITE_ANNOUNCEMENT_ENDS), []);
 });
 
 // /api/me answers at the node's own time: past the end, every answer is [] (the test above says so), and these skip.
@@ -39,6 +36,7 @@ const publicUrl = "https://bots.example";
 const USERS: Record<string, { id: string; username: string; global_name: string; avatar: null }> = {
   ana: { id: "300000000000000061", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000062", username: "bo", global_name: "Bo", avatar: null },
+  di: { id: "300000000000000064", username: "di", global_name: "Di", avatar: null },
   cy: { id: "300000000000000063", username: "cy", global_name: "Cy", avatar: null },
 };
 
@@ -115,8 +113,8 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
 
   // A live bot (that doesn't listen in voice): it's theirs, on GET and PATCH /api/me.
   await bot("ana", "bot_ana_live", { commands: [{ name: "roll", description: "Roll a die" }] });
-  assert.deepEqual(await announced(ana), [VOICE_ANNOUNCEMENT]);
-  assert.deepEqual((await call(ana, "PATCH", "/api/me", { notifyOffline: true })).body.announcements, [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
+  assert.deepEqual((await call(ana, "PATCH", "/api/me", { notifyOffline: true })).body.announcements, [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // Shown twice (two tabs): one row, one event.
   assert.equal((await send(ana, "shown")).status, 204);
@@ -124,13 +122,13 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
   assert.deepEqual(await events("ana", 1), [{ kind: "announcement_shown", detail }]);
   // Still theirs until it's closed.
-  assert.deepEqual(await announced(ana), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // ×: closed for good, on every device (it's the server's); Try it after it changes nothing.
   assert.equal((await send(ana, "dismissed")).status, 204);
   assert.equal((await send(ana, "tried")).status, 204);
   assert.equal((await send(ana, "shown")).status, 204);
-  assert.deepEqual(await announced(ana), []);
+  assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT]);
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "dismissed", closed_at: true }]);
   await events("ana", 2);
   // A moment for any event that shouldn't be there: none is.
@@ -141,14 +139,14 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
 test("Try it closes it for good; first, before shown arrived, it records shown too", { skip: ended }, async () => {
   const bo = await signIn("bo");
   await bot("bo", "bot_bo", {});
-  assert.deepEqual(await announced(bo), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(await announced(bo), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   assert.equal((await send(bo, "tried")).status, 204);
   assert.deepEqual(await row("bo"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
   assert.deepEqual(await events("bo", 2), [{ kind: "announcement_shown", detail }, { kind: "announcement_tried", detail }]);
   // shown arriving after it changes nothing.
   await send(bo, "shown");
   await send(bo, "dismissed");
-  assert.deepEqual(await announced(bo), []);
+  assert.deepEqual(await announced(bo), [INVITE_ANNOUNCEMENT]);
   assert.equal((await row("bo"))[0].closed, "tried");
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await events("bo", 2)).length, 2);
@@ -160,14 +158,37 @@ test("Try it closes it for good; first, before shown arrived, it records shown t
 test("not for a builder whose bot listens in voice already (its live version's manifest)", { skip: ended }, async () => {
   const cy = await signIn("cy");
   await bot("cy", "bot_cy_text", {});
-  assert.deepEqual(await announced(cy), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(await announced(cy), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   await bot("cy", "bot_cy_voice", { listen: true, speak: true, autoJoin: true });
-  assert.deepEqual(await announced(cy), []);
+  assert.deepEqual(await announced(cy), [INVITE_ANNOUNCEMENT]);
   // Nothing is recorded for someone it isn't for.
   assert.equal((await send(cy, "shown")).status, 204);
   assert.deepEqual(await row("cy"), []);
   // Its live version stopped listening (a newer one released without `listen`): it's theirs again.
   await db.query("insert into bot_versions (bot, version, script, manifest) values ('bot_cy_voice', 2, '', '{}')");
   await db.query("update bot_releases set version = 2 where bot = 'bot_cy_voice'");
-  assert.deepEqual(await announced(cy), [VOICE_ANNOUNCEMENT]);
+  assert.deepEqual(await announced(cy), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
+});
+
+
+test("the invite announcement closes across devices and records its actions, including for voice bot owners", { skip: Date.now() >= INVITE_ANNOUNCEMENT_ENDS }, async () => {
+  const di = await signIn("di");
+  await bot("di", "bot_di_voice", { listen: true });
+  assert.deepEqual(await announced(di), [INVITE_ANNOUNCEMENT]);
+  assert.equal((await send(di, "tried", INVITE_ANNOUNCEMENT)).status, 204);
+  assert.deepEqual(await announced(di), []);
+  await send(di, "shown", INVITE_ANNOUNCEMENT);
+  assert.deepEqual(await events("di", 2), [
+    { kind: "announcement_shown", detail: { announcement: INVITE_ANNOUNCEMENT } },
+    { kind: "announcement_tried", detail: { announcement: INVITE_ANNOUNCEMENT } },
+  ]);
+});
+
+test("paywall ops events keep the signed-in person, trigger and optional product", async () => {
+  const di = await signIn("di");
+  const response = await call(di, "POST", "/api/me/paywall", { action: "buy", trigger: "menu", product: "plan" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { ok: true });
+  const { rows } = await db.query("select kind, subject, detail from ops_events where kind = 'paywall_buy' and subject = $1", [USERS.di.id]);
+  assert.deepEqual(rows, [{ kind: "paywall_buy", subject: USERS.di.id, detail: { trigger: "menu", product: "plan" } }]);
 });

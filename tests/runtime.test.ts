@@ -7,12 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BundleError, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { BundleError, EventClock, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
+import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
+import { DiscordBotHost, DiscordRest, HostError, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
@@ -108,6 +109,8 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       editRole: async (role, edit) => record("editRole", role, edit),
       deleteRole: async role => record("deleteRole", role),
       listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
+      botRole: async guild => (record("botRole", guild), null),
+      getRole: async (guild, role) => (record("getRole", guild, role), role === "r404" ? null : { id: role, name: "Alerts", mentionable: true }),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
       memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
@@ -175,6 +178,81 @@ const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameter
 
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
   assert.ok(!PRELUDE.includes("<"));
+});
+
+test("message parent and actual everyone pings reach the bot; botRole crosses the bridge with an optional guild", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    console.log(JSON.stringify(event));
+    await ctx.discord.botRole();
+    await ctx.discord.botRole("g2");
+  } };`);
+  const { host, calls } = fakeHost();
+  const event: MessageEvent = { ...events.message, parent: "parent", message: { ...events.message.message, mentionsEveryone: true }, delivery: "hidden" };
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const shown = JSON.parse(outcome.logs[0]!.message);
+  assert.equal(shown.parent, "parent");
+  assert.equal(shown.message.mentionsEveryone, true);
+  assert.equal(shown.delivery, undefined);
+  assert.deepEqual(calls, [["botRole", undefined], ["botRole", "g2"]]);
+});
+
+test("ctx.commandPrefix is a frozen string and follows a shared-app bot's current name on each run", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        if (typeof ctx.commandPrefix !== "string" || !Object.isFrozen(ctx)) throw new Error("ctx must have a frozen string prefix");
+        if (Reflect.set(ctx, "commandPrefix", "wrong")) throw new Error("commandPrefix must be read-only");
+        await ctx.reply(ctx.commandPrefix);
+      },
+    };
+  `);
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "b1", name: "mochi" });
+  const discord = new DiscordBotHost({
+    rest: new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" }), applicationId: "500000000000000001",
+    directory, limiter: new SendLimiter(), event: events.message,
+  });
+  const { host, calls } = fakeHost();
+  host.commandPrefix = () => discord.commandPrefix();
+  const first = await run(bot, events.message, host);
+  assert.equal(first.ok, true, first.error);
+  await directory.upsertBot({ id: "b1", name: "pebble" });
+  const renamed = await run(bot, events.message, host);
+  assert.equal(renamed.ok, true, renamed.error);
+  assert.deepEqual(calls, [["reply", "message", "mochi"], ["reply", "message", "pebble"]]);
+});
+
+test("a failed command prefix read warns and the handler still runs with an empty prefix", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { await ctx.reply(JSON.stringify(ctx.commandPrefix)); } };`);
+  const { host, calls, logs } = fakeHost();
+  host.commandPrefix = async () => { throw new Error("database unavailable"); };
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["reply", "message", '""']]);
+  assert.equal(outcome.logs.length, 1);
+  assert.equal(outcome.logs[0]!.level, "warn");
+  assert.match(outcome.logs[0]!.message, /command prefix/);
+  assert.deepEqual(logs, [`warn: ${outcome.logs[0]!.message}`]);
+});
+
+test("ctx.commandPrefix is empty on an own app, including through a user's install", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export const manifest = { commands: [{ name: "ping", description: "Pong" }] }; export default { async command(event, ctx) { await ctx.reply(JSON.stringify([typeof ctx.commandPrefix, ctx.commandPrefix])); } };`);
+  const directory = new MemoryBotDirectory();
+  await directory.createBot({ id: "b1", name: "mochi", app: "500000000000000002" });
+  directory.bot = async () => { throw new Error("an own app must not read its profile"); };
+  for (const context of [undefined, "user"] as const) {
+    const event = { ...events.command, context };
+    const discord = new DiscordBotHost({
+      rest: new DiscordRest({ token: "t", baseUrl: "http://127.0.0.1:9" }), applicationId: "500000000000000002", ownApp: true,
+      directory, limiter: new SendLimiter(), event,
+    });
+    const { host, calls } = fakeHost();
+    host.commandPrefix = () => discord.commandPrefix();
+    const outcome = await run(bot, event, host);
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.deepEqual(calls, [["reply", "command", '["string",""]']]);
+  }
 });
 
 test("DM commands survive the sandbox manifest schema (#408, #383)", { skip }, async () => {
@@ -455,6 +533,35 @@ test("a delete of someone else's message fails the same in a preview as live: th
   }
   assert.deepEqual(seen.preview, seen.live);
   assert.deepEqual((seen.live as { logs: string[] }).logs, ["info: caught Error a bot can only delete its own messages"]);
+});
+
+test("getRole and pingRoles cross the prelude and bridge without a manifest capability", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const role = await ctx.discord.getRole(event.guild, "400000000000000001");
+        const same = await ctx.discord.getRole(undefined, role.id);
+        const gone = await ctx.discord.getRole(event.guild, "r404");
+        ctx.log(role.name, same.mentionable, gone);
+        const message = { content: "<@&" + role.id + "> Alert", pingRoles: [role.id] };
+        await ctx.reply(message);
+        const sent = await ctx.discord.send(event.channel, message);
+        await ctx.discord.edit(sent.id, message, event.channel);
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(bot.manifest.mentionRoles, undefined);
+  assert.equal(bot.manifest.roles, undefined);
+  const role = "400000000000000001";
+  const message = { content: `<@&${role}> Alert`, pingRoles: [role] };
+  assert.deepEqual(calls, [
+    ["getRole", "g1", role], ["getRole", undefined, role], ["getRole", "g1", "r404"],
+    ["reply", "message", message], ["send", "c1", message], ["edit", "c1", "s1", message],
+  ]);
+  assert.deepEqual(logs, ["info: Alerts true null"]);
 });
 
 test("moderation and roles cross the bridge to the host (a Date timeout as an ISO time); its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
@@ -839,6 +946,22 @@ test("any channel's settings, edits, locks, copies and deletes reach the host (m
   ]);
 });
 
+test("discord.dm passes a timer's explicit guild and rejects guilds that are not snowflake strings", { skip, timeout: 30_000 }, async () => {
+  const calls: unknown[][] = [];
+  const { host } = fakeHost({ discord: { dm: async (...args) => { calls.push(args); return { id: "d1" }; } } });
+  const bot = await version(`export default { async schedule(event, ctx) {
+    await ctx.discord.dm("300000000000000001", "Alert", { guild: "100000000000000001" });
+    for (const guild of [123, "invalid", null]) {
+      try { await ctx.discord.dm("300000000000000001", "Alert", { guild }); }
+      catch (error) { if (/guild must be a Discord id/.test(error.message)) continue; throw error; }
+      throw new Error("invalid guild reached the host");
+    }
+  } };`);
+  const outcome = await run(bot, events.schedule, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["300000000000000001", "Alert", { guild: "100000000000000001" }]]);
+});
+
 test("edits and deletes run their handlers with `edits`; anyone's messages, DMs and nicknames reach the host", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export const manifest = { edits: true, messages: true, moderation: true };
@@ -1189,7 +1312,7 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
-  const outcome = await run(bot, events.message, host, { wallMs: 400 });
+  const outcome = await run(bot, events.message, host, { wallMs: 400, waitingWallMs: 400 });
   assert.equal(outcome.reason, "wall");
   assert.match(outcome.error!, /over 400 ms while ai was still running/);
   // Node's timers keep whole milliseconds on a cached clock, so one may fire a fraction of one early: 399 ms has been seen.
@@ -1215,10 +1338,58 @@ test("ctx.ai's deadline: 5 s before the event's wall time ends, so a handler tha
     throw new Error("The AI didn't answer in time");
   } });
   const started = Date.now();
-  const outcome = await run(bot, events.message, host, { wallMs: 6_500 });
+  const outcome = await run(bot, events.message, host, { wallMs: 6_500, waitingWallMs: 6_500 });
   assert.equal(outcome.ok, true, outcome.error);
   assert.ok(deadline! >= started + 1_300 && deadline! <= started + 1_700, `deadline ${deadline! - started} ms after the start`);
   assert.deepEqual(calls, [["reply", "message", "Sorry, try again: The AI didn't answer in time"]]);
+});
+
+test("wall: time waiting on ctx.ai isn't the event's, up to its longest; the bot's own waits are", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default {
+      async message(event, ctx) { await ctx.ai("slow"); await ctx.reply("done"); },
+      async command(event, ctx) { await ctx.ai("slow"); await new Promise(() => {}); },
+    };
+  `);
+  // Twice its wall time on the AI, and still it answers.
+  const answers = fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 800)); return { text: "done" }; } });
+  const answered = await run(bot, events.message, answers.host, { wallMs: 400 });
+  assert.equal(answered.ok, true, answered.error);
+  assert.deepEqual(answers.calls.filter(call => call[0] === "reply").length, 1);
+  // An AI that never answers: stopped at the longest, as the event that waited on it.
+  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 300, waitingWallMs: 900 });
+  assert.equal(hung.reason, "wall");
+  assert.match(hung.error!, /over 900 ms while ai was still running/);
+  assert.ok(hung.wallMs >= 899 && hung.wallMs < 2_000, `${hung.wallMs} ms`);
+  // After the AI answers, the wall time is what it was: the wait for nothing ends at about 400 ms of its own.
+  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 500)); return { text: "done" }; } }).host, { wallMs: 400, waitingWallMs: 10_000 });
+  assert.equal(after.reason, "wall");
+  assert.ok(after.wallMs >= 850 && after.wallMs < 2_500, `${after.wallMs} ms`);
+});
+
+test("wall: a background event of a backlogged bot doesn't wait on the AI past its time, and ctx.ai is told so", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { await ctx.ai("slow"); } };`);
+  let deadline: number | undefined;
+  const { host } = fakeHost({ ai: (_request, options) => { deadline = options?.deadline; return new Promise(() => {}); } });
+  const started = Date.now();
+  const outcome = await runEvent({ version: bot, event: events.message, host, pool, limits: { wallMs: 400 }, clock: new EventClock({ wallMs: 400, maxMs: 10_000, mayWait: () => false }) });
+  assert.equal(outcome.reason, "wall");
+  assert.ok(outcome.wallMs < 2_000, `${outcome.wallMs} ms`);
+  assert.ok(deadline! <= started + 400, "it gives up before the event's own end");
+});
+
+test("wall: time in a slow Discord call isn't the event's", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = {};
+    export default { async message(event, ctx) { await ctx.discord.deleteChannel("c9"); await ctx.reply("gone"); } };
+  `);
+  const { host, calls } = fakeHost();
+  const { deleteChannel } = host.discord;
+  host.discord.deleteChannel = async (...args) => { await new Promise(resolve => setTimeout(resolve, 700)); return deleteChannel.apply(host.discord, args); };
+  const outcome = await run(bot, events.message, host, { wallMs: 300 });
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls.at(-1), ["reply", "message", "gone"]);
 });
 
 test("memory: a handler past the heap limit ends with reason memory", { skip, timeout: 60_000 }, async () => {
@@ -1365,6 +1536,50 @@ test("an agent event reaches the agent handler without its delivery id; ctx.agen
     ["agent_reset", null, "c1"],
   ]);
   assert.match(logs[1], /refused: data's values must be strings/);
+});
+
+test("AI credit refusals cross the bridge with the day field and unchanged messages; other errors do not", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const errors = [];
+        for (const ask of [
+          () => ctx.ai("hi"),
+          () => ctx.decide({ state: "hi", questions: { spam: { type: "noul", instructions: "Spam?" } } }),
+          () => ctx.agent("k", "support").send("hi"),
+          () => ctx.images.generate({ prompt: "a camel" }),
+          () => ctx.transcribe({ url: "https://cdn.discordapp.com/a.ogg", name: "a.ogg", contentType: "audio/ogg", size: 3 }),
+        ]) {
+          try { await ask(); } catch (error) { errors.push({ message: error.message, limit: error.limit }); }
+        }
+        ctx.log(JSON.stringify(errors));
+        ctx.log(typeof ctx.error_info);
+      },
+    };
+  `);
+  const { host, db } = fakeHost();
+  let thrown: Error;
+  const refuse = async (): Promise<never> => { throw thrown; };
+  host.ai = refuse;
+  host.decide = refuse;
+  host.agent.send = refuse;
+  host.images.generate = refuse;
+  host.transcribe = refuse;
+  try {
+    for (const error of [
+      new HostError("This bot has used today's AI budget ($1); it resets at midnight UTC", "day"),
+      new HostError("camel-builder's own daily limit is used up.", "day"),
+      new HostError("The AI service is busy; try again in a moment"),
+      new Error("This bot has used today's AI budget ($1); it resets at midnight UTC"),
+    ]) {
+      thrown = error;
+      const outcome = await run(bot, events.message, host);
+      assert.equal(outcome.ok, true, outcome.error);
+      const limit = error instanceof HostError ? error.limit : undefined;
+      assert.deepEqual(JSON.parse(outcome.logs[0]!.message), Array.from({ length: 5 }, () => ({ message: error.message, ...(limit ? { limit } : {}) })));
+      assert.equal(outcome.logs[1]!.message, "undefined", "metadata is not a ctx API");
+    }
+  } finally { db.close(); }
 });
 
 test("ctx.decide: one state or a batch reach the host checked, with ctx.ai's deadline; a batch over 128 KB goes as several calls", { skip, timeout: 30_000 }, async () => {
@@ -1751,22 +1966,39 @@ test("a tool event runs its tool with the call, and its result is the outcome's"
 test("bundling checks the tools export and the manifest's agents", { skip, timeout: 30_000 }, async () => {
   const handlers = "export default { async message() {} };";
   const agent = (extra: string) => `export const manifest = { agents: { support: { instructions: "Help.", ${extra} } } };`;
-  const ok = await version(`${agent(`builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 }`)}
+  const ok = await version(`${agent(`builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1, contextTokens: 30_000 }`)}
     export const tools = { lookup: { description: "Find", input: { type: "object" }, run() {} } };
     ${handlers}`);
-  assert.deepEqual(ok.manifest.agents, { support: { instructions: "Help.", builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 } } });
+  assert.deepEqual(ok.manifest.agents, { support: { instructions: "Help.", builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1, contextTokens: 30_000 } } });
   const refused = async (source: string, pattern: RegExp) => {
     await assert.rejects(bundleBot({ "bot.ts": source }, "bot.ts", { pool }), pattern);
   };
   await refused(`${agent(`tools: ["nope"]`)} ${handlers}`, /the bot has no tool nope/);
   await refused(`${agent(`builtins: ["shell"]`)} ${handlers}`, /manifest\.agents\.support\.builtins/);
   await refused(`${agent(`limits: { maxSeconds: 5000 }`)} ${handlers}`, /maxSeconds/);
+  await refused(`${agent(`limits: { contextTokens: 19_999 }`)} ${handlers}`, /manifest\.agents\.support\.limits\.contextTokens/);
   await refused(`export const manifest = { agents: { Support: { instructions: "x" } } }; ${handlers}`, /Invalid manifest/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "string" }, run() {} } }; ${handlers}`, /tools\.lookup\.input: must be a JSON Schema for an object/);
   await refused(`export const tools = { Lookup: { description: "x", input: { type: "object" }, run() {} } }; ${handlers}`, /tools\.Lookup: a tool's name/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
   await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
   await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
+});
+
+test("agent context limits are optional integers from 20,000 to 1,000,000", () => {
+  for (const limits of [undefined, {}, { maxSeconds: 120, maxUsd: 0.1 }]) {
+    const manifest = { agents: { support: { instructions: "Help.", ...(limits === undefined ? {} : { limits }) } } };
+    assert.deepEqual(BotManifestSchema.parse(manifest), manifest, "no default context limit is added");
+  }
+  for (const contextTokens of [20_000, 20_001, 30_000, 1_000_000]) {
+    const manifest = { agents: { support: { instructions: "Help.", limits: { contextTokens } } } };
+    assert.deepEqual(BotManifestSchema.parse(manifest), manifest, String(contextTokens));
+  }
+  for (const contextTokens of [0, -1, 19_999, 20_000.5, 1_000_001, NaN, Infinity, -Infinity, null, "30000", true]) {
+    const parsed = BotManifestSchema.safeParse({ agents: { support: { instructions: "Help.", limits: { contextTokens } } } });
+    assert.equal(parsed.success, false, String(contextTokens));
+    assert.deepEqual(parsed.error!.issues.map(issue => issue.path), [["agents", "support", "limits", "contextTokens"]], String(contextTokens));
+  }
 });
 
 test("server reads and acts through the host: listChannels, memberPermissions, leaveServer, moveMember", { skip, timeout: 30_000 }, async () => {

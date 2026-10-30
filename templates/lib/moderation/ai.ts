@@ -9,7 +9,7 @@
 // the hourly sweep adds them up (ai_spend), for a public bot's cap on one server (AI_DAILY_PER_SERVER). When camel
 // says the budget is used, it pauses until midnight UTC and tells staff once.
 import type { Ctx, DecisionState, Json, Questions } from "camel-bots";
-import { errorText } from "../core/index.ts";
+import { isDayBudget, errorText } from "../core/index.ts";
 import { AI_DAILY_PER_SERVER, AI_TROUBLE, CONTEXT, DECIDE_PRICE, LEARN } from "./config.ts";
 import { actLine, askLine, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage } from "./store.ts";
@@ -126,7 +126,7 @@ export const budgetPaused = (server: Server, now = Date.now()) => rowOf<number>(
 export async function aiFailed(ctx: Ctx, core: ModCore, server: Server, error: unknown): Promise<"budget" | "trouble" | "failed"> {
   const said = errorText(error);
   core.log(`the AI check failed, so a message stays up: ${said}`);
-  if (/AI budget/i.test(said)) {
+  if (isDayBudget(error, /AI budget/i)) {
     server.bot.set("ai_paused_until", nextMidnight());
     server.bot.set("ai_budget_until", nextMidnight());
     await saveRow(ctx, "", "ai_paused_until", nextMidnight());

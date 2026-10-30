@@ -25,6 +25,7 @@ const unique = (entries: { name: string }[]) => new Set(entries.map(entry => ent
 /** What a bot may declare of agents and tools (docs/agents.md). */
 export const AGENT_LIMITS = Object.freeze({
   agents: 8, instructions: 30_000, tools: 32, maxSeconds: 1_800, toolSchemaBytes: 8 * 1024, toolsBytes: 48 * 1024,
+  contextTokens: { min: 20_000, max: 1_000_000 }, // camelRun's MIN_CONTEXT_TOKENS is 20,000.
   toolTimeoutMs: { default: 30_000, max: 120_000 },
 });
 
@@ -79,6 +80,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     limits: z.strictObject({
       maxSeconds: z.number().int().min(30).max(AGENT_LIMITS.maxSeconds).optional(),
       maxUsd: z.number().positive().max(100).optional(),
+      contextTokens: z.number().int().min(AGENT_LIMITS.contextTokens.min).max(AGENT_LIMITS.contextTokens.max).optional(),
     }).optional(),
   })).refine(agents => Object.keys(agents).length <= AGENT_LIMITS.agents, `at most ${AGENT_LIMITS.agents} agents`).optional(),
   channels: z.boolean().optional(),

@@ -10,6 +10,20 @@ import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../sr
 import { planTemplate } from "../src/templates/draft.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { isDayBudget } from "../templates/lib/core/guard.ts";
+
+test("daily budget checks prefer metadata and retain each template's legacy wording", () => {
+  const legacy = /today's AI budget/i;
+  assert.equal(isDayBudget({ message: "try again in a moment", limit: "day" }), true);
+  assert.equal(isDayBudget(new Error("today's AI budget")), false, "without a fallback, only the field counts");
+  assert.equal(isDayBudget(Object.assign(new Error("credit unavailable"), { limit: "day" }), legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "credit unavailable", limit: "day" }, legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "today's AI budget", limit: "turn" }, legacy), false);
+  assert.equal(isDayBudget(new Error("today's AI budget"), legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "today's AI budget" }, legacy), true);
+  assert.equal(isDayBudget(new Error("service unavailable"), legacy), false);
+  assert.equal(isDayBudget(undefined, legacy), false);
+});
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -362,7 +376,7 @@ export default defineModule({ id: "${id}", title: "${id}", manifest: { commands:
     assert.equal(textOf(lastMessage(await rig.command("verify setup"))), "verify verify setup");
     assert.equal(textOf(lastMessage(await rig.command("mod setup"))), "mod mod setup");
     assert.throws(() => rig.command("setup"), /\/setup is in more than one group \(\/mod setup, \/verify setup\): name it with its group/);
-    assert.match(textOf(lastMessage(await rig.command("help"))), /`mod setup` Set up mod[\s\S]*`verify setup` Set up verify/);
+    assert.match(textOf(lastMessage(await rig.command("help"))), /`\/mod setup` Set up mod[\s\S]*`\/verify setup` Set up verify/);
   } finally { rig.close(); }
   const flat = await TemplateRig.start(await withProbes([], { mod: setup("mod") }, files => {
     files["lib/core/compose.ts"] = files["lib/core/compose.ts"]!.replace('COMMAND_NAMES: "grouped" | "single-flat" = "grouped"', 'COMMAND_NAMES: "grouped" | "single-flat" = "single-flat"');
@@ -371,6 +385,47 @@ export default defineModule({ id: "${id}", title: "${id}", manifest: { commands:
     assert.deepEqual(flat.version.manifest.commands!.map(command => [command.group, command.name]), [[undefined, "help"], [undefined, "setup"]]);
     assert.equal(textOf(lastMessage(await flat.command("setup"))), "mod mod setup");
   } finally { flat.close(); }
+});
+
+test("core.command and help name shared and own app commands under grouped and single-flat policies", { skip, timeout: 120_000 }, async () => {
+  const giveaway = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "giveaway", title: "Giveaway",
+  manifest: { commands: [{ name: "end", group: "giveaway", description: "End a giveaway" }, { name: "status", description: "Show status" }] },
+  async command(event, ctx, core) { await ctx.reply(JSON.stringify([core.command("end"), core.command("end", "giveaway"), core.command("status")])); },
+  async message(event, ctx, core) { await ctx.reply("/" + core.command("end")); },
+  async interaction(event, ctx, core) { await ctx.reply("/" + core.command("end")); },
+});`;
+  for (const { policy, other, grouped } of [
+    { policy: "single-flat", other: false, grouped: false },
+    { policy: "single-flat", other: true, grouped: true },
+    { policy: "grouped", other: false, grouped: true },
+  ]) {
+    const files = await withProbes([], {
+      giveaway,
+      ...(other ? { other: `import { defineModule } from "../core/index.ts"; export default defineModule({ id: "other", title: "Other" });` } : {}),
+    }, files => {
+      files["lib/core/names.ts"] = files["lib/core/names.ts"]!.replace(/(export const COMMAND_NAMES:[^\n]+ = )"(?:grouped|single-flat)";/, `$1"${policy}";`);
+    });
+    const rig = await TemplateRig.start(files, pool);
+    const reply = (run: Run) => { ok(run); return textOf(lastMessage(run)); };
+    try {
+      assert.equal(rig.commandPrefix, "");
+      for (const prefix of ["", "mochi"]) {
+        rig.commandPrefix = prefix;
+        const lead = prefix ? `${prefix} ` : "";
+        const end = `${lead}${grouped ? "giveaway " : ""}end`;
+        const named = reply(await rig.command(grouped ? "giveaway end" : "end"));
+        assert.deepEqual(JSON.parse(named), [end, end, `${lead}status`]);
+        const help = reply(await rig.command("help"));
+        assert.ok(help.includes(`\`/${end}\` End a giveaway`), help);
+        assert.ok(help.includes(`\`/${lead}status\` Show status`), help);
+        assert.ok(help.includes(`\`/${lead}help\``), help);
+        assert.equal(reply(await rig.message("commands")), `/${end}`);
+        assert.equal(reply(await rig.click("giveaway:commands")), `/${end}`);
+      }
+    } finally { rig.close(); }
+  }
 });
 
 test("the rig: Discord refuses on demand, `requires` as Discord checks it, Ada owns the server, voice and speech recorded, the DM button reaches the dmChat module", { skip, timeout: 60_000 }, async () => {
@@ -483,8 +538,8 @@ test("core.member reads a member once per event; mayActOn by owner and role orde
     // /settings: people's FAQ channel is hidden there; General's zone is a select of common zones and a typed one.
     const general = await rig.command("settings");
     const picker = components(lastMessage(general)).find(component => component.customId === "core:s:set:core:timezone")!;
-    assert.equal((picker.options as unknown[]).length, 24);
-    assert.match(textOf(lastMessage(general)), /Time zone\*\*: Asia\/Tokyo \(\d{1,2}:\d{2} [AP]M there now\)[\s\S]*Type another[\s\S]*New York \(US Eastern\) · \d{1,2}:\d{2} [AP]M now/);
+    assert.equal((picker.options as unknown[]).length, 25);
+    assert.match(textOf(lastMessage(general)), /Time zone\*\*: Asia\/Tokyo \(\d{1,2}:\d{2} [AP]M there now\)[\s\S]*Type another[\s\S]*New York · \d{1,2}:\d{2} [AP]M now/);
     const chosen = await rig.click("core:s:set:core:timezone", { messageId: rig.lastMessageId(general), values: ["America/Sao_Paulo"] });
     assert.match(reply(chosen), /Saved: Time zone[\s\S]*Time zone\*\*: America\/Sao_Paulo/);
     assert.deepEqual(logged(chosen, /heard|changed/), ["info: [alpha] changed core.timezone", "info: [people] people heard core.timezone"]);

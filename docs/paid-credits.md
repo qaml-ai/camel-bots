@@ -8,7 +8,7 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 - **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
   voice calls; about 5 minutes of a voice call). Free spend comes first.
 - **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
-  (`builder_agents.free_low_day`), a footnote on a DM's answer or a line over the web chat's box. Only a message:
+  (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the message box, below. Only a message:
   nothing is limited, and the model isn't told.
 - **Credits**: 1 credit = 1 US cent of what we charge. Spent once a free amount is used up, by camel-builder and by
   every bot of the person who holds them. A camel-builder message is about 8 credits.
@@ -29,16 +29,25 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 Payments are Discord's only (docs: the founder's Discord-only decision of 2026-10-19). Discord's Developer Policy
 requires the same final price anywhere else we sell, so a web checkout added later must not be cheaper.
 
+## Credits, not dollars
+
+People read AI as credits everywhere: the test channel's "AI today: 12 of 175 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so a free day ($1 at cost) reads as 175 credits and a credit always buys the same AI. It does not read as 100: that would make a free credit worth more than a paid one.
+
 ## Pricing, in camelRun
 
 camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-credits.md; src/app/credits.ts):
 
 | Setting | Value | What it does |
 |---|---|---|
-| `allowances` | `builder`: $1, `bot:*`: $1 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`) |
+| `allowances` | `builder`: $1, `bot:*`: $1, `decide:*`: $0.25 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`, `DECIDE_DAILY_USD`) |
 | `markupBps` | 7500 | paid spend is charged at cost +75% |
 | `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
-| `bucketLimits` | `*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
+| `bucketLimits` | `*` and `decide:*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
+
+`ctx.decide` uses `decide:<bot id>` first, under the same subject as the bot. IDs over 93 characters use
+`decide:sha256:<hash>` to fit camelRun's 100-character bucket limit. It never spends paid balance. Once
+refused for credit it retries the bot's normal wallet, which can use paid credits. Owner AI allowance overrides
+apply only to `bot:*`. Previews and heal replays keep their existing payer. Live bot costs still enter `bot_ai_spend`; preview and heal accounting stays unchanged.
 
 A person's balance is in charged micro-USD, so a credit is 10,000 of them. A pack grants its credits at the pack's
 rate; the plan grants 1,250 credits, which at the +75% markup cost us $7.14 (cost +40% against its $9.99).
@@ -110,8 +119,14 @@ team's accounts (OPS_MCP_USERS).
 - **Discord**: premium buttons (`style: 6`, `sku_id`; Discord shows the name and price) for the three packs and the
   plan, in camelBot's replies when camel-builder's free day is used up, and in the notice to an owner whose bot used
   its free day. A premium button needs a published SKU.
-- **Web and the ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`. The
-  web app shows the balance ("Credits: 1,240") and plan in the account menu.
+- **Web**: Buy credits in the account menu opens the in-app paywall. It offers the 500-credit pack and camelBot Plus,
+  with the other packs below; with Plus already active it offers packs alone. Each opens its own product in Discord's
+  store, in a new tab. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
+  the window gets focus. It says when the credits arrive. The account menu shows the balance ("Credits: 1,240") and plan.
+  The bot's “Made with camelAI” switch opens it on `credits_short`, with Plus first.
+- **ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`.
+- **Invites**: while referrals are open to the person, the paywall also offers their invite. The rail's gift and the
+  account menu's invite item open it with the invite first. No published bot yet: it says what unlocks an invite.
 - **camel-builder** knows the free amounts and credits (`creditsNote` in src/api/builder.ts, after docs/builder.md in
   its prompt while paid credits are on), so it can answer "how do I get more?" and never promises free AI it can't give.
 
@@ -119,9 +134,22 @@ What each place says when camel-builder's free AI is used up (`builderFreeUsed`)
 is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." Only camelRun's end-user credit
 says so: the tenant's monthly cap (a spend limit without an end-user reason, or a service refusal) keeps the daily
 limit's or the service's words, with nothing to buy. The web chat's refusal is a 429 `free_ai_used` while paid credits
-are on, `builder_limit` as before while off. A turn the web chat sees stopped for credit says "camel-builder's AI for
-today is used up. It comes back at midnight UTC, or buy credits to keep going." with the store's link. A bot that
-used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
+are on, `builder_limit` as before while off. The chat client doesn't throw for it: it marks the message failed, with the
+code. That opens the paywall at most once a UTC day in that browser, and the failed message offers “Get more AI” after
+that. A turn the web chat sees stopped for credit says "camel-builder's AI for today is used up. It comes back at
+midnight UTC." Only the last message offers “Get more AI”, when the balance is zero, negative or unread. A live turn that
+stops for credit opens the paywall when the balance is zero or negative; loading history never opens it. Once credits
+arrive, the dialog offers to send the refused message.
+
+Above the message box, after any LiveBar and before an announcement, a bar says “About 3 messages of today's free
+AI left” at 80% used, counted as they spend, or “You're out of free AI for today” at 99% or after a refused send. Each says when it comes back and
+has “Get more AI”. The low bar can be dismissed for that UTC day. Neither shows with credits held or an unread balance.
+The bars never stop typing. The paywall's headlines are “Get more AI” from the menu, “You're out of free AI for today”
+when out, and “You've used most of today's free AI” when low. Purchases happen in Discord; it shows the final price and
+any tax. With `REFERRALS=on`, the free-AI builder DM and the owner notice DM add:
+"Or invite a friend with `/camel invite` and you both get 500 credits."
+
+A bot that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
 show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since
 camelRun holds a call's input before making it (docs/operations/owner-notices.md).
 

@@ -8,6 +8,7 @@ import { redactTokens } from "../discord/apps.ts";
  * line in the logs, not thousands of rows).
  */
 export type OpsEventKind =
+  | "paywall_shown" | "paywall_buy" | "paywall_invite"
   | "http_5xx" | "gateway_closed" | "gateway_stalled" | "gateway_fatal" | "node_started" | "drain" | "app_gateway"
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"
   | "ai_budget_set" | "builder_backfill" | "builder_spend_backfill" | "bot_insight" | "signin_failed" | "signin_completed"
@@ -71,7 +72,7 @@ export type OpsEventKind =
  * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
  * together, so a flood of those still leaves room for a 5xx, a smoke test's result or a gateway's trouble.
  */
-export const PER_MINUTE = 240;
+export const PER_MINUTE = 300;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
 /** An error's text in a detail: its first characters, tokens redacted. */
 export const ERROR_CHARS = 300;
@@ -98,10 +99,13 @@ export const APP_ERROR_PER_MINUTE = 30;
 export const APP_ERROR_PER_CLIENT = 10;
 /** The MCP consent page's Allow and Deny: a signed-in form, but one anyone with an account can post again and again. */
 export const MCP_CONSENT_PER_MINUTE = 30;
+/** The paywall's events, each kind's own limit: any signed-in user can send them (POST /api/me/paywall). */
+export const PAYWALL_PER_MINUTE = 10;
 /** The kinds with a limit of their own, and each one's count this minute. */
 const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
   signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
   mcp_consent: MCP_CONSENT_PER_MINUTE,
+  paywall_shown: PAYWALL_PER_MINUTE, paywall_buy: PAYWALL_PER_MINUTE, paywall_invite: PAYWALL_PER_MINUTE,
 };
 const kindCount = new Map<OpsEventKind, number>();
 /**

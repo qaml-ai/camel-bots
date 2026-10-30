@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ClientLimit } from "../src/api/client-limit.ts";
+import { invitePreview } from "../src/app/invite-preview.ts";
 import { publishAssets, serveWeb } from "../src/app/static.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+
+const webDir = fileURLToPath(new URL("../web", import.meta.url));
 
 test("the web app: files, the SPA fallback, and never the server's own paths", async () => {
   // The web dir and a file beside it, in a directory of this test's own (CI runners share /tmp as different users).
@@ -35,6 +40,63 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
   assert.equal(await get("/", "POST"), null);
   assert.equal(await get("/..%2fsecret.txt"), null);
   assert.equal(await (await get("/", "HEAD"))?.text(), "");
+});
+
+test("invite previews escape names literally and keep the page's headers", async () => {
+  const referrals = { lookup: async () => ({ referrer: { id: "u1", name: "$& $' \"><script>alert(1)</script> & 'x'" } }), covered: () => true };
+  const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example" }) });
+  const plain = await serve(new Request("https://bots.example/"));
+  const page = await serve(new Request("https://bots.example/r/ABC123"));
+  assert.equal(page?.status, 200);
+  for (const header of ["content-type", "cache-control", "x-frame-options"]) assert.equal(page?.headers.get(header), plain?.headers.get(header));
+  const html = await page!.text();
+  const title = "$&amp; $&#39; &quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#39;x&#39; invited you to camelBot";
+  assert.ok(html.includes(`<meta property="og:title" content="${title}" />`));
+  assert.ok(html.includes(`<meta name="twitter:title" content="${title}" />`));
+  assert.ok(!html.includes("<script>alert"));
+});
+
+test("a failed invite lookup logs once and still serves the generic page", async t => {
+  const logged = t.mock.method(console, "error", () => {});
+  const referrals = { lookup: async () => { throw new Error("lookup failed\ntry later"); }, covered: () => true };
+  const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example" }) });
+  const page = await serve(new Request("https://bots.example/r/ABC123"));
+  assert.equal(page?.status, 200);
+  assert.equal(await page!.text(), await readFile(new URL("../web/index.html", import.meta.url), "utf8"));
+  assert.deepEqual(logged.mock.calls.map(call => JSON.parse(String(call.arguments[0]))), [{ type: "invite_preview_failed", error: "lookup failed try later" }]);
+});
+
+test("invite previews past the client's limit serve the generic page without a lookup", async t => {
+  t.mock.method(Date, "now", () => Date.UTC(2026, 9, 30, 12, 0, 5));
+  let lookups = 0;
+  const referrals = { lookup: async () => { lookups++; return { referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
+  const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example", limit: new ClientLimit(1) }) });
+  const first = await serve(new Request("https://bots.example/r/ABC123"));
+  assert.equal(first?.status, 200);
+  assert.ok((await first!.text()).includes('content="Ada invited you to camelBot"'));
+  const second = await serve(new Request("https://bots.example/r/ABC123"));
+  assert.equal(second?.status, 200);
+  assert.equal(await second!.text(), await readFile(new URL("../web/index.html", import.meta.url), "utf8"));
+  assert.equal(lookups, 1);
+});
+
+test("HEAD and paths that aren't invite codes do no lookup or use the preview limit", async () => {
+  let lookups = 0;
+  const referrals = { lookup: async () => { lookups++; return { referrer: { id: "u1", name: "Ada" } }; }, covered: () => true };
+  const serve = serveWeb(webDir, { preview: invitePreview({ referrals, publicUrl: "https://bots.example", limit: new ClientLimit(1) }) });
+  const head = await serve(new Request("https://bots.example/r/ABC123", { method: "HEAD" }));
+  assert.equal(head?.status, 200);
+  assert.equal(await head!.text(), "");
+  const index = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
+  for (const path of ["/bots/b1", "/r/a-b", "/r/", `/r/${"a".repeat(33)}`]) {
+    const page = await serve(new Request(`https://bots.example${path}`));
+    assert.equal(page?.status, 200);
+    assert.equal(await page!.text(), index);
+  }
+  assert.equal(lookups, 0);
+  const page = await serve(new Request("https://bots.example/r/ABC123/"));
+  assert.ok((await page!.text()).includes('content="Ada invited you to camelBot"'));
+  assert.equal(lookups, 1);
 });
 
 test("a node that isn't production's answers the icons with the blue ones; production's, with its own", async () => {

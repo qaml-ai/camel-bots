@@ -221,6 +221,7 @@ export interface RawMember {
 }
 
 export interface RawMessage {
+  mention_everyone?: boolean;
   id: Snowflake;
   channel_id: Snowflake;
   guild_id?: Snowflake;

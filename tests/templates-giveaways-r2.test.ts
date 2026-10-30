@@ -352,6 +352,7 @@ test("S4 skips are counted in a row, not in all: 1000 entrants, 34 of them eligi
 
 test("S4 a draw that stops at 200 skips in a row says so, never 'nobody could win', and /reroll draws on from the people never drawn", { skip, timeout: 240_000 }, async () => {
   const rig = await TemplateRig.start(await wholeCap(), pool);
+  rig.discordActionCap = Infinity; // 250 picks a run is this test's own limit: live draws stop at 100.
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     const post = await crowd(rig, 250);
@@ -395,6 +396,7 @@ test("S4 a draw that stops after finding some: the announcement says it stopped 
   const order = drawOrder(entrants, 1, 250);
   const first = order[5]!;
   const rig = await TemplateRig.start(await wholeCap(), pool);
+  rig.discordActionCap = Infinity; // 250 picks a run is this test's own limit: live draws stop at 100.
   try {
     setGiveaways(rig, { logChannel: IDS.levels });
     await crowd(rig, 250, { winners: 2 });

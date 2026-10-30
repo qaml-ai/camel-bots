@@ -157,11 +157,14 @@ export interface Core<S extends Settings = Settings> {
    * by the order of roles. Reads roles: `roles` or `moderation` in the manifest.
    */
   mayActOn(guild: string, actor: string, target: string, verb: string): Promise<string | null>;
+  /** Whether the bot's role is above the member's; null if allowed or the read failed. */
+  botMayActOn(guild: string, target: string, verb: string): Promise<string | null>;
   /** Whether another module is in this bot and working (whether or not it has an api): to show a setting only beside it. */
   has(id: string): boolean;
   /**
-   * One of this module's own commands as people type it after the bot's name, for copy that names it: "end" in a bot of
-   * this module alone, "giveaway end" once the bot has two (COMMAND_NAMES). `group` picks between two of one name.
+   * One of this module's own commands as people type it after `/`: "mochi end" on the shared app, "end" on its own.
+   * With two modules it keeps its group (COMMAND_NAMES): "mochi giveaway end" or "giveaway end".
+   * `group` picks between two of one name.
    */
   command(name: string, group?: string): string;
   /** Into the bot's logs, starting with the module's id. */

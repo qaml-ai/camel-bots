@@ -23,10 +23,10 @@
 //
 // BUILDER_TEMPLATES (where builder.ts has builderTemplates): `on` (the default) or `off`, for the template tasks' A/B:
 // tmod, tcommunity, tadd, tcustom (the offered templates used, added to and changed), twelcome, tlogs, tvoice, tgiveaways,
-// tgames (one for each other template offered), tcharacter and thelpdesk (which also put the bot's safety to the real AI,
-// paid from BUILDER_DAILY_USD: keep it at 1 or more), tnovel and tlate (a bot no template fits). Each build records
-// `stats.templates`: the ids it passed, what it changed in the templates after, whether bot.ts still composes them, and
-// whether it edited lib/core.
+// tleveling, tannounce, tevents, tgames (one for each other template offered), tcharacter and thelpdesk (which also put
+// the bot's safety to the real AI, paid from BUILDER_DAILY_USD: keep it at 1 or more), tnovel and tlate (a bot no
+// template fits). Each build records `stats.templates`: the ids it passed, what it changed in the templates after,
+// whether bot.ts still composes them, and whether it edited lib/core.
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

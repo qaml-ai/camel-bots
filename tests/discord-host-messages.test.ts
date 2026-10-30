@@ -54,6 +54,7 @@ beforeEach(() => {
     if (out) return out;
     const path = req.path.split("?")[0]!;
     if (req.method === "GET" && path === "/users/@me") return { body: { id: ME, username: "camel", bot: true } };
+    if (req.method === "GET" && /^\/guilds\/\d+$/.test(path)) return { body: { id: path.split("/")[2], name: "Cafe", owner_id: OWNER } };
     if (req.method === "GET" && /^\/channels\/\d+$/.test(path)) return { body: { id: path.split("/")[2], type: 0, guild_id: GUILD, name: "general" } };
     if (path.includes(`/${OWNER}`) && req.method !== "GET") return { status: 403, body: { code: 50013, message: "Missing Permissions" } };
     let m = /^\/guilds\/(\d+)\/members\/(\d+)$/.exec(path);
@@ -91,9 +92,9 @@ const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({
 });
 const all = { channels: true, history: true, moderation: true, roles: true, messages: true };
 type Capabilities = Partial<typeof all>;
-const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[]; dmChat?: DmChat } = {}) =>
+const host = (event: BotEvent = messageEvent(), options: { capabilities?: Capabilities; deletes?: SendLimiter; dms?: SendLimiter; deadline?: number; logs?: string[]; breaker?: BreakerLimits; dmLine?: string; counted?: DmKind[]; dmChat?: DmChat } = {}) =>
   new DiscordBotHost({
-    ...(options.dmLine ? { dmLine: options.dmLine } : {}), ...(options.counted ? { dms: { add: (kind: DmKind) => { options.counted!.push(kind); } } } : {}),
+    ...(options.deadline ? { deadline: options.deadline } : {}), ...(options.dmLine ? { dmLine: options.dmLine } : {}), ...(options.counted ? { dms: { add: (kind: DmKind) => { options.counted!.push(kind); } } } : {}),
     ...(options.dmChat ? { dmChat: { chat: options.dmChat, name: "mod" } } : {}),
     rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event, maxActionsPerEvent: 100,
     capabilities: options.capabilities ?? all, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }),
@@ -113,6 +114,61 @@ test("without `messages`, deletes of others' messages and DMs never reach Discor
   await assert.rejects(none.dm(ANA, "hi"), refused(/dm needs `messages: true`/));
   await assert.rejects(host(messageEvent(), { capabilities: { messages: true } }).setNickname(GUILD, ANA, "x", {}), refused(/setNickname needs `moderation: true`/));
   assert.equal(writes().length, 0);
+});
+
+test("without messages, only this event's server owner can be DMed once in 10 minutes, across hosts", async () => {
+  const bot = `owner-dm-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event = messageEvent({ bot });
+  const counted: DmKind[] = [];
+  const h = () => host(event, { capabilities: {}, counted, dmLine: "**safety**" });
+  const first = h();
+  await first.getServer(GUILD);
+  const reads = fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length;
+  const sent = await first.dm(OWNER, "Possible crisis");
+  assert.equal(fake.find("GET", `/guilds/${GUILD}?with_counts=true`).length, reads, "reuses server details from this event");
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), bot);
+  assert.deepEqual(counted, ["bot_dm"]);
+  assert.match(fake.find("POST", `/channels/${DM_CHANNEL}/messages`)[0]!.body.content, /safety.*Possible crisis/s);
+  await assert.rejects(h().dm(OWNER, "Again"), refused(/the owner was already DMed in the last 10 minutes/));
+  await assert.rejects(h().dm(ANA, "Other member"), refused(/dm needs `messages: true`/));
+  await assert.rejects(host({ ...event, guild: null }, { capabilities: {} }).dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  // With messages the old behavior remains, including repeated DMs to the same owner.
+  await host(event).dm(OWNER, "Ordinary DM");
+  await host(event).dm(OWNER, "Another ordinary DM");
+  const reservation = directory.actions.get(bot)!.get(`owner-dm:${OWNER}`)!;
+  reservation.at = Date.now() - 600_001;
+  await h().dm(OWNER, "Ten minutes later");
+  assert.equal(counted.length, 2);
+});
+
+test("a timer can name a server for an owner DM, only in the bot's servers and with the same owner cooldown", async () => {
+  const bot = `owner-timer-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "timer-safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event: BotEvent = { kind: "schedule", bot, guild: null, channel: null, user: null, at: Date.now(), name: "card", scheduledAt: Date.now(), firedAt: Date.now() };
+  const h = () => host(event, { capabilities: {} });
+  await assert.rejects(h().dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  await assert.rejects(h().dm(OWNER, "Other server", { guild: OTHER_GUILD }), refused(/dm reads only servers the bot is added to/));
+  assert.equal(fake.find("GET", `/guilds/${OTHER_GUILD}?with_counts=true`).length, 0);
+  await assert.rejects(h().dm(ANA, "Other member", { guild: GUILD }), refused(/dm needs `messages: true`/));
+  const sent = await h().dm(OWNER, "Possible crisis", { guild: GUILD });
+  assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), bot);
+  await assert.rejects(host(messageEvent({ bot }), { capabilities: {} }).dm(OWNER, "Again"), refused(/already DMed in the last 10 minutes/));
+  await assert.rejects(h().dm(OWNER, "Again", { guild: GUILD }), refused(/already DMed in the last 10 minutes/));
+});
+
+test("owner DMs without messages keep the shared-server check and ordinary DM limiter", async () => {
+  const bot = `owner-limit-${snowflake()}`;
+  await directory.upsertBot({ id: bot, name: "limited-safety" });
+  await directory.bind(bot, GUILD, [BOUND]);
+  const event = messageEvent({ bot });
+  members.get(GUILD)!.delete(OWNER);
+  await assert.rejects(host(event, { capabilities: {} }).dm(OWNER, "Alert"), refused(/isn't a member of any server/));
+  members.get(GUILD)!.add(OWNER);
+  await assert.rejects(host(event, { capabilities: {}, dms: new SendLimiter({ limit: 0 }) }).dm(OWNER, "Alert"), refused(/slow down/));
+  assert.equal(fake.find("POST", `/channels/${DM_CHANNEL}/messages`).length, 0);
 });
 
 test("deleteMessage: anyone's message in the bot's channels, with its reason in the audit log, the ledger and its logs", async () => {
@@ -213,6 +269,17 @@ test("rates: 60 deletes a minute and 10 DMs a minute per bot, across its events"
   const dms = dmLimiter();
   for (let i = 0; i < MANAGE_LIMITS.dmsPerMinute; i++) await host(messageEvent(), { dms }).dm(ANA, "hello");
   await assert.rejects(host(messageEvent(), { dms }).dm(ANA, "hello"), refused(/slow down: a bot can make 10 DMs per 60 s/));
+});
+
+test("a DM past the rate waits for room while its event has time, then is refused", async () => {
+  const dms = new SendLimiter({ limit: 1, windowMs: 300, what: "DMs" });
+  const started = Date.now();
+  const h = host(messageEvent(), { dms, deadline: started + 5_000 + 1_000 });
+  await h.dm(ANA, "first");
+  await h.dm(ANA, "second");
+  assert.ok(Date.now() - started >= 290, "it waited for the window");
+  assert.ok(h.spent.limiterMs >= 250);
+  await assert.rejects(host(messageEvent(), { dms, deadline: Date.now() + 5_000 }).dm(ANA, "no time"), refused(/slow down/));
 });
 
 test("dm: to a member of one of the bot's servers; recorded so their replies reach the bot; a retried event sends it once", async () => {
@@ -394,8 +461,8 @@ test("in a DM, content that fits 2,000 characters but not with the name line is 
   // Never half of an emoji.
   await h.send(DM_CHANNEL, `${"x".repeat(ROOM - 2)}😀😀`);
   assert.ok(dmPosts().at(-1).content.endsWith("x…"));
-  // Past Discord's own 2,000 it is refused, as anywhere.
-  await assert.rejects(h.send(DM_CHANNEL, "x".repeat(2001)), refused(/^invalid message: content is 2001 characters; the limit is 2000$/));
+  // Past Discord's own 2,000 with something that can't be split, it is refused, as anywhere.
+  await assert.rejects(h.send(DM_CHANNEL, { content: "x".repeat(2001), embeds: [{ title: "t" }] }), refused(/^invalid message: content is 2001 characters; the limit is 2000: a plain message up to about 9,500 characters is split for you/));
 });
 
 test("in a DM, a layout keeps room for the name line: one component and the line's characters less, and one over is refused, saying why", async () => {

@@ -58,6 +58,8 @@ export interface RunResult {
   stopped?: string;
   /** With code end_user_credit: why the end user's credit stopped it (balance, daily_limit). */
   reason?: string;
+  /** Which spend limit stopped or refused the run (newer camelRun deployments). */
+  limit?: "end_user" | "run" | "agent" | "tenant" | "credit";
   usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
   /** A run asked for `output` (a schema): its answer in that shape. */
   output?: unknown;

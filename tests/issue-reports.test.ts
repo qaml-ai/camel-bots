@@ -5,7 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { reportEmail, type OutgoingMail } from "../src/api/issue-reports.ts";
+import { REPORTS_PER_HOUR, reportEmail, type OutgoingMail } from "../src/api/issue-reports.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -198,13 +198,13 @@ test("only the agent's own person's camel-builder may report; bad arguments are 
   assert.equal((await db.query("select count(*)::int as n from issue_reports where owner = $1", [USERS.bo.id])).rows[0].n, 0);
 });
 
-test("ten reports an hour per person, then a clear refusal; others are not held to it", async () => {
+test("60 reports an hour per person, then a clear refusal; others are not held to it", async () => {
   // Ana sent two already; one from over an hour ago doesn't count.
   await db.query("insert into issue_reports (id, owner, kind, summary, context, created_at, emailed_at) values ('old', $1, 'bug', 'old', '{}', now() - interval '61 minutes', now())", [USERS.ana.id]);
-  for (let i = 0; i < 8; i++) assert.equal((await tool("report_issue", { kind: "feedback", summary: `idea ${i}` })).error, false);
+  for (let i = 0; i < REPORTS_PER_HOUR - 2; i++) assert.equal((await tool("report_issue", { kind: "feedback", summary: `idea ${i}` })).error, false);
   const refused = await tool("report_issue", { kind: "feedback", summary: "one more" });
   assert.equal(refused.error, true);
-  assert.match(refused.value, /sent 10 reports in the last hour/);
+  assert.match(refused.value, /sent 60 reports in the last hour/);
   // A call made again still finds its report.
   assert.equal((await tool("report_issue", { kind: "bug", summary: "Save fails" }, { key: "call-1" })).error, false);
   assert.equal((await tool("report_issue", { kind: "feedback", summary: "Bo's idea" }, { as: asBo })).error, false);

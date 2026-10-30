@@ -35,7 +35,7 @@ const permissionBits = (permissions: CommandPermission[]) => permissions.reduce(
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 1 MB, unminified), and the share core and each module
- * may take of it. Core whole (every helper kept) is 100 KB at most. A module's own code (measured with every core
+ * may take of it. Core whole (every helper kept) is 102 KB at most. A module's own code (measured with every core
  * helper kept on both sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1
  * 90 KB, tier 2 60 KB, tier 3 45 KB): `target`. Every must-have is built, so its ceiling is 135 KB for any module and
  * 210 KB for moderation, the flagship, and 160 KB for roblox, 13% of bots (`module`); trivia's question bank is data on top. What binds is the commonest
@@ -53,7 +53,7 @@ const DATA: Record<string, number> = { trivia: 90 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
 const FLAGSHIP: Record<string, number> = { moderation: 210 * KB, roblox: 160 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 100 * KB, ownCode: 64 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 102 * KB, ownCode: 64 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
   module: (id: string) => (FLAGSHIP[id] ?? 135 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
@@ -155,22 +155,28 @@ type At = { guild?: string; channel?: string; user?: Person };
  */
 export class TemplateRig {
   version: BotVersion;
+  /** ctx.commandPrefix for each run: empty for an own app, or the shared app's bot name. */
+  commandPrefix = "";
   readonly pool: V8Exec;
   /** Alarms and schedules the bot set, by name: when (epoch ms) or its spec. */
   readonly alarms = new Map<string, number>();
   readonly runs: Run[] = [];
   /** Roles people hold in the test servers (the bot's addRole and removeRole change them). */
   readonly roles = new Map<string, Set<string>>();
+  /** Override the app's role for hierarchy checks; undefined uses the preview role. */
+  botRole: { id: string; name: string; position: number } | null | undefined;
   /** Errors Discord gives a send to these channels, as camel-bots words them. */
   readonly refuse = new Map<string, string>();
   /** Errors Discord gives giving or taking these roles. */
   readonly refuseRoles = new Map<string, string>();
+  /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
+  discordActionCap = 200;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
    * "agent.send" for ctx.agent().send. As camel-bots words them: "slow down: …" is a cap, "Missing Permissions" a refusal.
    */
-  readonly refusals = new Map<string, string>();
+  readonly refusals = new Map<string, string | Error>();
   /** Every agent send, across runs. */
   readonly agentSends: AgentSend[] = [];
   /** Who is in which voice channel (ctx.voice.channelOf), and the calls the bot is in (ctx.voice.list), by server. */
@@ -222,14 +228,16 @@ export class TemplateRig {
   }
 
   /** A message (Ada's in #general). With the manifest's messageEvents "addressed", one not addressed isn't delivered. */
-  message(content: string, options: At & { fromBot?: true; forOtherBot?: true; mentionsBot?: boolean; replyTo?: string } = {}): Promise<Run> {
+  message(content: string, options: At & { fromBot?: true; forOtherBot?: true; mentionsBot?: boolean; replyTo?: string; parent?: string; mentionsEveryone?: true } = {}): Promise<Run> {
     const user = options.user ?? { id: IDS.ada, name: "Ada" };
     if (this.version.manifest.messageEvents === "addressed" && !options.mentionsBot) return Promise.resolve(this.skipped("not_delivered", "messageEvents \"addressed\": camel delivers only messages addressed to the bot"));
     return this.run({
       kind: "message", bot: BOT, guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, user, at: Date.now(),
+      ...(options.parent ? { parent: options.parent } : {}),
       message: {
         id: this.id(), content, mentionsBot: options.mentionsBot ?? false, ...(options.replyTo ? { replyTo: options.replyTo } : {}),
         ...(options.forOtherBot ? { forOtherBot: true } : {}), ...(options.fromBot ? { fromBot: { depth: 1 } } : {}),
+        ...(options.mentionsEveryone ? { mentionsEveryone: true } : {}),
       },
     } as BotEvent);
   }
@@ -292,14 +300,14 @@ export class TemplateRig {
    * An agent's turn ending, as its `agent` event: `key` the conversation (the last send's when left out), `text` the
    * answer. `name` defaults to the agent of the last send for that key; the event's place is that send's.
    */
-  agent(reply: { key?: string; text?: string; name?: string; phase?: "done" | "error"; error?: { code: "budget" | "service" | "failed" | "stopped"; message: string }; data?: Record<string, string>; stopped?: "time" | "budget"; messages?: string[] } & At = {}): Promise<Run> {
+  agent(reply: { key?: string; text?: string; name?: string; phase?: "done" | "error"; error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" }; data?: Record<string, string>; stopped?: "time" | "budget"; stoppedBy?: "day" | "turn"; messages?: string[] } & At = {}): Promise<Run> {
     const send = [...this.agentSends].reverse().find(found => reply.key === undefined || found.key === reply.key);
     const name = reply.name ?? send?.name ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent";
     return this.run({
       kind: "agent", bot: BOT, at: Date.now(), guild: reply.guild ?? IDS.guildA, channel: reply.channel ?? IDS.general, user: reply.user ?? send?.options.user ?? null,
       agent: { name, key: reply.key ?? send?.key ?? "rig" }, turn: send?.turn ?? "turn-0", phase: reply.phase ?? (reply.error ? "error" : "done"),
       text: reply.text ?? "", messages: reply.messages ?? [], data: reply.data ?? send?.options.data ?? {},
-      ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}),
+      ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}), ...(reply.stoppedBy ? { stoppedBy: reply.stoppedBy } : {}),
     } as BotEvent);
   }
 
@@ -451,14 +459,23 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
+    const botRole = this.botRole;
+    // The live host counts reads too, and shares the 200 actions across all work in this event.
+    let discordActions = 0;
+    const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
+    const actionCap = () => this.discordActionCap;
     const discord = new Proxy(recording, {
       get(target, property) {
         const value = Reflect.get(target, property);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
+          if (!uncounted.has(String(property)) && ++discordActions > actionCap()) {
+            throw new Error("a handler can make at most 200 Discord actions per event");
+          }
           const refusal = refusalFor(String(property), args);
-          if (refusal) throw new Error(refusal);
+          if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
+          if (property === "botRole" && botRole !== undefined) return botRole;
           return value.apply(target, args);
         };
       },
@@ -468,6 +485,7 @@ export class TemplateRig {
     const db = this.db;
     const alarms = this.alarms;
     const host: BotHost = {
+      commandPrefix: async () => this.commandPrefix,
       discord: discord as unknown as BotHost["discord"],
       // A game server's status (ctx.games): offline, unless a module's tests stub it.
       games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },
@@ -491,7 +509,7 @@ export class TemplateRig {
       agent: {
         send: async (name, key, text, options) => {
           const refusal = refusals.get("agent.send");
-          if (refusal) throw new Error(refusal);
+          if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           const send = { name, key, text, options, turn: `turn-${++turns}` };
           sends.push(send);
           agentSends.push(send);

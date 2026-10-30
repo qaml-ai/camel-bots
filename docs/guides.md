@@ -39,6 +39,34 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 - In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
   `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
 
+## Messages and mentions
+
+`ctx.reply`, `ctx.discord.send` and `ctx.discord.edit` take a string, content with embeds/components, or a layout.
+Select role pings with `pingRoles: [roleId]` and `<@&roleId>` in the content or layout text:
+
+```ts
+await ctx.discord.send(channel, { content: `<@&${roleId}> An alert needs your attention.`, pingRoles: [roleId] });
+```
+
+No capability needed; at most 10 Discord role ids. Duplicates are dropped; invalid values fail validation. Only
+listed roles may ping; other role mentions still show. Users ping as before. Discord checks the role's
+`mentionable` setting and app permissions. Personas keep only mentionable roles in that server; if roles cannot
+be read, all role pings are dropped. The server's @everyone role id is always excluded. Without the list, personas
+ping users only. DMs never ping roles. Commands and components support it; edits accept it but never ping again.
+
+`mentionRoles: true` keeps bot-wide role pings for app messages, even with `pingRoles`; leave it off for selected
+pings. @everyone/@here need `mentionEveryone: true` (3 messages/channel/hour); personas never ping them.
+
+`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or null if absent, with no capability.
+`undefined` guild means the event's server, or the bot's only one. `listRoles(guild)` needs `roles` or `moderation`.
+
+## Owner DMs
+
+`ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner.
+Pass `{ guild }` from a timer; otherwise it uses the event's server. The bot must be in that server.
+Without `messages`, owner DMs are limited to one per bot and owner every 10 minutes, across restarts; the cooldown
+throws a clear error. DMs still use the ordinary DM limit and must reach a member of the bot's servers.
+
 ## Previews
 <!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
 
@@ -91,7 +119,12 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 - Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
   (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
 - `{ items }` is for a backlog (`fetchMessages`): check each result's `error` before its `answers`.
-- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). Same budget as `ctx.ai`.
+- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). `ctx.decide` uses its own
+  daily allowance first ($0.25 per bot per UTC day by default), then the bot's AI budget. Previews use camel-builder's budget.
+  When today's AI budget is used up, errors from `ctx.ai`, `ctx.decide`, `ctx.transcribe`, `ctx.images.generate`
+  and `ctx.agent().send` have `error.limit === "day"`. Agent events keep `error.code === "budget"`;
+  `error.limit` distinguishes `"day"` from the turn's own `"turn"` limit. With a partial answer,
+  `stopped === "budget"` has the same distinction in `stoppedBy`. Older platforms may omit these fields.
 
 ## Limits
 <!-- index: limits: before saying it can't: camel-bots and Discord limits, capabilities, API keys -->
@@ -129,6 +162,10 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
 <!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites, audit log -->
+
+`ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
+It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
+Compare with `listRoles` and `fetchMember` before sending a removal DM.
 
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
@@ -217,7 +254,9 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
   (1280x720), `startedAt`, `type` ("live"; else a rerun or premiere). `title` and `game` are absent when Twitch was
   slow: then `ctx.twitch.stream(login)`.
 - The post: a layout (or embed) with the title, game, `stream.thumbnail` as its picture and a link button to
-  `streamer.url`. Pinging a role needs `mentionRoles: true`, @everyone `mentionEveryone: true`. Offline: edit the live
+  `streamer.url`. Ping a selected role with the message's `pingRoles: [roleId]` and `<@&roleId>` in its text (no
+  capability needed; personas support mentionable roles too). `mentionRoles: true` keeps bot-wide role pings;
+  @everyone still needs `mentionEveryone: true`. Offline: edit the live
   post (keep its id) or say nothing. Twitch can repeat a go-live after a short drop: skip one within 10 minutes.
 - Reads (cached; 60 calls to Twitch a minute a bot): `ctx.twitch.channel(login)` (who, title, game, live or not),
   `stream(login)` (null when offline; viewers), `clips(login, { days, limit })` (most viewed), `videos(login,
@@ -300,9 +339,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 ## Talking in voice
 <!-- index: voice: before voice: listen, ctx.voice, realtime model, persona, transcripts -->
 
-A bot can join a voice channel: `listen: true` (its servers are asked for Connect). Alone it is muted and transcribes:
-what people say comes to its `speech` handler as text. With `speak: true` too (Speak) it talks: a realtime voice
-model hears the call and answers aloud itself, as the bot's persona.
+`listen: true` asks servers for Connect; `speak: true` adds Speak. A realtime model hears and answers the call.
 
 - Its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the
   instructions as who it is and how it talks ("You are Mochi, a cheerful cat. Short, playful answers."). For anything

@@ -2,16 +2,17 @@
 // alert and a pause when Discord refuses them; and members' reminders. No message handler, so chat costs it nothing.
 // Events with sign-ups are the `events` module. README.md says what to change where.
 import type { Command, Ctx, InteractionEvent, Modal } from "camel-bots";
-import { defineModule, privately } from "../core/index.ts";
+import { defineModule, isBusy, privately } from "../core/index.ts";
 import { DMS, EVERYONE, HOSTS, ROLE_PINGS, TEXT } from "./config.ts";
 import { SETTINGS, type AnnounceCore } from "./settings.ts";
 import { MIGRATIONS, getRow, type PostRow } from "./store.ts";
 import { checkChannel, checkLine } from "./channels.ts";
-import { postTimer, resumePost } from "./deliver.ts";
+import { announceJob, postTimer, resumePost } from "./deliver.ts";
 import { draftClick, openDraft } from "./composer.ts";
-import { bellClick, listClick, postClick, postsList } from "./posts.ts";
+import { bellClick, listClick, postClick, postJob, postsList } from "./posts.ts";
 import { reminderClick, reminderTimer, remindCommand, remindersCard, remindersClick } from "./reminders.ts";
 import { sweep } from "./sweep.ts";
+import { named } from "./views.ts";
 
 const staffOnly = HOSTS.length ? { requires: [...HOSTS] } : {};
 const COMMANDS: Command[] = [
@@ -70,7 +71,10 @@ export default defineModule({
   async command(event, ctx, core) {
     const guild = event.guild;
     if (!guild) return ctx.reply(privately("Use this in a server."));
-    if (event.name === "remind") return remindCommand(event, ctx, core);
+    if (event.name === "remind") {
+      try { return await remindCommand(event, ctx, core); }
+      catch (error) { if (!isBusy(error)) throw error; return ctx.reply(privately(TEXT.wait)); }
+    }
     if (event.name === "reminders") return ctx.reply(await remindersCard(ctx, core, guild, event.user.id, event.channel, 0));
     if (event.name === "posts") return ctx.reply(await postsList(ctx, core, guild, 0));
   },
@@ -83,6 +87,12 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
+    if (timer.kind === "resume") {
+      const post = await getRow<PostRow>(ctx, "announce_posts", timer.guild, Number(timer.key));
+      if (post?.state === "paused") await resumePost(ctx, core, post);
+    }
+    if (timer.kind === "check") await checkChannel(ctx, core, timer.guild, timer.key, true);
+    if (timer.kind === "sweep") await sweep(timer.data as unknown as Parameters<typeof sweep>[0], ctx, core);
     if (timer.kind === "post") await postTimer(ctx, core, timer);
     if (timer.kind === "remind") await reminderTimer(ctx, core, timer);
   },
@@ -92,23 +102,37 @@ export default defineModule({
     const post = /^post-(\d+)$/.exec(purpose);
     if (post) {
       const found = await getRow<PostRow>(ctx, "announce_posts", guild, Number(post[1]));
-      return found?.state === "paused" ? (await resumePost(ctx, core, found)).text : undefined;
+      return found?.state === "paused" ? (await resumePost(ctx, core, found)).text : found && ["failed", "missed"].includes(found.state) ? named(core, TEXT.gaveUp) : undefined;
     }
     const reminders = /^reminders-(\d+)$/.exec(purpose);
-    if (reminders) return checkLine(await checkChannel(ctx, guild, reminders[1]!, true), reminders[1]!);
+    if (reminders) return checkLine(await checkChannel(ctx, core, guild, reminders[1]!, true), reminders[1]!, TEXT.checkLater);
+  },
+
+  async job(job, ctx, core) {
+    if (job.kind === "edit-post" || job.kind === "delete-post") await postJob(job, ctx, core);
+    else await announceJob(job, ctx, core);
   },
 
   sweep,
 
+  async settingsChanged(guild, changed, ctx, core) {
+    if (changed.includes("reminders") && !(await core.settings(guild)).reminders) {
+      await ctx.sql.exec("update announce_reminders set state = 'done', rule = null, done_at = ? where guild_id = ? and rule is not null and state = 'pending'", Date.now(), guild);
+    }
+  },
+
+  hidden() { return ROLE_PINGS ? [] : ["pingRole"]; },
+
   // A ping role the server doesn't let everyone mention pings nobody: the settings page says so (when the bot may read roles).
   async panelText(guild, ctx, core) {
     const role = (await core.settings(guild)).pingRole;
-    if (!role || EVERYONE) return "";
+    if (!ROLE_PINGS || !role || EVERYONE) return "";
     try {
       const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
-      return found && !found.mentionable ? TEXT.roleNotMentionable.replace("{role}", `<@&${role}>`) : "";
-    } catch {
-      return TEXT.roleMaybe.replace("{role}", `<@&${role}>`);
+      return found && !found.mentionable ? TEXT.roleNotMentionable : "";
+    } catch (error) {
+      if (isBusy(error)) throw error;
+      return TEXT.roleMaybe;
     }
   },
 });

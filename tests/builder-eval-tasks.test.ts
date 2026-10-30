@@ -260,6 +260,7 @@ test.before(async () => { if (!skip) cookie = await signIn(node.url, PERSON); })
 
 for (const [task, ids] of [
   ["tmod", ["moderation"]], ["tcommunity", ["moderation", "tickets", "welcome"]], ["twelcome", ["welcome"]], ["tgiveaways", ["giveaways"]], ["tgames", ["games"]], ["tlogs", ["logs"]],
+  ["tleveling", ["leveling"]], ["tannounce", ["announce"]], ["tevents", ["events"]],
 ] as const) {
   test(`${task}: every check passes on the ${ids.join(", ")} template bot and fails on the starter`, { skip, timeout: 180_000 }, async () => {
     const { files } = await assembleTemplate(ids);

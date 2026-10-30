@@ -58,7 +58,7 @@ export const newAccount = (days: number, name = "Newbie"): Person => ({ id: snow
 /** Any event, run as the rig runs its own (the rig grows no edit, delete or audit event of its own). */
 export const send = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as unknown as BotEvent);
 
-export interface Msg { user?: Person; channel?: string; guild?: string; id?: string; at?: number; replyTo?: string; files?: string[]; mentionsBot?: boolean }
+export interface Msg { user?: Person; channel?: string; guild?: string; id?: string; at?: number; replyTo?: string; files?: string[]; mentionsBot?: boolean; mentionsEveryone?: true }
 /** A person's message (Bo's in #general by default), with a fresh Discord id. */
 export function message(rig: TemplateRig, content: string, options: Msg = {}): Promise<Run> {
   const user = options.user ?? BO;
@@ -66,6 +66,7 @@ export function message(rig: TemplateRig, content: string, options: Msg = {}): P
     kind: "message", guild: options.guild ?? IDS.guildA, channel: options.channel ?? IDS.general, at: options.at ?? Date.now(),
     user: { ...user, avatar: `https://cdn.discordapp.com/embed/avatars/${Number(user.id.slice(-1)) % 5}.png` },
     message: {
+      mentionsEveryone: options.mentionsEveryone,
       id: options.id ?? snowflake(), content, mentionsBot: options.mentionsBot ?? false, ...(options.replyTo ? { replyTo: options.replyTo } : {}),
       ...(options.files ? { attachments: options.files.map((name, i) => ({ id: snowflake(), name, url: `https://cdn.example/${i}`, contentType: null, size: 10 })) } : {}),
     },

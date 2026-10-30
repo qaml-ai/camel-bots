@@ -33,7 +33,7 @@ test("a preview records the bot's messages as it wrote them: its own custom ids,
     files: [{ name: "roll.txt", contentType: "text/plain", size: 1 }],
   });
   // Still checked as Discord would check it.
-  await assert.rejects(host.send("100000000000000001", { content: "x".repeat(2001) }), /invalid message/);
+  await assert.rejects(host.send("100000000000000001", { content: "x".repeat(10_001) }), /invalid message/);
 });
 
 test("a preview records a layout as the bot wrote it, refuses what Discord refuses, and won't edit a layout back to content", async () => {

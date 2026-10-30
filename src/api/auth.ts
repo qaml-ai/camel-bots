@@ -6,6 +6,7 @@ import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
 import { browserOf, type BrowserKind } from "../ops/browser.ts";
+import type { CreditProduct, PaywallAction, PaywallTrigger } from "../shared/paywall.ts";
 import { clip, opsEvent, scrub } from "../ops/events.ts";
 import type { AppPage } from "../shared/app-start.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
@@ -535,6 +536,11 @@ export class Auth {
   /** What happened with an announcement above `user`'s chat (POST /api/me/announcement): kept the first time only. */
   async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<void> {
     await recordAnnouncement(this.config.db, user, announcement, action);
+  }
+
+  /** What happened in the signed-in person's paywall. */
+  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void> {
+    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product });
   }
 
   signinFailed(failure: SigninError) {

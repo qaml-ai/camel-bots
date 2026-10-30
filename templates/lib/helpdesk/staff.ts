@@ -6,7 +6,7 @@ import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
   COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, CRISIS_AGAIN_MS, LIMITS, ROLE_PINGS, times } from "./config.ts";
+import { COPY, CRISIS_EVERY_MS, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { closeSameWording, endAlert, getQuestion, markSafety, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
@@ -58,14 +58,15 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
 }
 
 /**
- * Post a card for a question in the help requests channel: "posted"; "busy" (Discord said wait: a `card` timer posts it
- * in 30 s); "refused" (no channel, or it refused). A safety card that posts notes `alert_at`, and clears the problem; an
+ * Post a card for a question: "posted" (the card or an owner DM went); "busy" (a `card` timer tries in 30 s);
+ * "refused" (neither could go). A safety card that posts notes `alert_at`, and clears the problem; an
  * alert or "wrote again" that is refused is a problem in /settings and the owner is told (`unreached`).
  */
 export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, kind: CardKind, settings: HelpdeskSettings): Promise<"posted" | "busy" | "refused"> {
   const channel = settings.staffChannel;
   const row = await getQuestion(ctx, guild, id);
-  if (!channel || !row) return "refused";
+  if (!row) return "refused";
+  if (!channel) return alertKind(kind) && await unreached(ctx, core, guild, row, kind, "No staff channel is set.") ? "posted" : "refused";
   // A "wrote again" card pings no one: the first alert did, and a troll or a raid could ping all day.
   const people = kind === "unanswered" || kind === "again" ? [] : await ctx.sql.query<{ user_id: string }>("select user_id from helpdesk_pings where guild_id = ? order by rowid limit ?", guild, LIMITS.pings);
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
@@ -89,27 +90,33 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
     return "busy";
   }
   if (DOWN.includes(posted.problem)) await setStaffDown(ctx, guild, channel);
-  if (alertKind(kind)) await unreached(ctx, core, guild, row, kind, posted.text);
+  if (alertKind(kind) && await unreached(ctx, core, guild, row, kind, posted.text)) return "posted";
   return "refused";
 }
 
 /**
  * No one on the staff could be told that someone may need help: a problem in /settings, and the server's owner told in
- * a DM, once a minute for a person (the bot must be allowed to send DMs: OWNER_DM, or another module asks for it).
+ * a DM, at most once per crisis cooldown for a person. The platform also limits owner DMs without `messages`.
  */
-async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<void> {
+async function unreached(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, kind: CardKind, why: string): Promise<boolean> {
   const name = escapeMarkdown(row.user_name);
   await core.problem(guild, "safety-alert", `${fillTemplate(COPY.unreached, { name })} ${why}`);
-  if ((await core.cooldown(guild, row.user_id, "owner", CRISIS_AGAIN_MS)) !== 0) return;
+  const [cooldown] = await ctx.sql.query<{ until: number }>("select until from core_cooldowns where guild = ? and module = 'helpdesk' and name = 'owner' and user_id = ?", guild, row.user_id);
+  if ((cooldown?.until ?? 0) > Date.now()) return false;
   try {
     const server = await ctx.discord.getServer(guild);
     const headline = fillTemplate(COPY.unreachedOwner, { name: userMention(row.user_id), server: escapeMarkdown(server.name) });
     const lines = [headline, quoted(fitText(row.text, 500)), whereLine(core, guild, row, "safety"), `${why} ${COPY.unreachedFix}`];
-    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000));
+    await ctx.discord.dm(server.owner, fitText(lines.join("\n"), 2_000), { guild });
+    await core.cooldown(guild, row.user_id, "owner", CRISIS_EVERY_MS);
+    if (kind === "safety") await markSafety(ctx, guild, row.user_id, "alert_at");
+    return true;
   } catch (error) {
-    // Discord too busy for the DM: the card is tried again after the minute, which is refused again and so asks again.
-    if (isBusy(error)) await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: CRISIS_AGAIN_MS + 1_000 });
-    else console.warn(`[helpdesk] couldn't tell the owner: ${errorText(error)}`);
+    core.log(`Couldn't tell the owner: ${errorText(error)}`);
+    if (isBusy(error) && !/already DMed in the last 10 minutes/.test(errorText(error))) {
+      await core.timers.set({ guild, kind: "card", key: `${row.id}-${kind}`, when: 30_000 });
+    }
+    return false;
   }
 }
 

@@ -127,6 +127,7 @@ function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake
   const stickers = stickersOf(message);
   return {
     id: message.id, content: message.content, mentionsBot, ...(forOtherBot ? { forOtherBot: true as const } : {}),
+    ...(message.mention_everyone === true ? { mentionsEveryone: true as const } : {}),
     ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(embeds.length ? { embeds } : {}), ...(stickers.length ? { stickers } : {}),
     ...(author ? { fromBot: fromBotOf(author) } : {}),
   };
@@ -259,6 +260,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo, forOtherBot, author),
+    ...(eventParent ? { parent: eventParent } : {}),
   });
 
   // Not one in every channel by the install (GuildBot.auto, a voice bot): no messages there, addressed or not, until its
@@ -276,9 +278,10 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   const takes = (guildBot: GuildBot) => hearsMessages(guildBot) && (!author || (guildBot.bot.id !== author.camelBot && hearsBots(guildBot.manifest, author)));
   const appMentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
-  // A message in a thread is in its parent channel too; only look the parent up when a binding could depend on it.
+  // Read cached parents for every event. Only ask Discord when a binding could depend on an unknown channel.
   const direct = bots.some((b) => b.channels.includes(message.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(message.channel_id) : null;
+  const eventParent = parent ?? (threads ? await threads.parentOf(message.channel_id, null) : null);
   const bound = (guildBot: GuildBot) => hears(guildBot, message.channel_id, parent);
   // A channel (or thread) a bot made is its own as a bound one is: a ticket's messages reach the bot that made it.
   const made = bots.some(bound) ? new Map<Snowflake, string>() : await directory.madeBy(parent ? [message.channel_id, parent] : [message.channel_id]);
@@ -329,6 +332,7 @@ export async function routeAppMessage(
   }
   const mentionsBot = await appMessageFor(directory, bot, appUserId, message, threads, rest, appName);
   if (mentionsBot === null) return [];
+  const parent = message.guild_id && threads ? await threads.parentOf(message.channel_id, null) : null;
   const event: MessageEvent = {
     kind: "message",
     bot: bot.id,
@@ -337,6 +341,7 @@ export async function routeAppMessage(
     user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, message.message_reference?.message_id, false, author),
+    ...(parent ? { parent } : {}),
   };
   return admitted(message, author, [event], options.breaker ?? defaultBreaker());
 }

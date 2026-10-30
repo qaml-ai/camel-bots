@@ -14,9 +14,10 @@ export function flatNames(modules: readonly AnyModule[]): boolean {
   return COMMAND_NAMES === "single-flat" && modules.filter(module => module.id !== "custom" && module.id !== "core").length === 1;
 }
 
-/** A module's own command as people type it after the bot's name: "end" in a one-module bot, "giveaway end" otherwise. */
-export function commandText(modules: readonly AnyModule[], module: AnyModule, name: string, group?: string): string {
-  const declared = (module.manifest?.commands ?? []).find(command => command.name === name && (group === undefined || command.group === group));
-  if (!declared) throw new Error(`${module.id} has no command "${group ? `${group} ` : ""}${name}"`);
-  return declared.group && !flatNames(modules) ? `${declared.group} ${declared.name}` : declared.name;
+/** A module's own command as people type it after `/`, including the shared app's bot name when given. */
+export function commandText(modules: readonly AnyModule[], module: AnyModule, name: string, group?: string, prefix = ""): string {
+  const cmd = (module.manifest?.commands ?? []).find(c => c.name === name && (group === undefined || c.group === group));
+  if (!cmd) throw new Error(`${module.id} has no command "${group ? `${group} ` : ""}${name}"`);
+  const path = cmd.group && !flatNames(modules) ? `${cmd.group} ${cmd.name}` : cmd.name;
+  return prefix ? `${prefix} ${path}` : path;
 }

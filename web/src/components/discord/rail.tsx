@@ -1,6 +1,8 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { CircleHelp, Plus, RotateCw } from "lucide-react";
-import type { FocusEvent, ReactElement } from "react";
+import { CircleHelp, Gift, Plus, RotateCw } from "lucide-react";
+import { lazy, Suspense, useState, type FocusEvent, type ReactElement } from "react";
+import { openPaywall, usePaywall } from "@/lib/paywall";
+
 import type { Bot, Me } from "@/api";
 import { useAppGuilds, useBots } from "@/api/queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -11,6 +13,9 @@ import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 import { useGetHelp } from "./use-get-help";
+
+// Its code loads when it first opens.
+const PaywallDialog = lazy(() => import("./paywall-dialog").then(module => ({ default: module.PaywallDialog })));
 
 // An icon's page is open at exactly its address, whatever the query string says (?installed=1): for
 // its link's own aria-current, and for its pill.
@@ -27,6 +32,9 @@ const icon =
  */
 export function Rail({ me, className }: { me: Me; className?: string }) {
   const bots = useBots();
+  const { trigger } = usePaywall();
+  const [opened, setOpened] = useState(false);
+  if (trigger && !opened) setOpened(true);
   const match = useMatchRoute();
   const home = !!match({ to: "/", ...onPage });
   const making = !!match({ to: "/new", ...onPage });
@@ -67,9 +75,17 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         </RailItem>
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
+        {me.referrals === true ? (
+          <RailItem tip="Get 500 free credits" sub="Invite a friend" active={false}>
+            <button type="button" aria-label="Get 500 free credits" onClick={() => openPaywall("gift")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
+              <Gift aria-hidden className="size-[22px]" />
+            </button>
+          </RailItem>
+        ) : null}
         <GetHelp botId={onBot ? onBot.botId : null} />
         <AccountMenu me={me} />
       </div>
+      {opened ? <Suspense fallback={null}><PaywallDialog /></Suspense> : null}
     </nav>
   );
 }

@@ -6,7 +6,7 @@ import type {
 } from "../types.ts";
 import {
   ButtonStyle, CHANNEL_KINDS, USER_CONTEXT_ONLY, answeringOnly, avatarUrl, ComponentType, HostError, inUserContext, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
-  parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage,
+  parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -98,6 +98,8 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly people: Array<{ id: Snowflake; name: string }>;
   /** Who owns the test server: the person (`owner`), whoever the event is from; else the first of its people. */
   private readonly owner: Snowflake | null;
+  /** Owner DM attempts without messages, limited as live for this preview run. */
+  private readonly ownerDms = new Map<Snowflake, number>();
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -177,6 +179,8 @@ export class RecordingDiscordHost implements DiscordHost {
     return { token: "preview", applicationId: "preview", ephemeral: !!this.event.interaction.ephemeral };
   }
 
+  private saidSplit = false;
+
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
   private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
@@ -212,7 +216,23 @@ export class RecordingDiscordHost implements DiscordHost {
     return { warning: `the live bot isn't added to channel ${channel} (nor is it the test channel's): if that is a real channel, this fails live until the bot is added there` };
   }
 
-  async reply(_event: BotEvent, message: OutgoingMessage | string) {
+  /** Said once an event, as live. */
+  private saySplit(message: OutgoingMessage | string, parts: unknown[]) {
+    if (this.saidSplit) return;
+    this.saidSplit = true;
+    const content = typeof message === "string" ? message : (message as { content: string }).content;
+    this.warn(`the message was ${content.length} characters: it went as ${parts.length} messages`);
+  }
+
+  async reply(_event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    // As live: plain content past Discord's limit goes as several messages.
+    const parts = splitContent(message);
+    if (parts) {
+      this.saySplit(message, parts);
+      const first = await this.reply(_event, parts[0]!);
+      for (const part of parts.slice(1)) await this.reply(_event, part);
+      return first;
+    }
     if (this.event.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (this.event.kind === "webhook") throw new HostError("a webhook has nothing to reply to; use ctx.discord.send(channel, message)");
@@ -238,7 +258,14 @@ export class RecordingDiscordHost implements DiscordHost {
     return { id };
   }
 
-  async send(channel: Snowflake, message: OutgoingMessage | string) {
+  async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    const parts = splitContent(message);
+    if (parts) {
+      this.saySplit(message, parts);
+      const first = await this.send(channel, parts[0]!);
+      for (const part of parts.slice(1)) await this.send(channel, part);
+      return first;
+    }
     const target = this.channel(channel);
     // As live: ephemeral in the event's own channel is the command's private reply, or the author's DM.
     const asked = ephemeralOf(message);
@@ -326,12 +353,22 @@ export class RecordingDiscordHost implements DiscordHost {
     return id;
   }
 
-  async dm(user: Snowflake, message: OutgoingMessage | string) {
+  async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}) {
     // As live: the person of a Chat in DMs click (dmOpened) asked for the DM, so no `messages: true` for them.
     const e = this.event;
-    if (!(e.kind === "interaction" && e.dmOpened && e.user.id === user)) requireCapability(this.manifest, "messages", "dm");
+    let ownerDm = false;
+    if (!this.manifest.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
+      const guild = options.guild === undefined ? e.guild : snowflake(options.guild, "guild");
+      ownerDm = !!guild && (await this.getServer(guild).catch(() => null))?.owner === user;
+      if (!ownerDm) requireCapability(this.manifest, "messages", "dm");
+    }
     const who = this.person(snowflake(user, "user"));
     const written = this.message(message, false, this.dmLine);
+    if (ownerDm) {
+      const last = this.ownerDms.get(user);
+      if (last !== undefined && last > Date.now() - 600_000) throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
+      this.ownerDms.set(user, Date.now());
+    }
     const id = fakeId();
     this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
     return { id };
@@ -713,6 +750,22 @@ export class RecordingDiscordHost implements DiscordHost {
     const id = snowflake(guild, "guild");
     const everyone: GuildRole = { id, name: "@everyone", color: 0, position: 0, hoist: false, mentionable: false, managed: false, permissions: [...PREVIEW_EVERYONE] };
     return [...this.roles, ...PREVIEW_ROLES, everyone].sort((a, b) => b.position - a.position);
+  }
+
+  /** The preview app's role sits above the sample roles. */
+  async botRole(guild?: Snowflake) {
+    requireCapability(this.manifest, ["roles", "moderation"], "botRole");
+    if (guild) snowflake(guild, "guild");
+    return { id: "100000000000000010", name: "camel", position: 10 };
+  }
+
+  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
+    const where = guild === undefined ? this.event.guild : snowflake(guild, "guild");
+    if (!where) throw new HostError("ctx.discord.getRole: pass the server (this event has none)");
+    const id = snowflake(role, "role");
+    if (id === where) return { id, name: "@everyone", mentionable: false };
+    const found = [...this.roles, ...PREVIEW_ROLES].find(item => item.id === id);
+    return found ? { id: found.id, name: found.name, mentionable: found.mentionable } : null;
   }
 
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */

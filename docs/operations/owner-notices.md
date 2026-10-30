@@ -70,6 +70,22 @@ Every attempt is a row in `permission_notices` (bot, user, the channel ids it na
 result: `pending` while it sends, then `sent`, `unreachable` (50007, 50278), `failed` or `skipped`). The watcher's
 `missing_permissions` finding is unchanged.
 
+## A bot trying a channel it isn't added to
+
+The same round tells the owner of a bot whose event failed because it isn't added to a channel (`deliverNotAdded`), from
+the first such failure in the last 24 hours on its current release: it won't pass by itself, and a schedule that runs
+hourly or daily never had 3 in an hour. It names up to 3 channels and links to adding the bot. A channel named once isn't
+named again for 7 days, and an owner hears about at most one bot in 6 hours, as for Missing Permissions. Before
+2026-10-30 it took 3 failures in 60 minutes, the first 10 minutes old.
+
+## One-time alarms that never ran
+
+The same round tells the owner of a bot with alarms dropped in the last 24 hours (`alarm_dropped` in `ops_events`;
+`deliverDroppedAlarms`): one DM and one email covering all of them so far, then nothing until another is dropped, and at
+most one notice an owner in 6 hours, as for the others. An alarm is dropped when it was taken but its event never finished
+within an hour (a flood of the bot's events, or a node lost mid-run), or was claimed 10 times without reaching its bot. A
+paused bot's alarms aren't dropped: they wait for it. Recorded in `permission_notices` (kind `alarm_dropped`).
+
 ## A schedule that keeps failing
 
 Every round also checks released bots' repeating schedules (`pauseFailingSchedules`, src/ops/schedule-pauses.ts).

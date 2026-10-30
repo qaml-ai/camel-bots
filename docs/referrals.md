@@ -5,11 +5,30 @@ usage). Credits use the same camelRun balance as purchases (one credit is one ch
 cash value. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 
+## Where people see it
+
+While `/api/me` says referrals are open to the person, a gift above Get help in the web rail (“Get 500 free credits”)
+and the account menu's invite item open the paywall with the invite first. It also offers invites beside buying
+credits. With a published bot, the invite includes a ready message and a copy button (a share sheet on phones that
+support it). “See your invites” opens `/referrals`, which also keeps the bare link and referral history.
+
+The chat's invite announcement comes before the voice announcement, for people with a live bot and referrals open,
+until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the gift dialog. LiveBar and usage bars take
+priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
+
+`POST /api/me/paywall` records shown, buy and invite actions with their trigger and optional product. The money
+report counts people shown the paywall, buy clicks, invites, and purchases within 7 days after their first shown event
+in the last 14 days. It also counts events by trigger. The team is left out.
+
 ## Links and claims
 
 Only someone with a published bot gets a link (`/r/<code>`, from `/referrals` on the web or `/camel invite`). Codes
 are eight random characters, case insensitive, one per person; a disabled code (`referral_codes.disabled_at`) stops
 working.
+
+A pasted `/r/<code>` link unfurls with the inviter's name and the 500 credits only while the code would pay (the same
+rule as the page, `src/app/invite-preview.ts`); otherwise it gets the generic preview, as it does past 30 lookups a
+minute from one client.
 
 A friend signs in through `/auth/discord?referral=<code>` (the `/r/<code>` page's button); the code rides the sign-in
 (`oauth_states.referral_code`) and the account it makes gets `signup_ref = 'referral'`. The claim is made as the

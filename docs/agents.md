@@ -23,7 +23,7 @@ export const manifest = {
       thinking: "low",                          // optional: off | minimal | low | medium | high
       builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
-      limits: { maxSeconds: 300, maxUsd: 0.25 }, // optional: per turn
+      limits: { maxSeconds: 300, maxUsd: 0.25, contextTokens: 30_000 }, // optional: per turn
     },
   },
 } satisfies Manifest;
@@ -209,7 +209,7 @@ Discord        edge/owner node                 Postgres              camelRun   
 
 `send` runs on the owner node inside the handler (the host's `agent_send` tool). It:
 1. checks the text and options, that the agent name is in the released manifest, the bot's daily budget has money
-   left, and fewer than `TURN_LIMITS.perBot` (4) of its turns are running or queued;
+   left, and fewer than `TURN_LIMITS.perBot` (16) of its turns are running or queued;
 2. finds or makes the camelRun agent (`bot_agents`: bot, name, key → agent id, last used): the key in camelRun is
    `cb-<bot>-<name>-<sha256(key) in 20 hex>` (camelRun keys are 80 characters of `[A-Za-z0-9_-]`; the bot's key is
    any text). Made from the bot's definition for that name, with `subject` the bot's owner and `context`
@@ -291,7 +291,9 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 | --- | --- | --- |
 | A turn's time | the agent's `limits.maxSeconds`: 600 s by default, 1,800 s at most (a camelRun run limit) | the turn ends after its current step: `phase: "done"`, `stopped: "time"`, the text so far |
 | A turn's spend | `limits.maxUsd` (or `send`'s `maxUsd`, lower only): a quarter of the daily budget by default | `stopped: "budget"` |
-| A bot's day | `AI_DAILY_USD` ($5), or its owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`), shared by `ctx.ai` and agents: camelRun's end-user credits keep it (the owner's bucket `bot:<id>`, src/app/credits.ts), and `bot_ai_spend` is only the dashboard's record | before a turn: `send` throws; mid-turn: `stopped: "budget"`; camelRun holds credit before each model call, so turns at once stop at the line |
+| A model request's context | `limits.contextTokens`: an integer from 20,000 to 1,000,000; camel's default when left out | older context is summarized to keep each model request within the limit |
+| A bot's day | `AI_DAILY_USD` ($1), or its owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`), shared by `ctx.ai` and agents: camelRun's end-user credits keep it (the owner's bucket `bot:<id>`, src/app/credits.ts), and `bot_ai_spend` is only the dashboard's record | before a turn: `send` throws; mid-turn: `stopped: "budget"`; camelRun holds credit before each model call, so turns at once stop at the line |
+| A bot's decisions | `DECIDE_DAILY_USD` ($0.25) in `decide:<id>`; no owner override or paid spend | `ctx.decide` uses this first, then the bot's normal AI wallet; previews and heal replays keep their payer |
 | Turns per bot | 4 running or queued, across its agents | `send` throws `This bot has 4 agent turns running; try again when one ends` |
 | The tenant's month | camelRun's monthly cap ($10,000 for `camel-bots`) | `send` throws, or the turn ends with `phase: "error"`, code `service`: `AI is unavailable right now: the AI service's spending limit has been reached` |
 | Agents per bot | 1,000 keys; idle ones are deleted (Lifecycle) | `send` with a new key throws |
@@ -300,6 +302,10 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 
 camelRun's own: its busy-agent limit (Tier 4: 1,000 at once) and runs a minute (600) answer 429; `send` throws
 `The AI service is busy; try again in a moment`.
+
+Budget events retain `error.code: "budget"`. `error.limit` is `"day"` for the bot's daily credit (the builder's in a
+preview), or `"turn"` for the turn's own `maxUsd`. A partial answer with `stopped: "budget"` uses `stoppedBy` for the
+same distinction. A credit refusal thrown by `send` has `error.limit: "day"`. Older platforms may omit these fields.
 
 ## In the test channel
 

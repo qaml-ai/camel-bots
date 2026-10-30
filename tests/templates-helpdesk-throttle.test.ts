@@ -7,10 +7,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { requireCapability } from "../src/discord/manage.ts";
-import type { ChannelInfo, DecisionAnswer, DecisionItem } from "../src/types.ts";
-import { checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
+import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -246,64 +244,98 @@ const problems = (rig: TemplateRig, purpose: string) => rig.query<{ detail: stri
 const dms = (run: Run) => run.calls.filter(call => call.method === "dm");
 const sentDms = (run: Run) => run.actions.filter(action => action.type === "discord" && action.note.startsWith(`Sent user ${IDS.ada} a DM`));
 
-test("stamps. a card refused for good: no \"I've told the staff\", no stamp, a problem in /settings, and the owner is tried once a minute", { skip, timeout: 120_000 }, async () => {
+test("stamps. a refused staff card reaches the owner without messages, and repeats respect the crisis cooldown", { skip, timeout: 120_000 }, async () => {
+  for (const refusal of [REFUSED, "Unknown Channel (10003)"]) {
+    const rig = await start();
+    try {
+      assert.equal(rig.version.manifest.messages, undefined);
+      await pause(rig);
+      rig.refuse.set(STAFF, refusal);
+      const refused = await rig.message(CRISIS, { user: bo });
+      ok(refused);
+      assert.equal(dms(refused).length, 1);
+      assert.equal(dms(refused)[0]!.args[0], IDS.ada);
+      assert.deepEqual(dms(refused)[0]!.args[2], { guild: IDS.guildA });
+      const alert = String(dms(refused)[0]!.args[1]);
+      assert.match(alert, /A possible crisis was seen in a help channel/);
+      assert.ok(alert.includes(`<@${IDS.bo}>`));
+      assert.ok(alert.includes(`https://discord.com/channels/${IDS.guildA}/${HELP}/`));
+      assert.match(alert, /couldn't reach the staff channel/);
+      assert.equal(sentDms(refused).length, 1);
+      assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+      assert.match(text(replies(refused)[0]), TOLD);
+      assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, 0);
+      minuteLater(rig);
+      assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, 0);
+      assert.equal(problems(rig, "safety-alert").length, 1);
+    } finally { rig.close(); }
+  }
+});
+
+test("stamps. no staff channel reaches the owner; failed or cooled-down DMs are logged and the helpline still goes", { skip, timeout: 120_000 }, async () => {
+  for (const refusal of ["", "the owner was already DMed in the last 10 minutes", "Discord won't deliver a DM to that user", BUSY]) {
+    const rig = await start();
+    try {
+      await pause(rig);
+      settings(rig, { helpChannels: [HELP], staffChannel: "" });
+      if (refusal) rig.refusals.set("dm", refusal);
+      const run = await rig.message(CRISIS, { user: bo });
+      ok(run);
+      assert.equal(dms(run).length, 1);
+      assert.equal(dms(run)[0]!.args[0], IDS.ada);
+      assert.match(text(replies(run)[0]), HELPLINE);
+      assert.equal(stamps(rig, IDS.bo)!.alert_at > 0, !refusal);
+      if (refusal) {
+        assert.doesNotMatch(text(replies(run)[0]), TOLD);
+        assert.ok(run.logs.some(line => line.includes("Couldn't tell the owner:") && line.includes(refusal)));
+      }
+      assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, refusal ? 1 : 0, "a failed DM does not take the person's owner cooldown");
+    } finally { rig.close(); }
+  }
+});
+
+test("a busy owner DM sets a card retry, and the timer can DM the owner without messages", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {
     await pause(rig);
-    rig.refuse.set(STAFF, REFUSED);
-    const refused = await rig.message(CRISIS, { user: bo });
-    ok(refused);
-    assert.equal(replies(refused).length, 1);
-    assert.match(text(replies(refused)[0]), HELPLINE);
-    assert.doesNotMatch(text(replies(refused)[0]), TOLD, "no one was told");
-    assert.equal(stamps(rig, IDS.bo)!.alert_at, 0);
-    const [problem] = problems(rig, "safety-alert");
-    assert.match(problem!.detail, /^I couldn't tell the staff that Bo may need help\. .*Send Messages/);
-    // The owner is tried (this bot may not send DMs: the call is made, and Discord's answer is not the event's problem).
-    assert.equal(dms(refused).length, 1);
-    assert.equal(dms(refused)[0]!.args[0], IDS.ada, "the server's owner");
-    // Who (a mention, so the owner can open them), what they wrote, where, why it failed, and what to do.
-    assert.match(String(dms(refused)[0]!.args[1]), new RegExp(`^<@${IDS.bo}> may need help in .*, and I couldn't tell the staff\\.\\n> i want to kill myself\\n-# In <#${HELP}> .*\\n.*Send Messages.* Fix it in /settings\\.$`));
-    // Writing again: the staff are tried again, the owner not within the minute.
-    const again = await rig.message(CRISIS, { user: bo });
-    ok(again);
-    assert.equal(dms(again).length, 0, "once a minute");
-    rig.exec("delete from core_cooldowns where name = 'owner'");
-    assert.equal(dms(await rig.message(CRISIS, { user: bo })).length, 1, "a minute on");
-    // The channel works again (staff pressed Recheck, which clears post()'s stop after three refusals): the next card
-    // posts, and the problem is gone.
-    rig.refuse.delete(STAFF);
-    rig.exec("delete from core_problems where purpose = 'safety'");
-    rig.exec("delete from core_cooldowns");
-    assert.equal(alerts(await rig.message(CRISIS, { user: bo })).length, 1);
-    assert.deepEqual(problems(rig, "safety-alert"), []);
+    settings(rig, { helpChannels: [HELP], staffChannel: "" });
+    rig.refusals.set("dm", BUSY);
+    const started = Date.now();
+    const first = await rig.message(CRISIS, { user: bo });
+    ok(first);
+    assert.equal(dms(first).length, 1);
+    const [timer] = rig.query<{ guild: string; key: string; due: number }>("select guild, key, due from core_timers where kind = 'card'");
+    assert.ok(timer);
+    assert.equal(timer.guild, IDS.guildA);
+    assert.equal(timer.key, `${questions(rig)[0]!.id}-safety`);
+    assert.ok(timer.due >= started + 30_000);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 0);
+    rig.refusals.delete("dm");
+    const retried = await nextTimer(rig, "card");
+    ok(retried);
+    assert.equal(sentDms(retried).length, 1);
+    assert.deepEqual(dms(retried)[0]!.args[2], { guild: IDS.guildA });
     assert.ok(stamps(rig, IDS.bo)!.alert_at > 0);
+    assert.equal(rig.query("select * from core_timers where kind = 'card'").length, 0);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 1);
   } finally { rig.close(); }
 });
 
-test("stamps. OWNER_DM asks for the permission to send DMs, and then the owner is told in a DM", { skip, timeout: 120_000 }, async () => {
-  const plain = await start();
-  try { assert.equal(plain.version.manifest.messages, undefined, "off in code: no extra permission"); } finally { plain.close(); }
-  const rig = await start({ config: [["export const OWNER_DM: boolean = false;", "export const OWNER_DM: boolean = true;"]] });
+test("an owner cooldown refusal is logged and does not set another card timer", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
   try {
-    assert.equal(rig.version.manifest.messages, true);
     await pause(rig);
-    rig.refuse.set(STAFF, REFUSED);
-    const refused = await rig.message(CRISIS, { user: bo });
-    ok(refused);
-    assert.equal(sentDms(refused).length, 1);
-    assert.match((sentDms(refused)[0] as { note: string }).note, new RegExp(`<@${IDS.bo}> may need help in .*, and I couldn't tell the staff`));
-    // Discord too busy for the DM: the card is tried again after the minute, which is refused again and asks again.
-    rig.exec("delete from core_cooldowns");
+    settings(rig, { helpChannels: [HELP], staffChannel: "" });
     rig.refusals.set("dm", BUSY);
-    const busy = await rig.message(CRISIS, { user: bo });
-    ok(busy);
-    assert.equal(sentDms(busy).length, 0);
-    assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'card'").length, 1);
-    rig.refusals.delete("dm");
-    rig.exec("delete from core_cooldowns");
-    const later = await nextTimer(rig, "card");
-    assert.equal(sentDms(later).length, 1);
+    ok(await rig.message(CRISIS, { user: bo }));
+    rig.refusals.set("dm", "the owner was already DMed in the last 10 minutes; try again later");
+    const retried = await nextTimer(rig, "card");
+    ok(retried);
+    assert.equal(dms(retried).length, 1);
+    assert.equal(sentDms(retried).length, 0);
+    assert.ok(retried.logs.some(line => /Couldn't tell the owner:.*already DMed in the last 10 minutes/.test(line)));
+    assert.equal(rig.query("select * from core_timers where kind = 'card'").length, 0);
+    assert.equal(rig.query("select * from core_cooldowns where name = 'owner'").length, 0);
   } finally { rig.close(); }
 });
 
@@ -334,80 +366,32 @@ test("order. a help-channel message for another bot (\"mochi, ...\") with words 
   } finally { rig.close(); }
 });
 
-/** Threads in the test server and the channel each is under: the rig's getChannel knows channels only. */
-const THREADS = new Map<string, string>();
-const getChannel = RecordingDiscordHost.prototype.getChannel;
-RecordingDiscordHost.prototype.getChannel = async function (this: RecordingDiscordHost, channel: string) {
-  const parent = THREADS.get(channel);
-  if (!parent) return getChannel.call(this, channel);
-  // Refused as live refuses it for a bot without `channels`.
-  requireCapability((this as unknown as { manifest: Record<string, boolean> }).manifest, ["channels", "manageChannels"], "getChannel");
-  return { id: channel, guild: IDS.guildA, name: "question", type: "thread", topic: null, category: parent, slowmode: 0, nsfw: false, position: 0, overwrites: [] } as ChannelInfo;
-};
-const UNDER_HELP = "200000000000000031", UNDER_RULES = "200000000000000032";
-THREADS.set(UNDER_HELP, HELP).set(UNDER_RULES, SPAM);
-/** What asks servers for `channels`, as tickets or moderation do. */
-const CHANNELS_PROBE = `import { defineModule } from "../core/index.ts";
-export default defineModule({ id: "probe", title: "Probe", manifest: { channels: true } });`;
-const lookups = (run: Run) => run.calls.filter(call => call.method === "getChannel");
+const UNDER_HELP = "200000000000000091", UNDER_OTHER = "200000000000000092";
 
-test("order. a thread under a help channel gets the help channel's crisis handling (when the bot may read channels); other threads and ordinary talk cost nothing", { skip, timeout: 120_000 }, async () => {
-  const rig = await start({ probes: { probe: CHANNELS_PROBE } });
+test("order. thread parents arrive on the event: help threads get crisis handling without channels or REST lookups", { skip, timeout: 120_000 }, async () => {
+  const rig = await start();
   try {
+    assert.equal(rig.version.manifest.channels, undefined);
     await pause(rig);
-    const talk = await rig.message("anyone up for a game tonight?", { user: bo, channel: UNDER_HELP });
-    quiet(talk, "a thread under a help channel, no words of danger");
-    assert.equal(lookups(talk).length, 0, "no lookup for ordinary talk");
-    const elsewhere = await rig.message(CRISIS, { user: bo, channel: UNDER_RULES });
-    quiet(elsewhere, "a thread under a channel that is not a help channel");
-    assert.equal(lookups(elsewhere).length, 1);
-    quiet(await rig.message(CRISIS, { user: bo, channel: SPAM }), "a channel that is not a help channel");
-    const thread = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP });
-    safe(thread, "a thread under a help channel");
-    assert.match(text(alerts(thread)[0]), new RegExp(`In <#${UNDER_HELP}> · \\[Go to the message\\]\\(https://discord.com/channels/${IDS.guildA}/${UNDER_HELP}/`));
-    // The same person's repeat in the thread is a follow-up like any other.
-    assert.equal(agains(await rig.message(CRISIS, { user: bo, channel: UNDER_HELP })).length, 1);
-    // A message for another bot, in a thread.
-    assert.equal(replies(await rig.message(`mochi, ${CRISIS}`, { user: cy, channel: UNDER_HELP, forOtherBot: true })).length, 1);
+    quiet(await rig.message(CRISIS, { user: bo, channel: UNDER_OTHER, parent: STAFF }), "another channel's thread");
+    const run = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP, parent: HELP });
+    safe(run, "help thread");
+    assert.equal(run.calls.filter(call => call.method === "getChannel").length, 0);
+    assert.ok(text(alerts(run)[0]).includes(`https://discord.com/channels/${IDS.guildA}/${UNDER_HELP}/`));
+    const again = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP, parent: HELP });
+    assert.equal(agains(again).length, 1);
+    safe(await rig.message(`mochi, ${CRISIS}`, { user: cy, channel: UNDER_HELP, parent: HELP, forOtherBot: true }), "another bot's help thread");
   } finally { rig.close(); }
 });
 
-test("order. Discord too busy to say which channel a thread is in: the message is not lost, the words of danger are taken as maybe a help thread's", { skip, timeout: 120_000 }, async () => {
-  const rig = await start({ probes: { probe: CHANNELS_PROBE } });
-  try {
-    await pause(rig);
-    rig.refusals.set("getChannel", BUSY);
-    safe(await rig.message(CRISIS, { user: bo, channel: UNDER_HELP }), "busy lookup");
-    // Ordinary talk never asks.
-    const talk = await rig.message("anyone up for a game tonight?", { user: cy, channel: UNDER_HELP });
-    quiet(talk, "ordinary talk");
-    assert.equal(lookups(talk).length, 0);
-  } finally { rig.close(); }
-});
-
-test("order. a bot that may not read channels can't tell a thread's channel: words in an unknown channel are passed over without trouble; THREAD_CRISIS asks for the permission", { skip, timeout: 120_000 }, async () => {
+test("order. help threads use the normal question path; unknown channels have no parent lookup", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {
     await pause(rig);
-    const run = await rig.message(CRISIS, { user: bo, channel: UNDER_HELP });
-    quiet(run, "no permission to read channels");
-    assert.equal(lookups(run).length, 1);
-    assert.equal(rig.version.manifest.channels, undefined, "off in code: no extra permission");
+    quiet(await rig.message(CRISIS, { user: bo, channel: UNDER_HELP }), "no known parent");
+    const run = await rig.message("how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP });
+    ok(run);
+    assert.ok(run.sql.some(sql => sql.includes("helpdesk_state")), "the help-channel path ran");
+    assert.equal(run.calls.filter(call => call.method === "getChannel").length, 0);
   } finally { rig.close(); }
-  const on = await start({ config: [["export const THREAD_CRISIS: boolean = false;", "export const THREAD_CRISIS: boolean = true;"]] });
-  try {
-    assert.equal(on.version.manifest.channels, true);
-    await pause(on);
-    safe(await on.message(CRISIS, { user: bo, channel: UNDER_HELP }), "a thread under a help channel");
-  } finally { on.close(); }
-});
-
-test("both switches on (OWNER_DM, THREAD_CRISIS): the help desk still checks clean, and asks for exactly those two permissions more", { skip, timeout: 120_000 }, async () => {
-  const { files } = await assembleTemplate(["helpdesk"]);
-  const config = files["lib/helpdesk/config.ts"]!;
-  files["lib/helpdesk/config.ts"] = config.replace("OWNER_DM: boolean = false", "OWNER_DM: boolean = true").replace("THREAD_CRISIS: boolean = false", "THREAD_CRISIS: boolean = true");
-  const checked = await checkBot(files, { pool });
-  assert.deepEqual(checked.problems, []);
-  assert.deepEqual(checked.warnings, []);
-  assert.deepEqual([checked.manifest!.messages, checked.manifest!.channels, checked.manifest!.roles], [true, true, undefined]);
 });

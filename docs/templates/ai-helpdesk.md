@@ -856,7 +856,7 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
 | Forms can't start filled in | Replace shows the current text to copy; export, edit and import a file for many notes |
 | `ctx.discord.send` can't reply to a given message | A staff answer is posted with a mention and the question quoted |
 | The bot can't post in a channel it isn't added to, where it was only mentioned | It adds the staff's answer to its own earlier reply there, and tells the staff |
-| Budget errors that are thrown have no code, and a bot can't read what's left of its AI day | It matches the error's words, pauses AI for the UTC day in kv, and counts its own written answers per server |
+| A bot can't read what's left of its AI day | It uses `error.limit: "day"` (words on older platforms), pauses AI for the UTC day in kv, and counts its own written answers per server |
 | 4 agent turns at once per bot, shared with other AI modules | A waiting line, sent on each `agent` event and by a timer |
 | 1,000 agent keys per bot | One per person per server, reset after 30 minutes idle |
 | Agent tools don't reach the model in previews (open issue) | The help desk's own agent has no tools; `search_notes` and `ask_staff` (other modules' agents) are tested live |

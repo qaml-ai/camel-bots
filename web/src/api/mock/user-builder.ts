@@ -1,4 +1,5 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
+import { mockCredits } from "./made-with";
 import { emojiPicture } from "@/lib/image";
 import { attachedBlock } from "@shared/attached";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
@@ -58,6 +59,15 @@ export const waitInDm = (id: string) => tokenWaits.set(id, () => {});
  * The server answers the url input itself once the token is in (`POST /api/builder/token-requests/{id}`): false when
  * that fails (a failing answer, as `failNextAnswers` sets), and the page answers it instead.
  */
+/** `?mockOutOfAi`: camel-builder's free AI is used up, until the mock holds credits. */
+const outOfFreeAi = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("mockOutOfAi") && (mockCredits()?.balance ?? 0) <= 0;
+const freeAiUsed = (): ChatError => {
+  const midnight = new Date();
+  midnight.setUTCHours(24, 0, 0, 0);
+  const hours = Math.ceil((midnight.getTime() - Date.now()) / 3_600_000);
+  return { code: "free_ai_used", message: `camel-builder's free AI for today is used up. It comes back at midnight UTC (${hours <= 1 ? "in about an hour" : `in ${hours} hours`}), or buy credits to keep going.`, status: 429 };
+};
+
 export function answerTokenRequest(id: string): boolean {
   const resume = tokenWaits.get(id);
   if (!resume) return false;
@@ -612,6 +622,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         set({ messages: [...snapshot.messages, { ...userMessage(id, text, at, viewing, "failed"), error }] });
         return { id };
       }
+      // Refused as the server does (429 free_ai_used), and as the chat client reports it: on the message, not thrown.
+      if (outOfFreeAi()) {
+        set({ messages: [...snapshot.messages, { ...userMessage(id, text, at, viewing, "failed"), error: freeAiUsed() }] });
+        return { id };
+      }
       // A new message closes what the agent waits on.
       if (waiting) settle({ closed: SUPERSEDED });
       // Its files follow its words, as the server names them to camel-builder (src/shared/attached.ts).
@@ -642,6 +657,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     async retry(messageId) {
       const message = snapshot.messages.find((entry) => entry.id === messageId);
       if (message?.role !== "user" || message.status !== "failed") return;
+      if (outOfFreeAi()) return;
       const viewing = (message.metadata as { viewing?: string } | undefined)?.viewing;
       set({ messages: snapshot.messages.map((entry) => (entry.id === messageId ? userMessage(messageId, message.text, message.createdAt, viewing, "sending") : entry)) });
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));

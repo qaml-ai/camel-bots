@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -27,6 +27,55 @@ test("layout edits can reference retained attachments; sends and replacements ne
 
 test("a string becomes content; mentions never reach roles or @everyone", () => {
   assert.deepEqual(ok("hi"), { content: "hi", allowed_mentions: { parse: ["users"], replied_user: true } });
+});
+
+test("pingRoles allows only the named roles, drops duplicates and leaves default mentions alone", () => {
+  const role = "400000000000000001", other = "400000000000000002";
+  const roles = [role, other, role];
+  const message = { content: `<@&${role}> <@&${other}> @everyone @here`, pingRoles: roles };
+  const expected = { parse: ["users"], replied_user: true, roles: [role, other] };
+  assert.deepEqual(ok(message).allowed_mentions, expected);
+  assert.deepEqual(ok({ layout: [{ type: "text", content: message.content }], pingRoles: roles }).allowed_mentions, expected);
+  assert.deepEqual(toDiscordMessage(message, { ...ctx, edit: true }).allowed_mentions, expected);
+  assert.deepEqual(roles, [role, other, role], "building does not change the input");
+  assert.deepEqual(ok({ content: "quiet", pingRoles: [] }).allowed_mentions, { ...expected, roles: [] });
+  assert.deepEqual(ok("still quiet").allowed_mentions, { parse: ["users"], replied_user: true });
+});
+
+test("pingRoles validates the array, every snowflake and the ten-item limit", () => {
+  for (const pingRoles of [null, "400000000000000001", {}, 42]) bad({ content: "x", pingRoles }, /pingRoles must be an array/);
+  for (const role of [null, undefined, 400000000000000001, "", "123", "x00000000000000001", "1".repeat(22), "<@&400000000000000001>"]) {
+    bad({ content: "x", pingRoles: [role] }, /pingRoles must contain Discord role ids/);
+  }
+  bad({ content: "x", pingRoles: Array(1) }, /pingRoles must contain Discord role ids/);
+  const roles = Array.from({ length: 11 }, (_, n) => String(400000000000000000n + BigInt(n)));
+  assert.deepEqual(ok({ content: "x", pingRoles: roles.slice(0, 10) }).allowed_mentions.roles, roles.slice(0, 10));
+  bad({ content: "x", pingRoles: roles }, /pingRoles has 11 items; the limit is 10/);
+  bad({ content: "x", pingRoles: Array(11).fill(roles[0]) }, /pingRoles has 11 items; the limit is 10/);
+});
+
+test("long plain content splits at a sensible place, a code block going on in the next part; anything else stays one message", () => {
+  assert.equal(splitContent("x".repeat(2000)), null);
+  assert.equal(splitContent({ content: "x".repeat(2001), embeds: [{ title: "t" }] }), null);
+  assert.equal(splitContent({ content: "x".repeat(2001), components: [] }), null);
+  assert.equal(splitContent({ layout: [] }), null);
+  assert.equal(splitContent("x".repeat(9_501)), null, "past the most is refused, as ever");
+  assert.ok(splitContent("x".repeat(9_500)));
+  const blanks = Array.from({ length: 95 }, () => "y".repeat(98)).join("\n\n");
+  assert.equal((splitContent(blanks) as string[]).join(""), blanks, "text with breaks all through it splits too, in however many parts");
+  const lines = Array.from({ length: 300 }, (_, i) => `line ${i} of the long list`).join("\n");
+  const parts = splitContent(lines) as string[];
+  assert.ok(parts.length > 1 && parts.every(part => part.length <= 1900));
+  assert.equal(parts.join(""), lines, "nothing lost, broken at line ends");
+  assert.ok(parts.slice(0, -1).every(part => part.endsWith("\n")));
+  assert.deepEqual(splitContent({ content: "word ".repeat(500), ephemeral: true })!.map(part => (part as { ephemeral?: boolean }).ephemeral), [true, true]);
+  const code = (splitContent(`Here:\n\`\`\`js\n${"x();\n".repeat(600)}\`\`\`\nDone`) as string[]);
+  assert.equal(code.length, 2);
+  assert.ok(code[0]!.endsWith("\n\`\`\`"));
+  assert.ok(code[1]!.startsWith("\`\`\`js\n") && code[1]!.endsWith("\`\`\`\nDone"));
+  const emoji = splitContent("😀".repeat(1100)) as string[];
+  assert.ok(emoji.every(part => !/[\ud800-\udbff]$/.test(part)));
+  assert.equal(emoji.join(""), "😀".repeat(1100));
 });
 
 test("content length: 2000 is fine, 2001 is not; an empty message is refused", () => {

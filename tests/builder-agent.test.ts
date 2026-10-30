@@ -583,7 +583,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   // message is refused before camelRun runs it.
   day.spent.builder = 10_000_000;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
-  assert.match(refused.outcome.error, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
+  assert.match(refused.outcome.error, /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   // The agent itself has no limit of its own: the bucket is the day.

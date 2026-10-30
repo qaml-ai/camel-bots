@@ -476,6 +476,16 @@ export class PgBotDirectory implements BotDirectory {
     return { done: rows[0]?.done === true };
   }
 
+  async claimOwnerDm(bot: string, guild: Snowflake, owner: Snowflake): Promise<boolean> {
+    // One durable reservation per bot and owner. The unique key also stops concurrent events on different nodes.
+    const { rowCount } = await this.#db.query(`
+      insert into discord_actions (bot, key, guild, action, target, reason, n, done)
+      values ($1, $2, $3, 'ownerDmCooldown', $4, null, 0, true)
+      on conflict (bot, key) do update set at = now(), guild = excluded.guild
+        where discord_actions.at <= now() - interval '10 minutes'`, [bot, `owner-dm:${owner}`, guild, owner]);
+    return !!rowCount;
+  }
+
   async finishAction(bot: string, key: string): Promise<void> {
     await this.#db.query("update discord_actions set done = true where bot = $1 and key = $2", [bot, key]);
   }

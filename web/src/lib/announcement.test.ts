@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { meSchema } from "@/api/types";
-import { VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "@shared/announcements";
+import { INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "@shared/announcements";
 import { ANNOUNCEMENT_COPY, boxBar, withPrompt } from "./announcement";
 
 const me = (announcements: unknown) => meSchema.parse({ id: "u1", name: "Rowan", announcements });
@@ -11,32 +11,46 @@ const publish = { text: "has a change not live yet: Discord still runs version 2
 
 describe("boxBar", () => {
   it("shows the announcement the server says they get (a live bot, none that uses voice), once LiveBar has nothing", () => {
-    expect(boxBar({ live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toEqual({ kind: "announcement", announcement: VOICE_ANNOUNCEMENT });
+    expect(boxBar({ usage: null, live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toEqual({ kind: "announcement", announcement: VOICE_ANNOUNCEMENT });
   });
   it("lets LiveBar win: a must-do (Publish, Add to a channel) goes first", () => {
-    expect(boxBar({ live: { bar: publish, settled: true }, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toEqual({ kind: "live", bar: publish });
-    expect(boxBar({ live: { bar: publish, settled: true }, me: me([]), closed: none, now: NOW })).toEqual({ kind: "live", bar: publish });
+    expect(boxBar({ usage: null, live: { bar: publish, settled: true }, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toEqual({ kind: "live", bar: publish });
+    expect(boxBar({ usage: null, live: { bar: publish, settled: true }, me: me([]), closed: none, now: NOW })).toEqual({ kind: "live", bar: publish });
   });
   it("waits while what LiveBar reads is still loading, so it never shows only to give way", () => {
-    expect(boxBar({ live: { bar: null, settled: false }, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: { bar: null, settled: false }, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: NOW })).toBeNull();
   });
   it("shows nothing when the server says none: no live bot yet, a voice bot already, closed on another device", () => {
-    expect(boxBar({ live: settled, me: me([]), closed: none, now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: me([]), closed: none, now: NOW })).toBeNull();
     // A server from before announcements sends none.
-    expect(boxBar({ live: settled, me: me(undefined), closed: none, now: NOW })).toBeNull();
-    expect(boxBar({ live: settled, me: null, closed: none, now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: me(undefined), closed: none, now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: null, closed: none, now: NOW })).toBeNull();
   });
   it("is gone once closed in this tab (Try it or ×), before /api/me says so", () => {
-    expect(boxBar({ live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: new Set([VOICE_ANNOUNCEMENT]), now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: new Set([VOICE_ANNOUNCEMENT]), now: NOW })).toBeNull();
   });
   it("ends by itself on 2026-11-10, even in a page left open", () => {
-    expect(boxBar({ live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: VOICE_ANNOUNCEMENT_ENDS - 1 })?.kind).toBe("announcement");
-    expect(boxBar({ live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: VOICE_ANNOUNCEMENT_ENDS })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: VOICE_ANNOUNCEMENT_ENDS - 1 })?.kind).toBe("announcement");
+    expect(boxBar({ usage: null, live: settled, me: me([VOICE_ANNOUNCEMENT]), closed: none, now: VOICE_ANNOUNCEMENT_ENDS })).toBeNull();
   });
   it("leaves out announcements this page doesn't know (a later node's)", () => {
     expect(me(["later-2027-01", VOICE_ANNOUNCEMENT]).announcements).toEqual([VOICE_ANNOUNCEMENT]);
     expect(me("nonsense").announcements).toEqual([]);
-    expect(boxBar({ live: settled, me: me(["later-2027-01"]), closed: none, now: NOW })).toBeNull();
+    expect(boxBar({ usage: null, live: settled, me: me(["later-2027-01"]), closed: none, now: NOW })).toBeNull();
+  });
+});
+
+describe("usage and invite bars", () => {
+  it("orders settled LiveBar, usage, then announcements", () => {
+    const person = { ...me([INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]), referrals: true };
+    const input = { live: settled, me: person, usage: "low" as const, closed: none, now: NOW };
+    expect(boxBar(input)).toEqual({ kind: "usage", level: "low" });
+    expect(boxBar({ ...input, usage: "out" })).toEqual({ kind: "usage", level: "out" });
+    expect(boxBar({ ...input, live: { bar: publish, settled: true } })).toEqual({ kind: "live", bar: publish });
+    expect(boxBar({ ...input, live: { bar: publish, settled: false } })).toBeNull();
+    expect(boxBar({ ...input, usage: null })).toEqual({ kind: "announcement", announcement: INVITE_ANNOUNCEMENT });
+    expect(boxBar({ ...input, usage: null, me: { ...person, referrals: false } })).toEqual({ kind: "announcement", announcement: VOICE_ANNOUNCEMENT });
+    expect(ANNOUNCEMENT_COPY[INVITE_ANNOUNCEMENT].opens).toBe("gift");
   });
 });
 
