@@ -5,7 +5,7 @@ import { COLORS, joinList, localDate, roleMention, userMention, zonedTime } from
 import { CARD, STATUS, PINGS } from "./copy.ts";
 import { gentleUntil, pingList, rowOf, saveRow, type Server } from "./server.ts";
 import { aiPaused, budgetPaused } from "./ai.ts";
-import { alertsChannel, serverFacts, slash } from "./cases.ts";
+import { serverFacts, slash } from "./cases.ts";
 import { parseSteps, stepsWords } from "./strikes.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
@@ -46,8 +46,8 @@ export async function aiPauseCard(ctx: Ctx, core: ModCore, server: Server, setti
   server.rows.set("pause_card", day);
   const until = rowOf<number>(server.bot, "ai_budget_until", Date.now());
   await core.problem(server.guild, "ai-budget", CARD.aiPaused(until));
-  const channel = await alertsChannel(ctx, core, server, settings);
-  await core.post({ guild: server.guild, channel, purpose: "alerts" }, { embeds: [{ title: "The AI check is paused", description: CARD.aiPaused(until), color: COLORS.warn }] });
+  // Only where staff already look: a pause removed nothing, so it never makes #mod-alerts or tells the owner it can't. The problem shows either way.
+  if (settings.alertChannel) await core.post({ guild: server.guild, channel: settings.alertChannel, purpose: "alerts" }, { embeds: [{ title: "The AI check is paused", description: CARD.aiPaused(until), color: COLORS.warn }] });
 }
 
 /** The pause is over: its problem goes (once). */

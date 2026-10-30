@@ -92,4 +92,25 @@ test("S1 (W2): a busy member read after the delete leaves the case, the strike a
     assert.equal(calls(run, "timeout").length + jobs(rig, "timeout").length, 1, "and the day's timeout was given or queued");
   } finally { rig.close(); }
 });
+test("S2 (W5): the AI budget running out posts its card only to a Mod alerts channel that is set; a quiet server gets no new channel and its owner no false DM, and the problem shows either way", { skip, timeout: 60_000 }, async () => {
+  const paused = (rig: TemplateRig) => { setRow(rig, "", "ai_paused_until", Date.now() + HOUR); setRow(rig, "", "ai_budget_until", Date.now() + HOUR); };
+  const quiet = await TemplateRig.start(["moderation"], pool);
+  try {
+    await quiet.command("help");
+    decideWith(quiet, {});
+    paused(quiet);
+    quiet.refusals.set("createChannel", "Missing Permissions (50013): the bot lacks the Manage Channels permission");
+    const run = await message(quiet, "what time is the tournament tonight everyone?");
+    assert.deepEqual([calls(run, "createChannel").length, calls(run, "dm").length, calls(run, "send").length], [0, 0, 0]);
+    assert.deepEqual(quiet.query("select purpose from core_problems"), [{ purpose: "ai-budget" }]);
+  } finally { quiet.close(); }
+  const set = await rigWith();
+  try {
+    decideWith(set, {});
+    paused(set);
+    const run = await message(set, "what time is the tournament tonight everyone?");
+    assert.deepEqual(cards(run).map(card => card.embeds?.[0]?.title), ["The AI check is paused"]);
+    assert.deepEqual(set.query("select purpose from core_problems"), [{ purpose: "ai-budget" }]);
+  } finally { set.close(); }
+});
 // END
