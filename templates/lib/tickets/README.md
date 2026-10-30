@@ -17,8 +17,13 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
 - **Who hears about it** (`staff.ts`): a ping list per type. Staff join it with **Ping me for new tickets** (on the staff
   channel's first message, on a staff card that pinged the owner, on their first Join or Claim, and in `/… ticket
   queue`). Whoever posts the panel is on it from the start. A type nobody asked for pings the server's owner, so every
-  ticket reaches someone. With no staff channel, the pinged are added to the ticket and pinged there. **Ping a role**
-  (a setting) also pings a role, when the server lets anyone mention it (the Tickets page says when it doesn't).
+  ticket reaches someone. With no staff channel, the pinged are added to the ticket and pinged there. Every ping goes
+  through one place (`reach` and `notify` in `staff.ts`), because a mention in a private thread adds that person to it:
+  it names only people who are staff for the ticket's type right now (anyone who isn't leaves the ticket's pinged list),
+  and inside the ticket only those already in it. Words typed by people (close reasons, outcomes, notes, summaries) are
+  shown without live mentions (`noPings`). **Ping a role** is off (`ROLE_PINGS` in `config.ts`); on, it pings one role
+  for a new ticket, when the server lets anyone mention it (the Tickets page says when it doesn't). Nothing else
+  mentions a role.
 - **The AI** (`ai.ts`): one `ctx.decide` call per ticket rates urgency and asks whether the FAQ answers it. Only then
   does `ctx.ai` write an answer, with "Yes, close my ticket" and "I need a person" under it. It stops when a staff
   member writes, after 2 answers, or when the day's AI budget is used, and never closes a ticket on its own. Links the
@@ -64,9 +69,10 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
   `TICKET_TYPES` in `config.ts`. Never change an `id` in use. Each type with questions is one form; a bot has 25.
 - **Any words, or another language**: `TEXT`, `PANELS`, `FORMS` and a type's `welcome` in `config.ts`. The AI already
   answers in the member's language (`AI_INSTRUCTIONS`).
-- **"Ping @Support when a ticket opens"**: the server picks the role in /settings, **Ping a role**. It must allow anyone
-  to mention it. Staff can also press **Ping me for new tickets**; for a one-server bot, `PING_USERS` in `config.ts`
-  pre-fills the list with user ids.
+- **"Ping @Support when a ticket opens"**: set `ROLE_PINGS = true` in `config.ts`, then the server picks the role in
+  /settings, **Ping a role**. It must allow anyone to mention it. Staff can also press **Ping me for new tickets**,
+  which needs no setup; for a one-server bot, `PING_USERS` in `config.ts` pre-fills the list with user ids (they are
+  pinged only while they are ticket staff).
 - **Channels in a Tickets category instead of threads**: /settings (Tickets are, Category). The default is `where` in
   `settings.ts`.
 - **Different panels in #support and #shop**: `PANELS` in `config.ts`; `/… ticket panel` then asks which goes there.
@@ -81,11 +87,40 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 - **Name tickets after the member**: `NAME_FORMAT` (`"{type}-{user}"`).
 - **The owner pinged only without a staff channel**: `OWNER_FALLBACK` in `config.ts`.
 - **A staff leaderboard, more stats**: `statsCard` in `queue.ts`.
-- **The look of a card**: `cards.ts`. Tables and queries: `store.ts` (`MIGRATIONS`: add a new statement at the end).
+- **Which files from a form are kept on the welcome card**: `FILE_TYPES`, `FILE_MAX` and `FILES_MAX` in `config.ts`.
+- **The look of a card**: `cards.ts`. Tables and queries: `store.ts` (`TICKET_COLUMNS` is the ticket table; once a bot
+  has shipped, add changes to `MIGRATIONS` as new statements at the end).
+
+## Tests a change updates
+
+The tests are `tests/templates-tickets.test.ts` (the spec's scenarios, numbered like docs/templates/tickets.md section
+13) and `tests/templates-tickets-round1.test.ts` (one test for each fix after review). Run both after a change, one
+file at a time: `node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>`. Tests quote
+the default copy and types, so a change to them is a change to the tests that name them:
+
+| You change | Update |
+| --- | --- |
+| A type's name, questions or id (`TICKET_TYPES`) | Scenarios 1-5, 12-15, 19-22 and 24-31 (the panel's buttons, the Support and Report forms, Report's list of pingers), "45" (Move to Report) and the files test |
+| Any words (`TEXT`, `PANELS`, `FORMS`, a type's `welcome`) | Every test that quotes the old words: search the test files for them |
+| `ROLE_PINGS` or Ping a role | "Ping a role (ROLE_PINGS on)", and the two `ROLE_PINGS` tests in the round-1 file |
+| `FAQ`, `AI_ANSWER_AT`, `AI_MAX_ANSWERS`, `AI_INSTRUCTIONS` | Scenarios 32-41 and the second-answer test |
+| "Remind staff after", "Close quiet tickets after" (`settings.ts`) | Scenarios 48-51 (a reminder at 1 hour, a close request at a day) |
+| `NAME_FORMAT`, `CLAIM_LOCKS`, `MEMBERS_MAY_ADD` | Scenarios 19-22 (thread and channel names `support-1`), 42-47, and the Move test (`report-1`) |
+| `COOLDOWN_MS`, `BURST`, `maxOpen` | Scenarios 12-18 and the cooldown test in the round-1 file (other tests clear `core_cooldowns` to open twice) |
+| `OWNER_FALLBACK`, `PING_USERS`, `PING_MAX` | Scenarios 24-31 |
+| `TRANSCRIPT_DM`, `TRANSCRIPT_MAX`, `RETENTION` | Scenarios 52-59, 68, and the round-1 transcript DM and retention tests |
+| `rolesNeeded` on a type | The `rolesNeeded` test in the round-1 file |
+| `FILE_TYPES`, `FILE_MAX`, `FILES_MAX` | The files test in the round-1 file |
+| The stats (`queue.ts`) | Scenario 66-67 and the 5,000-ticket stats test |
+| A column or table (`store.ts`) | The no-prototype-migrations test and any test that inserts rows by hand |
+
+The checks that need no change: every catalog entry with tickets must still check with no problems and no warnings
+(the first test in `tests/templates-tickets.test.ts`), and the module stays under its 135 KB ceiling.
 
 ## Tables (`store.ts`)
 
-`tickets_tickets` (guild_id, number: who, where, its cards, state, people's words as JSON), `tickets_state` (guild_id:
+`tickets_tickets` (guild_id, number: who, where, its cards, state, people's words as JSON; `checked_at` is when the daily
+sweep last found its thread or channel there), `tickets_state` (guild_id:
 the next number, the setup person, overflow categories, the AI-off day, recent opens), `tickets_pings` (guild_id,
 user_id, type: `on`), `tickets_panels` (guild_id, message_id), `tickets_faq` (guild_id: the typed FAQ and the FAQ
 channel's text). Answers, notes, reasons and summaries are wiped 90 days after a ticket closes, and rows at 400.

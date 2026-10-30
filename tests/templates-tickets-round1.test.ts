@@ -485,6 +485,19 @@ test("an overflow category isn't kept for good: tickets go back to the category 
   }
 });
 
+test("rolesNeeded on a type: only members with one of the roles can open it", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await bot({ "config.ts": ['id: "appeal", name: "Appeal"', `id: "appeal", rolesNeeded: ["${IDS.roleA}"], name: "Appeal"`] }), pool);
+  try {
+    const { panelId } = await panel(rig);
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    const appeal = (user: typeof bo) => rig.click("tickets:open:appeal", { messageId: panelId, modal: "tickets-appeal", fields: { what: "A warning", why: "It was a joke, sorry about that." }, user });
+    assert.equal(answer(await appeal(bo)), "Only members with the right role can open a Appeal ticket.");
+    assert.equal(rig.query("select * from tickets_tickets").length, 0);
+    ok(await appeal(cy));
+    assert.equal(ticket(rig).opener_id, IDS.cy);
+  } finally { rig.close(); }
+});
+
 const BUSY = "slow down: Discord asked the bot to wait (rate limit)";
 
 test("a busy Discord is retried, never taken for a no: the staff card, a closed ticket's clean-up, adding a member", { skip, timeout: 60_000 }, async () => {
