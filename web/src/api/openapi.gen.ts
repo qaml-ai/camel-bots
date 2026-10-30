@@ -1329,7 +1329,10 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
+            /** @description Whether they get a DM and an email when a friend they invited earns them credits ("Referral updates") */
             notifyReferrals: boolean;
+            /** @description Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then */
+            referrals?: boolean;
             /** @description Whether they get tips for getting their bots used ("Tips for getting my bots used", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off */
             notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */

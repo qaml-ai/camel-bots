@@ -730,7 +730,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
-    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {

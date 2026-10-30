@@ -1,4 +1,4 @@
-import { mockReferrals, mockReferralInvite } from "./referrals";
+import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
 import { wasIgnored } from "@/lib/activity";
@@ -346,7 +346,9 @@ export const mockApi: Api = {
   async referralInvite(code) { await latency(); return mockReferralInvite(code); },
   async me() {
     await latency();
-    return state.signedIn ? mockMe(state, { ops: onTeam }) : null;
+    if (!state.signedIn) return null;
+    const referrals = mockReferralsMode(state, window.location.search);
+    return { ...mockMe(state, { ops: onTeam }), ...(referrals && referrals !== "off" ? { referrals: true } : {}) };
   },
   async updateMe(patch) {
     await latency();

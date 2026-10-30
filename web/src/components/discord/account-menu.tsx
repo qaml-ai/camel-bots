@@ -31,7 +31,7 @@ export function AccountMenu({ me }: { me: Me }) {
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
   const tips = me.notifyTips ?? true;
-  const referrals = useReferrals().data;
+  const referrals = useReferrals(me.referrals === true).data;
   // Paid credits: what they hold (when it could be read) and their plan, then Buy credits.
   const credits = me.credits;
   const held = credits ? creditsLine(credits) : null;

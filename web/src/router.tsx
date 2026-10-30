@@ -38,8 +38,9 @@ function BootBeacon() {
   return null;
 }
 
+/** After a sign-in through an invite (`?referred=1`), its toast, once; nothing else asks for the referrals then. */
 function ReferralToast() {
-  const referrals = useReferrals();
+  const referrals = useReferrals(new URL(window.location.href).searchParams.get("referred") === "1");
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get("referred") !== "1" || !referrals.data) return;

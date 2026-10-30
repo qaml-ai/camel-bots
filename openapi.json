@@ -3900,6 +3900,11 @@
             "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"
           },
           "notifyReferrals": {
+            "type": "boolean",
+            "description": "Whether they get a DM and an email when a friend they invited earns them credits (\"Referral updates\")"
+          },
+          "referrals": {
+            "description": "Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then",
             "type": "boolean"
           },
           "notifyTips": {
