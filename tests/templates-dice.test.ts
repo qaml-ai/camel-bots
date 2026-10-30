@@ -13,6 +13,12 @@ test.after(() => pool.close());
 
 const bo = { id: IDS.bo, name: "Bo" };
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
+/** A notation that parses: its terms. */
+const termsOf = (text: string) => {
+  const parsed = parseNotation(text);
+  assert.ok(!("error" in parsed), text);
+  return parsed.terms;
+};
 const reply = (run: Run) => {
   const found = run.actions.find(action => action.type === "reply");
   assert.ok(found?.type === "reply", "no reply");
@@ -35,15 +41,15 @@ test("notation: dice, keeps, adv and dis, numbers, limits; rolls stay in range a
   assert.equal(adv.shown, "a d20 with advantage");
   // Fixed dice: 4d6kh3 rolling 2, 4, 5, 6 drops the 2.
   const values = [2, 4, 5, 6].map(value => (value - 1) / 6 + 0.01);
-  const kept = roll((parseNotation("4d6kh3") as { terms: never }).terms, () => values.shift()!);
+  const kept = roll(termsOf("4d6kh3"), () => values.shift()!);
   assert.equal(kept.total, 15);
   assert.equal(diceText(kept), "~~2~~ + 4 + 5 + 6");
-  const minus = roll((parseNotation("d20-2") as { terms: never }).terms, () => 0.99);
+  const minus = roll(termsOf("d20-2"), () => 0.99);
   assert.equal(minus.total, 18);
   assert.equal(diceText(minus), "20 - 2");
   assert.equal(keptD20(minus), 20);
   for (let i = 0; i < 200; i++) {
-    const { total } = roll((parseNotation("3d8+2") as { terms: never }).terms);
+    const { total } = roll(termsOf("3d8+2"));
     assert.ok(total >= 5 && total <= 26, String(total));
   }
 });

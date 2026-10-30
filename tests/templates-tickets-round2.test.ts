@@ -10,14 +10,14 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, GuildMember } from "../src/types.ts";
-import { IDS, lastMessage, TemplateRig, textOf, components, type Run } from "./template-harness.ts";
+import { IDS, lastMessage, TemplateRig, textOf, components, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
 const STAFF = "200000000000000041";
-const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
+const ada: Person = { id: IDS.ada, name: "Ada" }, bo: Person = { id: IDS.bo, name: "Bo" }, cy: Person = { id: IDS.cy, name: "Cy" };
 const NEED = "I paid but didn't get my role";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";

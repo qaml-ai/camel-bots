@@ -117,7 +117,9 @@ test("S3: a busy daily post is posted again; the day's row isn't left without it
     assert.deepEqual(timers(rig, "dpost"), []);
     // And answering the card works as before.
     const day = JSON.parse(rig.query<{ snap: string }>("select snap from trivia_daily")[0]!.snap) as { right: number };
-    assert.match(textOf((await rig.click(`trivia:d:1:${day.right}`, { user: ada })).actions[0]!.message), /^Right!/);
+    const [answer] = (await rig.click(`trivia:d:1:${day.right}`, { user: ada })).actions;
+    assert.ok(answer && "message" in answer, "no message was answered");
+    assert.match(textOf(answer.message), /^Right!/);
   } finally { rig.close(); }
 });
 

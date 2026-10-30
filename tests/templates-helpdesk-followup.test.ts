@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
+import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -28,10 +29,10 @@ async function start(): Promise<{ rig: TemplateRig; asked: unknown[] }> {
   rig.exec("insert into core_settings (guild, module, value) values (?, 'helpdesk', ?) on conflict (guild, module) do update set value = excluded.value",
     IDS.guildA, JSON.stringify({ helpChannels: [HELP], staffChannel: STAFF }));
   const asked: unknown[] = [];
-  rig.decide = async (request: any) => {
-    const one = (item: any) => {
+  rig.decide = async request => {
+    const one = (item: DecisionItem) => {
       asked.push(item);
-      return { answers: Object.fromEntries(Object.entries(item.questions as Record<string, { type: string }>).map(([id, q]) =>
+      return { answers: Object.fromEntries(Object.entries(item.questions).map(([id, q]): [string, DecisionAnswer] =>
         [id, q.type === "choice" ? { type: "choice", choice: "none", confidence: 0.9, probabilities: {} } : { type: "noul", noul: id === "danger" ? 0.9 : id === "asks" ? 0.6 : 0.01 }])) };
     };
     return "items" in request ? { results: request.items.map(one) } : one(request);

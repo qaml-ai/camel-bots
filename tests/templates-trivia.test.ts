@@ -288,8 +288,7 @@ test("typed answers: code matches, the AI's call, the earliest right wins, caps,
     await rig.message("New York City", { user: cy, replyTo: "900000000000000001" });
     assert.deepEqual(guesses(rig), []);
     await rig.message("Boston", { user: cy });
-    const open = await rig.alarm();
-    ok(open);
+    const open = ok(await rig.alarm());
     assert.equal(calls.length, 1, "the settle step's call");
     assert.ok(!reveals(open), "no winner: the question stays open");
     const hinted = await fireUntil(rig, run => edits(run).some(edit => /Hint\./.test(textOf(edit.message))));

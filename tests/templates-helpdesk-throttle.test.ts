@@ -9,7 +9,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { requireCapability } from "../src/discord/manage.ts";
-import type { ChannelInfo } from "../src/types.ts";
+import type { ChannelInfo, DecisionAnswer, DecisionItem } from "../src/types.ts";
 import { checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -56,9 +56,9 @@ function staffCy(rig: TemplateRig) {
 }
 /** ctx.decide: the AI calls everything danger (or not), and asks no more of the notes. */
 function decide(rig: TemplateRig, danger: number) {
-  rig.decide = async (request: any) => {
-    const one = (item: any) => ({
-      answers: Object.fromEntries(Object.entries(item.questions as Record<string, { type: string }>).map(([id, question]) =>
+  rig.decide = async request => {
+    const one = (item: DecisionItem) => ({
+      answers: Object.fromEntries(Object.entries(item.questions).map(([id, question]): [string, DecisionAnswer] =>
         [id, question.type === "choice" ? { type: "choice", choice: "none", confidence: 0.9, probabilities: {} } : { type: "noul", noul: id === "danger" ? danger : id === "asks" ? 0.6 : 0.01 }])),
     });
     return "items" in request ? { results: request.items.map(one) } : one(request);

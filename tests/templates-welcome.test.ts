@@ -15,7 +15,7 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
-const A = IDS.guildA, B = IDS.guildB;
+const A: string = IDS.guildA, B: string = IDS.guildB;
 const WELCOME = "200000000000000041", START = "200000000000000042", LOBBY = "200000000000000043", RULES = "200000000000000044", LOG = "200000000000000045", BYE = "200000000000000046";
 const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id;
 const VERIFIED = "400000000000000009";

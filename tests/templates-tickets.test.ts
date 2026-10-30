@@ -9,14 +9,14 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, FetchedMessage, GuildMember } from "../src/types.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
 const STAFF = "200000000000000041", FAQ = "200000000000000042", LOGS = "200000000000000043", CATEGORY = "200000000000000031", VERIFY = "200000000000000051";
-const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
+const ada: Person = { id: IDS.ada, name: "Ada" }, bo: Person = { id: IDS.bo, name: "Bo" }, cy: Person = { id: IDS.cy, name: "Cy" };
 const NEED = "I paid but didn't get my role";
 
 /** What getChannel says of a channel, and how fetchMember differs from the rig's (null: not in the server). */
@@ -28,7 +28,9 @@ RecordingDiscordHost.prototype.getChannel = async function (this: RecordingDisco
   if (!known) return getChannel.call(this, channel);
   return { id: channel, guild: IDS.guildA, name: "help", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [], ...known } as ChannelInfo;
 };
-RecordingDiscordHost.prototype.fetchMember = async function (this: RecordingDiscordHost, guild: string, user: string) {
+/** The host as BotHost types it: fetchMember says null for someone not in the server (the rig's always finds them). */
+const host: { fetchMember(guild: string, user: string): Promise<GuildMember | null> } = RecordingDiscordHost.prototype;
+host.fetchMember = async function (this: RecordingDiscordHost, guild: string, user: string) {
   const member = await fetchMember.call(this, guild, user);
   if (!MEMBERS.has(user)) return member;
   const change = MEMBERS.get(user);

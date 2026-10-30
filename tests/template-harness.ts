@@ -143,7 +143,7 @@ export interface Run {
   voice: Array<{ method: string; args: unknown[] }>;
 }
 
-type Person = { id: string; name: string };
+export type Person = { id: string; name: string };
 /** Where an event happens and who does it (Ada in guild A's #general by default). */
 type At = { guild?: string; channel?: string; user?: Person };
 

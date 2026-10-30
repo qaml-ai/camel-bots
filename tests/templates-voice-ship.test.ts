@@ -10,15 +10,15 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { BOT, IDS, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 import { crisisWords, mayBeCrisis } from "../templates/lib/voice/safety.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
-const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
-const dee = { id: "300000000000000077", name: "Dee" }, eve = { id: "300000000000000078", name: "Eve" }, fay = { id: "300000000000000079", name: "Fay" };
+const ada: Person = { id: IDS.ada, name: "Ada" }, bo: Person = { id: IDS.bo, name: "Bo" }, cy: Person = { id: IDS.cy, name: "Cy" };
+const dee: Person = { id: "300000000000000077", name: "Dee" }, eve: Person = { id: "300000000000000078", name: "Eve" }, fay: Person = { id: "300000000000000079", name: "Fay" };
 const MINUTE = 60_000;
 const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
 const ALL_BUSY = "This bot has 4 agent turns running; try again when one ends";

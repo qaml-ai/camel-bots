@@ -25,7 +25,7 @@ const who = (n: number, name: string): Who => ({ id: `3000000000000002${String(n
 
 // ---- The test server, as each test sets it ----
 
-const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), powers: new Map<string, string[]>() };
+const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>(), powers: new Map<string, GuildRole["permissions"]>() };
 {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
   const original = { getServer: host.getServer!, fetchMember: host.fetchMember!, listRoles: host.listRoles! };
@@ -405,7 +405,7 @@ test("N4, N6: a role that gained Kick, Ban or Admin since it went into a menu is
     assert.equal(called(off, "listRoles").length, 0);
 
     // Kick and Admin are the same, and a wait from Discord for the check is a wait for the member, not a refusal.
-    for (const power of ["kick", "administrator"]) {
+    for (const power of ["kick", "administrator"] as const) {
       world.powers.set(IDS.roleB, [power]);
       rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...data(), roles: [{ id: IDS.roleB, name: "Pick 1" }] }), Number(menu.id));
       assert.match(reply(await press(IDS.roleB)), /That role isn't in this menu any more\./);

@@ -22,7 +22,7 @@ export const called = (run: Run, method: string) => run.calls.filter(call => cal
 export const setTrivia = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
   rig.exec("insert into core_settings (guild, module, value) values (?, 'trivia', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
 export const roundRow = (rig: TemplateRig, channel: string = IDS.general) =>
-  rig.query<{ round_id: string; state: string; n: number; total: number; message_id: string; lobby_id: string; note: string; source: string; ai_note: number; due_at: number; hinted_at: number; blanks: number }>(
+  rig.query<{ round_id: string; state: string; n: number; total: number; message_id: string; lobby_id: string; note: string; source: string; ai_note: number; due_at: number; hinted_at: number; batches: number; blanks: number }>(
     "select * from trivia_rounds where guild_id = ? and channel_id = ?", IDS.guildA, channel)[0];
 export const points = (rig: TemplateRig, user: string) => rig.query<{ points: number }>("select points from trivia_scores where guild_id = ? and user_id = ?", IDS.guildA, user)[0]?.points ?? 0;
 export const guesses = (rig: TemplateRig) => rig.query<{ user_id: string; state: string }>("select user_id, state from trivia_guesses order by at");

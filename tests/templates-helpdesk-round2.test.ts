@@ -21,7 +21,7 @@ const HELP = IDS.general, STAFF = IDS.levels;
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply");
-const sends = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel));
+const sends = (run: Run, channel?: string) => run.actions.flatMap(action => (action.type === "send" && (!channel || action.channel === channel) ? [action] : []));
 const text = (action: unknown) => textOf((action as { message?: unknown }).message);
 
 /** A bot with the help desk, its #general the help channel and #levels the help requests channel. */

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -92,7 +93,7 @@ async function manyTranscripts(rig: TemplateRig, count: number, settings: Record
   for (let n = 2; n <= count; n++) {
     const channel = `2000000000000${String(n).padStart(5, "0")}`;
     rig.addHistory(channel, "hello, it's sorted now", { user: bo });
-    const values: Record<string, unknown> = { ...base, number: n, channel_id: channel };
+    const values: Row = { ...base, number: n, channel_id: channel };
     rig.exec(`insert into tickets_tickets (${keys.map(key => `"${key}"`).join(", ")}) values (${keys.map(() => "?").join(", ")})`, ...keys.map(key => values[key]));
     rig.exec("insert into core_queue (module, guild, kind, lane, data, tries, not_before) values ('tickets', ?, 'transcript', 'other', ?, 0, 0)", IDS.guildA, JSON.stringify({ n }));
   }
@@ -176,7 +177,10 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
 const faq = (rig: TemplateRig) => rig.exec("insert into tickets_faq (guild_id, text) values (?, ?) on conflict (guild_id) do update set text = excluded.text", IDS.guildA, "Q: How do I get verified? A: Press Verify in #welcome.");
 /** The AI hands every ticket off to staff. */
 function handsOff(rig: TemplateRig): void {
-  rig.decide = async (request) => ({ answers: { urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0, 1, 0, 0] }, ...("answerable" in request.questions ? { answerable: { type: "noul", noul: 0.95 } } : {}) } }) as never;
+  const answer = (item: DecisionItem): { answers: Record<string, DecisionAnswer> } => ({
+    answers: { urgency: { type: "score", score: 1, confidence: 0.9, probabilities: [0, 1, 0, 0] }, ...("answerable" in item.questions ? { answerable: { type: "noul", noul: 0.95 } } : {}) },
+  });
+  rig.decide = async request => ("items" in request ? { results: request.items.map(answer) } : answer(request));
   rig.ai = async () => ({ text: "", json: { answer: "", handOff: true } });
 }
 /** The queue's jobs while something is due within a few seconds. */
