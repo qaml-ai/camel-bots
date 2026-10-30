@@ -24,7 +24,7 @@ export function ticketsFor(roles: readonly string[], s: GiveawaySettings): numbe
 }
 
 /** Whether a Join must read the member (a rule or extra entries need their roles or join date). */
-const needsMember =(g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);
+const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);
 
 /** Their level through leveling's registry (no XP yet is level 0). */
 async function levelOf(core: GiveawaysCore, guild: string, user: string): Promise<number> {
