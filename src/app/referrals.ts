@@ -10,8 +10,6 @@
  */
 import { REFERRAL_COPY as copy, referralDate } from "../shared/referral-copy.ts";
 import { escapeMarkdown } from "../discord/index.ts";
-import { camelBotsFrom, type Mailer } from "../api/mail.ts";
-import { paragraph, userEmail } from "../api/user-email.ts";
 import { randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
@@ -30,7 +28,11 @@ export interface ReferralClaim {
 export interface ReferralReward { referrer: string; friend: string; monthCount: number; cap: 10; capped: boolean }
 export interface ReferralsOptions {
   db: Db; credits: EndUserCredits; mode: ReferralMode; team: string[]; monthlyUsd: number;
-  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void>; mail?: { mailer: Mailer; from: string } };
+  /**
+   * The referrer's reward notice: a DM from camelBot only. Never an email: the address is Discord's (OAuth), and
+   * Discord's Developer Policy bars contacting people off Discord with it for this (2026-10-30).
+   */
+  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
   now?: () => Date; onReward?: (event: ReferralReward) => void;
   /** The node's existing lease helper. Tests may call round directly without it. */
   ownership?: Ownership;
@@ -254,13 +256,12 @@ export class Referrals {
       order by r.referrer_granted_at, r.claimed_at, r.friend`);
     for (const pending of rows) {
       if (!this.covered(pending.referrer)) continue;
-      // Claim before either external send. A failure is logged, never retried by this or another node.
+      // Claim before the DM. A failure is logged, never retried by this or another node.
       const { rows: [row] } = await db.query(`update referrals r set referrer_notified_at = now()
         from users u, users f where r.friend = $1 and r.referrer_notified_at is null
         and r.referrer_granted_at is not null and r.state <> 'void' and u.id = r.referrer and f.id = r.friend
         returning r.*, r.referrer_month::text as paid_month, u.name, f.name as friend_name,
-        u.notify_referrals, coalesce(u.contact_email, u.email) as email,
-        (select c.code from referral_codes c where c.user_id = r.referrer) as code,
+        u.notify_referrals,
         (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = r.referrer_month
           and c.referrer_granted_at is not null and (c.referrer_granted_at, c.claimed_at, c.friend) <=
           (r.referrer_granted_at, r.claimed_at, r.friend)) as month_count`, [pending.friend]);
@@ -271,20 +272,8 @@ export class Referrals {
       const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
       const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)))
         : copy.reward(escapeMarkdown(row.friend_name), n)) + (late ? copy.late : "");
-      const subject = copy.subject(row.friend_name);
-      const body = [copy.greeting(row.name), copy.email(row.friend_name, n), copy.emailLink(new URL(`/r/${row.code}`, notices.publicUrl).toString())];
-      const sends: [string, () => Promise<void>][] = [["dm", () => notices.dm(row.referrer, dm)]];
-      if (row.email && notices.mail) {
-        const { mailer, from } = notices.mail;
-        sends.push(["email", () => mailer.send({ to: [row.email], from: camelBotsFrom(from), subject,
-          text: [...body, copy.emailFooter].join("\n\n"),
-          html: userEmail({ title: subject, preheader: subject, publicUrl: notices.publicUrl, body: body.map(text => paragraph(text)), footer: [copy.emailFooter] }),
-        }, AbortSignal.timeout(15_000))]);
-      }
-      for (const [channel, send] of sends) {
-        try { await send(); }
-        catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel, error: clip(error) })); }
-      }
+      try { await notices.dm(row.referrer, dm); }
+      catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel: "dm", error: clip(error) })); }
     }
   }
 

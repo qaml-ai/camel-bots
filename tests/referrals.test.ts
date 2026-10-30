@@ -253,15 +253,13 @@ test("the ops void route requires the operator token and refunds both full grant
 
 function noticeFixture() {
   const dms: { user: string; text: string }[] = [];
-  const emails: import("../src/api/mail.ts").OutgoingMail[] = [];
   const notices: NonNullable<ReferralsOptions["notices"]> = {
     publicUrl: "https://bots.example", dm: async (user, text) => { dms.push({ user, text }); },
-    mail: { from: "support@example.com", mailer: { send: async mail => { emails.push(mail); } } },
   };
-  return { dms, emails, notices };
+  return { dms, notices };
 }
 
-test("reward notices claim once across rounds and two instances, with the effective email", async () => {
+test("reward notices are one DM, claimed once across rounds and two instances; never an email", async () => {
   const sent = noticeFixture();
   const f = await fixture({ notices: sent.notices });
   await db.query("update users set email='discord@example.com',contact_email='added@example.com',contact_email_verified_at=now() where id=$1", [f.referrer]);
@@ -271,11 +269,9 @@ test("reward notices claim once across rounds and two instances, with the effect
   await Promise.all([f.service.round(), other.round()]);
   await f.service.round();
   assert.equal(sent.dms.length, 1);
-  assert.equal(sent.emails.length, 1);
-  assert.deepEqual(sent.emails[0].to, ["added@example.com"]);
   assert.match(sent.dms[0].text, /500 credits added.*\(1\/10 this month\)/);
   assert.ok((await row(friend)).referrer_notified_at);
-  assert.match(sent.emails[0].html!, /500 credits/);
+  assert.ok(!("mail" in sent.notices), "Discord's Developer Policy: no email with its users' addresses");
 });
 
 test("opt-out is marked without sending; missing transports mark nothing", async () => {
@@ -287,23 +283,22 @@ test("opt-out is marked without sending; missing transports mark nothing", async
   f.service.options.notices = sent.notices;
   await f.service.round();
   assert.ok((await row(friend)).referrer_notified_at);
-  assert.equal(sent.dms.length + sent.emails.length, 0);
+  assert.equal(sent.dms.length, 0);
   await db.query("update users set notify_referrals=true where id=$1", [f.referrer]);
   await f.service.round();
   assert.equal(sent.dms.length, 0);
 });
 
-test("no email means DM only; a failed notice is not retried and does not prevent the other channel", async () => {
+test("a failed DM is logged and not retried", async () => {
   const sent = noticeFixture();
   const f = await fixture({ notices: sent.notices });
   const friend = await person(); await f.claim(friend); await f.service.round();
-  assert.equal(sent.dms.length, 1); assert.equal(sent.emails.length, 0);
-  await db.query("update users set email='friend@example.com' where id=$1", [f.referrer]);
+  assert.equal(sent.dms.length, 1);
   const second = await person(); await f.claim(second);
   let attempts = 0;
   sent.notices.dm = async () => { attempts++; throw new Error("DM unavailable"); };
   await f.service.round(); await f.service.round();
-  assert.equal(attempts, 1); assert.equal(sent.emails.length, 1);
+  assert.equal(attempts, 1);
 });
 
 test("the tenth notice names next month; capped and uncovered referrals send nothing", async () => {

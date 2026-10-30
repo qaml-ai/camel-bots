@@ -3,7 +3,7 @@ export const REFERRAL_COPY = {
   closed: "Invites aren't open yet.",
   menu: "Invite friends, get $5",
   updates: "Referral updates",
-  updatesHelp: "A DM and an email when a friend signs up with your link.",
+  updatesHelp: "A DM from camelBot when a friend signs up with your link.",
   title: "Invite friends",
   lead: "Give a friend $5 of credits. You get $5 too when they sign up. Up to 10 friends a month.",
   loadFailed: "Couldn't load your invites. Refresh to try again.",
@@ -36,10 +36,5 @@ export const REFERRAL_COPY = {
   reward: (friend: string, n: number) => `**${friend} signed up with your link** — 500 credits added to your balance (${n}/10 this month).`,
   tenth: (friend: string, date: string) => `**${friend} signed up with your link** — 500 credits added. That's 10 this month, the most a month earns: friends who join with your link until ${date} still get their $5, but you won't earn for them.`,
   late: " (from last month)",
-  subject: (friend: string) => `${friend} signed up — 500 credits added`,
-  greeting: (name: string) => `Hi ${name},`,
-  email: (friend: string, n: number) => `${friend} made a camelBot account with your invite link, so we added 500 credits to your balance. That's ${n} of 10 friends this month.`,
-  emailLink: (url: string) => `Your link: ${url}`,
-  emailFooter: 'You get these because "Referral updates" is on in your account menu at bots.camelai.com. Turn it off there to stop them.',
 };
 export const referralDate = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });

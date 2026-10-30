@@ -49,8 +49,9 @@ camelRun is asked, so retries and two nodes never spend the cap or the budget tw
 
 ## Reward notices
 
-After a round pays a referrer, they get a DM from camelBot and an email (the effective address) unless they turned
-"Referral updates" off (`users.notify_referrals`). Each referral's notice is claimed first
+After a round pays a referrer, they get a DM from camelBot unless they turned "Referral updates" off
+(`users.notify_referrals`). Never an email: the address we have is Discord's (OAuth) unless they added their own, and
+Discord's Developer Policy bars contacting people off Discord with it for a notice like this. Each referral's notice is claimed first
 (`referrer_notified_at`), so it's sent at most once. Capped referrals send nothing; the 10th says the month is full.
 
 ## Voiding
