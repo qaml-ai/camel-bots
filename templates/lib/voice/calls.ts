@@ -94,10 +94,14 @@ export async function leaveCommand(event: CommandEvent, ctx: Ctx, core: VoiceCor
   return ctx.reply(JOIN.bye(commandWords(core)));
 }
 
-/** Leave the server's call (`voice leave`, a tool, `voice forget`, a quiet call): false when it wasn't in one. */
+/**
+ * Leave the server's call (`voice leave`, a tool, `voice forget`, a quiet call): false when it wasn't in one. camel's
+ * answer comes first: when it refuses (busy), this throws with the call's record as it was, and nobody is told it left.
+ */
 export async function leaveCall(ctx: Ctx, guild: string): Promise<boolean> {
+  const { left } = await ctx.voice.leave(guild);
   await endCall(ctx, guild);
-  return (await ctx.voice.leave(guild)).left;
+  return left;
 }
 
 /**
@@ -118,10 +122,12 @@ export async function quietTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
   if (!TALKS || idleLeave <= 0 || !live) return;
   const stored = await getCall(ctx, guild);
   const from = Number((timer.data as { from?: number } | null)?.from ?? 0);
+  // A clock of an earlier call (it left, and camel joined again by itself): this call's own runs from when it began.
+  if (live.since > from) return armQuiet(core, guild, live.since, idleLeave);
   const lastTalk = Math.max(from, stored?.channel_id === live.channel ? stored.last_addressed_at : 0);
   // Judged by when it was due (a preview fires timers early), not the clock.
   if (timer.due - lastTalk < idleLeave) return armQuiet(core, guild, lastTalk, idleLeave);
-  // Out first, then say so: run again, it says nothing twice (it's no longer in the call).
-  await leaveCall(ctx, guild).catch(error => core.log("couldn't leave the quiet call:", errorText(error)));
-  await ctx.discord.send(live.channel, CALL.quiet(commandWords(core))).catch(() => undefined);
+  // Out first, then say so, and only if it was in: a refusal throws (core runs the timer again, and nothing is said), and
+  // run again after it left, it finds no call and says nothing twice.
+  if (await leaveCall(ctx, guild)) await ctx.discord.send(live.channel, CALL.quiet(commandWords(core))).catch(() => undefined);
 }

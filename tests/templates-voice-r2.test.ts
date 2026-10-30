@@ -334,5 +334,103 @@ test("S4, ignore-me deletes the lines that person said, and says so; turning it 
   } finally { rig.close(); }
 });
 
+// ---- S5. A leave camel refuses (busy) is not announced, and is tried again.
+
+const BUSY_LEAVE = "Discord rate limited this; try it again later";
+/** camel refuses to let the bot leave (busy) until `fixCalls` is called: what `ctx.voice.leave` does when Discord says wait. */
+function busyCalls(rig: TemplateRig): () => void {
+  const live = [...rig.calls];
+  const real = rig.calls;
+  (rig as unknown as { calls: Map<string, unknown> }).calls = new (class extends Map<string, unknown> { override delete(_key: string): boolean { throw new Error(BUSY_LEAVE); } })(live);
+  return () => { (rig as unknown as { calls: Map<string, unknown> }).calls = real; };
+}
+const quietRow = (rig: TemplateRig) => rig.query<{ due: number; data: string }>("select due, data from core_timers where module = 'voice' and kind = 'quiet'")[0];
+const HEAD_OUT = "I'll head out, since nobody has talked to me for a while. Use `/join` to bring me back.";
+
+test("S5, a quiet call it can't leave (camel says wait): from a speech, nothing is said, the call's record stays, and the next speech leaves and says so once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    const quietFor16 = () => rig.exec("update voice_calls set last_addressed_at = ? where guild_id = ?", Date.now() - 16 * MINUTE, IDS.guildA);
+    quietFor16();
+    const before = rig.query<{ since: number; last_addressed_at: number }>("select since, last_addressed_at from voice_calls")[0]!;
+    const fix = busyCalls(rig);
+    const refused = await rig.speech("so anyway", { user: cy, addressed: false });
+    ok(refused);
+    assert.deepEqual(replies(refused), [], "nothing said while it is still in");
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    const row = rig.query<{ since: number; last_addressed_at: number }>("select since, last_addressed_at from voice_calls")[0]!;
+    assert.deepEqual([row.since, row.last_addressed_at], [before.since, before.last_addressed_at], "the call's record is as it was");
+    assert.ok(refused.logs.some(line => /couldn't leave the quiet call/.test(line)), refused.logs.join("\n"));
+    fix();
+    const left = await rig.speech("lol", { user: ada, addressed: false });
+    assert.deepEqual(replies(left), [HEAD_OUT]);
+    assert.deepEqual(voiceCalls(left, "leave").map(call => call.args[0]), [IDS.guildA]);
+    assert.deepEqual(replies(await rig.speech("again", { user: ada, addressed: false })), [], "said once");
+  } finally { rig.close(); }
+});
+
+test("S5, a quiet call it can't leave: the timer says nothing, core runs it again, and when it can leave it says so once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.command("voice join", {}, { user: ada }));
+    rig.exec("update core_timers set data = ? where module = 'voice' and kind = 'quiet'", JSON.stringify({ from: Date.now() - 16 * MINUTE }));
+    // The call began 16 minutes ago too.
+    inCall(rig, IDS.lounge, Date.now() - 16 * MINUTE);
+    const fix = busyCalls(rig);
+    const refused = (await rig.alarm())!;
+    ok(refused);
+    assert.deepEqual(sends(refused), [], "nothing said");
+    assert.equal(rig.calls.has(IDS.guildA), true);
+    const again = rig.query<{ kind: string; due: number }>("select kind, due from core_timers where module = 'voice'");
+    assert.deepEqual(again.map(row => row.kind), ["quiet"], "the timer is kept to run again");
+    assert.ok(again[0]!.due > Date.now() && again[0]!.due <= Date.now() + 60_000, "in about half a minute");
+    fix();
+    rig.exec("update core_timers set due = ? where module = 'voice' and kind = 'quiet'", Date.now() - 1);
+    rig.alarms.set("core:timer", Date.now());
+    const out = (await rig.alarm())!;
+    ok(out);
+    assert.deepEqual(voiceCalls(out, "leave").map(call => call.args[0]), [IDS.guildA]);
+    assert.deepEqual(sends(out, IDS.lounge).map(call => call.args[1]), [HEAD_OUT]);
+  } finally { rig.close(); }
+});
+
+test("N2, a quiet-call speech just after camel left by itself (a moderator's disconnect) says nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi hi", { user: ada }));
+    rig.exec("update voice_calls set last_addressed_at = ? where guild_id = ?", Date.now() - 16 * MINUTE, IDS.guildA);
+    rig.calls.delete(IDS.guildA);
+    const late = await rig.speech("anyway lol", { user: cy, addressed: false });
+    ok(late);
+    assert.deepEqual(replies(late), []);
+  } finally { rig.close(); }
+});
+
+test("N1, a quiet timer left from an earlier call doesn't send a new silent call away: it starts that call's own clock", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    rig.inVoice.set(IDS.ada, IDS.lounge);
+    ok(await rig.command("voice join", {}, { user: ada }));
+    ok(await rig.command("voice leave", {}, { user: ada }));
+    // 16 minutes later the timer comes due. The first call began then, and camel joined again by itself 4 minutes ago.
+    const old = Date.now() - 16 * MINUTE;
+    rig.exec("update core_timers set data = ? where module = 'voice' and kind = 'quiet'", JSON.stringify({ from: old }));
+    const since = Date.now() - 4 * MINUTE;
+    inCall(rig, GAMING, since);
+    const fired = (await rig.alarm())!;
+    ok(fired);
+    assert.deepEqual(voiceCalls(fired, "leave"), []);
+    assert.equal(rig.calls.has(IDS.guildA), true, "still in the new call");
+    assert.deepEqual(sends(fired), []);
+    const [timer] = rig.query<{ due: number; data: string }>("select due, data from core_timers where module = 'voice' and kind = 'quiet'");
+    assert.equal(timer?.due, since + 15 * MINUTE, "its own clock");
+    assert.equal((JSON.parse(timer!.data) as { from: number }).from, since);
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
-void [setVoice, bo];
+void [setVoice, bo, quietRow];

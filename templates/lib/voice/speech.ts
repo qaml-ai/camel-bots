@@ -44,11 +44,15 @@ export async function onSpeech(event: SpeechEvent, ctx: Ctx, core: VoiceCore): P
   if (row.outbox) for (const message of await takePosts(ctx, guild, row, now)) await ctx.reply(message);
 
   // People talk, but nobody has talked to it for a while: it goes (a listen-only bot is never talked to). Out first,
-  // then it says so: this speech delivered again finds no call, and says nothing twice.
+  // then it says so, and only if it was in: this speech delivered again finds no call, and says nothing twice. When
+  // camel refuses (busy) it is still in the call, so nothing is said, the speech counts as any other, and the next one
+  // tries again.
   if (TALKS && !event.addressed && settings.idleLeave > 0 && now - row.last_addressed_at > settings.idleLeave) {
-    await leaveCall(ctx, guild).catch(error => core.log("couldn't leave the quiet call:", errorText(error)));
-    await ctx.reply(CALL.quiet(commandWords(core)));
-    return;
+    const left = await leaveCall(ctx, guild).catch(error => { core.log("couldn't leave the quiet call:", errorText(error)); return null; });
+    if (left !== null) {
+      if (left) await ctx.reply(CALL.quiet(commandWords(core)));
+      return;
+    }
   }
   if (person.ignored) return;
   if (settings.notes) await keepLine(ctx, core, event, row.since);
