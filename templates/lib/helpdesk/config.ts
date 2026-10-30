@@ -348,6 +348,8 @@ export const COPY = {
   skipped: (count: number) =>
     `I skipped ${n(count, "message")} by other people. I only use messages by you, the server's owner, bots and staff who imported this channel before. Anyone else on the staff can run this import too.`,
   pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures, which I can't read. Add those with \`{note}\`, or import them as a file.`,
+  cantImportStaff: "I can't make notes from {channel}. The staff talk there, and everyone can get the answers I make from notes.",
+  hiddenChannel: "-# Only some people can see {channel}, but everyone can get answers made from these notes. Remove any note that isn't for everyone with `{notes}`.",
   cantRead: "I can't read {channel} yet. Run `/camel add` in {channel} to add me there, then try again.",
   nothingUsable: "I found nothing to make notes from in {channel}.",
   fileMade: (notes: number, file: string) => `Made **${notes}** ${notes === 1 ? "note" : "notes"} from ${file}.`,

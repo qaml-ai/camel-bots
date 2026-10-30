@@ -14,7 +14,7 @@ import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } 
 import { answerMessage, hasWay, isAnswer, rate, refreshAnswer, staffEnding, staffRow, staffWay, type Way } from "./answers.ts";
 import { ensureState } from "./notes.ts";
 import { postCard } from "./staff.ts";
-import { syncPosted } from "./importer.ts";
+import { following, syncPosted } from "./importer.ts";
 
 /**
  * A question as the slow path sees it: from a message (`message` its id), or `faq ask` (private, `message` "").
@@ -48,7 +48,7 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
   const message = event.message;
   if (!guild || message.fromBot) return;
   const settings = await core.settings(guild);
-  if (settings.syncChannels.includes(event.channel)) await syncPosted(event, ctx);
+  if (following(settings, event.channel)) await syncPosted(event, ctx);
   if (message.forOtherBot) return;
   const inHelp = !ADDRESSED_ONLY && settings.helpChannels.includes(event.channel);
   if (!message.mentionsBot) {

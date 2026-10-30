@@ -5,7 +5,7 @@
 import type { Attachment, CommandEvent, Ctx, FetchedMessage, MessageDeletedEvent, MessageEditedEvent, MessageEvent, ReceivedEmbed } from "camel-bots";
 import { channelMention, escapeMarkdown, fillTemplate, fitText, isBusy, privately, type Timer } from "../core/index.ts";
 import { COPY, IMPORT_FROM, LIMITS } from "./config.ts";
-import type { HelpdeskCore } from "./settings.ts";
+import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { allNotes, notesFromMessage, type Note } from "./store.ts";
 import { changeNote, ensureState, removeNotes, saveNote, tipFor } from "./notes.ts";
 import { named } from "./views.ts";
@@ -105,6 +105,10 @@ async function syncMessage(ctx: Ctx, guild: string, channel: string, message: st
   return counts;
 }
 
+/** Whether a channel's new posts and edits make notes: a synced one, but never the help requests channel (the staff's talk). */
+export const following = (settings: Pick<HelpdeskSettings, "syncChannels" | "staffChannel">, channel: string) =>
+  settings.syncChannels.includes(channel) && channel !== settings.staffChannel;
+
 /** Who is trusted in a synced channel: their new posts and edits there make notes (one kv read). */
 const trustKey = (guild: string, channel: string) => `helpdesk:sync:${guild}:${channel}`;
 const trusted = async (ctx: Ctx, guild: string, channel: string, user: string) =>
@@ -121,8 +125,23 @@ const outOfRoom = (core: Pick<HelpdeskCore, "callsLeft" | "timeLeft">) => core.c
 /** Go on with an import in a second, from the start: what it made already is skipped at no cost. */
 const goOn = (core: HelpdeskCore, guild: string, key: string, later: ImportLater) => core.timers.set({ guild, kind: "import", key, when: 1_000, data: { ...later } });
 
+/** Whether @everyone can't see a channel (`listChannels` needs nothing in the manifest): its notes are still answers for everyone. */
+async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Promise<boolean> {
+  try {
+    const found = (await ctx.discord.listChannels(guild)).find(({ id }) => id === channel);
+    return Boolean(found?.overwrites.some(overwrite => "role" in overwrite && overwrite.role === guild && overwrite.deny.includes("view")));
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    return false;
+  }
+}
+
 async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person): Promise<string> {
   const where = channelMention(channel);
+  const settings = await core.settings(guild);
+  // The help requests channel is the staff's own talk: never made into answers anyone can get.
+  if (channel === settings.staffChannel) return fillTemplate(COPY.cantImportStaff, { channel: where });
+  const hidden = await hiddenFromEveryone(ctx, guild, channel);
   // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
   const messages: FetchedMessage[] = [];
   let all = false;
@@ -146,7 +165,7 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   }
   // Synced from now on, and everyone it trusted here (never a bot: bots' posts don't reach it) is followed too. Saved
   // before the messages are read, so an import that goes on from a timer starts from the same people.
-  const synced = (await core.settings(guild)).syncChannels;
+  const synced = settings.syncChannels;
   if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
   await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
@@ -177,7 +196,7 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   const said = existing.length ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
     : totals.added ? COPY.imported(totals.added, totals.used, where) : totals.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
   return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : "",
-    more ? COPY.importMore : ""].filter(Boolean).join("\n");
+    hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", more ? COPY.importMore : ""].filter(Boolean).join("\n");
 }
 
 const sameTitle = (title: string) => title.trim().toLowerCase();
@@ -282,7 +301,7 @@ export async function syncPosted(event: MessageEvent, ctx: Ctx): Promise<void> {
 /** An edit in a synced channel: its notes follow (or, by a trusted author, it makes some). */
 export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const guild = event.guild;
-  if (!guild || !(await core.settings(guild)).syncChannels.includes(event.channel)) return;
+  if (!guild || !following(await core.settings(guild), event.channel)) return;
   const old = await notesFromMessage(ctx, guild, event.message.id);
   if (!old.length && !(await trusted(ctx, guild, event.channel, event.user.id))) return;
   await syncMessage(ctx, guild, event.channel, event.message.id, splitNotes(messageText(event.message.content, event.message.embeds)), old, event.user);

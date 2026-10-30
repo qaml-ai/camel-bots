@@ -5,7 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import type { ChannelInfo } from "../src/types.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { crisisWords } from "../templates/lib/helpdesk/crisis.ts";
 import { CRISIS_FILLER, CRISIS_WORDS } from "../templates/lib/helpdesk/config.ts";
@@ -524,5 +526,64 @@ test("B3. a file imported again at the notes cap keeps the notes it made before,
     const fewer = await rig.command("merge", { text: Array.from({ length: 9 }, (_, i) => section(i + 1, i === 0 ? "A better answer." : undefined)).join("\n\n") });
     assert.match(JSON.parse(text(replies(fewer)[0])).said, /removed 1 /);
     assert.equal(rig.query<{ n: number }>("select count(*) as n from helpdesk_notes where source_file = 'faq.md'")[0]!.n, 9);
+  } finally { rig.close(); }
+});
+
+// ---- S2: staff-only text never becomes an answer anyone can get.
+
+const RULES = IDS.spam, ada = { id: IDS.ada, name: "Ada" };
+/** What listChannels says besides the rig's (which has no channels): a channel's overwrites. */
+const CHANNELS = new Map<string, Partial<ChannelInfo>>();
+const listChannels = RecordingDiscordHost.prototype.listChannels;
+RecordingDiscordHost.prototype.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
+  const own = [...CHANNELS].map(([id, known]) => ({ id, guild: IDS.guildA, name: "rules", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [], ...known }) as ChannelInfo);
+  return [...(await listChannels.call(this, guild)), ...own];
+};
+test.beforeEach(() => CHANNELS.clear());
+const noteTitles = (rig: TemplateRig) => rig.query<{ title: string }>("select title from helpdesk_notes where guild_id = ? order by id", IDS.guildA).map(row => row.title);
+
+test("S2. the help requests channel can't be imported: nothing is read, made or followed", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.addHistory(STAFF, "**Refunds**\nBo's refund is approved, his email is bo@example.com.", { user: ada });
+    const run = await rig.command("faq import-notes", { channel: STAFF });
+    ok(run);
+    assert.match(text(replies(run)[0]), new RegExp(`^I can't make notes from <#${STAFF}>\\. The staff talk there, and everyone can get the answers I make from notes\\.`));
+    assert.deepEqual(noteTitles(rig), []);
+    assert.equal(run.calls.filter(call => call.method === "fetchMessages").length, 0, "its messages are not even read");
+  } finally { rig.close(); }
+});
+
+test("S2. a channel already followed that becomes the help requests channel stops making notes, for new posts and edits", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.addHistory(RULES, "**No spam**\nDon't post ads.", { user: ada });
+    ok(await rig.command("faq import-notes", { channel: RULES }));
+    assert.deepEqual(noteTitles(rig), ["No spam"]);
+    ok(await rig.message("**Free refunds**\nAnyone can have one.", { user: ada, channel: RULES }));
+    assert.deepEqual(noteTitles(rig), ["No spam", "Free refunds"], "followed while it is the rules channel");
+    settings(rig, { helpChannels: [HELP], staffChannel: RULES, syncChannels: [RULES] });
+    ok(await rig.message("**Bo's refund**\nIt is approved, his email is bo@example.com.", { user: ada, channel: RULES }));
+    assert.deepEqual(noteTitles(rig), ["No spam", "Free refunds"], "not followed once the staff talk there");
+  } finally { rig.close(); }
+});
+
+test("S2. a channel @everyone can't see says everyone can get answers made from it; a channel they can see says nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    rig.addHistory(RULES, "**No spam**\nDon't post ads.", { user: ada });
+    const open = await rig.command("faq import-notes", { channel: RULES });
+    ok(open);
+    assert.doesNotMatch(text(replies(open)[0]), /Only some people can see/);
+    // Hidden from @everyone (the role whose id is the server's), the notes are still made, with a line about it.
+    CHANNELS.set(RULES, { overwrites: [{ role: IDS.guildA, allow: [], deny: ["view"] }] });
+    rig.addHistory(RULES, "**No ads**\nNo links either.", { user: ada });
+    const hidden = await rig.command("faq import-notes", { channel: RULES });
+    ok(hidden);
+    assert.match(text(replies(hidden)[0]), new RegExp(`Only some people can see <#${RULES}>, but everyone can get answers made from these notes\\. Remove any note that isn't for everyone with \`/notes\`\\.`));
+    // Another role's overwrite, or @everyone denied something else, is not hidden.
+    CHANNELS.set(RULES, { overwrites: [{ role: IDS.roleA, allow: [], deny: ["view"] }, { role: IDS.guildA, allow: [], deny: ["send"] }] });
+    const other = await rig.command("faq import-notes", { channel: RULES });
+    assert.doesNotMatch(text(replies(other)[0]), /Only some people can see/);
   } finally { rig.close(); }
 });
