@@ -284,3 +284,43 @@ test("N1: the per-event cap on Discord actions is a wait in welcome: a quick lea
     assert.deepEqual(deleted(await fire(rig, "delete")), [startId]);
   } finally { rig.close(); }
 });
+
+// ---- N2: one name camel can't read doesn't hold the card or throw away the answers for the others ----
+
+const busyBatch = (rig: TemplateRig) => patchState(rig, { lastCard: Date.now() - 5_000 });
+const logLines = (rig: TemplateRig, kind: string) => rig.query<{ line: string; user_id: string }>("select line, user_id from welcome_log where guild_id = ? and kind = ? order by at", A, kind);
+
+test("N2: a card whose names camel answers for all but one goes at once: the answered names are kept, and only the unanswered one is left out (and the log says it wasn't checked)", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { logChannel: LOG });
+    const asked: string[][] = [];
+    rig.decide = (async (request: { items: Array<{ state: string }> }) => {
+      asked.push(request.items.map(item => item.state));
+      return { results: request.items.map(item => item.state === "Unreadable" ? { error: { message: "it failed" } } : { answers: { unfit: { type: "noul", noul: item.state === "Rude Name" ? 0.95 : 0.01 } } }) };
+    }) as typeof rig.decide;
+    busyBatch(rig);
+    const people = [who(41, "Ann"), who(42, "Unreadable"), who(43, "Rude Name"), who(44, "Bob")];
+    for (const person of people) ok(await rig.member("join", { user: person }));
+    const card = sent(await fire(rig, "flush"), WELCOME).map(textOf);
+    assert.equal(card.length, 1, "the card goes now, not in ten minutes");
+    assert.equal(asked.length, 1, "camel was asked once");
+    assert.match(card[0]!, /Hi <@300000000000000241>, <@300000000000000244> and 2 more,/, "Ann and Bob are named, the other two are 2 more");
+    assert.doesNotMatch(card[0]!, /Unreadable|Rude Name|<@300000000000000242>|<@300000000000000243>/);
+    assert.equal(joinRow(rig, people[1]!.id)!.state, "hidden");
+    assert.equal(joinRow(rig, people[2]!.id)!.state, "hidden");
+    assert.equal(stateOf(rig).namesBusySince, 0);
+    assert.deepEqual(logLines(rig, "hidden").map(row => row.line).sort(), [
+      `🙈 I left <@${people[1]!.id}>'s name out of the welcome. I couldn't check it.`,
+      `🙈 I left <@${people[2]!.id}>'s name out of the welcome. It looked rude or like an ad.`,
+    ].sort());
+
+    // Nobody answered (every name's check failed, like camel being out): the card still waits, as before.
+    quiet(rig);
+    busyBatch(rig);
+    rig.decide = (async (request: { items: Array<{ state: string }> }) => ({ results: request.items.map(() => ({ error: { message: "it failed" } })) })) as typeof rig.decide;
+    for (const person of [who(45, "Cat"), who(46, "Dan")]) ok(await rig.member("join", { user: person }));
+    assert.deepEqual(sent(await fire(rig, "flush"), WELCOME), []);
+    assert.ok(stateOf(rig).namesBusySince > 0);
+  } finally { rig.close(); }
+});

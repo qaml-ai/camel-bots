@@ -81,8 +81,10 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
   const base = await cardBase(ctx, guild, settings, server, state);
   const people = wave ? [] : await waitingPeople(ctx, guild, WAVE_LINE);
   const patternOnly = state.namesBusySince > 0 && now - state.namesBusySince >= NAMES_BUSY_MS;
-  const hidden = settings.checkNames ? await hiddenNames(ctx, people.map(join => ({ name: join.name, named: join.named === 1 })), patternOnly) : [];
-  if (hidden === "busy") return holdBatch(ctx, core, guild, state, now, { namesBusySince: state.namesBusySince || now });
+  const checks = settings.checkNames ? await hiddenNames(ctx, people.map(join => ({ name: join.name, named: join.named === 1 })), patternOnly) : null;
+  if (checks === "busy") return holdBatch(ctx, core, guild, state, now, { namesBusySince: state.namesBusySince || now });
+  const hidden = checks?.hidden ?? [];
+  const unchecked = new Set(people.filter((_, index) => checks?.unchecked[index]).map(join => join.user_id));
   // The member number: Discord's estimate can lag or already count the joiners, so a card never shows less than the last
   // number plus the people it counts for the first time (staff's Welcome them by name was counted on their first card).
   const fresh = wave ? n : people.filter(join => join.named !== 1).length;
@@ -117,7 +119,8 @@ export async function flush(ctx: Ctx, core: WelcomeCore, guild: string, read?: S
   await setCardOf(ctx, guild, now, posted.id);
   await saveCard(ctx, guild, posted.id, { channel, kind: faces.length === 1 ? "single" : "group", users: faces.map(face => face.id), count, foot: drawn.foot, layout: JSON.stringify(drawn.message), edited: 0, hiDue: null, hi: [] });
   for (const face of faces.filter(found => found.hidden)) {
-    await logLine(ctx, core, guild, settings, "hidden", face.id, `🙈 I left ${userMention(face.id)}'s name out of the welcome. It looked rude or like an ad.`);
+    const why = unchecked.has(face.id) ? "I couldn't check it." : "It looked rude or like an ad.";
+    await logLine(ctx, core, guild, settings, "hidden", face.id, `🙈 I left ${userMention(face.id)}'s name out of the welcome. ${why}`);
   }
   const shown = faces.filter(face => !face.hidden).map(face => ({ id: face.id, name: face.name }));
   if (shown.length) await core.emit("welcome:welcomed", { guild, channel, people: shown });
