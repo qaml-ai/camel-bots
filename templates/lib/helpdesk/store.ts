@@ -34,15 +34,14 @@ export const MIGRATIONS = [
   "create index if not exists helpdesk_questions_line on helpdesk_questions (status, asked_at)",
   "create table if not exists helpdesk_pings (guild_id text not null, user_id text not null, primary key (guild_id, user_id))",
   // A person's day: the checks run for them on `day`, and `told` (a day) when they were last told they had asked too much.
+  // `reply_at`, `alert_at`: when they last got the safety reply, and when the staff were last alerted about them (CRISIS_EVERY_MS).
   `create table if not exists helpdesk_people (guild_id text not null, user_id text not null, day text not null default '',
-    checks integer not null default 0, told text not null default '', primary key (guild_id, user_id))`,
+    checks integer not null default 0, told text not null default '', reply_at integer not null default 0,
+    alert_at integer not null default 0, primary key (guild_id, user_id))`,
   `create table if not exists helpdesk_days (guild_id text not null, day text not null, checked integer not null default 0,
     asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
     unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
     helpful integer not null default 0, unhelpful integer not null default 0, primary key (guild_id, day))`,
-  // When a person last got the safety reply, and when the staff were last alerted about them (CRISIS_EVERY_MS).
-  "alter table helpdesk_people add column reply_at integer not null default 0",
-  "alter table helpdesk_people add column alert_at integer not null default 0",
 ];
 
 export interface Note {
