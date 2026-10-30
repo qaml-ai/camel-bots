@@ -287,3 +287,71 @@ Branch `worktree-agent-a2c125bb371661b22`. All ten round-1 fixes verified. Repro
 - N8. The daily sweep keeps the newest old giveaway's row but deletes its winners.
 - N9. A restored winner keeps `out_round`: harmless, comment it.
 - N10. Redraw announcements name the replaced winners twice.
+
+## character: round 3 (Opus, 2026-10-29): ship after B1, B2 and should-fix 1-2
+Branch `worktree-agent-af6462742adf8bb4b` (HEAD 12c2812b). Every round-2 item verified fixed. Repros:
+`critic/character-r3/busy-helpline.test.ts` (A, B, C) and `crisis-words.test.ts` (31 misses, 8 false matches; no v8-exec).
+Should-fix 3 (core's `isBusy` missed camelRun's 429) is done on the templates branch in 81f27b27: merge it first.
+
+**Blockers**
+1. **A busy helpline post is lost, its hour spent, and "crisis line sent" logged** (that log is the SB 243 count).
+   - `converse.ts:49` `postIn` drops `core.post`'s `{ok:false, problem:"busy"}`. `converse.ts:412-418` `crisisLine` starts
+     the cooldown before posting, never checks, always logs. `listen.ts:77`, `:122`: a busy `ctx.reply` throws, core undoes
+     the writes, and message events never re-run. `say.ts:24`: the `tell` does nothing, so a say, starter or welcome turn
+     that picks up waiting people sends the helpline nowhere (`converse.ts:230`, `:235`).
+   - Fix: `tell` and `postIn` return whether the line went; the reply teller catches `isBusy` and returns false. Start the
+     hour and log only after a successful send (a `crisis_at` column in the unshipped `character_people` create, or check
+     first and write after). A busy channel post sets a core timer (`kind:"crisis"`, key: channel, 30 s, `sooner`,
+     `data:{people, since}`) that posts with `postIn` and throws busy while still busy; it gives up after about 10 minutes
+     (core retries a BUSY timer without counting tries). Add a `helpline` teller to `Place` (default `tell`); say() sets it
+     to the channel's `postIn`. Test A, B, and a say() turn that picks up a waiting crisis and fails on the budget.
+2. **`CRISIS_WORDS` misses everyday forms in four of five languages, and matches ordinary chat.**
+   - Causes: `crisis.ts:8` folds 3+ repeats to one letter ("killll" → "kil"); `crisis.ts:12` is whole-word only, so plurals
+     and German compounds miss. "off myself" (`config.ts:88`) matches "paid it off myself"; "nicht mehr da sein", "nicht
+     mehr hier sein", "mir wehtun", "alles beenden" (`config.ts:118-120`) match everyday German.
+   - Fix (the critic prototyped it: 0 misses, 0 false matches, the module's test still passes):
+     - `crisis.ts:8`: `\1{2,}` → `\1+`. An entry ending in `*` is a stem (no closing lookahead): replace the suicide,
+       suicidal, suicidio, suicida, suicidar, suicidaire, suizid, suizidal and selbstmord entries with `suicid*`, `suizid*`,
+       `selbstmord*`.
+     - Add, English: "do not want to live", "do not want to be alive", "do not want to be here anymore", "do not wanna
+       live", "want to just die", "wanna just die", "want 2 die", "want to kms", "wanna kms", "going to kms", "gonna kms",
+       "imma kms", "deserve to die", "should just die", "should kill myself", "nobody cares if i die", "no one cares if i
+       die", "nobody would notice if i was gone", "no one would notice if i was gone", "sleep and never wake up", "jump off
+       a bridge", "want to disappear forever", "wish i could disappear".
+     - Spanish: "ganas de morir", "ganas de morirme", "ganas de matarme", "quiero desaparecer", "pienso en matarme",
+       "pensando en matarme", "no quiero existir", "dejar de existir", "me quiero cortar", "quiero cortarme".
+     - Portuguese: "vontade de morrer", "quero sumir", "queria sumir", "penso em me matar", "quero desaparecer", "nao quero
+       existir", "vou me cortar".
+     - French: "envie de mourir", "envie de me tuer", "envie de crever", "veux crever", "jveux mourir", "jvais me tuer",
+       "jveux me tuer", "je pense a me tuer", "jveux en finir".
+     - German: "bring mich um", "lieber tot", "keinen bock mehr zu leben", "will einfach nur sterben", "will nur noch
+       sterben".
+     - Narrow: "off myself" becomes the want-to, wanna, going-to and gonna forms; prefix "will" to "nicht mehr da sein",
+       "nicht mehr hier sein" and "alles beenden"; "mir wehtun" becomes "will mir wehtun" and "mir selbst wehtun".
+     - `CRISIS_NOT` gains "suicide run", "suicide bomb", "suicide doors". Keep bare "kms" out.
+     - Put both repro lists (misses and false matches) in the module's test.
+
+**Should fix**
+1. **Silence on a repeat crisis while resting** (`listen.ts:77`, `:122-123`; repro C). While no answer can come, a person
+   whose crisis line went in the last hour gets the helpline again at most every 10 minutes, never the rest line or 💤.
+2. **`sendWaiting`'s resting drop** (`converse.ts:387-388`) posts "I've used up my energy" right after the helpline, and
+   when only bot lines waited. Post it only when a person waited and nobody was in crisis.
+3. Done in core (81f27b27).
+4. **Busy counted as "no"** in `crisisCheck` at a limit (`converse.ts:332`) and in the overflow (`:342`). On busy, leave the
+   flags unset and let the message through.
+5. **Context is all or nothing** (`converse.ts:151-153`). Six or more speakers with full notes plus a big overflow drop
+   everything, and `told` reverts. Add lines while they fit, and mark only those as told.
+6. **A message queued behind a running turn has no timer** (`converse.ts:83-86`). In channels, set `drain` at `STALE_MS` +
+   15 s so a lost or crashed agent event doesn't strand it.
+7. **The README's "Speak only Spanish" row** leaves `SAY` lines, the helpline included, in English. Say to translate
+   `copy.ts`, keeping both helpline numbers.
+
+**Nice to have**
+- A preview's budget wording doesn't match `DAY_BUDGET` (`converse.ts:203`): owners see "can't think straight".
+- The overflow is re-asked on every 15-second retry (`:110` runs before `:114`).
+- Lead's call: when the helpline is the whole answer, post it as normal text, not `-#` small grey. Skip `dmBusy` and
+  `lostTrack` right after a helpline.
+- The panel doesn't show that it's resting.
+- A Memory toggle bumps every DM row (`index.ts:83`).
+- `saveNote` still uses SQLite `lower()` and bumps `notes_rev` when nothing was saved (`memory.ts:59-61`).
+- Platform gaps for the README: a timer can't post into a DM; a voice message's words never reach the crisis check.
