@@ -73,8 +73,10 @@ staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `h
 and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers (`next_question`)
 are never used twice, so an old card can't act on a newer question. kv: `helpdesk:sync:<guild>:<channel>` only (who is
 trusted in a synced channel). Timers: `forget` (a conversation idle 30 minutes), `late` (a turn that never ended),
-`recheck` (an answer the after-check was too busy to judge), `drain` (the waiting line), `card` (a help request Discord was
-too busy for), `import` (a long import going on), `weekly` (Mondays 10:00 in the server's time zone). Add a column with a
+`recheck` (an answer the after-check was too busy to judge), `show` (an answer's last edit or delete Discord was too busy
+for), `safety` (a safety reply Discord was too busy for), `drain` (the waiting line), `card` (a help request or
+"couldn't answer" card Discord was too busy for: `<question>-<kind>`), `import` (a long import going on), `weekly`
+(Mondays 10:00 in the server's time zone). Add a column with a
 new migration at the end of `MIGRATIONS`.
 
 ## For other modules
