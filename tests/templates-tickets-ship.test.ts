@@ -292,6 +292,29 @@ test("a close asked on the bus while Discord is busy leaves the ticket open, and
   } finally { rig.close(); }
 });
 
+// ---- CLAIM_LOCKS: a busy claim leaves no lock behind --------------------------------------------------------------
+
+test("CLAIM_LOCKS on: a claim whose announcement is busy is undone whole (no lock), and the next press claims and locks", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await bot({ "config.ts": ["export const CLAIM_LOCKS = false;", "export const CLAIM_LOCKS = true;"] }), pool);
+  try {
+    const { panelId } = await panel(rig);
+    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5, staffRoles: [IDS.roleA] });
+    rig.roles.set(IDS.cy, new Set([IDS.roleA]));
+    const channel = madeIn(await openSupport(rig, panelId));
+    const cy = { id: IDS.cy, name: "Cy" };
+    rig.refusals.set("send", BUSY);
+    const busy = await rig.click("tickets:claim:1", { channel, user: cy });
+    assert.equal(busy.outcome.ok, false, "busy throws");
+    assert.equal(ticket(rig).claimed_by, "", "the claim is undone");
+    assert.equal(busy.calls.filter(call => call.method === "setPermissions").length, 0, "and nothing was locked");
+    rig.refusals.delete("send");
+    const claimed = await rig.click("tickets:claim:1", { channel, user: cy });
+    ok(claimed);
+    assert.equal(ticket(rig).claimed_by, IDS.cy);
+    assert.ok(claimed.calls.filter(call => call.method === "setPermissions").length > 0, "now it is locked");
+  } finally { rig.close(); }
+});
+
 // ---- SF3: a rename Discord won't do doesn't stop a Move ----------------------------------------------------------
 
 test("SF3. Move when Discord rate-limits the rename: the old name stays, the ticket is moved and told so, and the next Move may rename", { skip, timeout: 60_000 }, async () => {

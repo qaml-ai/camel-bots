@@ -199,12 +199,12 @@ async function lockClaim(ctx: Ctx, core: TicketsCore, t: Ticket, claimer: string
   if (claimer) await ctx.discord.setPermissions(t.channel_id, { user: claimer }, { allow: ["view", "send", "history"] }).catch(() => undefined);
 }
 
-/** Someone has the ticket now: in its thread, both cards say so, and the member is told. */
+/** Someone has the ticket now: in its thread, both cards say so, and the member is told. A channel is locked last: a busy Discord before that undoes the claim, and a lock would stay. */
 async function haveIt(ctx: Ctx, core: TicketsCore, t: Ticket, user: string): Promise<void> {
   if (t.kind === "thread") await letIn(ctx, t, user);
-  await lockClaim(ctx, core, t, user);
   await refreshCards(ctx, core, t);
   await sendIn(ctx, core, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: named(t, user) }));
+  await lockClaim(ctx, core, t, user);
 }
 
 /** Claim, from either card: a conditional write, so two claims can't both win; the loser may take it over. */
