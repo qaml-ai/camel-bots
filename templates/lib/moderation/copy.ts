@@ -137,10 +137,10 @@ export const CARD = {
   whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. It acts from ${line}%.`,
   whyScam: (site: string, brand?: string) => (brand ? `Found ${site}, which looks like ${brand} but isn't.` : `Found ${site} with a free-gift line.`),
   /** Why a built-in check caught it, from what it found: a word, a count, a site. */
-  whyCode: (id: string, rule: string, found: string) => (({
-    words: `It has the word '${found}'.`, mentions: found.startsWith("@") ? `It uses ${found}.` : `It mentions ${found} people.`,
+  whyCode: (id: string, rule: string, found: string) => (found ? (({
+    words: `It has the word '${found}'.`, mentions: `It mentions ${found} people.`,
     flood: `They sent ${found} messages in 8 seconds.`, repeats: `They sent the same message ${found} times in 60 seconds.`, caps: `${found} of its letters are capitals.`,
-  }) as Record<string, string>)[id] ?? (found ? `Found ${found}.` : `${rule} caught it.`),
+  }) as Record<string, string>)[id] ?? `Found ${found}.` : `${rule} caught it.`),
   footer: (n: number, user: string) => `Case ${n} · User ID ${user} · Only staff can press these`,
   unsureDone: (response: string) => `Nothing yet. The message is still up. Remove it ${response}, as the rule says.`,
   safety: (mention: string) => `${mention} may be thinking about hurting themselves. The message is still up, and they weren't told or punished. Someone they trust could reach out in a DM. If they may be in danger right now, their local emergency number is the fastest help.`,

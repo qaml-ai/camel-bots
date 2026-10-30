@@ -127,4 +127,15 @@ test("S12: @everyone or @here alone is no hit; they count toward the mention lim
     assert.match(notes(run)[0] ?? "", /It mentions too many people\./);
   } finally { rig.close(); }
 });
+test("S7 (W6): a flood the batch catches says 'No flooding caught it.' on its card, never 'They sent  messages'", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (let i = 1; i <= 8; i++) await message(rig, `spam spam ${i}`, { at: Date.now() - 3_000, channel: A });
+    const run = all(await fireTimers(rig, "ai:batch"));
+    const whys = [...cards(run), ...edits(run)].map(card => field(card, "Why"));
+    assert.ok(whys.length > 0);
+    assert.deepEqual([...new Set(whys)], ["No flooding caught it."]);
+  } finally { rig.close(); }
+});
 // END
