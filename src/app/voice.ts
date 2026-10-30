@@ -191,7 +191,7 @@ const ENDED_NOTE: Record<string, string> = {
   empty: "nobody else was here for a minute",
   idle: "nobody spoke for 30 minutes",
   max_duration: "the call reached 4 hours, the longest camel stays",
-  budget: "it used today's AI budget; it can join again tomorrow (midnight UTC)",
+  budget: "it used today's free AI budget, and its owner has no credits left; it can join again at midnight UTC, or as soon as they buy credits",
   credentials: "Discord stopped taking its voice connection",
   error: "its voice connection failed",
 };
@@ -629,7 +629,7 @@ export class VoiceCalls {
         status === 404 ? "Saying and playing in voice aren't available yet, or the call just ended"
           : status === 409 ? "The bot's voice call just ended: ctx.voice.join again"
           : status === 503 ? "The bot's voice call is moving between camel's servers; try again in a moment"
-          : status === 402 ? "This bot has used today's AI budget; it can speak again tomorrow (midnight UTC)"
+          : status === 402 ? creditRefused(error) ? "This bot has used today's free AI budget, and its owner has no credits left. It can speak again at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"
           // Its own words: the queue is full, the file too big, the format or URL not one it plays.
           : status === 400 || status === 413 || status === 415 || status === 422 || status === 429 ? message || `camelRun answered ${status}${code ? ` (${code})` : ""}`
           : "camel couldn't reach the bot's voice call; try again");
@@ -898,7 +898,7 @@ export class VoiceCalls {
         console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
         return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
           : status === 429 && code === "VOICE_SESSION_LIMIT" ? "camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes"
-          : status === 402 ? creditRefused(error) ? "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)" : "The AI service has reached its limit; try again later"
+          : status === 402 ? creditRefused(error) ? "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"
           : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
           : "camel couldn't start the voice call; try again");
       }

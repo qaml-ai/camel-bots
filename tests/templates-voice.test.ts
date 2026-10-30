@@ -22,7 +22,7 @@ const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = 
 const GAMING = "200000000000000022";
 const MINUTE = 60_000;
 /** camel's words when the day's AI budget is used (src/app/voice.ts, src/app/agents.ts). */
-const JOIN_BUDGET = "This bot has used today's AI budget; listening comes back tomorrow (midnight UTC)";
+const JOIN_BUDGET = "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
 const SEND_BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, run.outcome.error);
