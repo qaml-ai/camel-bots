@@ -85,7 +85,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | helpdesk | a13ce09170ecfc61e, fixes on a new branch | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 running** (Sonnet, from the WIP) | Critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
 | giveaways | a0786a4499c3d9ad9 (was a30df6377e926a470, ab24e5b74d4c8e0df, a2c125bb371661b22) | ~77 KB | 23 + 13 + 16 | **Shipped: merged** (adc305c9). A draw stops at 100 picks a run (about 415 calls) and goes on in a timer | In PR 1 |
-| voice | a22e29546e19740a4 (was a9fec3989ae1c0976) | ~69 KB | 22 + 22 | r2 fixed (e739bfe6): the helpline always goes, only people in the call control it, no identifying notes. **Ship review running** (Opus) | Merge on ship |
+| voice | a22e29546e19740a4 (was a9fec3989ae1c0976) | ~69 KB | 22 + 22 | Ship review: ship after B1-B3 (typed and busy crisis lines, notes keep what a teen deleted), S1-S2; no new round. **Last fixes running** (Sonnet) | Re-run P2, P3, P5; merge |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
 | welcome | a76e09a9d16b4d312, fixes on a new branch | 99.5 KB | 18 | Critic r1: 3 blockers (role pings on, an unchecked name when busy, a lost join when busy) and 10 should-fixes. **Fix r1 running** (Sonnet) | Focused critic r2 on the busy paths |
