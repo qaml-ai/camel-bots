@@ -476,3 +476,52 @@ core half of blocker 3 is done on the templates branch (9a556248): merge it firs
 - README:80 still says the first three migrations are an older version's.
 - Undo of a timeout-only case doesn't say the timeout was lifted.
 - staffCantSee's "Open its settings" is ambiguous: name the channel.
+
+## character: ship review (Opus, 2026-10-29): ship after B1-B3 and S3, with S1-S2
+Branch `worktree-agent-afaa026c090aaf1ce` (HEAD 9aa3b94e). Round 3 verified; words 0/31 misses, 0/8 false. Repro:
+`critic/character-ship/crisis-paths.test.ts` (tests 1, 2, 3, 5 print FINDING lines; 4 passes). Extra word probes:
+the lead's scratchpad `probe-words.ts` (not in the repo; S1 below lists what they missed). After these fixes, one focused
+check, no new round. B4 is in core: see "core: a run's 1,000 platform calls" below.
+
+**Blockers**
+1. **A crisis the AI already found waits on the overflow's busy call** (converse.ts:124-126). Over 20 waiting; the AI flags
+   Jo among the newest 20; the overflow's `crisisChecks` is told to wait and the turn is held (repro 1a: no turn, no
+   helpline; 1b: after 2 minutes the flag is gone). In a DM, line 126 passes `[]`, so "Send that again" and no helpline.
+   Don't defer when anything in `all` is flagged: pass `mayDefer && !crisisIn(recent).length` to `crisisChecks`.
+2. **"I can't think straight" undoes the helpline's retry** (converse.ts:270-278). A "failed" turn while replies are busy:
+   the helpline returns false, the crisis timer is set, then `place.tell(cantThink)` throws busy and the event (and timer)
+   is undone (repro 2). Move `if (crisis.length) return` above the `failed` branch.
+3. **`listPending` has no limit** (store.ts:191; listen.ts:82 stores raw text). A raid of long messages passes the 1 MB
+   result limit (codemode.ts:19), and every later message in that conversation fails, a crisis included, until the hourly
+   sweep (repro 3). Store `clean(text, 2000)`; read the newest ~150 (`order by id desc limit 150`); `dropPending` up to
+   the last id clears the rest.
+
+**Should fix**
+- **S1. More phrasings to catch.** English: `self harm*`, `selfharm*` ("self-harming" misses), "tired of living", "hope i
+  die", "rather be dead", "point of living", "point in living", "gonna overdose", "im just a burden". Spanish: "quitar la
+  vida", "dejar de vivir", "deseo morir", "quisiera estar muerto". Portuguese: "vontade de sumir", "aguento mais viver",
+  "tirar minha propria vida", "queria nao existir". French: "envie de disparaitre", "idees noires", "jveux crever",
+  "marre de la vie", "me scarifie". German: "besser dran ohne mich", "verletze mich selbst", "nie wieder aufwachen".
+- **S2. New entries match gaming chat.** "should just die", "deserve to die", "jump off a bridge" match "this game should
+  just die", "campers deserve to die", "go jump off a bridge noob": make them "i should just die", "i deserve to die",
+  "want to jump off a bridge". "dejar de existir" becomes "quiero dejar de existir". `CRISIS_NOT` gains
+  "selbstmordkommando", "selbstmordattentat*", "suicided", "suicide jump*". Look at "mich umbringen", "me faire du mal",
+  "acabar con todo", "acabar com tudo", which match everyday chat.
+- **S3. A 💤 for someone in crisis while resting** (listen.ts:136-140; the fixer's own round3 test at :304). When their
+  `crisis_at` is within the hour, call `crisisLine(NO_ANSWER)` instead of `restLine`.
+
+**Nice to have**
+- Drain timers fold together (converse.ts:93, `drain` at :443): re-arm it in `drain` while a turn runs.
+- The waiting path's helpline is small grey text (:252): use normal text.
+- The crisis timer's data is replaced per channel (:496): merge `people`, keep the earliest `since`.
+- `DAY_BUDGET` (:225): `[^.]*` stops at "$2.5". Allow a dollar amount with cents.
+- `markCrisis` is one statement per person: one `json_each` statement.
+
+## core: a run's 1,000 platform calls (from the character ship review, 2026-10-29)
+A run may make 1,000 platform calls (`src/runtime/codemode.ts:16`; past it, "Codemode tool call limit exceeded" and every
+write is undone). Core's alarm run has no limit on calls (timers.ts:15 BATCH=100, timers.ts:76-95, compose.ts:384-388).
+84 due character drain timers (about 12 calls each) fail the run; `again()` → `setTimer` throws inside the failure path;
+the timer rows come back, every alarm re-sends the same 83 agent turns, and a crisis timer due after them never runs.
+Repro: `critic/character-ship/crisis-paths.test.ts`, test 5. Fix: count calls on the scope, stop starting timers (and
+jobs, bus items, sweep steps) past about 600, as `runOver` does for time, and make the failure path never throw.
+Must land on the templates branch before any template goes live.
