@@ -1,7 +1,12 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { Referrals, type ReferralClaim, type ReferralsOptions, type ReferralReward } from "../src/app/referrals.ts";
+import { invitePreview } from "../src/app/invite-preview.ts";
+import { serveWeb } from "../src/app/static.ts";
+import { REFERRAL_COPY as copy } from "../src/shared/referral-copy.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { microOfCredits } from "../src/app/credit-skus.ts";
@@ -16,6 +21,7 @@ after(() => camelRun.close());
 const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1 });
 const DAY = 86_400_000;
 const START = new Date("2026-10-10T12:00:00Z");
+const webDir = fileURLToPath(new URL("../web", import.meta.url));
 let sequence = 0;
 const balance = (user: string) => camelRun.endUser(user).balance / microOfCredits(1);
 const grants = (user: string) => camelRun.endUser(user).ledger.filter(entry => entry.kind === "grant");
@@ -53,6 +59,55 @@ test("codes are idempotent, case insensitive and require a live referrer at clai
   assert.equal(await f.service.lookup(f.code), null);
   await f.claim(nobody);
   assert.equal(await row(nobody), undefined);
+});
+
+test("a live rewarding invite unfurls with its name, credits and own address, including lowercase paths", async () => {
+  const f = await fixture();
+  await db.query("update users set name='Ada' where id=$1", [f.referrer]);
+  const index = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
+  const serve = serveWeb(webDir, { preview: invitePreview({ referrals: f.service, publicUrl: "https://bots.example" }) });
+  for (const code of [f.code, f.code.toLowerCase()]) {
+    const page = await serve(new Request(`https://bots.example/r/${code}`));
+    assert.equal(page?.status, 200);
+    const html = await page!.text();
+    assert.ok(html.includes('<meta property="og:title" content="Ada invited you to camelBot" />'));
+    assert.ok(html.includes(`<meta property="og:description" content="${copy.preview}" />`));
+    assert.ok(html.includes(`<meta property="og:url" content="https://bots.example/r/${f.code}" />`));
+    assert.ok(html.includes(`    <meta name="twitter:card" content="summary_large_image" />\n    <meta name="twitter:title" content="Ada invited you to camelBot" />\n    <meta name="twitter:description" content="${copy.preview}" />`));
+    assert.deepEqual(html.match(/<meta property="og:image[^>]*>/g), index.match(/<meta property="og:image[^>]*>/g));
+    assert.deepEqual(html.match(/<meta name="description"[^>]*>/g), index.match(/<meta name="description"[^>]*>/g));
+    assert.ok(html.includes("<title>Camel</title>"));
+  }
+});
+
+test("unknown, disabled and no longer live invites serve the generic HTML unchanged", async () => {
+  const f = await fixture();
+  const index = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
+  const generic = async (code: string) => {
+    const serve = serveWeb(webDir, { preview: invitePreview({ referrals: f.service, publicUrl: "https://bots.example" }) });
+    const page = await serve(new Request(`https://bots.example/r/${code}`));
+    assert.equal(page?.status, 200);
+    assert.equal(await page!.text(), index);
+  };
+  await generic("unknown");
+  await db.query("update referral_codes set disabled_at=now() where user_id=$1", [f.referrer]);
+  await generic(f.code);
+  await db.query("update referral_codes set disabled_at=null where user_id=$1", [f.referrer]);
+  await db.query("delete from bot_versions where bot in (select bot from app_bots where owner=$1)", [f.referrer]);
+  await generic(f.code);
+});
+
+test("invites with no reward serve the generic HTML unchanged, off and outside the team", async () => {
+  const index = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
+  for (const mode of ["off", "team"] as const) {
+    const f = await fixture({ mode });
+    assert.ok(await f.service.lookup(f.code));
+    assert.equal(f.service.covered(f.referrer), false);
+    const serve = serveWeb(webDir, { preview: invitePreview({ referrals: f.service, publicUrl: "https://bots.example" }) });
+    const page = await serve(new Request(`https://bots.example/r/${f.code}`));
+    assert.equal(page?.status, 200);
+    assert.equal(await page!.text(), index);
+  }
 });
 
 test("self, unknown, disabled and normalised-email claims are refused", async () => {

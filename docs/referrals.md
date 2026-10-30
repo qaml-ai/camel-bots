@@ -26,6 +26,10 @@ Only someone with a published bot gets a link (`/r/<code>`, from `/referrals` on
 are eight random characters, case insensitive, one per person; a disabled code (`referral_codes.disabled_at`) stops
 working.
 
+A pasted `/r/<code>` link unfurls with the inviter's name and the 500 credits only while the code would pay (the same
+rule as the page, `src/app/invite-preview.ts`); otherwise it gets the generic preview, as it does past 30 lookups a
+minute from one client.
+
 A friend signs in through `/auth/discord?referral=<code>` (the `/r/<code>` page's button); the code rides the sign-in
 (`oauth_states.referral_code`) and the account it makes gets `signup_ref = 'referral'`. The claim is made as the
 sign-in is saved (`Auth.save`) and is refused (an ops event `referral_refused` with the reason) when:
