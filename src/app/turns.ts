@@ -11,7 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
-import { creditStopped, dayRefused, refusedAtStart } from "./credits.ts";
+import { dayRefused, refusedAtStart } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
@@ -101,7 +101,7 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
   // camelRun's end-user credit (src/app/credits.ts): the day's budget, the bot's or the owner's camel-builder's, ran out.
   const refused = refusedAtStart(result);
-  if (creditStopped(result)) {
+  if (dayRefused(result)) {
     return text ? { phase: "done", text, stopped: "budget", stoppedBy: "day", costUsd } : failed("budget", used, "day");
   }
   if (stopped === "spend_limit" || code === "spend_limit") {

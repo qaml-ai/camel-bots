@@ -461,7 +461,8 @@ test("a turn camelRun refused as it came to start it, for its budget, is a budge
   ]) {
     assert.equal(refusedAtStart(words), "budget", words);
     const end = turnEnd(record(words), 0.2, 1);
-    assert.deepEqual([end.phase, end.error], ["error", { code: "budget", message: used, limit: "day" }]);
+    // The agent's own spend limit stops it as a budget, but it isn't the day's.
+    assert.deepEqual([end.phase, end.error], ["error", { code: "budget", message: used, ...(words.startsWith("This end user") ? { limit: "day" } : {}) }]);
   }
   assert.equal(refusedAtStart("This tenant has reached its monthly spend limit of $1000.00 ($1000.00 spent this UTC month); ask the runtime operator to raise it"), "service");
   assert.equal(turnEnd(record("This tenant has reached its monthly spend limit of $1.00 ($1.00 spent this UTC month)"), 0.2, 1).error?.code, "service");

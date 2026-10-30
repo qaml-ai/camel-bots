@@ -54,8 +54,18 @@ export const creditRefused = (error: unknown) => endUserCredit(error) !== undefi
 /** Whether a run ended for its end user's credit, as read by the SDK. */
 export const creditStopped = (result: unknown) => endUserCredit(result) !== undefined;
 
-/** Whether a run was refused or stopped for the day's budget in particular (not a turn's or an agent's own limit): by code, or by camelRun's words at the queue. */
-export const dayRefused = (error: unknown) => creditStopped(error) || (typeof error === "string" && /^This end user\b/.test(error));
+/**
+ * Whether a run was refused or stopped for the day's budget in particular (not a turn's, an agent's or the tenant's own
+ * limit): by camelRun's code or limit, else (a limit not named) by its words at the queue.
+ */
+export function dayRefused(error: unknown): boolean {
+  if (creditStopped(error)) return true;
+  if (typeof error === "string") return /^This end user\b/.test(error);
+  if (!error || typeof error !== "object") return false;
+  const stop = error as { code?: unknown; limit?: unknown; error?: unknown };
+  if (stop.code === "end_user_credit" || stop.limit === "end_user") return true;
+  return stop.limit === undefined && dayRefused(stop.error);
+}
 
 /**
  * Why camelRun refused a queued run as it came to start it. Newer camelRun writes code/limit/reason in outcome.result,
