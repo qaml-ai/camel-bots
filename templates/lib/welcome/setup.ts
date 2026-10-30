@@ -12,6 +12,7 @@ import { box, button, cardBase, defaults, isDiscordFile, pictureUrl, row, single
 import { checkPicks, staffSounding } from "./roles.ts";
 import { probeJoins, welcomeWhen } from "./join.ts";
 import { postStart, refreshStart } from "./start.ts";
+import { couldntPost } from "./later.ts";
 
 type Staff = { id: string; name: string; avatar?: string };
 
@@ -167,7 +168,7 @@ async function sendTest(ctx: Ctx, core: WelcomeCore, guild: string, staff: Staff
   const posted = await core.post({ guild, channel, purpose: "welcome" }, singleCard(await cardBase(ctx, guild, settings, server), face, count, { test: true }).message);
   if (!posted.ok) {
     if (posted.problem !== "busy") await setState(ctx, guild, { postProblem: posted.text });
-    return `I couldn't send it. ${posted.text}`;
+    return couldntPost("I couldn't send it.", posted);
   }
   await setState(ctx, guild, { postProblem: null });
   await core.timers.set({ guild, kind: "delete", key: posted.id, when: 60_000, data: { channel } });

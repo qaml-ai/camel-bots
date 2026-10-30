@@ -11,7 +11,7 @@ import { box, button, defaults, row, text } from "./cards.ts";
 import { checkPicks, colorAbove, staffSounding } from "./roles.ts";
 import { postedMenu, refreshPosted, ruleLine } from "./picker.ts";
 import { refreshStart } from "./start.ts";
-import { takeDown } from "./later.ts";
+import { couldntPost, takeDown } from "./later.ts";
 
 /** "How many", as the mode select offers it: value → [mode, the number for "upto", label, short label]. */
 const MODES: Record<string, [MenuMode, number, string, string]> = {
@@ -198,7 +198,7 @@ async function postMenu(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, 
     return "Updated.";
   }
   const sent = await core.post({ guild, channel: here, purpose: "role-menu" }, postedMenu(menu));
-  if (!sent.ok) return `I couldn't post it here. ${sent.text}`;
+  if (!sent.ok) return couldntPost("I couldn't post it here.", sent);
   await saveMenu(ctx, guild, menu.id, { ...menu, channel: here, message: sent.id, stale: false });
   if (!menu.message || !menu.channel) return "Posted.";
   await takeDown(ctx, core, guild, menu.message, menu.channel);

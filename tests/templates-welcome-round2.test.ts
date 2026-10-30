@@ -9,7 +9,7 @@ import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE } from "../src/app/ai.ts";
 import type { GuildMember } from "../src/types.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -187,5 +187,45 @@ test("S1: the raid-end line says how many people get roles, counting the jobs qu
     ok(await rig.command("raider raid", { on: false }));
     assert.deepEqual(roleJobs(rig), []);
     assert.deepEqual(raidEndLines(rig), []);
+  } finally { rig.close(); }
+});
+
+// ---- S2: staff are never shown Discord's raw wait ----
+
+const SLOW = "slow down: a bot can make 30 moderation actions per 60 s";
+const BACKLOG = "rate limited by Discord for 2000 ms (try it again later)";
+const reply = (run: Run) => textOf(lastMessage(run));
+
+test("S2: when Discord says wait, Send a test, Start here and Post here tell the owner to try in a minute, not Discord's words", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    const setup = await rig.command("welcome setup");
+    const panel = lastReplyId(setup)!.id;
+    const menuList = await rig.command("welcome menu");
+    const menu = await rig.click("welcome:mn:new", { messageId: lastReplyId(menuList)!.id, values: ["pings"] });
+    ok(menu);
+    const menuId = String(components(lastMessage(menu)).find(found => String(found.customId).endsWith(":roles"))!.customId).split(":")[2]!;
+    const WAIT = /I couldn't (send|post) it( here)?\. Discord asked me to wait\. Try again in a minute\./;
+
+    for (const said of [SLOW, BACKLOG]) {
+      rig.refuse.set(WELCOME, said);
+      const tested = reply(await rig.click("welcome:su:test", { messageId: panel }));
+      assert.match(tested, /I couldn't send it\. Discord asked me to wait\. Try again in a minute\./);
+      assert.doesNotMatch(tested, /rate limited|slow down|moderation actions|2000 ms/);
+      rig.refuse.delete(WELCOME);
+
+      rig.refuse.set(IDS.general, said);
+      const started = reply(await rig.click("welcome:su:start", { messageId: panel }));
+      assert.match(started, /I couldn't post it here\. Discord asked me to wait\. Try again in a minute\./);
+      assert.doesNotMatch(started, /rate limited|slow down|moderation actions|2000 ms/);
+      const posted = reply(await rig.click(`welcome:mb:${menuId}:post`, { messageId: lastReplyId(menuList)!.id }));
+      assert.match(posted, WAIT);
+      assert.doesNotMatch(posted, /rate limited|slow down|moderation actions|2000 ms/);
+      rig.refuse.delete(IDS.general);
+    }
+
+    // A refusal (not a wait) still says what Discord said and what to fix.
+    rig.refuse.set(WELCOME, "the bot's Discord app lacks the Send Messages permission here (Missing Permissions)");
+    assert.match(reply(await rig.click("welcome:su:test", { messageId: panel })), /I couldn't send it\. The bot can't post in <#200000000000000041>/);
   } finally { rig.close(); }
 });

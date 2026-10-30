@@ -7,7 +7,7 @@ import { channelMention, errorText, fitMessage, isBusy } from "../core/index.ts"
 import type { WelcomeCore } from "./settings.ts";
 import { getState, setState } from "./store.ts";
 import { cardBase, startCard } from "./cards.ts";
-import { orLater, takeDown } from "./later.ts";
+import { couldntPost, orLater, takeDown } from "./later.ts";
 
 async function drawStart(ctx: Ctx, core: WelcomeCore, guild: string) {
   const card = startCard(await cardBase(ctx, guild, await core.settings(guild), await ctx.discord.getServer(guild)));
@@ -17,7 +17,7 @@ async function drawStart(ctx: Ctx, core: WelcomeCore, guild: string) {
 /** Post the card in `channel` (the old one deleted): what to tell the staff member. */
 export async function postStart(ctx: Ctx, core: WelcomeCore, guild: string, channel: string): Promise<string> {
   const posted = await core.post({ guild, channel, purpose: "start-here" }, await drawStart(ctx, core, guild));
-  if (!posted.ok) return `I couldn't post it here. ${posted.text}`;
+  if (!posted.ok) return couldntPost("I couldn't post it here.", posted);
   const old = (await getState(ctx, guild)).start;
   await setState(ctx, guild, { start: { channel, message: posted.id, ok: true } });
   if (!old) return "Posted.";

@@ -156,6 +156,8 @@ export const COPY = {
   allSet: "You're all set. 🎉 Press Pick your roles any time to change them.",
   noMenus: "There are no role menus here yet.",
   staffOnly: "Only the staff can do that.",
+  /** What staff read when a post of the bot's waits for Discord (never Discord's own "rate limited…"). */
+  askedToWait: "Discord asked me to wait. Try again in a minute.",
   inServer: "This works in a server.",
 } as const;
 

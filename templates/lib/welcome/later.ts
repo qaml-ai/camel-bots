@@ -3,8 +3,8 @@
 // be given with no card, or a leaver would still be welcomed. So write first, then act; once Discord has changed,
 // nothing after it may throw a wait; and an edit or delete that waits is a timer, whose handler runs the same code.
 import type { Ctx, Json } from "camel-bots";
-import { errorText, isBusy } from "../core/index.ts";
-import { RETRY_MS } from "./config.ts";
+import { errorText, isBusy, type PostResult } from "../core/index.ts";
+import { COPY, RETRY_MS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 
 /**
@@ -21,6 +21,11 @@ export async function orLater(core: WelcomeCore, guild: string, kind: string, ke
     await core.timers.set({ guild, kind, key, when: RETRY_MS, ...(data === undefined ? {} : { data }) });
     return false;
   }
+}
+
+/** What staff read when a post didn't go: `what` ("I couldn't post it here."), then why. Discord's wait is never shown raw. */
+export function couldntPost(what: string, posted: Extract<PostResult, { ok: false }>): string {
+  return `${what} ${posted.problem === "busy" ? COPY.askedToWait : posted.text}`;
 }
 
 /** `act`, with what Discord refuses logged and let go (a message that is gone, a channel it can't edit in). A wait is thrown on. */
