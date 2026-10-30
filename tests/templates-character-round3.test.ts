@@ -339,7 +339,7 @@ test("lead's call: the helpline after the character's own answer is small grey t
   } finally { rig.close(); }
 });
 
-test("should-fix 2: resting, what waited is dropped: the rest line only for a person who waited and nobody in crisis, never for a bot line alone, and not after the helpline", { skip, timeout: 90_000 }, async () => {
+test("should-fix 2: resting, what waited is dropped: the rest line for a person who waited and got no helpline, never for a bot line alone, and not for the one the helpline went to", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
@@ -358,13 +358,21 @@ test("should-fix 2: resting, what waited is dropped: the rest line only for a pe
     resting(rig);
     budgetOut(rig);
     assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [REST_LINE()]);
-    // A person in crisis waited too: the helpline is the whole answer.
+    // A person in crisis waited too: the helpline is the whole answer to them, and the others who waited still get the rest line.
     rig.exec("delete from kv where key = 'character:rest'");
     rig.exec("update character_convos set limits_told = '{}'");
     await rig.message("mochi, hello once more", { user: jo, channel: TRY, mentionsBot: true });
     await rig.message("mochi, i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, what is for lunch?", { user: sam, channel: TRY, mentionsBot: true });
     // The helpline they got when their message arrived (README, "A message that waits") is cleared: this case is about the turn's own paths.
+    rig.exec("update character_people set crisis_at = null");
+    resting(rig);
+    assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [HELPLINE, REST_LINE()]);
+    // Only the person in crisis waited: the helpline alone.
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.exec("update character_convos set limits_told = '{}'");
+    await rig.message("mochi, hello last time", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi, i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
     rig.exec("update character_people set crisis_at = null");
     resting(rig);
     assert.deepEqual(posts(await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi" }), TRY), [HELPLINE]);

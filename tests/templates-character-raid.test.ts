@@ -319,10 +319,10 @@ test("S3, a batch waited and the bot rests when the turn ends: someone helped 5 
   } finally { rig.close(); }
 });
 
-test("S3, a batch waited and the bot rests when the turn ends: the helpline when it was due again, and no rest line, also with others in the batch", { skip, timeout: 90_000 }, async () => {
+test("S3, a batch waited and the bot rests when the turn ends: the helpline when it was due again and no rest line for Alex; the others in the batch still get the rest line (final review)", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
-    assert.deepEqual(posts(await restingWithAlexWaiting(rig, 20 * MINUTE, true), TRY), [HELPLINE]);
+    assert.deepEqual(posts(await restingWithAlexWaiting(rig, 20 * MINUTE, true), TRY), [HELPLINE, REST_LINE()]);
   } finally { rig.close(); }
 });
 

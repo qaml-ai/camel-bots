@@ -254,7 +254,8 @@ test("blocker 1, sendWaiting's drop: what waited while the bot went to rest is d
     // The first turn ends with the day's budget used up: the rest starts, and the two that waited are not sent.
     const ended = await rig.agent({ phase: "error", error: { code: "budget", message: BUDGET } });
     assert.equal(ended.agentSends.length, 0);
-    assert.deepEqual(posts(ended, TRY), [CRISIS_PLAIN]);
+    // Jo gets the helpline; Sam, who waited too and is no crisis, still gets the rest line.
+    assert.deepEqual(posts(ended, TRY), [CRISIS_PLAIN, REST_LINE()]);
     assert.deepEqual(rig.query("select * from character_pending"), []);
 
     // A rest already marked when a turn ends well: the same.

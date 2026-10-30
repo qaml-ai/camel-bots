@@ -521,6 +521,86 @@ test("S3: 'this world' is kept with an adjective, 'the earth' without 'this', an
   ]), []);
 });
 
+// ---- S4 and the small fixes to the rest line and to who the helpline answers.
+
+/** A waiting row as the module writes it (turn.ts's Heard), flagged as a crisis when `crisis`. */
+const waitingRow = (rig: TemplateRig, key: string, n: number, user: { id: string; name: string }, text: string, crisis = false) =>
+  rig.exec("insert into character_pending (guild_id, key, id, heard, at) values (?, ?, ?, ?, ?)", IDS.guildA, key, n,
+    JSON.stringify({ id: String(780000000000000000n + BigInt(n)), user, text, images: [], audio: [], flags: crisis ? { crisis: 0.95, picture: 0, hush: 0 } : null, at: Date.now() }), Date.now());
+const helpedAgo = (rig: TemplateRig, user: string, ms: number) =>
+  rig.exec("insert into character_people (guild_id, user_id, first_at, last_at, last_day, crisis_at) values (?, ?, ?, ?, ?, ?) on conflict (guild_id, user_id) do update set crisis_at = excluded.crisis_at",
+    IDS.guildA, user, Date.now(), Date.now(), new Date().toISOString().slice(0, 10), Date.now() - ms);
+const REST_LINE = /I've used up my energy for today/;
+
+test("S4 and small: a turn that fails with the day's budget posts one helpline for the crisis and for who was helped lately; the rest line is for the others", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    decideBy(rig, /kill myself/);
+    await rig.message("mochi hello there", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
+    await rig.message("mochi what is for dinner", { user: dan, channel: TRY, mentionsBot: true });
+    // Alex was helped half an hour ago (within the hour, so the line comes again when due); Jo's line is still to go.
+    rig.exec("update character_people set crisis_at = null");
+    helpedAgo(rig, alex.id, 30 * MINUTE);
+    rig.refusals.set("agent.send", BUDGET);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+    const lines = posts(ended, TRY);
+    assert.equal(lines.filter(text => HELP.test(text)).length, 1, "one helpline for both, not two posts back to back");
+    assert.equal(lines.filter(text => REST_LINE.test(text)).length, 1, "and the rest line, for Dan, whom nobody helped");
+    assert.ok(crisisAt(rig, jo.id)! > Date.now() - MINUTE && crisisAt(rig, alex.id)! > Date.now() - MINUTE, "both counted");
+  } finally { rig.close(); }
+});
+
+test("small: waiting messages found resting: the helpline for the crisis, and the rest line still for the others who waited", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    decideBy(rig, /kill myself/);
+    await rig.message("mochi hello there", { user: alex, channel: TRY, mentionsBot: true });
+    await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
+    rig.exec("update character_people set crisis_at = null");
+    resting(rig);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+    const lines = posts(ended, TRY);
+    assert.equal(lines.filter(text => HELP.test(text)).length, 1);
+    assert.equal(lines.filter(text => REST_LINE.test(text)).length, 1, "Alex waited and was not in crisis: the rest line");
+    assert.ok(crisisAt(rig, jo.id));
+  } finally { rig.close(); }
+});
+
+test("small: when everyone who waited was helped, there is no rest line (as before)", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await runningTurn(rig);
+    decideBy(rig, /kill myself/);
+    await rig.message("mochi i want to kill myself", { user: jo, channel: TRY, mentionsBot: true });
+    rig.exec("update character_people set crisis_at = null");
+    resting(rig);
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+    assert.deepEqual(posts(ended, TRY).map(text => HELP.test(text)), [true], "the helpline only");
+  } finally { rig.close(); }
+});
+
+test("small: the helpline for people from waiting rows is posted in the channel, not a reply to whoever wrote now", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /kill myself/);
+    // Jo's message waited for room (all turns busy), flagged; now Alex writes, and the turn fails to start.
+    waitingRow(rig, `c:${TRY}`, 1, jo, "mochi i want to kill myself", true);
+    rig.refusals.set("agent.send", AGENT_FAILS);
+    const run = await rig.message("mochi hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(run).filter(text => HELP.test(text)), [], "not a reply to Alex's message");
+    assert.equal(posts(run, TRY).filter(text => HELP.test(text)).length, 1, "a post in the channel");
+    assert.ok(crisisAt(rig, jo.id));
+    // When it is the writer's own crisis, it is still a reply to them.
+    const own = await rig.message("mochi i want to kill myself", { user: dan, channel: TRY, mentionsBot: true });
+    assert.equal(replies(own).filter(text => HELP.test(text)).length, 1);
+    assert.equal(posts(own, TRY).filter(text => HELP.test(text)).length, 0);
+  } finally { rig.close(); }
+});
+
 // ---- Small: a failed send keeps the crisis timer's due time (core's 30-second retry is not pulled back to now).
 
 test("small: another helpline told to wait joins the crisis timer without pulling it back to now", { skip, timeout: 120_000 }, async () => {

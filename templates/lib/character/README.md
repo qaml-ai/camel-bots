@@ -75,8 +75,10 @@ just a 💤.
 When a send fails with the day's budget ("today's AI budget" in camel's words, or a preview's "camel-builder's own daily
 limit … is used up") it rests until the next midnight UTC, and tries again quietly every hour: its line ("I've used up
 my energy for today…") goes once per conversation a day, then 💤 for the person who talked to it. The settings page says
-when it is resting. What waited when it went to rest is dropped: the rest line follows only for a person who waited and
-nobody in crisis. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
+when it is resting. What waited when it went to rest is dropped: the rest line follows for a person who waited and was
+not given the helpline (one helpline post covers everyone it is due to, and when the person who just wrote was helped,
+the rest line for the others is a post in the channel). A helpline for people whose messages waited is a post in the
+channel too, not a reply to whoever wrote last. A turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
 `ctx.decide` never rests it by itself: it answers without the picture and hush checks, or stays out of a name or
 follow-up it couldn't judge. When camel says to wait instead (`isBusy`: a rate limit, a backlog), a turn that asks
 the checks waits for them in `character_pending` and the 15-second `drain` timer asks again, for 2 minutes (then it goes
