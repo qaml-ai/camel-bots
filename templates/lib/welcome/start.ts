@@ -2,11 +2,10 @@
 // Discord's members intent, and keeps itself up to date with one edit whenever the guide, notes, rules, menus or its
 // text change. Posting it again deletes the old one. An edit that fails marks it "post it again" in setup.
 import type { Ctx } from "camel-bots";
-import { channelMention, errorText } from "../core/index.ts";
+import { channelMention, errorText, isBusy } from "../core/index.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getState, setState } from "./store.ts";
 import { cardBase, startCard } from "./cards.ts";
-import { BUSY } from "./roles.ts";
 
 async function drawStart(ctx: Ctx, core: WelcomeCore, guild: string) {
   return startCard(await cardBase(ctx, guild, await core.settings(guild), await ctx.discord.getServer(guild)));
@@ -32,6 +31,6 @@ export async function refreshStart(ctx: Ctx, core: WelcomeCore, guild: string): 
   } catch (error) {
     core.log(`the Start here card couldn't be edited: ${errorText(error)}`);
     // Discord saying wait isn't the card being gone: the next change edits it again.
-    if (!BUSY.test(errorText(error))) await setState(ctx, guild, { start: { ...start, ok: false } });
+    if (!isBusy(error)) await setState(ctx, guild, { start: { ...start, ok: false } });
   }
 }

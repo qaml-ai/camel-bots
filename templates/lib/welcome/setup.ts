@@ -53,7 +53,7 @@ const rulesCount = (n: number) => plural(n, "rule");
 function checklist(core: WelcomeCore, base: CardBase, server: ServerInfo, state: State, roles: readonly GuildRole[]): string[] {
   const { settings } = base;
   const channel = welcomeChannel(settings, server);
-  const verifies = core.module("verification") !== null;
+  const verifies = core.has("verification");
   const given = settings.autoRoles;
   const agreeRole = verifies ? null : settings.agreeRole;
   return [

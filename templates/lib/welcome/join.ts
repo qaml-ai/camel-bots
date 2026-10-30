@@ -3,12 +3,12 @@
 // WELCOME_DM), a join log line. A leave: off their card if they stayed under QUICK_LEAVE_MS, else a goodbye (when on);
 // the steady count goes down by one. Also the role delay's timer, the end of a raid, and the DM job.
 import type { Ctx, MemberEvent } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, formatNumber, timestamp, userMention, type Job } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, formatNumber, isBusy, timestamp, userMention, type Job } from "../core/index.ts";
 import { QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
 import { getJoin, getState, markLeft, saveJoin, setRoles, takeHeldRoles, writeState, type Person } from "./store.ts";
 import { takeOffCard, welcome, welcomeChannel } from "./batch.ts";
-import { BUSY, giveRoles } from "./roles.ts";
+import { giveRoles } from "./roles.ts";
 import { howLong, joinedLine, logLine } from "./log.ts";
 import { shownName } from "./names.ts";
 
@@ -32,7 +32,7 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
   const state = await getState(ctx, guild);
   // A join proves joins arrive: setup needn't ask Discord.
   if (state.joins !== "yes") await writeState(ctx, guild, state, { joins: "yes" });
-  const when = welcomeWhen(settings.when, core.module("verification") !== null);
+  const when = welcomeWhen(settings.when, core.has("verification"));
   await saveJoin(ctx, guild, person, now, back || when !== "join" ? "quiet" : "new");
   await joinRoles(ctx, core, guild, settings, person.id, state.batchDue !== null);
   if (back) {
@@ -109,12 +109,12 @@ async function welcomeDm(ctx: Ctx, core: WelcomeCore, guild: string, settings: W
   if ((await core.queue.pending(guild, "dm")) > 0 || (await sendDm(ctx, job)) === "busy") await core.queue.add(guild, "dm", [job], "dm");
 }
 
-/** A DM: closed DMs are only logged (nothing waits on it). */
+/** A DM: closed DMs are only logged (nothing waits on it). Discord limiting how fast a bot opens DMs is a wait too. */
 async function sendDm(ctx: Ctx, job: DmJob): Promise<"done" | "busy"> {
   try {
     await ctx.discord.dm(job.user, job.text);
   } catch (error) {
-    if (BUSY.test(errorText(error))) return "busy";
+    if (isBusy(error) || /limiting how fast/i.test(errorText(error))) return "busy";
     console.log(`[welcome] the welcome DM to ${job.user} wasn't sent: ${errorText(error)}`);
   }
   return "done";

@@ -3,12 +3,12 @@
 // your roles, and the roles command: every menu they may use, a step each). A press is one fetchMember, the role
 // change (two for a swap) and one edit; nothing is queued, so the picker always shows what they really have.
 import type { Button, CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { errorText, escapeMarkdown, fillTemplate, fitText, formatNumber, roleMention } from "../core/index.ts";
+import { errorText, escapeMarkdown, fillTemplate, fitText, formatNumber, isBusy, roleMention } from "../core/index.ts";
 import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.ts";
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
 import { answer, box, button, row, say, text } from "./cards.ts";
-import { BUSY, changeRole, type Outcome } from "./roles.ts";
+import { changeRole, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
 
 /** "🔴 **Red**". */
@@ -140,6 +140,6 @@ export async function refreshPosted(ctx: Ctx, core: WelcomeCore, guild: string, 
     if (menu.stale) await saveMenu(ctx, guild, id, { ...menu, stale: false });
   } catch (error) {
     core.log(`a posted role menu couldn't be edited: ${errorText(error)}`);
-    if (!BUSY.test(errorText(error))) await saveMenu(ctx, guild, id, { ...menu, stale: true });
+    if (!isBusy(error)) await saveMenu(ctx, guild, id, { ...menu, stale: true });
   }
 }

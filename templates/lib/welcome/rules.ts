@@ -18,7 +18,7 @@ const numbered = (rules: readonly string[]) => rules.map((rule, index) => `${ind
 
 /** Whether I agree does anything here: gives a role, welcomes, or stands in for joins that don't arrive. */
 async function agreeing(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings): Promise<boolean> {
-  if (core.module("verification")) return false;
+  if (core.has("verification")) return false;
   return !!settings.agreeRole || welcomeWhen(settings.when, false) === "rules" || (await getState(ctx, guild)).joins === "no";
 }
 
@@ -33,7 +33,7 @@ export async function showRules(event: InteractionEvent, ctx: Ctx, core: Welcome
   const settings = await core.settings(guild);
   const server = await ctx.discord.getServer(guild);
   const agree = await agreeing(ctx, core, guild, settings);
-  const foot = core.module("verification") ? COPY.agreeVerify : !agree ? ""
+  const foot = core.has("verification") ? COPY.agreeVerify : !agree ? ""
     : settings.agreeRole ? fillTemplate(COPY.agreeGives, { role: roleMention(settings.agreeRole) }) : COPY.agreeRead;
   await ctx.reply(box([
     text(`## ${fillTemplate(COPY.rulesTitle, { server: escapeMarkdown(server.name) })}\n${numbered(rules)}`),
@@ -49,7 +49,7 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
   const role = settings.agreeRole;
   // With verification in the bot its check is the agreement. Without a role, once a day at most; with one, having it
   // is having agreed.
-  const verifies = core.module("verification") !== null;
+  const verifies = core.has("verification");
   if (verifies || (role ? member?.roles.includes(role) : (await core.cooldown(guild, event.user.id, "agree", DAY)) > 0)) {
     await answer(event, ctx, say(verifies ? COPY.agreeVerify : COPY.agreedAgain));
     return;
@@ -93,7 +93,7 @@ const WHEN_LABELS: Record<When, string> = {
 export async function rulesPanel(ctx: Ctx, core: WelcomeCore, guild: string, notice = ""): Promise<LayoutMessage> {
   const { rules } = await getState(ctx, guild);
   const settings = await core.settings(guild);
-  const verifies = core.module("verification") !== null;
+  const verifies = core.has("verification");
   const agreeing = verifies ? "Members agree to these when they verify. Verification gives the roles."
     : settings.agreeRole ? `**Agreeing gives** ${roleMention(settings.agreeRole)}\n-# Anyone can press I agree, spam accounts too. To keep them out, add verification to this bot.`
     : "**Agreeing gives** nothing. People are just thanked.";

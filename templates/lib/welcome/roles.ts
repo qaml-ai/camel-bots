@@ -3,7 +3,7 @@
 // role above their own, a bot's, a staff role, a level reward, verification's role, the agreeing role, or one with
 // staff powers. Role menus (picker.ts) and I agree (rules.ts) use changeRole too.
 import type { Ctx, GuildRole } from "camel-bots";
-import { errorText, escapeMarkdown, roleMention, userMention, type Job } from "../core/index.ts";
+import { classifyRefusal, errorText, escapeMarkdown, isBusy, roleMention, userMention, type Job } from "../core/index.ts";
 import { POWERS, STAFF_WORDS } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings } from "./settings.ts";
 import { setState } from "./store.ts";
@@ -14,8 +14,6 @@ export type Outcome = "done" | "busy" | "gone" | "refused";
 /** A role to give someone, as a queued job's data. */
 type RoleJob = { user: string; role: string };
 const HOUR = 3_600_000;
-/** Discord or camel saying wait: a cap, a rate limit, or a backlog. */
-export const BUSY = /slow down|rate.?limit|limiting how fast|try it again later/i;
 
 export async function changeRole(ctx: Ctx, guild: string, user: string, role: string, add: boolean, reason: string): Promise<Outcome> {
   try {
@@ -24,7 +22,8 @@ export async function changeRole(ctx: Ctx, guild: string, user: string, role: st
     return "done";
   } catch (error) {
     const said = errorText(error);
-    if (BUSY.test(said)) return "busy";
+    // Discord or camel saying wait: a rate limit, a cap, a backlog, a 5xx, or the event's own cap on Discord actions.
+    if (isBusy(error) || classifyRefusal(said) === "busy") return "busy";
     if (/isn't a member/i.test(said)) return "done";
     if (/role isn't in this server/i.test(said)) return "gone";
     console.warn(`[welcome] couldn't ${add ? "give" : "take"} role ${role}: ${said}`);

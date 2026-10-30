@@ -68,7 +68,7 @@ export default defineModule({
   // Unused here: the DM's settings without WELCOME_DM, the ping's without ROLE_PINGS, and the agreeing role while
   // verification is in the bot (its check is the agreement).
   hidden: (_guild, _ctx, core) => [
-    ...(WELCOME_DM ? [] : (["dm", "dmMessage"] as const)), ...(ROLE_PINGS ? [] : (["pingRole"] as const)), ...(core.module("verification") ? (["agreeRole"] as const) : []),
+    ...(WELCOME_DM ? [] : (["dm", "dmMessage"] as const)), ...(ROLE_PINGS ? [] : (["pingRole"] as const)), ...(core.has("verification") ? (["agreeRole"] as const) : []),
   ],
 
   async member(event, ctx, core) {

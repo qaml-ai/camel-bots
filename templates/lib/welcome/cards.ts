@@ -32,9 +32,7 @@ export async function answer(event: InteractionEvent | CommandEvent, ctx: Ctx, m
     await ctx.reply({ ...message, ephemeral: true });
     return;
   }
-  // An edit keeps the message as it is (private or not): it can't say so again.
-  const { ephemeral: _, ...edit } = message;
-  await ctx.discord.edit(on.id, edit);
+  await ctx.discord.edit(on.id, message);
 }
 
 /** A picker's starting picks: none at all when there are none (Discord refuses an empty list). */

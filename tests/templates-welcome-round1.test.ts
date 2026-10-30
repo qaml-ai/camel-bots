@@ -124,3 +124,29 @@ test("B1: Ping a role is off (ROLE_PINGS = false): no mentionRoles, no setting, 
     assert.match(JSON.stringify(sent(await rigOn.member("join", { user: cy }), WELCOME)[0]), new RegExp(`<@&${IDS.roleA}>, come say hi!`));
   } finally { rigOn.close(); }
 });
+
+// ---- After merging the templates branch: core's isBusy and classifyRefusal ----
+
+test("every kind of wait queues a role change: a 5xx, a timeout, a failed fetch, an event's action cap; a refusal doesn't", { skip, timeout: 60_000 }, async () => {
+  const rig = await open();
+  try {
+    setWelcome(rig, { autoRoles: [IDS.roleA] });
+    const queued = () => rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'welcome' and kind = 'role'")[0]!.n;
+    let person = 0;
+    const joinWith = async (said: string) => {
+      rig.exec("delete from core_queue");
+      rig.refuseRoles.set(IDS.roleA, said);
+      quiet(rig);
+      const run = await rig.member("join", { user: who(++person, `Person ${person}`) });
+      ok(run);
+      assert.equal(called(run, "addRole").length, 1, "the role is tried once");
+      assert.equal(sent(run, WELCOME).length, 1, "and the card still goes");
+      return queued();
+    };
+    for (const said of ["Discord API request failed: 503", "The request timed out", "fetch failed", "an event may make 200 Discord actions per event", SLOW]) {
+      assert.equal(await joinWith(said), 1, `"${said}" is a wait: the role is queued`);
+    }
+    assert.equal(await joinWith("Missing Permissions (50013)"), 0, "a refusal is not a wait: nothing is queued");
+    assert.equal(stateOf(rig).roleProblem, IDS.roleA);
+  } finally { rig.close(); }
+});
