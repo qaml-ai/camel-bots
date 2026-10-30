@@ -88,7 +88,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | voice | a9fec3989ae1c0976, fixes on a new branch | 54.6 KB | 22 | Check r2: r1 fixes verified; new S1-S8 (a crisis can get no helpline, anyone can make it leave, notes rule). **Fix r2 running** (Sonnet) | Opus ship review (safety, permissions), then merge |
 | games (trivia, counting, dice) | a04c72e7464297089 | 116 KB + 85 KB bank, 20, 9 | 19 | Built. Critic r1 was stopped | Critic r1 (check the bank's facts) |
 | economy | aa2d01b5aa009c387 | 103 KB | 20 | Built | Critic r1 |
-| welcome | a76e09a9d16b4d312 | 102 KB | 18 | Built. Uses `logs.joinLog`. **Critic r1 running** (Opus) | Fix r1; drop prototype migrations |
+| welcome | a76e09a9d16b4d312, fixes on a new branch | 99.5 KB | 18 | Critic r1: 3 blockers (role pings on, an unchecked name when busy, a lost join when busy) and 10 should-fixes. **Fix r1 running** (Sonnet) | Focused critic r2 on the busy paths |
 | roblox | aecaf3db39d30d6cc | 135 KB | 11 | Built (in-game events cut). Critic r1 was stopped | Critic r1 |
 | applications | a70ece05eaed9dc95 | 145 KB | 43 | Built, but over the 135 KB ceiling. Size pass **not started** | Cut the spec's list to about 125 KB, ROLE_PINGS off, then critic r1 |
 | verification | aff6caac73cfbb016 | ? | ? | **First build in progress (WIP)**. Roblox moved to the roblox module | Finish the build |
