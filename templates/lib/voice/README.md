@@ -11,14 +11,18 @@ It shapes who the character is, gives its agent tools, and does the text side. T
 
 - **Joining.** `autoJoin` brings it into the first call someone starts (`AUTO_JOIN` in `config.ts`). camel always
   posts that it's listening. On the call's first speech it posts one small how-to line (at most every 6 hours a
-  server). `voice join` brings it in at any time and it says hello aloud (`GREET_ON_JOIN`).
+  server). `voice join` brings it in at any time and it says hello aloud (`GREET_ON_JOIN`). Joining and leaving over
+  and over would spend the shared AI budget, so a person joins once in 30 seconds and a server is greeted once in 5
+  minutes (`JOIN_COOLDOWN_MS`, `GREET_EVERY_MS` in `config.ts`).
 - **Talking.** Alone with one person it talks freely. In a group it answers only when named (`CHARACTER.names`, its wake
   words) or already talking with someone. Short spoken answers; lists, links and recipes go in the chat.
 - **Leaving.** "Mochi, you can go" (its `leave_call` tool), `voice leave`, or by itself after 15 minutes of nobody
   talking to it (the **Leaves a quiet call after** setting): a `quiet` timer from when it joined or the call's first
   speech, so a silent call doesn't hold the server's voice slot either. camel also leaves an empty or silent call,
   after 4 hours, or when the day's AI budget is used, and says why in the call's chat. A speech that arrives after it
-  left (camel isn't in that channel) is ignored.
+  left (camel isn't in that channel) is ignored. A leave camel refuses as busy is not announced: a speech tries again,
+  and the timer is run again by core. From a text chat, only someone in the call can send it away or change its game
+  (`leave_call`, `keep_score`); anyone may read the scores.
 - **What's said** comes to `speech.ts` as text. It keeps who spoke (no words), starts each call's record, posts what
   the tools left waiting, leaves a quiet call, keeps call notes when they're on, and posts a crisis line (`safety.ts`).
   A speech in a call going on costs four queries in all (core's two, the person, the call) and no Discord or voice call.
@@ -38,7 +42,17 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   `CRISIS_WORDS`, gets the line in place of the rest or busy line. Speech not said to it is not checked.
 - **Call notes** (`notes.ts`), off by default: what people say is kept as text for 7 days, every call starts with a
   line saying so, and 10 minutes after a call its summary is written once and posted in **Where call notes go**.
-  People who spoke can read it with `voice notes`. Turning notes off deletes every line.
+  People who spoke can read it with `voice notes`. Turning notes off deletes every line, and `forget-me` and
+  `ignore-me` delete the lines of whoever uses them. Notes are by call record (`started` in `voice_calls`, set when
+  the record starts): camel keeps a call's start through a move, but a move starts a new record, so a channel's notes
+  never hold what was said in another.
+- **Forgetting** (`forget.ts`). Call memory is camelRun's agent conversations, one for the call and one for each text
+  chat that has talked to it. Each reset is a platform call and a run may make 1,000, so `voice forget` resets 200
+  chats a run (`CHATS_PER_RUN`) and a `forget` timer does the rest, 30 seconds apart. Chats nobody has used for 30
+  days have nothing left to reset, and are dropped (`voice_chats.at`).
+- **Mentions.** Nothing here turns on role pings (`mentionRoles`). If another module's bot does, the call chat posts
+  and the notes card show mentions as written (a zero-width space after the @), but the character's streamed text
+  replies come from the agent as it wrote them, so keep `mentionRoles` to modules that ping on purpose.
 
 ## Cost, in plain words
 
@@ -64,8 +78,9 @@ Alone in a bot they are `join` and so on (`/mochi join` on camel's shared app); 
 `voice join`. Every line of copy names them as they are in this bot (below).
 
 - `join [channel]`: join the caller's voice channel, or the one picked. `leave`: leave (only someone in the call).
-- `ignore-me`: stop hearing me in calls here, or undo it. `ignore member` (Moderate Members): the same for someone else.
-- `forget-me`: forget the notes saved about me. `forget what` (Manage Server): call memory, saved notes, or everything.
+- `ignore-me`: stop hearing me in calls here (and delete what I said that was kept for call notes), or undo it. `ignore member` (Moderate Members): the same for someone else.
+- `forget-me`: forget the notes saved about me, and delete what I said that was kept for call notes. `forget what`
+  (Manage Server): call memory, saved notes, or everything.
 - `notes`: the last call's notes, for people who spoke in it.
 
 ## Settings (/settings, the Voice page)
@@ -78,7 +93,7 @@ people are tuned out.
 
 `voice_people` (who spoke lately, who is tuned out), `voice_calls` (the server's call, and posts waiting for its
 chat), `voice_notes` (saved notes, `memory.ts`), `voice_game` (a game's scores, `scores.ts`), `voice_lines` and
-`voice_summaries` (call notes, `notes.ts`), `voice_chats` (text chats to reset). Add a column with a new migration at
+`voice_summaries` (call notes, `notes.ts`, by `started`), `voice_chats` (text chats to reset, and when each was last used). Add a column with a new migration at
 the end of `MIGRATIONS`.
 
 ## Where to change what

@@ -282,6 +282,11 @@ test("S2, keep_score from a text chat: an outsider can't start, score or end the
     const ended = await textTool(rig, "keep_score", { action: "end" }, ada);
     assert.equal(result(ended).posted, true);
     assert.equal(sends(ended, IDS.general).length, 1);
+    // Who spoke in the call is told to people in it, not to a text chat's other readers.
+    const spokeLately = async (user: { id: string; name: string }) => (result(await textTool(rig, "server_info", {}, user)) as { spokeLately: string[] }).spokeLately;
+    assert.deepEqual(await spokeLately(cy), []);
+    assert.deepEqual(await spokeLately(ada), ["Ada"]);
+    assert.deepEqual((result(await callTool(rig, "server_info")) as { spokeLately: string[] }).spokeLately, ["Ada"]);
     // No call: nothing to keep a game for.
     rig.calls.delete(IDS.guildA);
     assert.deepEqual(result(await textTool(rig, "keep_score", { action: "start", game: "x", players: [] }, ada)), { error: "You're not in a voice call in this server." });

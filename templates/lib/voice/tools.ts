@@ -26,9 +26,10 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 export const TOOLS = {
   server_info: tool("This server: its name, how many are online, who spoke in this call lately, the time there, and what staff say you should know (rules, events, jokes).",
     { type: "object", properties: {} },
-    async (_args, guild, ctx, _call, core) => {
+    async (_args, guild, ctx, call, core) => {
       const server = await ctx.discord.getServer(guild);
-      const spoke = (await recentSpeakers(ctx, guild, Date.now() - IN_CALL_MS)).map(person => person.name);
+      // Who is in the call is for the people in it: a text chat can be read by anyone.
+      const spoke = (await whyNotInCall(ctx, guild, call)) === null ? (await recentSpeakers(ctx, guild, Date.now() - IN_CALL_MS)).map(person => person.name) : [];
       const character = core.module("character");
       const know = character ? await character.serverNotes(guild) : (await core.settings(guild)).serverNotes;
       const zone = await core.timezone(guild);
