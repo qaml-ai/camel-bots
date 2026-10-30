@@ -74,6 +74,27 @@ async function joinRoleRefused(ctx: Ctx, core: WelcomeCore, guild: string, setti
 export type Use = "menu" | "join" | "agree";
 
 /**
+ * Why a role may not be given from a menu, on joining or for agreeing (null: no reason): a staff role, a level reward,
+ * verification's role, the agreeing role. Settings and the registry only, with no Discord call, so a menu checks it at
+ * every press as well as when a role is put in.
+ */
+export async function gates(core: WelcomeCore, guild: string, use: Use): Promise<(id: string) => string | null> {
+  const staffRoles = await core.staffRoles(guild);
+  const rewards = (await core.module("leveling")?.rewardRoles(guild)) ?? [];
+  const verification = core.module("verification");
+  const verified = verification ? await verification.verifiedRole(guild) : null;
+  const agreeRole = use !== "agree" && !verification ? (await core.settings(guild)).agreeRole : null;
+  return id => {
+    const name = roleMention(id);
+    return staffRoles.includes(id) ? `${name} is one of this server's staff roles, so I left it out.`
+      : rewards.includes(id) ? `${name} is a level reward. Members earn it by chatting, so I left it out.`
+      : verified === id ? `${name} is the role verification gives. Giving it here would let people skip verifying, so I left it out.`
+      : agreeRole === id ? `${name} is the role for agreeing to the rules. Giving it here would let people skip them, so I left it out.`
+      : null;
+  };
+}
+
+/**
  * What staff picked, checked: the roles kept, and a line for each left out. Roles the bot just made (a preset's) skip
  * the order check, since they have no permissions. One listRoles and the registry's reads.
  */
@@ -82,24 +103,14 @@ export async function checkPicks(ctx: Ctx, core: WelcomeCore, guild: string, sta
   const owner = (await ctx.discord.getServer(guild)).owner === staff;
   const held = owner ? [] : (await core.member(guild, staff))?.roles ?? [];
   const top = Math.max(0, ...roles.filter(role => held.includes(role.id)).map(role => role.position));
-  const staffRoles = await core.staffRoles(guild);
-  const rewards = (await core.module("leveling")?.rewardRoles(guild)) ?? [];
-  const verification = core.module("verification");
-  const verified = verification ? await verification.verifiedRole(guild) : null;
-  const agreeRole = use !== "agree" && !verification ? (await core.settings(guild)).agreeRole : null;
+  const barred = await gates(core, guild, use);
   const kept: string[] = [], said: string[] = [];
   for (const id of picked) {
     const role = roles.find(found => found.id === id);
     if (!role || id === guild) continue;
-    const name = roleMention(id);
-    const why = role.managed ? `${name} belongs to Discord or a bot. Nobody can give it, so I left it out.`
+    const why = role.managed ? `${roleMention(id)} belongs to Discord or a bot. Nobody can give it, so I left it out.`
       : !owner && !made.has(id) && role.position >= top ? "You can only pick roles below your own highest role."
-      : staffRoles.includes(id) ? `${name} is one of this server's staff roles, so I left it out.`
-      : rewards.includes(id) ? `${name} is a level reward. Members earn it by chatting, so I left it out.`
-      : verified === id ? `${name} is the role verification gives. Giving it here would let people skip verifying, so I left it out.`
-      : agreeRole === id ? `${name} is the role for agreeing to the rules. Giving it here would let people skip them, so I left it out.`
-      : role.permissions.some(permission => POWERS.includes(permission)) ? `${name} can moderate or change the server, so I left it out.`
-      : null;
+      : barred(id) ?? (role.permissions.some(permission => POWERS.includes(permission)) ? `${roleMention(id)} can moderate or change the server, so I left it out.` : null);
     if (why === null) kept.push(id);
     else if (!said.includes(why)) said.push(why);
   }

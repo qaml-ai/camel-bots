@@ -8,7 +8,7 @@ import { CLICKS_A_MINUTE, CLICK_GAP_MS, COPY, MAX_ROLE_BUTTONS } from "./config.
 import type { WelcomeCore } from "./settings.ts";
 import { getMenu, getState, listMenus, pressAllowed, saveMenu, type Menu, type MenuRole } from "./store.ts";
 import { answer, box, button, row, say, text } from "./cards.ts";
-import { changeRole, type Outcome } from "./roles.ts";
+import { changeRole, gates, type Outcome } from "./roles.ts";
 import { refreshStart } from "./start.ts";
 import { orLater } from "./later.ts";
 
@@ -105,6 +105,12 @@ async function applyPress(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu
     return { line: fillTemplate(COPY.tookOff, { role: roleText(role) }), held: held.filter(id => id !== role.id) };
   }
   if (menu.mode === "upto" && mine.length >= menu.max) return unchanged(fillTemplate(COPY.overLimit, { n: formatNumber(menu.max) }));
+  // A role put in the menu may have become one it must not give since (the agreeing role, a staff role, a reward).
+  const why = (await gates(core, guild, "menu"))(role.id);
+  if (why) {
+    await takeOut(ctx, core, guild, menu, role, `${why} It had been in the menu "${fitText(menu.title, 60)}".`);
+    return unchanged(COPY.notInMenu);
+  }
   // The new role first: in a swap, the old one goes only once it is given.
   const given = await changeRole(ctx, guild, user, role.id, true, "Welcome: picked in a role menu");
   if (given !== "done") return unchanged(await notDone(ctx, core, guild, menu, role, given, true));
@@ -118,14 +124,19 @@ async function applyPress(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu
   return { line: fillTemplate(COPY.swapped, { old: roleText(mine[0]!), role: roleText(role) }), held: after };
 }
 
+/** A role that can't stay in a menu (deleted, or one a menu must not give now): out of it, its posted message and the Start here card brought up to date, and the staff told. */
+async function takeOut(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, role: MenuRole, problem: string): Promise<void> {
+  await saveMenu(ctx, guild, menu.id, { ...menu, roles: menu.roles.filter(found => found.id !== role.id) });
+  await refreshPosted(ctx, core, guild, menu.id);
+  if (menu.roles.length === 1) await refreshStart(ctx, core, guild);
+  await core.problem(guild, "role-menu", problem);
+}
+
 /** A role change that didn't happen, said to the member; staff see it in /settings, and a deleted role leaves the menu. */
 async function notDone(ctx: Ctx, core: WelcomeCore, guild: string, menu: Menu, role: MenuRole, outcome: Outcome, giving: boolean): Promise<string> {
   if (outcome === "busy") return COPY.busy;
   if (outcome === "gone") {
-    await saveMenu(ctx, guild, menu.id, { ...menu, roles: menu.roles.filter(found => found.id !== role.id) });
-    await refreshPosted(ctx, core, guild, menu.id);
-    if (menu.roles.length === 1) await refreshStart(ctx, core, guild);
-    await core.problem(guild, "role-menu", `@${escapeMarkdown(role.name)} was deleted, so I took it out of the menu "${fitText(menu.title, 60)}".`);
+    await takeOut(ctx, core, guild, menu, role, `@${escapeMarkdown(role.name)} was deleted, so I took it out of the menu "${fitText(menu.title, 60)}".`);
     return COPY.roleGone;
   }
   await core.problem(guild, "role-menu", `I couldn't ${giving ? "give" : "take off"} ${roleMention(role.id)} from a role menu. Make sure I have Manage Roles, and move my role above it in Server Settings > Roles.`);

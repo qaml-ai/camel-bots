@@ -734,3 +734,56 @@ test("S6: with 400 servers overdue the sweep takes a bounded number of them, wel
     assert.equal(rig.query("select * from welcome_joins where user_id = '300000000000000299'").length, 0, "old rows go");
   } finally { rig.close(); }
 });
+
+// ---- S7: menu roles are checked at every press ----
+
+test("S7: a role in a menu that has since become the agreeing role, a staff role or a level reward is taken out at the next press, not given", { skip, timeout: 60_000 }, async () => {
+  const rig = await open(["welcome", "leveling"]);
+  try {
+    const menu = await newMenu(rig, "empty");
+    const row = () => JSON.parse(rig.query<{ data: string }>("select data from welcome_menus where menu_id = ?", Number(menu.id))[0]!.data);
+    const roles = [IDS.roleA, IDS.roleB, IDS.roleC];
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...row(), roles: roles.map((id, at) => ({ id, name: `Pick ${at}` })) }), Number(menu.id));
+    const posted = await post(rig, menu);
+    // Presses are slowed to one in 2 s; the test lets each through.
+    const press = (role: string, user = cy) => {
+      rig.exec("delete from welcome_clicks");
+      return rig.click(`welcome:r:${menu.id}:${role}`, { messageId: posted.id, user });
+    };
+    const ids = () => row().roles.map((found: { id: string }) => found.id);
+
+    // As it was put in, a role is given.
+    assert.match(textOf(lastMessage(await press(IDS.roleA, bo))), /Added/);
+    assert.equal(roleHeld(rig, bo.id, IDS.roleA), true);
+
+    // Now it is the role for agreeing to the rules: the next press gives nothing, takes it out, and the staff are told.
+    setWelcome(rig, { agreeRole: IDS.roleA });
+    const refused = await press(IDS.roleA);
+    assert.match(textOf(lastMessage(refused)), /That role isn't in this menu any more\./);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleA), false);
+    assert.deepEqual(ids(), [IDS.roleB, IDS.roleC]);
+    const edit = called(refused, "edit").find(found => found.args[1] === posted.id);
+    assert.ok(edit && !JSON.stringify(edit.args[2]).includes(`welcome:r:${menu.id}:${IDS.roleA}`), "the posted menu loses its button");
+    const problems = () => rig.query<{ detail: string }>("select detail from core_problems where module = 'welcome' and purpose = 'role-menu'")[0]?.detail ?? "";
+    assert.match(problems(), new RegExp(`<@&${IDS.roleA}> is the role for agreeing to the rules\\. Giving it here would let people skip them, so I left it out\\.`));
+
+    // A staff role (core's General page).
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleB] }));
+    assert.match(textOf(lastMessage(await press(IDS.roleB))), /That role isn't in this menu any more\./);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleB), false);
+    assert.deepEqual(ids(), [IDS.roleC]);
+    assert.match(problems(), /is one of this server's staff roles/);
+
+    // A level reward.
+    rig.exec("insert into leveling_rewards (guild_id, level, role_id) values (?, 5, ?)", A, IDS.roleC);
+    assert.match(textOf(lastMessage(await press(IDS.roleC))), /That role isn't in this menu any more\./);
+    assert.equal(roleHeld(rig, cy.id, IDS.roleC), false);
+    assert.deepEqual(ids(), []);
+    assert.match(problems(), /is a level reward/);
+
+    // Taking a role off is never refused: bo may still let go of the one they have.
+    rig.exec("update welcome_menus set data = ? where menu_id = ?", JSON.stringify({ ...row(), roles: [{ id: IDS.roleA, name: "Pick 0" }] }), Number(menu.id));
+    assert.match(textOf(lastMessage(await press(IDS.roleA, bo))), /Took off/);
+    assert.equal(roleHeld(rig, bo.id, IDS.roleA), false);
+  } finally { rig.close(); }
+});
