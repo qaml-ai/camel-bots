@@ -24,7 +24,7 @@ export const batchMs = (count: number) => (BATCH_BY_SIZE.find(([below]) => count
 export const welcomeChannel = (settings: WelcomeSettings, server: ServerInfo) => settings.channel ?? server.systemChannel;
 
 /** What a caller of welcome may have read already in this event, so it isn't read twice. */
-export type Known = { named?: boolean; join?: Join | null; state?: State & { waiting: number } };
+export type Known = { named?: boolean; join?: Join | null };
 
 /**
  * Welcome someone: now in a quiet spell, else in the batch. Nothing for someone welcomed in the last week, unless
@@ -35,7 +35,7 @@ export async function welcome(ctx: Ctx, core: WelcomeCore, guild: string, person
   const now = Date.now();
   const join = known.join !== undefined ? known.join : await getJoin(ctx, guild, person.id);
   if (!known.named && join?.welcomed_at && now - join.welcomed_at < REJOIN_MS) return null;
-  const state = known.state ?? (await getState(ctx, guild));
+  const state = await getState(ctx, guild);
   await setWaiting(ctx, guild, person, join?.joined_at ?? joinedAt, known.named === true);
   if (state.batchDue === null && now - state.lastCard >= batchMs(state.count) && state.waveUntil <= now && !(await core.raid.get(guild))) {
     return flush(ctx, core, guild, { ...state, waiting: state.waiting + 1 });
