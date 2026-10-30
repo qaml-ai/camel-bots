@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
@@ -674,6 +674,110 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
   await page.getByRole("option", { name: /dice-tower/ }).click();
   await pick.getByRole("button", { name: "Add nimbus to #dice-tower" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /nimbus is live in #dice-tower/ })).toBeVisible();
+});
+
+const COZY = "900000000000000001";
+const DICE = "900000000000000002";
+const STUDY = "900000000000000003";
+/** Its own app joins a server, as the invite link on Discord's screen does in another tab. */
+const appJoins = (page: Page, botId: string, ...guilds: string[]) =>
+  page.evaluate(async ([botId, ...guilds]) => {
+    const { api } = window as unknown as MockWindow;
+    const appId = (await api.bot(botId!)).app!.id;
+    const key = "camel-bots:mock:app-installs";
+    const all = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, string[]>;
+    localStorage.setItem(key, JSON.stringify({ ...all, [appId]: [...(all[appId] ?? []), ...guilds] }));
+  }, [botId, ...guilds]);
+/** Settings' invite link, followed: Discord's screen stays out of the test. */
+const followInvite = async (page: Page, context: BrowserContext) => {
+  await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(page.getByText("After you add it, come back to this tab.")).toBeVisible();
+  const popup = context.waitForEvent("page");
+  await page.getByRole("link", { name: /^https:\/\/discord\.com\/oauth2\/authorize/ }).first().click();
+  await (await popup).close();
+};
+
+test("the invite link: once its app joins a server, the page moves on to picking a channel there", async ({ page, context }) => {
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  await followInvite(page, context);
+  const waiting = page.getByRole("dialog");
+  await expect(waiting.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+
+  await appJoins(page, "bot_nimbus", COZY);
+  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  await expect(pick.getByRole("status")).toContainText("Cozy Corner", { timeout: 10_000 });
+  await expect(pick.getByText(/^Waiting for/)).toHaveCount(0);
+  // A channel is picked already, and adding it is what answers camel-builder's card too.
+  await pick.getByRole("button", { name: /^Add nimbus to #/ }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /nimbus is live in #/ })).toBeVisible();
+});
+
+test("the invite link: a server its app was in already doesn't count, and one added after it does", async ({ page, context }) => {
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  await appJoins(page, "bot_nimbus", DICE);
+  await followInvite(page, context);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  // Asked several times over: still waiting, on no server.
+  const asked = await appGuildsCalls(page);
+  await expect.poll(() => appGuildsCalls(page), { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  await expect(dialog.getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" })).toHaveCount(0);
+
+  await appJoins(page, "bot_nimbus", STUDY);
+  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" }).getByRole("status")).toContainText("Study Hall", { timeout: 10_000 });
+});
+
+test("the invite link: of two servers added, the page takes one, and the other can be picked instead", async ({ page, context }) => {
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  await followInvite(page, context);
+  await expect(page.getByRole("dialog").getByText(/^Waiting for \w+ to join a server/)).toBeVisible();
+  await appJoins(page, "bot_nimbus", COZY, DICE);
+  const pick = page.getByRole("dialog", { name: "Pick a channel for nimbus" });
+  await expect(pick.getByRole("status")).toContainText("Cozy Corner", { timeout: 10_000 });
+  await pick.getByRole("button", { name: "Wrong server? Pick another" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Dice Goblins/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Install|^Add \w+ to Dice Goblins/ })).toHaveCount(0);
+});
+
+test("Add to Discord on an own app: a server added any way moves on, and Discord isn't asked once it's closed or too long", async ({ page }) => {
+  await page.clock.install();
+  // As camel-builder's card opens it.
+  await page.goto("/bots/bot_nimbus?mock=problems&fast&pick=1");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toBeVisible();
+  await page.clock.fastForward(1_000);
+  const before = await appGuildsCalls(page);
+  await page.clock.fastForward(10_000);
+  expect(await appGuildsCalls(page)).toBeGreaterThan(before);
+
+  // Nothing added for a few minutes: it stops asking.
+  await page.clock.fastForward("05:01");
+  const stopped = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(stopped);
+
+  // Closed, nothing is asked; opened again, it watches again, and moves on.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  const closed = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(closed);
+
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toBeVisible();
+  await page.clock.fastForward(4_000);
+  await appJoins(page, "bot_nimbus", COZY);
+  await page.clock.fastForward(4_000);
+  await expect(page.getByRole("dialog", { name: "Pick a channel for nimbus" }).getByRole("status")).toContainText("Cozy Corner");
+  // Moved on: no more asking.
+  const moved = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(moved);
 });
 
 test("All channels: picked in Add to a channel after a warning of what it reads and costs, then one row for the server", async ({ page }) => {

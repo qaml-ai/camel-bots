@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
 import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds, useNextSteps } from "@/api/queries";
@@ -9,8 +9,10 @@ import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
+import { WAIT_MS } from "@/lib/bot-problem";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
+import { appJoined } from "./app-joined";
 import { ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
 
@@ -27,10 +29,15 @@ export type Returned = { added: { guildId: string; channelId: string } } | { gui
  * (which picks only the server), the server shows with its picture and a way to add it to another, and a channel is
  * picked already (named after the bot, the last used, #general, the server's system channel, else the first): one click
  * adds it. A voice bot whose code reads no channel starts on All channels: it needs no text channel.
+ *
+ * Under its own Discord app, Discord's screen opens beside this and comes back to nothing, so this watches for the app
+ * to join a server it wasn't in when this opened (`appJoined`), on whichever link it was added with, and moves on to
+ * that server's channel. `invited`: opened by following its invite link (Settings), which starts on no server.
  */
-export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }: {
+export function AddToDiscord({ bot, open, invited = false, returned, onOpenChange, onDashboard }: {
   bot: Bot;
   open: boolean;
+  invited?: boolean;
   returned: Returned;
   onOpenChange: (open: boolean) => void;
   onDashboard: () => void;
@@ -46,11 +53,19 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   };
   // Where it was added: a channel, or (null) every channel.
   const [done, setDone] = useState<{ guild: Guild; channel: Channel | null } | null>(null);
-  // Under its own Discord app, "installed" means that app's bot is in the server, as Discord says now; while a picked
-  // server waits for it, ask again every few seconds.
+  // Where the app was just seen to join: that server's channel is the next step.
+  const [joined, setJoined] = useState<string | null>(null);
+  // Back from installing the app: that server is picked already.
+  const installedIn = returned && "guildId" in returned ? returned.guildId : null;
+  // Back from Discord's screen with the bot in a channel.
+  const added = returned && "added" in returned ? returned.added : null;
+  // Under its own Discord app, "installed" means that app's bot is in the server, as Discord says now. Until the app
+  // is in the server picked (or a server, with none picked), ask again every few seconds, for a few minutes from when
+  // this tab was last come back to. A tab out of sight asks nothing, and each ask is a call to Discord.
   const own = useApp(open && bot.app ? bot.app.id : null);
-  const waiting = !!bot.app && !!picked && !picked.botInstalled;
-  const ownGuilds = useAppGuilds(open && bot.app ? bot.app.id : null, waiting);
+  const watching = open && bot.app?.status === "ready" && !done && !joined && !installedIn && !added;
+  const [since, setSince] = useState(0);
+  const ownGuilds = useAppGuilds(open && bot.app ? bot.app.id : null, (servers) => watching && Date.now() - since < WAIT_MS && !(picked && servers?.includes(picked.id)));
   const appName = bot.app?.name ?? "camel bots";
   const adjust = (guild: Guild): Guild => (bot.app ? { ...guild, botInstalled: !!ownGuilds.data?.some((entry) => entry.id === guild.id) } : guild);
   const guilds = { data: shared.data?.map(adjust), isPending: shared.isPending || (!!bot.app && ownGuilds.isPending) };
@@ -69,11 +84,49 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     if (gone) void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
   }, [gone, client, bot.app]);
 
-  // Back from installing the app: that server is picked already. Else the server last used, when it's in the list.
-  const installedIn = returned && "guildId" in returned ? returned.guildId : null;
+  useEffect(() => {
+    if (!watching) return;
+    setSince(Date.now());
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      setSince(Date.now());
+      void ownGuilds.refetch();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [watching, ownGuilds.refetch]);
+  // The servers it was in as this opened, once Discord has said (what a cache knew could be old). A server it's in
+  // already never counts as just joined.
+  const before = useRef<Set<string> | null>(null);
+  // Servers it joined that aren't in the list of those they manage, whose list was fetched again for them.
+  const asked = useRef(new Set<string>());
+  const servers = ownGuilds.data?.map((entry) => entry.id);
+  const settled = !!servers && !ownGuilds.isFetching;
+  useEffect(() => {
+    if (!open || !bot.app) before.current = null;
+    else if (settled && !before.current) before.current = new Set(servers);
+  }, [open, bot.app, settled]);
+  // Not once they picked a server it was in: that's what they're adding it to.
+  const arrival = watching && !picked?.botInstalled ? appJoined(before.current, servers, shared.data, picked?.id) : { guild: null, unlisted: [] };
+  const unlisted = arrival.unlisted.filter((id) => !asked.current.has(id)).join();
+  // A server made just for this (or someone else's, who was given the link: not theirs to pick a channel in).
+  useEffect(() => {
+    if (!unlisted) return;
+    unlisted.split(",").forEach((id) => asked.current.add(id));
+    void client.invalidateQueries({ queryKey: keys.guilds, exact: true });
+  }, [unlisted, client]);
+  const moveTo = arrival.guild ? guilds.data?.find((candidate) => candidate.id === arrival.guild) : undefined;
+  useEffect(() => {
+    if (!moveTo) return;
+    setJoined(moveTo.id);
+    setGuild(moveTo);
+    pick(null);
+  }, [moveTo?.id]);
+
+  // Else the server last used, when it's in the list. Not when following the invite link: that adds it somewhere new.
   const system = returned && "suggest" in returned ? (returned.suggest ?? null) : null;
   // Read as it opens: a bot added since the page loaded counts.
-  const last = useMemo(() => (open ? lastPlace() : null), [open]);
+  const last = useMemo(() => (open && !invited ? lastPlace() : null), [open, invited]);
   const startOn = installedIn ?? last?.guildId ?? null;
   useEffect(() => {
     if (open && startOn && !picked && guilds.data) setGuild(guilds.data.find((candidate) => candidate.id === startOn) ?? null);
@@ -81,11 +134,11 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   useEffect(() => {
     if (!open) {
       setDone(null);
+      setJoined(null);
       pick(null);
     }
   }, [open]);
   // Back from Discord's screen with the bot in a channel: say so, as a confirm here would.
-  const added = returned && "added" in returned ? returned.added : null;
   useEffect(() => {
     if (!open || !added || done) return;
     const every = added.channelId === ALL_CHANNELS;
@@ -108,7 +161,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   ]);
   // A channel to start with, once the server's channels are in: one named after the bot, the last one used, #general,
   // its system channel; back from installing there, else the first. A voice bot that reads no channel: All channels.
-  const fresh = !!installedIn && guild?.id === installedIn;
+  const fresh = !!guild && (guild.id === installedIn || guild.id === joined);
   const startAll = voiceOnly && !allHere && !autoHere && !channel && !all && !!channels.data;
   const suggested = channels.data && !channel && !all && (!voiceOnly || autoHere) ? suggestChannel(channels.data, bot.name, taken, last, { system: fresh ? system : null, fallback: fresh }) : null;
   useEffect(() => {
@@ -198,7 +251,22 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                   <span className="text-xs text-muted-foreground">{appName} is in</span>
                   <strong className="truncate text-dc-strong">{guild.name}</strong>
                 </span>
-                {canGoElsewhere ? (
+                {joined ? (
+                  // It may have joined more than one: the others are in the list now, or show once picked.
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-0 text-xs"
+                    onClick={() => {
+                      before.current = new Set(servers);
+                      setJoined(null);
+                      setGuild(null);
+                      pick(null);
+                    }}
+                  >
+                    Wrong server? Pick another
+                  </Button>
+                ) : canGoElsewhere ? (
                   <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>
                     Wrong server? Add it to another
                   </Button>
@@ -230,6 +298,9 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                     <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Waiting for {appName} to join…</p>
                   ) : null}
                 </div>
+              ) : null}
+              {invited && !guild && !noServers ? (
+                <p aria-live="polite" className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Waiting for {appName} to join a server…</p>
               ) : null}
               {guild?.botInstalled ? (
                 <div className="space-y-1.5">

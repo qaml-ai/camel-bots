@@ -35,6 +35,10 @@ describe("Invite link", () => {
     expect(html).toContain('aria-label="Copy invite link"');
   });
 
+  it("says to come back after adding it", () => {
+    expect(render()).toContain("After you add it, come back to this tab.");
+  });
+
   it("shows the Add to my apps link only when the app has one (its live release has a userInstall command)", () => {
     expect(render()).not.toContain("Add to my apps");
     const userUrl = "https://discord.com/oauth2/authorize?client_id=123&integration_type=1&scope=applications.commands";
