@@ -74,7 +74,7 @@ export async function startCommand(event: CommandEvent, ctx: Ctx, core: Giveaway
   };
   // The first send leaves out the rules' role mentions (it would ping them); an edit adds them.
   const sent = await core.post({ guild, channel, purpose: "giveaway" }, runningPost(g, s, false));
-  if (!sent.ok) return say(TEXT.postFailed(sent.text));
+  if (!sent.ok) return say(sent.problem === "busy" ? TEXT.postBusy : TEXT.postFailed(sent.text));
   g.message_id = sent.id;
   await insertGiveaway(ctx, g);
   // A deadline goes in as a Date: a number is a delay.

@@ -98,6 +98,7 @@ export const TEXT = {
   levelRange: (most: string) => `Level must be a whole number from 1 to ${most}.`,
   tooMany: (most: number) => `This server has ${most} giveaways running, the most at once. End or cancel one first.`,
   postFailed: (problem: string) => `I couldn't post the giveaway. ${problem}`,
+  postBusy: "I couldn't post the giveaway because Discord is busy right now. Try again in a minute.",
 
   // the post
   ends: (at: number) => `Ends ${R(at)} (${F(at)}).`,

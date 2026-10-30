@@ -170,6 +170,21 @@ test("N2 numbers are formatted with core's formatNumber, never toLocaleString, a
   } finally { rig.close(); }
 });
 
+test("N4 a start Discord slowed down says so in plain words, and saves nothing", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    rig.refusals.set(`send:${IDS.general}`, BUSY);
+    const busy = await rig.command("giveaway start", { prize: "Nitro", duration: "1d" });
+    ok(busy);
+    assert.equal(said(busy), "I couldn't post the giveaway because Discord is busy right now. Try again in a minute.");
+    assert.doesNotMatch(said(busy), /slow down|camel allows/);
+    assert.deepEqual(rig.query("select * from giveaways_giveaways"), []);
+    assert.deepEqual(timers(rig), []);
+    rig.refusals.delete(`send:${IDS.general}`);
+    assert.match(said((await start(rig)).run), /Posted giveaway #1/);
+  } finally { rig.close(); }
+});
+
 // The draw order of S4's entrants: one entry each, so the draw picks the person at index floor(random() × people left)
 // of those left (user id order), and a resumed or fresh run with the same key picks the same.
 const SEED = "89abcdef0123456789abcdef01234567";
