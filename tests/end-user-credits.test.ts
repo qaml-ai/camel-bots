@@ -95,7 +95,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   assert.deepEqual(both.map(result => result.status).sort(), ["fulfilled", "rejected"]);
   const refused = both.find(result => result.status === "rejected") as PromiseRejectedResult;
   assert.equal(refused.reason.limit, "day");
-  assert.match(refused.reason.message, /^This bot has used today's AI budget ; it resets at midnight UTC$/);
+  assert.match(refused.reason.message, /^This bot has used today's AI budget; it resets at midnight UTC$/);
   const day = () => camelRun.endUser("ana").spent["bot:on-bot"];
   assert.equal(day(), 1_000_000, "charged to the line, never past it");
   // Recorded for the dashboard all the same.
@@ -172,7 +172,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   // The day used ($1): refused before anything is asked, in ctx.ai's words.
   await ai.decide("mod-bot", { state: "x", questions });
   await ai.decide("mod-bot", { state: "x", questions });
-  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget ; it resets at midnight UTC$/);
+  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget; it resets at midnight UTC$/);
   assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 1_000_000);
 
   // A preview's: its owner's camel-builder bucket, its own row, never the bot's day.
