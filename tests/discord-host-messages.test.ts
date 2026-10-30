@@ -394,8 +394,8 @@ test("in a DM, content that fits 2,000 characters but not with the name line is 
   // Never half of an emoji.
   await h.send(DM_CHANNEL, `${"x".repeat(ROOM - 2)}😀😀`);
   assert.ok(dmPosts().at(-1).content.endsWith("x…"));
-  // Past Discord's own 2,000 it is refused, as anywhere.
-  await assert.rejects(h.send(DM_CHANNEL, "x".repeat(2001)), refused(/^invalid message: content is 2001 characters; the limit is 2000$/));
+  // Past Discord's own 2,000 with something that can't be split, it is refused, as anywhere.
+  await assert.rejects(h.send(DM_CHANNEL, { content: "x".repeat(2001), embeds: [{ title: "t" }] }), refused(/^invalid message: content is 2001 characters; the limit is 2000: a plain message up to about 9,500 characters is split for you/));
 });
 
 test("in a DM, a layout keeps room for the name line: one component and the line's characters less, and one over is refused, saying why", async () => {

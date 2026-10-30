@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -27,6 +27,30 @@ test("layout edits can reference retained attachments; sends and replacements ne
 
 test("a string becomes content; mentions never reach roles or @everyone", () => {
   assert.deepEqual(ok("hi"), { content: "hi", allowed_mentions: { parse: ["users"], replied_user: true } });
+});
+
+test("long plain content splits at a sensible place, a code block going on in the next part; anything else stays one message", () => {
+  assert.equal(splitContent("x".repeat(2000)), null);
+  assert.equal(splitContent({ content: "x".repeat(2001), embeds: [{ title: "t" }] }), null);
+  assert.equal(splitContent({ content: "x".repeat(2001), components: [] }), null);
+  assert.equal(splitContent({ layout: [] }), null);
+  assert.equal(splitContent("x".repeat(9_501)), null, "past the most is refused, as ever");
+  assert.ok(splitContent("x".repeat(9_500)));
+  const blanks = Array.from({ length: 95 }, () => "y".repeat(98)).join("\n\n");
+  assert.equal((splitContent(blanks) as string[]).join(""), blanks, "text with breaks all through it splits too, in however many parts");
+  const lines = Array.from({ length: 300 }, (_, i) => `line ${i} of the long list`).join("\n");
+  const parts = splitContent(lines) as string[];
+  assert.ok(parts.length > 1 && parts.every(part => part.length <= 1900));
+  assert.equal(parts.join(""), lines, "nothing lost, broken at line ends");
+  assert.ok(parts.slice(0, -1).every(part => part.endsWith("\n")));
+  assert.deepEqual(splitContent({ content: "word ".repeat(500), ephemeral: true })!.map(part => (part as { ephemeral?: boolean }).ephemeral), [true, true]);
+  const code = (splitContent(`Here:\n\`\`\`js\n${"x();\n".repeat(600)}\`\`\`\nDone`) as string[]);
+  assert.equal(code.length, 2);
+  assert.ok(code[0]!.endsWith("\n\`\`\`"));
+  assert.ok(code[1]!.startsWith("\`\`\`js\n") && code[1]!.endsWith("\`\`\`\nDone"));
+  const emoji = splitContent("😀".repeat(1100)) as string[];
+  assert.ok(emoji.every(part => !/[\ud800-\udbff]$/.test(part)));
+  assert.equal(emoji.join(""), "😀".repeat(1100));
 });
 
 test("content length: 2000 is fine, 2001 is not; an empty message is refused", () => {

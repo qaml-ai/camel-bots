@@ -34,7 +34,7 @@ import { AUTHORIZE_DATA_MAX, AuthorizationError, type BotAuthorizations } from "
 import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
-import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
+import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 export { HostError };
 
@@ -283,6 +283,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
+  #saidSplit = false;
   readonly #deadline: (() => number) | null;
   readonly #rateWaitMs: () => number;
   readonly #moderationLimiter: SendLimiter;
@@ -620,8 +621,24 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
+  /** In the bot's logs, once an event, that a message went as several. */
+  #saySplit(message: OutgoingMessage | string, parts: unknown[]) {
+    if (this.#saidSplit) return;
+    this.#saidSplit = true;
+    const content = typeof message === "string" ? message : (message as { content: string }).content;
+    this.#log(`the message was ${content.length} characters: it went as ${parts.length} messages`);
+  }
+
   async reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }> {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
+    const parts = splitContent(message);
+    if (parts) {
+      this.#saySplit(message, parts);
+      // The first part's id is the message's.
+      const first = await this.reply(event, parts[0]!);
+      for (const part of parts.slice(1)) await this.reply(event, part);
+      return first;
+    }
     const e = this.#event;
     if (e.kind === "feed") throw new HostError("a feed event has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
@@ -692,6 +709,14 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+    const parts = splitContent(message);
+    if (parts) {
+      this.#saySplit(message, parts);
+      // The first part's id is the message's.
+      const first = await this.send(channel, parts[0]!);
+      for (const part of parts.slice(1)) await this.send(channel, part);
+      return first;
+    }
     const target = await this.#checkChannel(channel);
     const asked = ephemeralOf(message);
     if (asked.ephemeral) {
