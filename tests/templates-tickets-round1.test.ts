@@ -485,6 +485,46 @@ test("an overflow category isn't kept for good: tickets go back to the category 
   }
 });
 
+const BUSY = "slow down: Discord asked the bot to wait (rate limit)";
+
+test("a busy Discord is retried, never taken for a no: the staff card, a closed ticket's clean-up, adding a member", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    // The staff channel is slowed down as the ticket opens: nobody is pulled into the thread, and the card comes a minute later.
+    rig.refuse.set(STAFF, BUSY);
+    const opened = await openSupport(rig, panelId);
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.equal(ticket(rig).staff_message_id, "");
+    assert.deepEqual((called(opened, "createThread")[0]!.args[1] as { members: string[] }).members, [IDS.bo]);
+    assert.equal(called(opened, "addMember").length, 0);
+    assert.doesNotMatch(sendText(opened, thread), /a new ticket is waiting/);
+    assert.ok(timerDue(rig, 1, "staffcard"), "a retry is set");
+    rig.refuse.delete(STAFF);
+    const retried = await fire(rig, 1, Date.now(), "staffcard");
+    assert.match(sendText(retried, STAFF), /🔔 <@300000000000000001>/);
+    assert.notEqual(ticket(rig).staff_message_id, "");
+    assert.equal(called(retried, "addMember").length, 0);
+
+    // A busy Discord when a closed ticket's window ends: the clean-up runs again later, and no "couldn't archive" is said.
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    rig.refusals.set("editThread", BUSY);
+    await fire(rig, 1, Date.now() + DAY, "after");
+    assert.equal(problems(rig, "delete").length, 0);
+    assert.ok(timerDue(rig, 1, "after"), "the timer is kept to run again");
+
+    // Adding a member while Discord is slowed down: not "they can't see the channel".
+    rig.refusals.delete("editThread");
+    rig.exec("delete from core_cooldowns");
+    const second = madeIn(await openSupport(rig, panelId, cy));
+    rig.refusals.set("addMember", BUSY);
+    const added = await rig.command("ticket add-member", { member: "300000000000000009" }, { channel: second, user: ada });
+    assert.equal(added.outcome.ok, false, "the event is left for a retry");
+    assert.doesNotMatch(added.actions.map(action => ("message" in action ? words(action.message) : "")).join(" "), /can't see/);
+  } finally { rig.close(); }
+});
+
 test("a busy Discord is no refusal, and a try that fails doesn't start the cooldown", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

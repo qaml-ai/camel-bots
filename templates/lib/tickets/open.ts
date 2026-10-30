@@ -3,10 +3,10 @@
 // first), then a private thread or channel, the welcome card, the staff card and its pings, the triage, the check
 // timer, and `tickets:opened`. A ticket that can't open says why, honestly, and staff are told how to fix it.
 import type { Attachment, BotFile, CommandEvent, Ctx, InteractionEvent, Row } from "camel-bots";
-import { card, channelMention, classifyRefusal, errorText, fitText, hasAnyRole, isBusy, joinList, timestamp, userMention, type Answers } from "../core/index.ts";
+import { card, channelMention, classifyRefusal, errorText, fitText, hasAnyRole, isBusy, joinList, timestamp, userMention, type Answers, type Timer } from "../core/index.ts";
 import { BURST, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
-import { cooldownLeft, getState, getTicket, info, insertTicket, listPanels, openOf, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
+import { cooldownLeft, getState, getTicket, info, insertTicket, listPanels, openOf, pingList, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
 import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
 import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
 import { hasFaq, recentOpens } from "./ai.ts";
@@ -204,6 +204,8 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
     const pings = held ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
     const posted = await core.post({ guild: t.guild_id, channel: s.logChannel, purpose: "staff" }, staffCard(t, s, { aiOff, pings, pingMe: pinged.owner && !held }));
     if (posted.ok) return void (await save(ctx, t, { staff_message_id: posted.id, staff_channel_id: s.logChannel }));
+    // Discord was busy, not refusing: the card is posted again in a minute (staffCardTimer), as it would have been now.
+    if (posted.problem === "busy") return void (await core.timers.set({ guild: t.guild_id, kind: "staffcard", key: String(t.number), when: new Date(Date.now() + 60_000) }));
     // A staff channel that stopped working: the no-staff-channel way, so nobody misses it. Those it adds are the ones named.
     const added: string[] = [];
     for (const user of pinged.ids.slice(0, 9)) {
@@ -214,6 +216,16 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
   }
   // Inside the ticket, only people who are in it are named: a mention adds someone to a private thread.
   if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), role) || TEXT.staffWord }));
+}
+
+/** The staff card of a ticket whose staff channel was busy when it opened: posted now, as it would have been then. */
+export async function staffCardTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Promise<void> {
+  const t = await getTicket(ctx, timer.guild, Number(timer.key));
+  if (t?.status !== "open" || t.staff_message_id) return;
+  const s = await core.settings(t.guild_id), owner = (await ctx.discord.getServer(t.guild_id)).owner;
+  const alone = t.pinged.length === 1 && t.pinged[0] === owner && !(await pingList(ctx, t.guild_id, t.type)).length;
+  const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at;
+  await tellStaff(ctx, core, t, s, { ids: t.pinged, owner: alone }, held, (await getState(ctx, t.guild_id)).ai_off_day === today());
 }
 
 /** A thread made where no panel is (another module's button): the staff are told when members can't write in threads there. */

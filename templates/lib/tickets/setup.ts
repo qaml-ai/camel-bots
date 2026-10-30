@@ -7,7 +7,7 @@ import { COLORS, card, channelMention, errorText, fitText, formatNumber, joinLis
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
-import { button, fill, mentions, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
+import { button, fill, mentions, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
 import { rolePing } from "./staff.ts";
 
 /** What the card says besides its parts: the panel was updated, warnings, one notice, a channel to "Use it anyway". */
@@ -50,7 +50,7 @@ async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: st
   const warnings: string[] = [];
   if (s.where === "thread") {
     // A channel that can't be read is no reason to stop: post, and skip the check.
-    const info = await ctx.discord.getChannel(channel).catch(() => null);
+    const info = await ctx.discord.getChannel(channel).catch(orNull);
     if (info && info.type !== "text") return refused(TEXT.notText);
     if (info && everyoneDenies(info, guild, "threads")) warnings.push(TEXT.warnThreads);
     if (info) await core.problem(guild, "threads", warnings[0] ?? null);
@@ -83,7 +83,7 @@ export async function panelCommand(event: CommandEvent, ctx: Ctx, core: TicketsC
 
 /** The staff channel's first message, then the setting: a channel the bot can't post in is caught here, not at a ticket. */
 async function useChannel(ctx: Ctx, core: TicketsCore, guild: string, channel: string, anyway: boolean): Promise<View> {
-  const info = anyway ? null : await ctx.discord.getChannel(channel).catch(() => null);
+  const info = anyway ? null : await ctx.discord.getChannel(channel).catch(orNull);
   if (info && !everyoneDenies(info, guild, "view")) return { notice: fill(TEXT.everyoneSees, { channel: channelMention(channel) }), anyway: channel };
   if (!(await core.post({ guild, channel, purpose: "staff" }, staffChannelFirst())).ok) return { notice: fill(TEXT.cantPostStaff, { channel: channelMention(channel) }) };
   await core.setSetting(guild, "logChannel", channel);

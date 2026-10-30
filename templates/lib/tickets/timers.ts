@@ -107,6 +107,8 @@ export async function afterTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Pro
   try {
     await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { archived: true, locked: true }) : ctx.discord.deleteChannel(t.channel_id, { reason: `Ticket #${t.number} closed` }));
   } catch (error) {
+    // Busy: the timer runs again, rather than the clean-up being given up on.
+    if (isBusy(error)) throw error;
     if (!isGone(error)) await core.problem(t.guild_id, "delete", `Couldn't ${t.kind === "thread" ? "archive" : "delete"} closed ticket #${t.number}. ${errorText(error)}`);
   }
 }

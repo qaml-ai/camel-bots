@@ -2,7 +2,7 @@
 // staff do on it: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me. Who may
 // press each button is checked once, in index.ts (ACTIONS), before these run.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, joinList, roleMention, userMention } from "../core/index.ts";
+import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, isBusy, joinList, roleMention, userMention } from "../core/index.ts";
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
@@ -124,6 +124,7 @@ async function letIn(ctx: Ctx, t: Ticket, user: string): Promise<string> {
   try {
     await addToTicket(ctx, t, user);
   } catch (error) {
+    if (isBusy(error)) throw error;
     return errorText(error);
   }
   await save(ctx, t, { joined: [...t.joined, user] });
@@ -254,6 +255,7 @@ export async function memberCommand(event: CommandEvent, ctx: Ctx, core: Tickets
   try {
     await (adding ? addToTicket(ctx, t, user) : ctx.discord.removeMember(t.channel_id, user));
   } catch (error) {
+    if (isBusy(error)) throw error;
     const thread = adding && t.kind === "thread";
     return tell(ctx, thread ? fill(TEXT.cantAdd, { user: userMention(user), channel: channelMention(t.parent_id) }) : fill(TEXT.cantAddOther, { why: errorText(error) }));
   }
