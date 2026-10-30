@@ -52,11 +52,17 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   const paths = Object.keys(latest).filter(belongs).sort();
   const bases = new Map<string, number>();
   for (const path of paths) {
-    if (!Object.hasOwn(sources, path)) continue;
+    if (!Object.hasOwn(sources, path)) {
+      // Absence can match a release before a file was added, even when every existing copy matches the target.
+      // A recorded copy instead proves that the owner deleted it.
+      const absent = Object.keys(released.versions).map(Number).filter(version => !Object.hasOwn(released.versions[version], path));
+      if (!records.has(path) && absent.length) bases.set(path, Math.max(...absent));
+      continue;
+    }
     const matches = releasedMatch(released, path, sources[path]).versions;
     bases.set(path, matches.length ? Math.max(...matches) : records.get(path)?.version ?? changelog.baseline);
   }
-  // Identical files can match several releases. The oldest of their greatest matches is the bot's known base.
+  // Identical files (or absent additions) can match several releases. Use the oldest of their greatest matches.
   result.fromTemplates = bases.size ? Math.min(...bases.values()) : changelog.baseline;
   for (const path of paths) {
     const before = sources[path], after = latest[path];

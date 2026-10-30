@@ -82,6 +82,31 @@ test("a new file is added, but a missing original is the owner's deletion", () =
   assert.equal(planUpdate(given).state, "blocked");
 });
 
+test("an addition alone is pending even when every existing file also matches the target", () => {
+  const path = "lib/core/new.ts";
+  for (const recorded of [false, true]) {
+    const given = input({ latest: { ...old, [path]: "added" } });
+    given.released.versions[2] = hashes(given.latest);
+    given.changelog.entries[0].files = [path];
+    given.records = recorded ? Object.entries(old).map(([path, content]) => ({ path, hash: fileHash(content), version: 1 })) : [];
+    const plan = planUpdate(given);
+    assert.equal(plan.state, "ready");
+    assert.equal(plan.fromTemplates, 1);
+    assert.deepEqual(plan.pending.map(fix => fix.version), [2]);
+    assert.deepEqual(plan.files, [{ path, action: "add", baseVersion: 1, after: "added" }]);
+
+    // Once copied, an owner's deletion is left alone until this file has another fix.
+    given.records = [...given.records, { path, hash: fileHash("added"), version: 2 }];
+    assert.equal(planUpdate(given).state, "current");
+    assert.deepEqual(planUpdate(given).files, []);
+    given.latest = { ...given.latest, [path]: "fixed" };
+    given.released.versions[3] = hashes(given.latest);
+    given.changelog.entries.push({ ...given.changelog.entries[0], version: 3 });
+    assert.equal(planUpdate(given).state, "blocked");
+    assert.equal(planUpdate(given).files[0].action, "deleted");
+  }
+});
+
 test("normal fixes hold safety fixes, and data fixes cannot use this path", () => {
   const given = input();
   given.changelog.entries.push({ version: 3, kind: "normal", data: false, files: ["lib/core/text.ts"], summary: "Change the text." });

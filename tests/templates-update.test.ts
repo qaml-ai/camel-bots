@@ -1,7 +1,7 @@
 // Real release and rollback checks, with Postgres and camelRun's source API faked at its HTTP boundary.
 import { test, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Agents } from "@camelai/run";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
@@ -10,7 +10,7 @@ import { Versions } from "../src/app/versions.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { assembleTemplate, TEMPLATES, templateFiles } from "../src/templates/assemble.ts";
-import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
+import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
 import { TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
@@ -25,11 +25,13 @@ const options = { skip, timeout: 120_000 };
 const PANEL = "lib/core/panel.ts";
 const OWNER = "template-update-owner";
 const BOT = "template-update-bot";
+const V1_FIXTURES = new URL("./fixtures/templates-v1/", import.meta.url);
+const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".txt")).map(path => path.slice(0, -4)).sort();
 
 async function v1(modules: string[] = []) {
   const { files } = await assembleTemplate(modules);
-  for (const fix of readChangelog().entries) for (const path of fix.files) {
-    if (Object.hasOwn(files, path)) files[path] = readFileSync(new URL(`./fixtures/templates-v1/${path}.txt`, import.meta.url), "utf8");
+  for (const path of v1Paths) {
+    if (Object.hasOwn(files, path)) files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
   return files;
 }
@@ -98,14 +100,20 @@ for (const recorded of [true, false]) test(`automatic safety update uses ${recor
   assert.equal(result[0].status, "applied");
   assert.equal(await w.live(), 2);
   const after = await w.liveFiles();
-  assert.equal(after[PANEL], templateFiles("core")[PANEL]);
-  for (const [path, text] of Object.entries(before)) if (path !== PANEL) assert.equal(after[path], text, path);
+  const current = templateFiles("core"), target = latestOf(readReleased());
+  const changed = Object.keys(current).filter(path => !Object.hasOwn(before, path) || fileHash(before[path]) !== target[path]);
+  assert.ok(changed.includes(PANEL));
+  assert.deepEqual(after, { ...before, ...current });
   assert.deepEqual((await w.drafts.saved(BOT)).files, after);
   assert.deepEqual((await w.drafts.read(BOT)).files, after);
   assert.equal(await w.drafts.unsaved(BOT), false);
-  const panel = (await readCopies(w.db, BOT)).find(file => file.path === PANEL)!;
-  assert.equal(panel.hash, fileHash(after[PANEL]));
-  assert.equal(panel.version, 5);
+  const copies = await readCopies(w.db, BOT);
+  for (const path of changed) {
+    const copy = copies.find(file => file.path === path)!;
+    assert.ok(copy, path);
+    assert.equal(copy.hash, target[path], path);
+    assert.equal(copy.version, templatesVersion(), path);
+  }
   assert.equal((await w.rows())[0].notified_at, null);
   await w.service.sweep();
   assert.equal(await w.live(), 2);
@@ -132,11 +140,12 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
   assert.deepEqual(runtime.query("select * from core_settings"), settings);
 });
 
-test("all six v1 fixtures are recognized; the character normal fix holds both safety fixes until requested", options, async t => {
+test("all v1 fixtures are recognized; the character normal fix holds the safety fixes until requested", options, async t => {
   const w = await rig(t, { files: await v1(["helpdesk", "character"]) });
   const plan = await w.service.plan(BOT);
-  assert.equal(plan.files.length, 6);
-  assert.deepEqual(plan.pending.map(fix => fix.version), [2, 3, 4]);
+  assert.deepEqual(plan.files.map(file => file.path), v1Paths);
+  assert.ok(plan.files.every(file => file.action === "update"));
+  assert.deepEqual(plan.pending.map(fix => fix.version), readChangelog().entries.map(fix => fix.version));
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");
   assert.equal(await w.live(), 1);
@@ -156,8 +165,10 @@ test("an edited file blocks the whole move and the preview compares the owner's 
   assert.equal((await w.counts()).versions, counts.versions);
   assert.deepEqual(await w.liveFiles(), files);
   const preview = await w.service.preview(BOT);
-  assert.equal(preview.files[0].manualMerge, true);
-  assert.match(preview.files[0].preview, /--- owner\/lib\/core\/panel.ts/);
+  const panel = preview.files.find(file => file.path === PANEL)!;
+  assert.ok(panel);
+  assert.equal(panel.manualMerge, true);
+  assert.match(panel.preview, /--- owner\/lib\/core\/panel.ts/);
   assert.ok(preview.files.reduce((n, file) => n + file.preview.length, 0) <= 16_000);
   await w.service.sweep();
   assert.equal((await w.rows()).length, 1);
@@ -181,7 +192,9 @@ test("a missing original is blocked; a file added since the base is recorded and
   const path = "lib/core/new.ts";
   const config = synthetic({ [path]: "export const added = true;\n" });
   const w = await rig(t, { files, config });
-  assert.equal((await w.service.plan(BOT)).files[0].action, "add");
+  const plan = await w.service.plan(BOT);
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.files.map(file => ({ path: file.path, action: file.action })), [{ path, action: "add" }]);
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.equal((await w.liveFiles())[path], "export const added = true;\n");
   assert.ok((await readCopies(w.db, BOT)).some(copy => copy.path === path));
@@ -319,7 +332,7 @@ test("a mixed bot moves its old core and newer module together", options, async 
   const files = await v1(["character"]);
   Object.assign(files, templateFiles("character"));
   const w = await rig(t, { files });
-  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [4, 5]);
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), readChangelog().entries.filter(fix => fix.files.some(path => path.startsWith("lib/core/"))).map(fix => fix.version));
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["character"])).files);
 });
@@ -352,7 +365,7 @@ test("a release during the check aborts the update as changed meanwhile", option
 
 test("dryRun lists every released bot, including unreadable sources, without writes or locks", options, async t => {
   const w = await rig(t);
-  await w.add("plain", { "bot.ts": "export const manifest = {}; export default {};" });
+  await w.add("plain", { "bot.ts": "export const manifest = {}; export default { async message() {} };" });
   await w.add("current", (await assembleTemplate([])).files);
   await w.add("missing", w.files);
   await w.db.query("update bot_versions set snapshot = null where bot = 'missing'");
@@ -467,14 +480,17 @@ test("a later template target is eligible after an undo", options, async t => {
   const panel = `${templateFiles("core")[PANEL]}\n// Next safety fix\n`;
   writeFileSync(join(dir, PANEL), panel);
   const released = readReleased();
-  released.versions[5] = { ...latestOf(released), [PANEL]: fileHash(panel) };
   const changelog = readChangelog();
-  changelog.entries.push({ version: 5, kind: "safety", data: false, files: [PANEL], summary: "Apply the next safety fix." });
+  const next = (changelog.entries.at(-1)?.version ?? changelog.baseline) + 1;
+  released.versions[next] = { ...latestOf(released), [PANEL]: fileHash(panel) };
+  changelog.entries.push({ version: next, kind: "safety", data: false, files: [PANEL], summary: "Apply the next safety fix." });
   const newer = w.makeService({ dir, released, changelog });
+  assert.equal((await newer.plan(BOT)).alreadyTried, false);
   assert.equal((await newer.sweep())[0].status, "applied");
   assert.equal(await w.live(), 4);
   assert.equal((await w.liveFiles())[PANEL], panel);
   assert.deepEqual((await w.rows()).map(row => row.status), ["undone", "applied"]);
+  assert.deepEqual((await w.rows()).map(row => row.to_templates), [next - 1, next]);
 });
 
 test("requests and undo enforce ownership", options, async t => {
