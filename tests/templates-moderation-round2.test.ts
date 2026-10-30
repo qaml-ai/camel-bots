@@ -380,4 +380,3 @@ test("N: Undo of a case that only timed them out says the timeout is lifted, on 
     assert.match(dmMessages(rig)[0] ?? "", /Staff put it back\. Your timeout is lifted\.$/);
   } finally { rig.close(); }
 });
-// END
