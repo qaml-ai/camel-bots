@@ -735,8 +735,8 @@ starts nothing itself: a big streamer shout-out is a wave, not a raid, and welco
   minutes while moderation needs it for raid timeouts. Older accounts aren't special-cased: one rule is easier to
   trust.
 - `on: { "raid:ended" }`: the held join roles are queued (lane `moderation`) for everyone still in the server (a job
-  whose member left is done). The join log says "🌊 The raid is over. I'm giving join roles to the 41 people who
-  waited."
+  whose member left is done). The join log says "🌊 The raid is over. I'm giving 41 people the roles they waited
+  for.", counting the people with a role job queued (no line when none is owed).
 - Moderation's own join and leave lines take over from welcome's when its log shows every join (`joinLog` is
   `"all"`; the join log, section 5).
 

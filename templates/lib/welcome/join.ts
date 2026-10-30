@@ -93,16 +93,19 @@ export async function delayedRoles(ctx: Ctx, core: WelcomeCore, guild: string, u
 /** A raid ended: the join roles it held, queued for everyone still here (a job for someone who left is done). */
 export async function raidEnded(ctx: Ctx, core: WelcomeCore, guild: string): Promise<void> {
   const held = await takeHeldRoles(ctx, guild);
-  const users = [...new Set([...held.join, ...held.agree])];
-  if (!users.length) return;
+  if (!held.join.length && !held.agree.length) return;
   const settings = await core.settings(guild);
   const agreeRole = settings.agreeRole;
-  await core.queue.add(guild, "role", [
+  // The jobs are what is owed now: roles staff took off during the raid are not, and the line counts people with a job.
+  const jobs = [
     ...held.join.flatMap(user => settings.autoRoles.map(role => ({ user, role }))),
     ...(agreeRole ? held.agree.map(user => ({ user, role: agreeRole })) : []),
-  ], "moderation");
-  const who = users.length === 1 ? "1 person" : `${formatNumber(users.length)} people`;
-  await logLine(ctx, core, guild, settings, "raid", "", `🌊 The raid is over. I'm giving join roles to the ${who} who waited.`);
+  ];
+  if (!jobs.length) return;
+  await core.queue.add(guild, "role", jobs, "moderation");
+  const people = new Set(jobs.map(job => job.user)).size;
+  const who = people === 1 ? "1 person" : `${formatNumber(people)} people`;
+  await logLine(ctx, core, guild, settings, "raid", "", `🌊 The raid is over. I'm giving ${who} the roles they waited for.`);
 }
 
 export async function memberLeft(event: MemberEvent, ctx: Ctx, core: WelcomeCore): Promise<void> {

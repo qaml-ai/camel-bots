@@ -7,6 +7,8 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE } from "../src/app/ai.ts";
+import type { GuildMember } from "../src/types.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -14,20 +16,25 @@ const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
 const A = IDS.guildA;
-const WELCOME = "200000000000000041";
+const WELCOME = "200000000000000041", LOG = "200000000000000045";
+const DAY = 86_400_000;
 
 type Who = { id: string; name: string };
 const who = (n: number, name: string): Who => ({ id: `3000000000000002${String(n).padStart(2, "0")}`, name });
 
 // ---- The test server, as each test sets it ----
 
-const world = { members: 300, systemChannel: WELCOME as string | null };
+const world = { members: 300, systemChannel: WELCOME as string | null, joinedAt: new Map<string, number>() };
 {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
-  const original = host.getServer!;
+  const original = { getServer: host.getServer!, fetchMember: host.fetchMember! };
   host.getServer = async function (this: unknown, ...args: never[]) {
-    const server = await original.apply(this, args) as Record<string, unknown>;
+    const server = await original.getServer.apply(this, args) as Record<string, unknown>;
     return { ...server, name: "Server A", members: world.members, systemChannel: world.systemChannel, icon: null };
+  };
+  host.fetchMember = async function (this: unknown, ...args: never[]) {
+    const member = await original.fetchMember.apply(this, args) as GuildMember;
+    return { ...member, joinedAt: world.joinedAt.get(member.id) ?? member.joinedAt };
   };
 }
 
@@ -38,6 +45,15 @@ const sent = (run: Run, channel?: string) => called(run, "send").filter(call => 
 const stateOf = (rig: TemplateRig) => JSON.parse(rig.query<{ data: string }>("select data from welcome_state where guild_id = ?", A)[0]?.data ?? "{}");
 const joinRow = (rig: TemplateRig, user: string) => rig.query<Record<string, unknown>>("select * from welcome_joins where guild_id = ? and user_id = ?", A, user)[0];
 const timers = (rig: TemplateRig, kind: string) => rig.query<{ key: string; due: number; data: string | null }>("select key, due, data from core_timers where module = 'welcome' and kind = ?", kind);
+const lastReplyId = (run: Run) => [...run.actions].reverse().find(action => action.type === "reply") as { id: string } | undefined;
+const quiet = (rig: TemplateRig) => patchState(rig, { lastCard: 0, batchDue: null, waveUntil: 0 });
+function patchState(rig: TemplateRig, change: Record<string, unknown>) {
+  rig.exec("insert into welcome_state (guild_id, data) values (?, ?) on conflict (guild_id) do update set data = excluded.data", A, JSON.stringify({ ...stateOf(rig), ...change }));
+}
+function setWelcome(rig: TemplateRig, values: Record<string, unknown>) {
+  const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'welcome'", A);
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'welcome', ?) on conflict (guild, module) do update set value = excluded.value", A, JSON.stringify({ ...(row ? JSON.parse(row.value) : {}), ...values }));
+}
 /** Bring these kinds of welcome's timers due now, and fire core's alarm. */
 async function fire(rig: TemplateRig, ...kinds: string[]): Promise<Run> {
   for (const kind of kinds) rig.exec("update core_timers set due = ? where module = 'welcome' and kind = ?", Date.now() - 1, kind);
@@ -47,8 +63,9 @@ async function fire(rig: TemplateRig, ...kinds: string[]): Promise<Run> {
   return run;
 }
 /** Welcome alone, or with the modules given, in a fresh rig whose tables exist. */
-async function open(from: string[] = ["welcome"]): Promise<TemplateRig> {
+async function open(from: string[] | Record<string, string> = ["welcome"]): Promise<TemplateRig> {
   Object.assign(world, { members: 300, systemChannel: WELCOME });
+  world.joinedAt.clear();
   const rig = await TemplateRig.start(from, pool);
   assert.equal((await rig.command("help")).outcome.ok, true);
   return rig;
@@ -108,3 +125,67 @@ for (const [what, error] of NO_BUDGET) {
     } finally { rig.close(); }
   });
 }
+
+// ---- S1: the raid-end line counts the people who get roles ----
+
+const RAIDER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "raider", title: "Raider",
+  manifest: { commands: [{ name: "raid", group: "raider", description: "Raid mode", options: [{ name: "on", description: "On", type: "boolean", required: true }] }] },
+  async command(event, ctx, core) {
+    if (event.options.on) await core.raid.start(event.guild ?? "", { by: "raider", reason: "a test", force: true });
+    else await core.raid.end(event.guild ?? "", event.user.id);
+    await ctx.reply({ content: "ok", ephemeral: true });
+  },
+});`;
+/** Welcome with a test module that can turn raid mode on and off. */
+async function openWithRaids(): Promise<TemplateRig> {
+  const { files, modules } = await assembleTemplate(["welcome"]);
+  return open({ ...files, "bot.ts": botTs([...modules, "raider"]), "lib/raider/index.ts": RAIDER });
+}
+const raidEndLines = (rig: TemplateRig) => rig.query<{ line: string }>("select line from welcome_log where guild_id = ? and kind = 'raid' and line like '%raid is over%'", A).map(row => row.line);
+const roleJobs = (rig: TemplateRig) => rig.query<{ data: string }>("select data from core_queue where module = 'welcome' and kind = 'role' order by id").map(row => JSON.parse(row.data) as { user: string; role: string });
+/** The rules page's I agree, pressed by someone. */
+async function agree(rig: TemplateRig, person: Who, joined: number): Promise<void> {
+  world.joinedAt.set(person.id, joined);
+  const rules = lastReplyId(await rig.click("welcome:rules", { user: person }))!.id;
+  ok(await rig.click("welcome:agree", { messageId: rules, user: person }));
+}
+
+test("S1: the raid-end line says how many people get roles, counting the jobs queued: one for only the I agree role, each person once, and no line when nothing is owed", { skip, timeout: 120_000 }, async () => {
+  const rig = await openWithRaids();
+  try {
+    setWelcome(rig, { logChannel: LOG, when: "rules", agreeRole: IDS.roleA, autoRoles: [] });
+    patchState(rig, { rules: ["Be kind."] });
+
+    // Only the I agree role was held (there are no join roles): one person, and not "join roles".
+    ok(await rig.command("raider raid", { on: true }));
+    await agree(rig, who(31, "Old Timer"), Date.now() - 400 * DAY);
+    ok(await rig.command("raider raid", { on: false }));
+    assert.equal(roleJobs(rig).length, 1);
+    assert.deepEqual(raidEndLines(rig), ["🌊 The raid is over. I'm giving 1 person the roles they waited for."]);
+
+    // Join roles and the I agree role: a person who waited for both is one person with two jobs.
+    rig.exec("delete from welcome_log");
+    rig.exec("delete from core_queue");
+    setWelcome(rig, { autoRoles: [IDS.roleB] });
+    ok(await rig.command("raider raid", { on: true }));
+    await rig.member("join", { user: who(32, "Dee") });
+    await agree(rig, who(32, "Dee"), Date.now());
+    await rig.member("join", { user: who(33, "Eve") });
+    await agree(rig, who(34, "Another Regular"), Date.now() - 400 * DAY);
+    ok(await rig.command("raider raid", { on: false }));
+    assert.equal(roleJobs(rig).length, 4, "dee: 2, eve: 1, the regular: 1");
+    assert.deepEqual(raidEndLines(rig), ["🌊 The raid is over. I'm giving 3 people the roles they waited for."]);
+
+    // Roles that are gone by the time it ends (staff took them off): nothing is queued, so no line says it was.
+    rig.exec("delete from welcome_log");
+    rig.exec("delete from core_queue");
+    ok(await rig.command("raider raid", { on: true }));
+    await rig.member("join", { user: who(35, "Fay") });
+    setWelcome(rig, { autoRoles: [], agreeRole: null });
+    ok(await rig.command("raider raid", { on: false }));
+    assert.deepEqual(roleJobs(rig), []);
+    assert.deepEqual(raidEndLines(rig), []);
+  } finally { rig.close(); }
+});
