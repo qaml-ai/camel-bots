@@ -384,7 +384,7 @@ test("14, 15. only the staff can do it; safety first", { skip, timeout: 60_000 }
 
     decide(rig, { asks: 0.9, danger: 0.8, answered: 0.9, best: ["n1", 0.9] });
     const danger = await rig.message("i don't want to be here anymore", { user: cy });
-    assert.equal(text(replies(danger)[0]), "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. I've told the staff, and someone will check on you.");
+    assert.equal(text(replies(danger)[0]), "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines. I've told the staff, and someone will check on you.");
     assert.match(text(sends(danger, STAFF)[0]), /## ⚠️ Cy may need help/);
     assert.equal(danger.agentSends.length, 0);
     assert.equal(notes(rig)[0]!.uses, 0);

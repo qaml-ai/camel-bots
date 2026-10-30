@@ -127,7 +127,7 @@ export const COPY = {
   aiPaused: "I can't answer right now.",
   limit: "You've asked a lot of questions today. Ask again tomorrow.",
   limitButton: "Or press the button for the staff.",
-  safety: "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time.",
+  safety: "I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines.",
   safetyTold: "I've told the staff, and someone will check on you.",
   answeringMany: "I'm answering a lot of questions right now. Ask me again in a minute.",
 

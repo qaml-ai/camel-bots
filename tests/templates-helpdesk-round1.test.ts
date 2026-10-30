@@ -1003,7 +1003,7 @@ test("E4. the safety reply Discord was too busy for still reaches the person, an
     rig.refusals.delete("reply");
     const sent = await nextTimer(rig, "safety");
     const [again] = sends(sent, HELP);
-    assert.equal(text(again), `<@${IDS.bo}> I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. I've told the staff, and someone will check on you.`);
+    assert.equal(text(again), `<@${IDS.bo}> I'm sorry you're going through this. If you or someone else is in danger right now, please call your local emergency number. A crisis line where you live can also help, any time. In the US or Canada, call or text 988. Anywhere else, findahelpline.com lists free helplines. I've told the staff, and someone will check on you.`);
     assert.equal(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'safety'").length, 0);
   } finally { rig.close(); }
 });
