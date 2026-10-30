@@ -44,6 +44,23 @@ const newId = () => String(++nextId);
 const run = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as BotEvent);
 const dm = (rig: TemplateRig, content: string, user: { id: string; name: string } = alex) =>
   run(rig, { kind: "message", guild: null, channel: DM, user, message: { id: newId(), content, mentionsBot: true } });
+/** What camel says when the day's AI budget is used up; ctx.decide throws it too. */
+const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
+const DAY = 24 * HOUR;
+const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
+const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
+const did = (run: Run) => ({ replies: replies(run), posts: posts(run), reactions: reactions(run), sends: run.agentSends.length });
+const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
+  rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
+const budgetOut = (rig: TemplateRig) => { rig.decide = async () => { throw new Error(BUDGET); }; };
+/** The day's budget runs out on a turn, so the bot rests (kv has its first write), and ctx.decide fails with it. */
+async function startResting(rig: TemplateRig) {
+  rig.refusals.set("agent.send", BUDGET);
+  await rig.message("mochi, hi", { user: jo, channel: MEMES, mentionsBot: true });
+  rig.refusals.delete("agent.send");
+  resting(rig);
+  budgetOut(rig);
+}
 const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; due: number; data: string | null }>("select kind, key, due, data from core_timers where kind <> 'starter' order by kind, key");
 const pendingRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from character_pending")[0]!.n;
 
@@ -164,5 +181,30 @@ test("B3: a message is kept for its turn at the length the AI reads it (2,000 ch
     const [row] = rig.query<{ heard: string }>("select heard from character_pending");
     assert.ok(row, "it waits behind the turn");
     assert.ok(JSON.parse(row.heard).text.length <= 2000, "kept short");
+  } finally { rig.close(); }
+});
+
+// ---- S3: while resting, someone given the helpline in the last hour gets no rest line or 💤.
+
+test("S3: resting, a plain message from someone whose helpline went in the last hour gets the helpline when it is due, and never a 💤 or the rest line; after an hour, the rest line", { skip, timeout: 90_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    await startResting(rig);
+    const none = { posts: [], reactions: [], sends: 0 };
+    assert.deepEqual(did(await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true })), { replies: [HELPLINE], ...none });
+    const crisisAgo = (ms: number) => rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - ms, alex.id);
+    // A plain message right after: the helpline went 9 minutes ago, so nothing yet (not the rest line, not a 💤).
+    crisisAgo(9 * MINUTE);
+    assert.deepEqual(did(await rig.message("mochi please", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...none });
+    // 11 minutes after: it is due again.
+    crisisAgo(11 * MINUTE);
+    assert.deepEqual(did(await rig.message("mochi are you there", { user: alex, channel: TRY, mentionsBot: true })), { replies: [HELPLINE], ...none });
+    // The same in a DM.
+    assert.deepEqual(did(await dm(rig, "ich will mich umbringen", sam)).replies, [HELPLINE]);
+    assert.deepEqual(did(await dm(rig, "hallo?", sam)), { replies: [], ...none, posts: [] });
+    // An hour on, they are an ordinary person for the rest line: told once, then 💤.
+    crisisAgo(61 * MINUTE);
+    assert.deepEqual(did(await rig.message("mochi hello", { user: alex, channel: TRY, mentionsBot: true })), { replies: [REST_LINE()], ...none });
   } finally { rig.close(); }
 });

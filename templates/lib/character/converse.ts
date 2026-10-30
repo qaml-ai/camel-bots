@@ -473,6 +473,12 @@ const AFTER_ANSWER: Helpline = { text: SAY.crisisAfter, again: HOUR };
  */
 export const NO_ANSWER: Helpline = { text: SAY.crisis, again: 10 * MINUTE };
 
+/** Whether the helpline line went to this person in the last hour (their `crisis_at`). */
+export async function helpedLately(ctx: Ctx, guild: string, user: string, now: number): Promise<boolean> {
+  const [row] = await peopleRows(ctx, guild, [user]);
+  return (row?.crisis_at ?? 0) > now - HOUR;
+}
+
 /** Who of `people` the helpline line is due to: nobody told them since `cutoff`. */
 async function owed(ctx: Ctx, guild: string, people: readonly string[], cutoff: number): Promise<string[]> {
   const rows = await peopleRows(ctx, guild, people);

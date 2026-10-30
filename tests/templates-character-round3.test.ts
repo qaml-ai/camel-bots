@@ -303,7 +303,8 @@ test("should-fix 1, repro C: resting, a second crisis message in the hour gets t
     // Right after: they have it. Nothing more, and not the rest line or a 💤 either.
     assert.deepEqual(did(await rig.message("mochi please answer, i don't want to be alive", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...plain });
     rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 9 * MINUTE, alex.id);
-    assert.deepEqual(did(await rig.message("mochi please", { user: alex, channel: TRY, mentionsBot: true })), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    // A plain message too, within the hour of their helpline (ship review, S3): no rest line or 💤 either.
+    assert.deepEqual(did(await rig.message("mochi please", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...plain });
     assert.deepEqual(did(await rig.message("mochi i want to die", { user: alex, channel: TRY, mentionsBot: true })), { replies: [], ...plain });
     // Ten minutes after the first, they get it again.
     rig.exec("update character_people set crisis_at = ? where user_id = ?", Date.now() - 11 * MINUTE, alex.id);
