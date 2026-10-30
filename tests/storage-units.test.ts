@@ -26,6 +26,25 @@ test("classify: schema changes, one statement per call, no CREATE TABLE ... AS",
   assert.equal(classify("create table c (id integer primary key, total integer generated always as (id * 2))"), "schema");
 });
 
+test("commitTransaction at depth 0 is refused as out of order, as rollbackTransaction does, and a real depth still commits", () => {
+  const local = new LocalDatabase(join(tempDir(), "depth.sqlite"), DEFAULT_LIMITS);
+  local.restore({ rows: [] });
+  // With none open, depth 0 matched the empty stack and released a savepoint that was never made.
+  local.begin();
+  assert.throws(() => local.commitTransaction(0), (error: Error) => error instanceof SqlRefused && /a transaction ended out of order/.test(error.message));
+  assert.throws(() => local.rollbackTransaction(0), /a transaction ended out of order/);
+  local.abort();
+  // The depth beginTransaction gave commits; nested, the innermost first.
+  local.begin();
+  assert.equal(local.beginTransaction(), 1);
+  assert.equal(local.beginTransaction(), 2);
+  local.commitTransaction(2);
+  local.commitTransaction(1);
+  assert.throws(() => local.commitTransaction(), /No transaction is open/);
+  local.abort();
+  local.close();
+});
+
 test("log records round-trip every kind of step", () => {
   const steps = [
     { type: "changeset" as const, bytes: new Uint8Array([1, 2, 3]) },

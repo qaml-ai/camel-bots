@@ -261,7 +261,7 @@ export class LocalDatabase {
   commitTransaction(depth?: number) {
     const event = this.current();
     if (!event.transactions.length && depth === undefined) throw new Error("No transaction is open");
-    if (depth !== undefined && depth !== event.transactions.length) this.outOfOrder(event);
+    if (depth !== undefined && (depth < 1 || depth !== event.transactions.length)) this.outOfOrder(event);
     this.open.trusted(db => db.exec(`release bot_transaction_${event.transactions.length - 1}`));
     event.transactions.pop();
   }
