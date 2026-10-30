@@ -123,7 +123,7 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - `requires: ["manageMessages"]` keeps a command to members with those permissions (`preview` `as: "alex"` checks it).
 - Keep their words: "everyone" is all (split long lists over messages, never cap them); a refusal names the wrong
   input (the month, not the day); a message matching several rules lists every one.
-- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s in all;
+- Each event is a fresh sandbox: state goes in `ctx.sql` or `ctx.kv`. A handler gets 2 s of CPU and 30 s of its own, not counting waits on the AI, images or Discord, up to 120 s in all;
   `ctx.ai` throws 5 s before the end: catch it and reply.
 
 ## ctx
@@ -151,5 +151,5 @@ with history, the bot's tools, web search and streamed answers. After previewing
 
 - `send` returns at once. `stream: true` writes the answer as the reply; `{ channel }` posts it there; without
   either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.
-- A tool's `run` is an event of its own (30 s; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
+- A tool's `run` is an event of its own (30 s of its own, as a handler's; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
   effects by `call.id`. Agents idle 30 days are deleted.
