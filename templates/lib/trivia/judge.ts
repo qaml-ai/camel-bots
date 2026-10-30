@@ -31,20 +31,63 @@ export function distance(a: string, b: string): number {
   return rows[a.length]![b.length]!;
 }
 
-/** Whether code accepts `guess` for an answer (or one of its other right answers). */
-export function codeMatches(guess: string, answers: readonly string[]): boolean {
+/** A Roman numeral ("xiv", "xviii"): one letter apart is another number, so it never takes a typo. */
+const NUMERAL = /^(?=[mdclxvi])m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/;
+
+/** The same text, or the same without its spaces ("newyork city"). */
+const same = (typed: string, right: string) => typed === right || typed.replace(/ /g, "") === right.replace(/ /g, "");
+
+/** How many edits a typed word may be from this right word: none in short words, numbers and numerals, else 1 or 2. */
+function allowance(word: string): number {
+  if (word.length < 5 || /\d/.test(word) || NUMERAL.test(word)) return 0;
+  return word.length >= 8 ? 2 : 1;
+}
+
+/**
+ * Whether `typed` is a typo of `right` (both normalized): the same number of words, 1 edit in
+ * all (2 in an answer of 10 letters or more), only inside words of 5 letters or more, and a word keeps its first
+ * letter and stays 4 letters or more.
+ */
+function isTypo(typed: string, right: string): boolean {
+  const a = typed.split(" "), b = right.split(" ");
+  if (a.length !== b.length || /\d/.test(right)) return false;
+  let left = right.length >= 10 ? 2 : 1;
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] === b[i]) continue;
+    const room = Math.min(left, allowance(b[i]!));
+    if (!room || a[i]![0] !== b[i]![0] || a[i]!.length < 4) return false;
+    const edits = distance(a[i]!, b[i]!);
+    if (edits > room) return false;
+    left -= edits;
+  }
+  return true;
+}
+
+/**
+ * Whether a guess names a wrong option and not the right answer: it says one (case, accents and spaces aside), or it is
+ * a typo as near to one as to the right answer ("QWERTZ" for QWERTY). Such a guess is never right, and needs no AI.
+ */
+export function namesWrongOption(guess: string, answers: readonly string[], wrong: readonly string[]): boolean {
+  const typed = normalize(guess);
+  const right = answers.map(normalize).filter(Boolean), options = wrong.map(normalize).filter(Boolean);
+  if (!typed || !options.length || right.some(answer => same(typed, answer))) return false;
+  if (options.some(option => same(typed, option))) return true;
+  const nearest = Math.min(...right.map(answer => distance(typed, answer)));
+  return options.some(option => isTypo(typed, option) && distance(typed, option) <= nearest);
+}
+
+/**
+ * Whether code accepts `guess` for an answer (or one of its other right answers): the same text, or a typo of it.
+ * `wrong` are the question's wrong options: a guess that says one, or is as near to one, is never right.
+ */
+export function codeMatches(guess: string, answers: readonly string[], wrong: readonly string[] = []): boolean {
   const typed = normalize(guess);
   if (!typed) return false;
   // A guess listing several answers ("paris or rome", "a, b") only counts as one answer that is written that way.
   if (/\bor\b|\/|,(?!\d{3})/.test(guess.toLowerCase())) return answers.some(answer => normalize(answer) === typed);
-  return answers.some(answer => {
-    const right = normalize(answer);
-    if (!right) return false;
-    if (typed === right || typed.replace(/ /g, "") === right.replace(/ /g, "")) return true;
-    // Numbers and short answers must match exactly; longer ones may be a typo away.
-    if (/\d/.test(right) || right.length < 5) return false;
-    return distance(typed, right) <= (right.length >= 10 ? 2 : 1);
-  });
+  const right = answers.map(normalize).filter(Boolean);
+  if (right.some(answer => same(typed, answer))) return true;
+  return !namesWrongOption(guess, answers, wrong) && right.some(answer => isTypo(typed, answer));
 }
 
 /** Whether a message looks like an answer worth asking the AI about: short, not a question, no link. */

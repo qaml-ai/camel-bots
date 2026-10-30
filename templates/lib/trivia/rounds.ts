@@ -11,7 +11,7 @@ import {
 import { COPY } from "./copy.ts";
 import { endCard, lobbyCard, questionCard, revealLines, type Names, type Result } from "./cards.ts";
 import { judgeGuesses, topicIsFine, writeQuestions } from "./ai.ts";
-import { codeMatches, looksLikeAnswer, normalize } from "./judge.ts";
+import { codeMatches, looksLikeAnswer, namesWrongOption, normalize } from "./judge.ts";
 import { addQuestions, markSeen, pickQuestions, toAsk, topicKey, type Asked, type Difficulty, type Pool, type Question } from "./questions.ts";
 import type { TriviaCore } from "./settings.ts";
 import { addPoints, addUsage, usageToday } from "./store.ts";
@@ -333,12 +333,14 @@ export async function submitGuess(ctx: Ctx, core: TriviaCore, live: Round & { sn
   if (guess.at > live.closes_at || !looksLikeAnswer(guess.text)) return false;
   const asked = JSON.parse(live.snap) as Asked;
   const norm = normalize(guess.text);
-  const right = codeMatches(guess.text, [asked.a, ...asked.also]);
+  const answers = [asked.a, ...asked.also];
+  const right = codeMatches(guess.text, answers, asked.wrong);
   const [seen] = await ctx.sql.query<{ mine: number; total: number; same: number }>(
     "select coalesce(sum(user_id = ?), 0) as mine, count(*) as total, coalesce(sum(norm = ?), 0) as same from trivia_guesses where guild_id = ? and channel_id = ? and n = ?",
     guess.user, norm, live.guild_id, live.channel_id, live.n,
   );
-  const capped = !seen || seen.same > 0 || seen.mine >= AI_CHECKS_A_PERSON || seen.total >= AI_CHECKS_A_QUESTION || live.ai_note > 0;
+  // A wrong option (or a typo nearer to one) is wrong without asking the AI.
+  const capped = !seen || seen.same > 0 || seen.mine >= AI_CHECKS_A_PERSON || seen.total >= AI_CHECKS_A_QUESTION || live.ai_note > 0 || namesWrongOption(guess.text, answers, asked.wrong);
   const state = right ? "right" : capped ? "wrong" : "pending";
   await ctx.sql.exec(
     "insert into trivia_guesses (guild_id, message_id, channel_id, n, user_id, name, text, norm, at, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing",

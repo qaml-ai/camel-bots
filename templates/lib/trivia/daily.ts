@@ -130,7 +130,7 @@ export async function answerDaily(ctx: Ctx, core: TriviaCore, guild: string, use
 
 /** A typed daily answer: code first, then one ctx.decide call (unless AI checks are off for the day). */
 async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Asked, text: string): Promise<boolean> {
-  if (codeMatches(text, [asked.a, ...asked.also])) return true;
+  if (codeMatches(text, [asked.a, ...asked.also], asked.wrong)) return true;
   if (!normalize(text)) return false;
   const today = localDate(Date.now(), await core.timezone(guild));
   if ((await usageToday(ctx, guild, today)).ai_checks >= AI_CHECKS_A_DAY) return false;
