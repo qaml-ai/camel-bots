@@ -16,13 +16,14 @@ quiet_until integer, hush_until integer, limits_told text not null default '{}',
 persona integer, primary key (guild_id, key))`,
   // What waits for its conversation's turn to end: `heard` is turn.ts's Heard (a message, or a bot line from say()).
   "create table if not exists character_pending (guild_id text not null, key text not null, id integer not null, heard text not null, at integer not null, primary key (guild_id, key, id))",
-  // A person per place: days talked, memory off, notes_rev (their notes changed), today's counts, and crisis_at (when
-  // the helpline line last went to them: set only once it was sent).
+  // A person per place: days talked, memory off, notes_rev (their notes changed), today's counts, crisis_at (when the
+  // helpline line last went to them: set only once it was sent), and crisis_owed (the line was told to wait in a DM,
+  // where no timer can post it: their next message gets it).
   `create table if not exists character_people (guild_id text not null, user_id text not null,
 first_at integer not null, last_at integer not null, days integer not null default 1, last_day text not null,
 memory_off integer not null default 0, notes_rev integer not null default 0, hour_at integer not null default 0,
 hour_count integer not null default 0, day_count integer not null default 0, pictures integer not null default 0,
-crisis_at integer, primary key (guild_id, user_id))`,
+crisis_at integer, crisis_owed integer not null default 0, primary key (guild_id, user_id))`,
   "create index if not exists character_people_last on character_people (guild_id, last_at)",
   "create table if not exists character_notes (guild_id text not null, user_id text not null, id integer not null, text text not null, at integer not null, primary key (guild_id, user_id, id))",
   "create index if not exists character_notes_user on character_notes (user_id, at)",
@@ -31,8 +32,6 @@ crisis_at integer, primary key (guild_id, user_id))`,
 pictures integer not null default 0, chimes integer not null default 0, starter_next integer, memory_off_at integer)`,
   // Who spoke in a turn: the tools keep notes only about them.
   "create table if not exists character_turns (guild_id text not null, turn text not null, key text not null, speakers text not null, at integer not null, primary key (guild_id, turn))",
-  // crisis_owed: the helpline line was told to wait in a DM, where no timer can post it: their next message gets it.
-  "alter table character_people add column crisis_owed integer not null default 0",
 ];
 
 export const MINUTE = 60_000;
