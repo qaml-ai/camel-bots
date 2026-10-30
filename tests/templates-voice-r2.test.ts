@@ -288,5 +288,51 @@ test("S2, keep_score from a text chat: an outsider can't start, score or end the
   } finally { rig.close(); }
 });
 
+// ---- S4. forget-me and ignore-me delete what the person said.
+
+const linesOf = (rig: TemplateRig) => rig.query<{ name: string; text: string }>("select name, text from voice_lines order by at").map(row => `${row.name}: ${row.text}`);
+
+test("S4, forget-me deletes the lines that person said for call notes (not other people's), and says so", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    ok(await rig.speech("mochi my address is 12 Oak Street and i'm thirteen", { user: bo }));
+    ok(await rig.speech("we should go to the park", { user: ada, addressed: false }));
+    ok(await rig.speech("sure after school", { user: bo, addressed: false }));
+    assert.equal(linesOf(rig).length, 3);
+    const forgot = replies(await rig.command("voice forget-me", {}, { user: bo }));
+    assert.deepEqual(forgot, ["I had nothing saved about you.\n-# I also deleted 2 things you said that I'd kept for call notes. What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call."]);
+    assert.deepEqual(linesOf(rig), ["Ada: we should go to the park"]);
+    // With nothing left of theirs, the old sentence.
+    assert.deepEqual(replies(await rig.command("voice forget-me", {}, { user: bo })),
+      ["I had nothing saved about you.\n-# What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call."]);
+  } finally { rig.close(); }
+});
+
+test("S4, ignore-me deletes the lines that person said, and says so; turning it off again deletes nothing", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    ok(await rig.command("help"));
+    setVoice(rig, { notes: true });
+    inCall(rig);
+    ok(await rig.speech("mochi my address is 12 Oak Street", { user: bo }));
+    ok(await rig.speech("hello there", { user: ada, addressed: false }));
+    const on = replies(await rig.command("voice ignore-me", {}, { user: bo }));
+    assert.equal(on.length, 1);
+    assert.match(on[0]!, /\n-# I also deleted 1 thing you said that I'd kept for call notes\./);
+    assert.deepEqual(linesOf(rig), ["Ada: hello there"]);
+    // Tuned out, nothing more of theirs is kept.
+    ok(await rig.speech("mochi hello", { user: bo }));
+    assert.deepEqual(linesOf(rig), ["Ada: hello there"]);
+    const off = replies(await rig.command("voice ignore-me", {}, { user: bo }));
+    assert.ok(off.every(text => !/deleted/.test(text)), off.join("\n"));
+    // Nothing of theirs was kept: the reply is as it was.
+    const cyOn = replies(await rig.command("voice ignore-me", {}, { user: cy }));
+    assert.ok(cyOn.every(text => !/deleted/.test(text)), cyOn.join("\n"));
+  } finally { rig.close(); }
+});
+
 // Used by later sections.
 void [setVoice, bo];

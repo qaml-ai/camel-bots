@@ -8,13 +8,15 @@ import { chatKey } from "./chat.ts";
 import { FORGET, commandWords } from "./commands.ts";
 import { FORGOT } from "./copy.ts";
 import { forgetNotes, forgetServerNotes } from "./memory.ts";
-import { dropLines } from "./notes.ts";
+import { dropLines, dropLinesOf } from "./notes.ts";
 import type { VoiceCore } from "./settings.ts";
 import { takeChats } from "./store.ts";
 
 export async function forgetMeCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   const count = await forgetNotes(ctx, core, guild, event.user.id);
-  return ctx.reply(privately(`${FORGOT.mine(count)}\n${FORGOT.callMemoryStays}`));
+  // What they said in calls, kept as text for call notes, goes too.
+  const lines = await dropLinesOf(ctx, guild, event.user.id);
+  return ctx.reply(privately(`${FORGOT.mine(count)}\n${FORGOT.callMemoryStays(lines)}`));
 }
 
 export async function forgetCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {

@@ -39,6 +39,11 @@ export async function dropLines(ctx: Ctx, guild: string): Promise<void> {
   await ctx.sql.exec("delete from voice_summaries where guild_id = ?", guild);
 }
 
+/** What one person said, kept for call notes (`voice forget-me`, `voice ignore-me`): how many lines went. */
+export async function dropLinesOf(ctx: Ctx, guild: string, user: string): Promise<number> {
+  return (await ctx.sql.exec("delete from voice_lines where guild_id = ? and user_id = ?", guild, user)).changes;
+}
+
 /**
  * A call's summary: the one kept when no line came after it or it was written in the last SUMMARY_FRESH_MS (several
  * people asking mid-call), else written now (it throws when the day's AI budget is used).

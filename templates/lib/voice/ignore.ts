@@ -6,6 +6,7 @@ import { privately } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
 import { IGNORE } from "./copy.ts";
 import { applyIgnore, callIn } from "./calls.ts";
+import { dropLinesOf } from "./notes.ts";
 import type { VoiceCore } from "./settings.ts";
 import { ignoreList } from "./store.ts";
 
@@ -28,9 +29,11 @@ export async function ignoreMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   const here = await callIn(ctx, guild);
   await setIgnored(ctx, guild, id, name, was === SELF ? 0 : SELF);
   if (was === SELF) return ctx.reply(privately(here ? `${IGNORE.off}\n${IGNORE.nextCall}` : IGNORE.off));
+  // Tuned out: what they said before, kept for call notes, goes too.
+  const lines = await dropLinesOf(ctx, guild, id);
   const listed = (await ignoreList(ctx, guild)).includes(id);
   if (listed) await applyIgnore(ctx, core, here);
-  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
+  return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, lines ? IGNORE.linesGone(lines) : "", listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
 }
 
 export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {

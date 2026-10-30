@@ -51,6 +51,7 @@ export const IGNORE = {
   full: (whose: "yours" | "theirs") => `I can tune out ${IGNORE_MAX} people in a call, and this server has more. ${whose === "yours" ? "Yours" : "Theirs"} applies when there's room.`,
   off: "Okay, I can hear you in voice calls here again.",
   nextCall: "-# That starts the next time I join a call.",
+  linesGone: (count: number) => `-# I also deleted ${plural(count, "thing")} you said that I'd kept for call notes.`,
   byModerator: "A moderator tuned you out of voice calls here already. Only a moderator can undo that.",
   member: (name: string) => `I won't hear ${named(name)} in voice calls here. Use this again to undo.`,
   memberOff: (name: string) => `I can hear ${named(name)} in voice calls here again, from the next call.`,
@@ -60,7 +61,7 @@ export const IGNORE = {
 
 export const FORGOT = {
   mine: (count: number) => (count === 0 ? "I had nothing saved about you." : count === 1 ? "Done. I forgot the one note I'd saved about you." : `Done. I forgot the ${count} notes I'd saved about you.`),
-  callMemoryStays: "-# What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.",
+  callMemoryStays: (lines: number) => `-# ${lines ? `I also deleted ${plural(lines, "thing")} you said that I'd kept for call notes. ` : ""}What you asked me in calls stays in this server's call memory until staff clear it, or until 30 days pass without a call.`,
   calls: "Done. I forgot what was asked in this server's calls and chats.",
   leftCall: (words: CommandWords) => `I left the call to start fresh. Use ${words.join} to bring me back.`,
   notes: (count: number) => `Done. I forgot ${plural(count, "note")} about people here.`,
