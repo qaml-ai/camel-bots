@@ -38,8 +38,10 @@ It shapes who the character is, gives its agent tools, and does the text side. T
   hurt themselves or is being hurt (any of five languages) is checked once with `ctx.decide`, and the call's chat gets
   a helpline line, once an hour a person. The check shares the bot's AI budget, so when it can't answer (the day's
   budget used, camel busy) the words decide: `CRISIS_WORDS` send the line on their own, and `CRISIS_MAYBE` ("I cut
-  myself", which chat says in fun) only ask. A typed message that gets no answer for the same reasons, and has
-  `CRISIS_WORDS`, gets the line in place of the rest or busy line. Speech not said to it is not checked.
+  myself", which chat says in fun) only ask. A typed message is checked the same way before anything that could stop an
+  answer (the 3 second cooldown, a raid, text replies off, a DM), and the line goes in place of the rest or busy line. When
+  Discord says wait, the line goes again from a timer (typed) or with the call's next speech (spoken). Speech not said to
+  it is not checked. Lines with these words are never kept for call notes.
 - **Call notes** (`notes.ts`), off by default: what people say is kept as text for 7 days, every call starts with a
   line saying so, and 10 minutes after a call its summary is written once and posted in **Where call notes go**.
   People who spoke can read it with `voice notes`. Turning notes off deletes every line, and `forget-me` and
