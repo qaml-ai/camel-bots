@@ -644,3 +644,56 @@ test("S9: day one in a 20-member server says #20, never repeats, and a by-name w
     assert.equal(stateOf(rig).count, 22);
   } finally { rig.close(); }
 });
+
+// ---- S1, S2: do joins reach the bot? ----
+
+test("S1, S2: joins reaching the bot is asked again after a day without a join (setup, and I agree), and a wait keeps the old answer", { skip, timeout: 60_000 }, async () => {
+  const NO_JOINS = /Discord isn't telling me when people join right now/;
+  const intent = "this bot's app doesn't have Discord's Server Members intent";
+  const rig = await open();
+  try {
+    // A join says yes, and for a day setup doesn't ask.
+    await rig.member("join", { user: cy });
+    assert.equal(stateOf(rig).joins, "yes");
+    assert.ok(stateOf(rig).lastJoinAt > 0);
+    rig.refusals.set("listMembers", intent);
+    const fresh = await rig.command("welcome setup");
+    assert.deepEqual(called(fresh, "listMembers"), []);
+    assert.doesNotMatch(textOf(lastMessage(fresh)), NO_JOINS);
+
+    // Two days with no join, and the intent taken away: setup asks, and says so.
+    const old = Date.now() - 2 * DAY;
+    patchState(rig, { lastJoinAt: old, joinsCheckedAt: old });
+    const asked = await rig.command("welcome setup");
+    assert.equal(called(asked, "listMembers").length, 1);
+    assert.match(textOf(lastMessage(asked)), NO_JOINS);
+    assert.equal(stateOf(rig).joins, "no");
+
+    // Camel or Discord saying wait is not a "no": the old answer and its time stay.
+    patchState(rig, { joins: "yes", lastJoinAt: old, joinsCheckedAt: old });
+    rig.refusals.set("listMembers", BACKLOG);
+    const waited = await rig.command("welcome setup");
+    ok(waited);
+    assert.doesNotMatch(textOf(lastMessage(waited)), NO_JOINS);
+    assert.equal(stateOf(rig).joins, "yes");
+    assert.equal(stateOf(rig).joinsCheckedAt, old);
+    patchState(rig, { joins: "no" });
+    const stillNo = await rig.command("welcome setup");
+    assert.match(textOf(lastMessage(stillNo)), NO_JOINS);
+    assert.equal(stateOf(rig).joins, "no");
+    assert.equal(stateOf(rig).joinsCheckedAt, old);
+
+    // I agree asks when the answer is old: joins stopped, so it welcomes someone who joined two days ago.
+    patchState(rig, { joins: "yes", lastJoinAt: old, joinsCheckedAt: old });
+    rig.refusals.set("listMembers", intent);
+    quiet(rig);
+    const dee = who(51, "Dee");
+    world.joinedAt.set(dee.id, Date.now() - 2 * DAY);
+    const shown = await rig.click("welcome:rules", { user: dee });
+    patchState(rig, { rules: ["Be kind."] });
+    const agreed = await rig.click("welcome:agree", { messageId: lastReplyId(shown)!.id, user: dee });
+    ok(agreed);
+    assert.equal(stateOf(rig).joins, "no");
+    assert.match(textOf(sent(agreed, WELCOME)[0]), /## Welcome, Dee!/);
+  } finally { rig.close(); }
+});

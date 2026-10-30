@@ -9,7 +9,7 @@ import type { Ctx, MemberEvent } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, formatNumber, isBusy, timestamp, userMention, type Job, type Timer } from "../core/index.ts";
 import { BYE_LATE_MS, QUICK_LEAVE_MS, RAID_HOLDS_ROLES, REJOIN_MS, WELCOME_DM } from "./config.ts";
 import type { WelcomeCore, WelcomeSettings, When } from "./settings.ts";
-import { getJoin, getState, markLeft, saveJoin, setRoles, takeHeldRoles, writeState, type Join, type Person } from "./store.ts";
+import { getJoin, getState, markLeft, saveJoin, setRoles, setState, takeHeldRoles, writeState, type Join, type Person, type State } from "./store.ts";
 import { syncCard, welcome, welcomeChannel } from "./batch.ts";
 import { giveRoles } from "./roles.ts";
 import { howLong, joinedLine, logLine } from "./log.ts";
@@ -20,6 +20,26 @@ import { orLater } from "./later.ts";
 type DmJob = { user: string; name: string };
 /** A goodbye to say: the name as it is shown, the steady count then, and when it was meant to go. */
 type Bye = { name: string; count: number; at: number };
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+/**
+ * Whether joins reach the bot: a join in the last day says so; otherwise Discord is asked once a day (listMembers needs
+ * the Server Members intent), so an intent taken away shows too. A wait keeps the old answer and the time it was asked.
+ */
+export async function probeJoins(ctx: Ctx, guild: string, state: State): Promise<State> {
+  const now = Date.now();
+  if (state.joins !== "" && now - Math.max(state.joinsCheckedAt, state.joins === "yes" ? state.lastJoinAt : 0) < DAY) return state;
+  let joins: State["joins"] = "yes";
+  try {
+    await ctx.discord.listMembers(guild, { limit: 1 });
+  } catch (error) {
+    if (isBusy(error)) return state;
+    joins = "no";
+  }
+  return setState(ctx, guild, { joins, joinsCheckedAt: now });
+}
 
 /** When to welcome, as it works out here: with verification in the bot, it is what lets people in. */
 export function welcomeWhen(when: When, verifies: boolean): "join" | "rules" | "verified" {
@@ -36,8 +56,8 @@ export async function memberJoined(event: MemberEvent, ctx: Ctx, core: WelcomeCo
   const before = await getJoin(ctx, guild, person.id);
   const back = before?.welcomed_at != null && now - before.welcomed_at < REJOIN_MS;
   const state = await getState(ctx, guild);
-  // A join proves joins arrive: setup needn't ask Discord.
-  if (state.joins !== "yes") await writeState(ctx, guild, state, { joins: "yes" });
+  // A join proves joins arrive: setup needn't ask Discord for a day (written at most once an hour).
+  if (state.joins !== "yes" || now - state.lastJoinAt > HOUR) await writeState(ctx, guild, state, { joins: "yes", lastJoinAt: now });
   const when = welcomeWhen(settings.when, core.has("verification"));
   await saveJoin(ctx, guild, person, now, back || when !== "join" ? "quiet" : "new");
   await joinRoles(ctx, core, guild, settings, person.id, state.batchDue !== null);

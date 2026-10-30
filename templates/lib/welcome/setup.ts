@@ -10,22 +10,13 @@ import { getState, setState, type State } from "./store.ts";
 import { welcomeChannel } from "./batch.ts";
 import { box, button, cardBase, defaults, isDiscordFile, pictureUrl, row, singleCard, text, type CardBase } from "./cards.ts";
 import { checkPicks, staffSounding } from "./roles.ts";
-import { welcomeWhen } from "./join.ts";
+import { probeJoins, welcomeWhen } from "./join.ts";
 import { postStart, refreshStart } from "./start.ts";
 
-const DAY = 86_400_000;
 type Staff = { id: string; name: string; avatar?: string };
 
 /** "Discord isn't telling me when people join…", for setup and /settings. */
 export const NO_JOINS = "⚠️ Discord isn't telling me when people join right now, so I can't welcome them as they arrive. Until it does, I welcome people when they press I agree on the rules. Post the Start here card where new people land, and pin it.\n-# A bot with its own Discord app needs Server Members Intent. Its owner turns it on in the Discord Developer Portal, on the Bot page.";
-
-/** Whether joins reach the bot: known from a join, else asked of Discord at most once a day (listMembers needs the intent). */
-async function probeJoins(ctx: Ctx, guild: string, state: State): Promise<State> {
-  if (state.joins === "yes" || Date.now() - state.joinsCheckedAt < DAY) return state;
-  let joins: State["joins"] = "yes";
-  try { await ctx.discord.listMembers(guild, { limit: 1 }); } catch { joins = "no"; }
-  return setState(ctx, guild, { joins, joinsCheckedAt: Date.now() });
-}
 
 /**
  * The guide's channels kept with their names (the picker's `resolved`, else listChannels), and a note filled in from

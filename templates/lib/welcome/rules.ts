@@ -10,16 +10,19 @@ import { getJoin, getState, listMenus, setState } from "./store.ts";
 import { answer, box, button, defaults, row, say, text } from "./cards.ts";
 import { changeRole, checkPicks } from "./roles.ts";
 import { welcome } from "./batch.ts";
-import { welcomeWhen } from "./join.ts";
+import { probeJoins, welcomeWhen } from "./join.ts";
 import { refreshStart } from "./start.ts";
 
 const DAY = 86_400_000;
 const numbered = (rules: readonly string[]) => rules.map((rule, index) => `${index + 1}. ${rule}`).join("\n");
 
+/** Whether joins don't reach the bot (asked of Discord again when the answer is a day old). */
+const joinsMissing = async (ctx: Ctx, guild: string) => (await probeJoins(ctx, guild, await getState(ctx, guild))).joins === "no";
+
 /** Whether I agree does anything here: gives a role, welcomes, or stands in for joins that don't arrive. */
 async function agreeing(ctx: Ctx, core: WelcomeCore, guild: string, settings: WelcomeSettings): Promise<boolean> {
   if (core.has("verification")) return false;
-  return !!settings.agreeRole || welcomeWhen(settings.when, false) === "rules" || (await getState(ctx, guild)).joins === "no";
+  return !!settings.agreeRole || welcomeWhen(settings.when, false) === "rules" || (await joinsMissing(ctx, guild));
 }
 
 /** 📜 Rules (anyone, private): the list, and I agree when agreeing does something. */
@@ -56,7 +59,7 @@ export async function agree(event: InteractionEvent, ctx: Ctx, core: WelcomeCore
   }
   const words = role ? await giveAgreeRole(ctx, core, guild, event.user.id, role) : COPY.agreed;
   if (member && Date.now() - member.joinedAt < REJOIN_MS) {
-    const waits = welcomeWhen(settings.when, false) === "rules" || (await getState(ctx, guild)).joins === "no";
+    const waits = welcomeWhen(settings.when, false) === "rules" || (await joinsMissing(ctx, guild));
     if (waits && !(await getJoin(ctx, guild, event.user.id))?.welcomed_at) {
       await welcome(ctx, core, guild, { id: event.user.id, name: member.name || event.user.name, avatar: event.user.avatar ?? member.avatar ?? null }, member.joinedAt);
     }

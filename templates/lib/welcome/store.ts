@@ -107,9 +107,11 @@ export interface State {
   lastLog: number;
   logDue: number | null;
   start: { channel: string; message: string; ok: boolean } | null;
-  /** Whether joins reach the bot ("" not known yet), and when setup last asked Discord. */
+  /** Whether joins reach the bot ("" not known yet): yes after a join in the last day, else as Discord last answered. */
   joins: "" | "yes" | "no";
   joinsCheckedAt: number;
+  /** When a join last reached the bot (written at most once an hour). */
+  lastJoinAt: number;
   /** Why the last welcome post was refused, and the join role last refused (setup's checklist). */
   postProblem: string | null;
   roleProblem: string | null;
@@ -118,7 +120,7 @@ export interface State {
   notes: Record<string, { name: string; note: string }>;
 }
 const EMPTY: State = {
-  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, namesBusySince: 0, lastWave: null, lastLog: 0, logDue: null, start: null, joins: "", joinsCheckedAt: 0,
+  count: 0, lastCard: 0, batchDue: null, waveUntil: 0, namesBusySince: 0, lastWave: null, lastLog: 0, logDue: null, start: null, joins: "", joinsCheckedAt: 0, lastJoinAt: 0,
   postProblem: null, roleProblem: null, rules: [], notes: {},
 };
 
