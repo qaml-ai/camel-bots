@@ -212,10 +212,12 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   // The prompt's one line, under "The bot module" (so its workers have it too).
   const line = "- Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.\n";
   for (const prompt of [BUILDER_INSTRUCTIONS, WORKER_INSTRUCTIONS]) assert.equal(prompt.split(line).length, 2);
-  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, ""));
-  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, ""));
+  const updateLine = BUILDER_INSTRUCTIONS.split("\n").find(line => line.includes("`template_updates`"))! + "\n";
+  assert.match(updateLine, /`use_template`/);
+  assert.equal(builderInstructions(true, true, false), BUILDER_INSTRUCTIONS.replace(line, "").replace(updateLine, ""));
+  assert.equal(builderInstructions(false, true, false), builderInstructions(false).replace(line, "").replace(updateLine, ""));
   for (const prompt of [builderInstructions(true, true, false), workerInstructions(undefined, false), workerInstructions("lean", false), leanBuilderInstructions(false)]) {
-    assert.doesNotMatch(prompt, /use_template|`templates`|read_guide` templates/);
+    assert.doesNotMatch(prompt, /use_template|template_updates|update_templates|undo_template_update|`templates`|read_guide` templates/);
   }
   assert.equal(workerInstructions(undefined), WORKER_INSTRUCTIONS);
   // The definitions: off, the prompts without them (full and lean; Twitch isn't set up in these).
@@ -224,9 +226,27 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   await builder({ templates: false, prompt: "lean" }).definitionId();
   assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false, false), leanBuilderInstructions(false)]);
   // The tools: off, no use_template, and create_bot takes no templates; read_guide doesn't name the topic.
-  const on = builder().toolset() as unknown as Record<string, { description: string; timeoutMs?: number; input: { properties: Record<string, unknown> } }>;
+  const on = builder().toolset() as unknown as Record<string, { description: string; timeoutMs?: number; needsApproval?: boolean; input: { properties: Record<string, unknown> } }>;
   const off = builder({ templates: false }).toolset() as unknown as typeof on;
   assert.ok(on.use_template && on.create_bot!.input.properties.templates);
+  for (const name of ["template_updates", "update_templates", "undo_template_update"]) {
+    assert.ok(on[name], name);
+    assert.equal(off[name], undefined, name);
+  }
+  assert.equal(on.template_updates!.needsApproval, undefined);
+  for (const name of ["update_templates", "undo_template_update"]) {
+    assert.equal(on[name]!.needsApproval, true);
+    assert.equal(on[name]!.timeoutMs, 120_000);
+  }
+  camelRun.bodies.length = 0;
+  await builder().definitionId();
+  await builder({ templates: false }).definitionId();
+  const [enabled, disabled] = camelRun.bodies;
+  for (const name of ["update_templates", "undo_template_update"]) {
+    assert.equal(enabled.mcpServers[0].approval.tools[name], "always");
+    assert.equal(disabled.mcpServers[0].approval.tools[name], undefined);
+  }
+  assert.equal(enabled.mcpServers[0].approval.tools.template_updates, undefined);
   // Writing a template's files (up to about 160) takes longer than the 60 s default: create_bot has use_template's 120 s with templates, its own without.
   assert.deepEqual([on.use_template!.timeoutMs, on.create_bot!.timeoutMs, off.create_bot!.timeoutMs], [120_000, 120_000, undefined]);
   assert.match(on.create_bot!.description, /`templates`: it starts from those \(use_template's\), when the request matches them/);
@@ -235,7 +255,7 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   assert.equal(off.create_bot!.input.properties.templates, undefined);
   assert.doesNotMatch(off.create_bot!.description, /templates/);
   assert.doesNotMatch(off.read_guide!.description, /\btemplates\b/);
-  assert.deepEqual(Object.keys(off).sort(), Object.keys(on).filter(name => name !== "use_template").sort());
+  assert.deepEqual(Object.keys(off).sort(), Object.keys(on).filter(name => !["use_template", "template_updates", "update_templates", "undo_template_update"].includes(name)).sort());
 });
 
 test("the builder and its workers are told a bot gets every message in its channels, and to take only those addressed to it", () => {

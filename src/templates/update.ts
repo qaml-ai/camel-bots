@@ -90,6 +90,10 @@ export function planUpdate(input: PlanInput): UpdatePlan {
 }
 
 export const autoUpdatesFromEnv = (env: Record<string, string | undefined>): boolean => env.TEMPLATE_AUTO_UPDATES === "on";
+export const autoUpdatesBatchFromEnv = (env: Record<string, string | undefined>): number => {
+  const limit = Number(env.TEMPLATE_AUTO_UPDATES_BATCH);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : 20;
+};
 export type UpdateMode = "auto" | "request";
 export interface UpdateRow {
   id: string;
@@ -109,13 +113,6 @@ export interface UpdateRow {
   undone_at: Date | null;
   notified_at: Date | null;
   notice: string | null;
-}
-export interface UpdateEvent {
-  kind: "applied" | "blocked" | "failed" | "held-safety" | "draft-waiting";
-  row: UpdateRow;
-  bot: { id: string; name: string };
-  owner: string;
-  summaries: string[];
 }
 interface LiveBot {
   bot: string;
@@ -144,7 +141,7 @@ export interface TemplateUpdatesOptions {
   bots: Pick<BotsService, "releaseSources" | "rollback" | "restoreReleased">;
   drafts: Pick<Drafts, "version" | "saved" | "unsaved">;
   versions: Pick<Versions, "releasedMetadata">;
-  notify?: (event: UpdateEvent) => Promise<void>;
+  enabled?: () => boolean;
   dir?: string;
   changelog?: Changelog;
   released?: Released;
@@ -177,7 +174,8 @@ export class TemplateUpdates {
     }
   }
 
-  private get enabled() { return autoUpdatesFromEnv(this.options.env ?? process.env); }
+  get enabled() { return this.options.enabled?.() ?? autoUpdatesFromEnv(this.options.env ?? process.env); }
+  get templatesVersion() { return Math.max(...Object.keys(this.released.versions).map(Number)); }
 
   private async live(bot: string): Promise<LiveBot> {
     const { rows: [row] } = await this.options.db.query<LiveBot>(`
@@ -253,21 +251,6 @@ export class TemplateUpdates {
     return { plan, status, reasonCode, reason, ...(row ? { row } : {}) };
   }
 
-  /** A recorded decision cannot be undone by a notification outage. Notify after releasing the lock. */
-  private async notify(result: ApplyResult): Promise<ApplyResult> {
-    const { row, plan } = result;
-    if (!row || !this.options.notify) return result;
-    const kind = row.status === "applied" || row.status === "blocked" || row.status === "failed" ? row.status
-      : result.reasonCode === "draft_in_progress" ? "draft-waiting"
-        : row.status === "held" && plan.pending.some(fix => fix.kind === "safety") ? "held-safety" : undefined;
-    if (!kind) return result;
-    try {
-      await this.options.notify({ kind, row, bot: plan.bot, owner: plan.owner, summaries: plan.pending.map(fix => fix.summary) });
-      await this.options.db.query("update template_updates set notified_at = now() where id = $1", [row.id]);
-    } catch (error) { this.log("template_update_notify_failed", plan.bot.id, error); }
-    return result;
-  }
-
   private log(type: string, bot: string, error: unknown) {
     console.error(JSON.stringify({ type, bot, error: error instanceof Error ? error.message : String(error) }));
   }
@@ -279,7 +262,7 @@ export class TemplateUpdates {
   }
 
   async apply(bot: string, options: { mode: UpdateMode; user?: string }): Promise<ApplyResult> {
-    const result = await this.locked(bot, async (): Promise<ApplyResult> => {
+    return this.locked(bot, async (): Promise<ApplyResult> => {
       const { plan, live, sources } = await this.load(bot);
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
@@ -331,7 +314,13 @@ export class TemplateUpdates {
       }
       return applied;
     });
-    return this.notify(result);
+  }
+
+  async lastUpdate(bot: string) {
+    const plan = await this.plan(bot);
+    const { rows: [row] } = await this.options.db.query<UpdateRow>("select * from template_updates where bot = $1 and status = 'applied' order by id desc limit 1", [bot]);
+    return row ? { date: row.created_at, from: row.from_version, to: row.to_version,
+      canUndo: row.to_version === plan.liveVersion && !plan.draftInProgress && plan.state !== "no_source" } : null;
   }
 
   async undo(bot: string, user: string) {
@@ -367,7 +356,7 @@ export class TemplateUpdates {
           }
         }
       });
-      return rolledBack;
+      return { ...rolledBack, restoredVersion: row.from_version };
     });
   }
 
@@ -388,9 +377,9 @@ export class TemplateUpdates {
   }
 
   /** Every released bot, with bounded read concurrency. No locks, decisions, snapshots, or draft writes. */
-  async dryRun({ concurrency = 4 }: { concurrency?: number } = {}) {
+  async dryRun({ concurrency = 4, assumeEnabled = false, bot }: { concurrency?: number; assumeEnabled?: boolean; bot?: string } = {}) {
     if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("concurrency must be a positive integer");
-    const { rows } = await this.options.db.query<{ bot: string; name: string }>("select r.bot, coalesce(d.name, r.bot) as name from bot_releases r left join discord_bots d using (bot) order by r.bot");
+    const { rows } = await this.options.db.query<{ bot: string; name: string }>("select r.bot, coalesce(d.name, r.bot) as name from bot_releases r left join discord_bots d using (bot) where ($1::text is null or r.bot = $1) order by r.bot", [bot ?? null]);
     type Row = { bot: string; name: string; state: UpdateState; reasonCode: string; reason: string; pending: ChangelogEntry[]; files: Array<Omit<UpdateFile, "before" | "after">>; wouldDo: "apply" | "notice" | "nothing"; why: string };
     const results = new Array<Row>(rows.length);
     let next = 0;
@@ -401,10 +390,13 @@ export class TemplateUpdates {
           const plan = await this.plan(row.bot);
           let wouldDo: Row["wouldDo"] = "nothing", reasonCode = plan.reasonCode, why = plan.reason;
           if (plan.state === "no_source") { /* Keep unreadable and its error even when automation is off. */ }
-          else if (!this.enabled) { reasonCode = "auto_off"; why = "Automatic template updates are off."; }
+          else if (!assumeEnabled && !this.enabled) { reasonCode = "auto_off"; why = "Automatic template updates are off."; }
           else if (plan.alreadyTried) { reasonCode = "already_tried"; why = "This templates version already has a decision."; }
-          else if (plan.state === "blocked") wouldDo = "notice";
-          else if (plan.state === "held" || plan.state === "manual_data") wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing";
+          else if (plan.state === "blocked") { wouldDo = "notice"; reasonCode = "edited"; }
+          else if (plan.state === "held" || plan.state === "manual_data") {
+            wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing";
+            reasonCode = plan.state === "held" ? "normal_fix" : "manual_data";
+          }
           else if (plan.state === "ready" && plan.draftInProgress) {
             wouldDo = plan.draftWaitRecorded ? "nothing" : "notice";
             reasonCode = "draft_in_progress";
@@ -418,6 +410,15 @@ export class TemplateUpdates {
       }
     }));
     return results;
+  }
+}
+
+/** A bad templates build turns this feature off without preventing the node from starting. */
+export function templateUpdatesOrOff(options: TemplateUpdatesOptions): TemplateUpdates | undefined {
+  try { return new TemplateUpdates(options); }
+  catch (error) {
+    console.error(JSON.stringify({ type: "template_updates_off", error: (error as Error).message }));
+    return undefined;
   }
 }
 

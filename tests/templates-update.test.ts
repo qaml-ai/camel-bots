@@ -13,7 +13,7 @@ import { assembleTemplate, TEMPLATES, templateFiles } from "../src/templates/ass
 import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
-import { TemplateUpdates, type TemplateUpdatesOptions, type UpdateEvent } from "../src/templates/update.ts";
+import { TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
@@ -48,9 +48,8 @@ async function rig(t: TestContext, input: { files?: Record<string, string>; orig
     release: async (bot, version, base) => { await versions.release(bot, version, db, base); await publication.after?.(); },
   });
   await db.query("insert into users (id, name) values ($1, 'Owner')", [OWNER]);
-  const events: UpdateEvent[] = [];
   const env = { TEMPLATE_AUTO_UPDATES: "on" };
-  const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, notify: async event => { events.push(event); }, ...input.config, ...extra });
+  const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, ...input.config, ...extra });
   async function save(bot: string, files: Record<string, string>) {
     const volume = await drafts.volume(bot);
     const snapshot = camel.snapshot(volume.id, files);
@@ -73,7 +72,7 @@ async function rig(t: TestContext, input: { files?: Record<string, string>; orig
   const liveFiles = async () => (await drafts.version(BOT, await live()))!;
   const rows = async () => (await db.query("select * from template_updates where bot = $1 order by id", [BOT])).rows;
   const counts = async () => (await db.query("select (select count(*) from bot_versions) as versions, (select count(*) from template_updates) as updates")).rows[0];
-  return { db, camel, drafts, versions, bots, publication, volume, files, service, makeService, env, events, save, add, live, liveFiles, rows, counts };
+  return { db, camel, drafts, versions, bots, publication, volume, files, service, makeService, env, save, add, live, liveFiles, rows, counts };
 }
 
 /** Synthetic release, on a real templates tree, so the normal bundle and typecheck still run. */
@@ -107,8 +106,7 @@ for (const recorded of [true, false]) test(`automatic safety update uses ${recor
   const panel = (await readCopies(w.db, BOT)).find(file => file.path === PANEL)!;
   assert.equal(panel.hash, fileHash(after[PANEL]));
   assert.equal(panel.version, 4);
-  assert.deepEqual(w.events.map(event => event.kind), ["applied"]);
-  assert.ok((await w.rows())[0].notified_at);
+  assert.equal((await w.rows())[0].notified_at, null);
   await w.service.sweep();
   assert.equal(await w.live(), 2);
   assert.equal((await w.rows()).length, 1);
@@ -142,7 +140,7 @@ test("all six v1 fixtures are recognized; the character normal fix holds both sa
   assert.equal(plan.state, "held");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "held");
   assert.equal(await w.live(), 1);
-  assert.deepEqual(w.events.map(event => event.kind), ["held-safety"]);
+  assert.equal((await w.rows())[0].notified_at, null);
   assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   const files = await w.liveFiles();
   for (const fix of readChangelog().entries) for (const path of fix.files) assert.equal(files[path], readFileSync(join(TEMPLATES, path), "utf8"));
@@ -224,8 +222,13 @@ test("a real type error in the target leaves the released version and draft unch
 test("undo goes through rollback, restores the old sources, and sticks across sweeps", options, async t => {
   const w = await rig(t, { recorded: true });
   await w.service.apply(BOT, { mode: "auto" });
+  const last = await w.service.lastUpdate(BOT);
+  assert.deepEqual({ ...last, date: undefined }, { date: undefined, from: 1, to: 2, canUndo: true });
+  assert.ok(last?.date instanceof Date);
   const undone = await w.service.undo(BOT, OWNER);
   assert.equal(undone.version, 3);
+  assert.equal(undone.restoredVersion, 1);
+  assert.equal(await w.service.lastUpdate(BOT), null);
   assert.deepEqual(await w.liveFiles(), w.files);
   assert.deepEqual((await w.drafts.saved(BOT)).files, w.files);
   assert.deepEqual((await w.drafts.read(BOT)).files, w.files);
@@ -242,12 +245,14 @@ test("undo refuses after another release, and refuses an owner's dirty draft", o
   const w = await rig(t);
   await w.service.apply(BOT, { mode: "auto" });
   await w.volume.write("NOTES.md", "Work in progress");
+  assert.equal((await w.service.lastUpdate(BOT))?.canUndo, false);
   await assert.rejects(w.service.undo(BOT, OWNER), /draft is in progress/);
   await w.save(BOT, { ...await w.liveFiles(), "NOTES.md": "Saved notes since the update" });
   await assert.rejects(w.service.undo(BOT, OWNER), /draft is in progress/);
   assert.equal((await w.drafts.saved(BOT)).files["NOTES.md"], "Saved notes since the update");
   await w.save(BOT, await w.liveFiles());
   await w.bots.release(BOT, undefined, OWNER);
+  assert.equal((await w.service.lastUpdate(BOT))?.canUndo, false);
   await assert.rejects(w.service.undo(BOT, OWNER), /published since; roll back from the versions list instead/);
   assert.equal((await w.rows())[0].status, "applied");
 });
@@ -260,7 +265,7 @@ for (const kind of ["unsaved", "saved", "notes"] as const) test(`${kind} draft c
   assert.equal((await w.service.plan(BOT)).draftInProgress, true);
   for (let n = 0; n < 2; n++) assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
   assert.equal((await w.rows()).length, 1);
-  assert.deepEqual(w.events.map(event => event.kind), ["draft-waiting"]);
+  assert.equal((await w.rows())[0].notified_at, null);
   const dry = (await w.service.dryRun())[0];
   assert.equal(dry.reasonCode, "draft_in_progress");
   assert.equal(dry.wouldDo, "nothing");
@@ -323,7 +328,7 @@ test("two concurrent sweeps make one release", options, async t => {
   await Promise.all([w.service.sweep(), other.sweep()]);
   assert.equal(await w.live(), 2);
   assert.equal((await w.rows()).length, 1);
-  assert.equal(w.events.length, 1);
+  assert.equal((await w.rows())[0].notified_at, null);
 });
 
 test("a release during the check aborts the update as changed meanwhile", options, async t => {
@@ -373,10 +378,17 @@ test("dryRun lists every released bot, including unreadable sources, without wri
   assert.deepEqual(await w.counts(), counts);
   assert.ok(statements.every(statement => !/\b(insert|update|delete|lock|pg_advisory)\b/i.test(statement)));
   assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));
-  assert.deepEqual(w.events, []);
+
   w.env.TEMPLATE_AUTO_UPDATES = "off";
   assert.equal((await w.service.dryRun()).find(row => row.bot === "unreadable")?.reasonCode, "unreadable");
   assert.deepEqual(await w.service.sweep(), []);
+  const off = (await w.service.dryRun({ bot: BOT }))[0];
+  assert.equal(off.reasonCode, "auto_off");
+  const assumed = await w.service.dryRun({ assumeEnabled: true, bot: BOT });
+  assert.equal(assumed.length, 1);
+  assert.equal(assumed[0].wouldDo, "apply");
+  assert.equal(w.service.enabled, false);
+  assert.deepEqual(await w.counts(), counts);
 });
 
 test("the real 1 MB bundled-script limit fails before a snapshot, version, or publish", options, async t => {
@@ -429,13 +441,13 @@ test("a draft edit during the check stops publication and remains retryable", op
   assert.equal((await w.service.sweep())[0].status, "applied");
 });
 
-test("the sweep limit rotates past waiting bots, and notification failures do not undo releases", options, async t => {
+test("the sweep limit rotates past waiting bots and leaves notifications to the owner-notices poll", options, async t => {
   const w = await rig(t);
   await w.add("waiting", w.files);
   const volume = await w.drafts.volume("waiting");
   await volume.write("NOTES.md", "Owner is editing");
   await w.add("later", w.files);
-  const service = w.makeService({ notify: async () => { throw new Error("Notices unavailable"); } });
+  const service = w.makeService();
   for (let n = 0; n < 3; n++) assert.equal((await service.sweep({ limit: 1 })).length, 1);
   assert.equal(await w.live(), 2);
   assert.equal((await w.versions.releasedMetadata("later"))?.version, 2);

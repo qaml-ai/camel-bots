@@ -24,6 +24,7 @@ import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames
 import { offeredCatalog } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
+import type { TemplateUpdates } from "../templates/update.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
@@ -183,6 +184,7 @@ export interface BuilderConfig {
    * workers, with their prompt lines and the `templates` guide. On unless false.
    */
   templates?: boolean;
+  templateUpdates?: TemplateUpdates;
   /** Twitch for bots is set up here (src/app/twitch.ts): the prompt keeps its line on it, else leaves it out. */
   twitch?: boolean;
   /** A bot's hello at its go-live (src/api/first-users.ts): post_hello, and request_install's offer of it. */
@@ -445,7 +447,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -807,7 +809,7 @@ export class Builder {
         audience: builderAudience(await this.tenantId(), this.config.publicUrl),
         // The person approves these before each call: camelRun shows them the real call, then calls again with their
         // approval (a remote server's own needsApproval is not enough for camelRun).
-        approval: { tools: Object.fromEntries(APPROVED_TOOLS.map(name => [name, "always" as const])) },
+        approval: { tools: Object.fromEntries(APPROVED_TOOLS.filter(name => templates || (name !== "update_templates" && name !== "undo_template_update")).map(name => [name, "always" as const])) },
       }],
       // A new revision reaches the live builders at once. The key is this environment's (definitionKey) and the body
       // names only this app's tools, so an upsert never points another environment's builders here.
@@ -2496,6 +2498,61 @@ export class Builder {
     const catalog = templates ? offeredCatalog() : [];
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
+      template_updates: tool({
+        description: "See a bot's pending template fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. Reads only.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          const updates = this.config.templateUpdates;
+          if (!updates) throw new Error("Template updates are off on this node.");
+          const plan = await updates.preview(found.id);
+          const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress;
+          return {
+            bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
+            files: plan.files.map(file => ({ path: file.path,
+              whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : "will change",
+              ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
+            canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates." : plan.reason,
+            lastUpdate: await updates.lastUpdate(found.id),
+          };
+        },
+      }),
+      update_templates: tool({
+        description: "Apply all pending template fixes together. Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail. Takes the bot's id (template_updates or list_bots).",
+        input: schema.Object({ bot: botId }),
+        needsApproval: true,
+        timeoutMs: 120_000,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          const updates = this.config.templateUpdates;
+          if (!updates) throw new Error("Template updates are off on this node.");
+          return this.once(context, caller, "update_templates", async () => {
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
+            return { bot: found, status: result.status, version: result.row?.to_version ?? null,
+              whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
+                : result.status === "blocked" ? `These files need a manual merge: ${result.plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path).join(", ")}. Your edits were kept.`
+                  : result.status === "failed" ? `The new version failed its checks. The bot was left as it was. ${result.reason}` : result.reason };
+          }, async kept => kept);
+        },
+      }),
+      undo_template_update: tool({
+        description: "Undo a bot's last template update by releasing its previous code as a new version. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (template_updates or list_bots).",
+        input: schema.Object({ bot: botId }),
+        needsApproval: true,
+        timeoutMs: 120_000,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          const updates = this.config.templateUpdates;
+          if (!updates) throw new Error("Template updates are off on this node.");
+          return this.once(context, caller, "undo_template_update", async () => {
+            const result = await updates.undo(found.id, caller.owner);
+            return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
+              whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}.` };
+          }, async kept => kept);
+        },
+      }),
       use_template: tool({
         description: templateToolDescription(catalog),
         input: schema.Object({ bot, templates: templateList }),

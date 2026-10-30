@@ -8,6 +8,7 @@ import { clip, opsEvent } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
+import type { TemplateUpdates } from "../templates/update.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -32,6 +33,7 @@ export interface OpsApiConfig {
   node?: string;
   /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
   ownerNotices?: OwnerNotices;
+  templateUpdates?: TemplateUpdates;
   /** For `triage`: what the alert-triage agent wrote, or would have (src/ops/triage.ts). */
   triage?: Triage;
   /** For `heal`: the team's Discord user ids (OPS_MCP_USERS), whose bots are never healed. */
@@ -129,7 +131,17 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           return json(await healCandidates(db, Q.sinceSeconds(query.get("since"), "3d"), config.team ?? []));
         }
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        case "template-updates": {
+          if (!config.templateUpdates) return json({ error: "template updates are off on this node" }, 404);
+          const bots = await config.templateUpdates.dryRun({ assumeEnabled: true, ...(query.has("bot") ? { bot: query.get("bot")! } : {}) });
+          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number> };
+          for (const bot of bots) {
+            totals.byWouldDo[bot.wouldDo]++;
+            totals.byReason[bot.reasonCode] = (totals.byReason[bot.reasonCode] ?? 0) + 1;
+          }
+          return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals });
+        }
+        default: return json({ error: "unknown command", commands: ["referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "voice", "dms", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

@@ -11,6 +11,7 @@ import { bioTestFromEnv, breakerLimits, vaultFromEnv } from "../discord/index.ts
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { profilerFromEnv } from "../ops/profiler.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
+import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { healMode } from "../ops/heal-verdict.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
@@ -194,6 +195,10 @@ const node = await createNode({
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   // OWNER_TIPS=off turns off only the first-real-users tips (src/ops/first-user-notices.ts).
   ownerNotices: ownerNoticesFromEnv(env),
+  templateUpdates: {
+    get enabled() { return autoUpdatesFromEnv(env); },
+    get batch() { return autoUpdatesBatchFromEnv(env); },
+  },
   bioTest,
   ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
   // The hard stop on a bot's destructive actions (src/discord/breaker.ts): MODERATION_BREAKER_MEMBERS, _CHANNELS, _ROLES,
