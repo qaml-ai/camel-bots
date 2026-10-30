@@ -276,8 +276,10 @@ text.
 
 - `{user}` mentions (and pings) them; `{name}` is their display name, markdown escaped; `{server}` the server's name;
   `{count}` the member count ("1,234"); `{nth}` the same as an ordinal ("1,234th", English). The count is Discord's
-  estimate (`getServer`, read once a card), made steady: never lower than the last one shown plus one, so two quick
-  joins never both say #1,234.
+  estimate (`getServer`, read once a card), made steady: never lower than the last one shown plus the people the card
+  counts for the first time (one for a single card; staff's Welcome them by name was counted on the first card), so two
+  quick joins never both say #1,234. The first card says the estimate as it is, since Discord has already counted the
+  joiner.
 - Greeters: "Ann said hi.", "Ann and Bo said hi.", "Ann, Bo and Cy said hi.", "Ann, Bo and 3 others said hi."
 - **Name left out** (the name check, section 8): title "## Welcome!", text "Welcome to **{server}**, new member! We're
   glad you're here.", no mention, no avatar. Staff see why in the join log.
@@ -343,7 +345,11 @@ All replies private.
 
 `core.post({ purpose: "goodbye" })` in the Goodbye channel (empty: the welcome channel): "**{name}** left. We're
 {count} now." `{user}` isn't offered (a mention of someone who left shows as a number). No goodbye for bots, for anyone
-who stayed under 10 minutes, during a wave or raid, or for a name the check left out.
+who stayed under 10 minutes, or during a wave or raid. A goodbye says only a name somebody has checked: one a welcome
+card showed, or an older member's (no row of their own, or only the quiet one that agreeing in a raid leaves) when it
+isn't a link or invite. So none for someone still waiting in a batch or for the rules or verification, welcomed in a
+wave or raid (no card), or hidden. A goodbye that has to wait for Discord is said later (a `bye` timer), unless 10
+minutes have passed.
 
 ### The join log (off by default; staff only)
 
@@ -419,6 +425,9 @@ is the agreement (principle 8), and its card carries this Rules button.
   goes out now (the welcome path, section 8) when Welcome them is "Once they agree" or joins don't reach the bot,
   and in both cases only if they joined in the last 7 days (`fetchMember`'s `joinedAt`) and haven't been welcomed (no
   `welcomed` row). A regular who agrees, say when rules are added to an old server, is thanked, never welcomed as new.
+- **I agree during a raid** holds the agreeing role, as join roles are held (`agree_held` on their row; a quiet row is
+  made for a regular who has none): nothing is given, and they read "Thanks for agreeing! 🎉 Your role is on its way."
+  When the raid ends the role is queued with the held join roles, for everyone still in the server.
 - They already have the role: "You've already agreed. Thanks!" (no second welcome; `core.cooldown` of a day on
   agreeing also stops repeats when no role is set).
 - The role can't be given: "Thanks for agreeing! I couldn't give you @Member, though. I've let the staff know." The
@@ -690,11 +699,12 @@ becomes `welcome-setup` (still in group `welcome`) and the copy changes with it;
   on the person pressing.
 - Staff panels are private replies to commands with `requires`. Discord shows them to that person alone, so only they
   can press them (core's `/settings` works the same way). Nothing on a public message is a staff button except the
-  join log's "Welcome them by name", which checks `core.isStaff` (the module sets `staff: true`).
+  join log's "Welcome them by name", which checks `core.isStaff` or Manage Server (the module sets `staff: true`).
 - What a staff member puts in a menu or join roles is limited to roles below their own highest role (the owner may
   pick any), and never a managed role, a staff role, a level reward, the Verified role or (in menus and join roles)
   the agreeing role.
-- "Welcome them by name" takes `core.isStaff(guild, user, roles)` with the roles from one `fetchMember` (core v2).
+- "Welcome them by name" takes `core.isStaff(guild, user, roles)` with the roles from one `fetchMember` (core v2), or
+  anyone with Manage Server.
 
 ### Seams with other modules
 
@@ -731,12 +741,12 @@ name }] }`, which an AI character can answer with a line in its voice (ai-charac
 starts nothing itself: a big streamer shout-out is a wave, not a raid, and welcome can't tell them apart.
 
 - While raid mode is on, every card is a wave card, no DM is sent, and join roles are held (state `raid` on the join
-  row). camel allows a bot 30 role changes a minute; 300 join roles would hold the queue's moderation lane for 12
-  minutes while moderation needs it for raid timeouts. Older accounts aren't special-cased: one rule is easier to
-  trust.
-- `on: { "raid:ended" }`: the held join roles are queued (lane `moderation`) for everyone still in the server (a job
-  whose member left is done). The join log says "🌊 The raid is over. I'm giving 41 people the roles they waited
-  for.", counting the people with a role job queued (no line when none is owed).
+  row), and so is the role for agreeing when someone presses I agree (`agree_held`). camel allows a bot 30 role changes
+  a minute; 300 join roles would hold the queue's moderation lane for 12 minutes while moderation needs it for raid
+  timeouts. Older accounts aren't special-cased: one rule is easier to trust.
+- `on: { "raid:ended" }`: the held join roles and agreeing roles are queued (lane `moderation`) for everyone still in
+  the server (a job whose member left is done). The join log says "🌊 The raid is over. I'm giving 41 people the roles
+  they waited for.", counting the people with a role job queued (no line when none is owed).
 - Moderation's own join and leave lines take over from welcome's when its log shows every join (`joinLog` is
   `"all"`; the join log, section 5).
 
@@ -798,7 +808,10 @@ create table if not exists welcome_joins (guild_id text not null, user_id text n
   name text not null, avatar text,
   state text not null,                 -- waiting | welcomed | hidden | quiet (back within a week, or waits for rules or verification) | left
   roles text not null default '',      -- '' nothing owed | later (the delay's timer) | raid (held until the raid ends)
-  card_id text, welcomed_at integer, left_at integer, primary key (guild_id, user_id))
+  card_id text, welcomed_at integer, left_at integer,
+  named integer not null default 0,    -- 1: staff said their name is fine (Welcome them by name), so it isn't checked
+  agree_held integer not null default 0, -- 1: the agreeing role is held until a raid ends
+  primary key (guild_id, user_id))
 create index if not exists welcome_joins_state on welcome_joins (guild_id, state, joined_at)
 create index if not exists welcome_joins_card on welcome_joins (guild_id, card_id)
 
@@ -890,12 +903,13 @@ cost a decision and a post per person: here it costs neither.
   Waiting: state `left`, out of the batch. A single card: deleted (`ctx.discord.delete`, the bot's own message, no
   `messages` needed). A group card: drawn again from its other rows (`card_id`) and edited, or deleted when nobody is
   left. A wave card names nobody, so it stays.
-- Otherwise the goodbye (when on, not in a wave or raid, not for a hidden name), the log line, and the steady count
-  goes down by one.
+- Otherwise the goodbye (when on, not in a wave or raid, and only for a checked name, see Goodbyes), the log line, and
+  the steady count goes down by one for someone it counted (on a card, or a member from before), not for someone still
+  waiting.
 - Set `left_at` on their row and clear `avatar` (the row stays 7 days, so a rejoin is known). Held roles are dropped.
 
-**A raid ends** (`on: { "raid:ended" }`): rows with roles `raid` are queued (`role` jobs, lane `moderation`), and the log
-says how many.
+**A raid ends** (`on: { "raid:ended" }`): rows with roles `raid` (join roles) or `agree_held` (the agreeing role) are
+queued (`role` jobs, lane `moderation`), and the log says how many people they are for.
 
 Account age, for the join log, comes from the id: `Number(BigInt(id) >> 22n) + 1420070400000` is when the account
 was made.
@@ -909,8 +923,12 @@ const NAME_CHECK = {
 ```
 
 Above NAME_LINE (0.8): HIDDEN_TEXT, no mention, no avatar, state `hidden`, the join log line with "Welcome them by
-name". A blank or invisible name isn't hidden: it reads "new member". When the AI budget is used up, `ctx.decide`
-throws: the pattern alone decides, and nothing else changes. A wave card names nobody, so its people aren't checked.
+name". A blank or invisible name isn't hidden: it reads "new member". When the AI budget is used up (or camel refuses
+the request), `ctx.decide` throws: the pattern alone decides, and nothing else changes. Any other failure is camel not
+answering now (a 429, an outage, a timeout, decisions being down, or no answer for any name): the card waits, is due
+again in 30 seconds, and only after NAMES_BUSY_MS (10 minutes) does the pattern decide alone. When camel answers for
+some names and not others, the card goes at once: the answers stand, and only the names it couldn't read are left out
+(the join log says "I couldn't check it"). A wave card names nobody, so its people aren't checked.
 Avatars aren't checked (`ctx.decide` reads text; a picture check would need `ctx.ai` with images on every join):
 that is why a group card shows at most 4 small ones and a wave card none.
 
@@ -927,7 +945,9 @@ that is why a group card shows at most 4 small ones and a wave card none.
 - **`core.queue`** for join roles under load and held roles after a raid (`moderation` lane, 25 a minute) and DMs
   (`dm` lane, 8). Menu presses are direct: a member is waiting, and "busy" is said to them.
 - **`core.timers`**: `flush` (the batch), `log` (the join log, once a minute at most), `hi` (Say hi's shared edit),
-  `role` (a delay), `test` (deleting setup's test card), `sweep` (daily). Never `ctx.schedule`.
+  `role` (a delay), `card` (a quick leaver's card drawn again or deleted), `bye` (a goodbye that waited), `start` and
+  `menu` (an edit of the Start here card or a posted menu that waited), `delete` (setup's test card after a minute, or
+  an old message that couldn't be deleted at once). The daily clean-up is core's sweep. Never `ctx.schedule`.
 - **`core.cooldown`** for menu presses (per member, CLICK_GAP_MS) and agreeing (a day).
 - **Core v2** ([seams.md](seams.md)): the bus (`on: { "verification:verified", "raid:ended" }`, and `welcome:welcomed`
   out), the registry (`verification.verifiedRole`, `moderation.joinLog`, `leveling.rewardRoles`, and its own
@@ -960,6 +980,7 @@ decisions guide's prices; menus, rules and Say hi use no AI.
 | 50,000 members | ~400, plus a 300-join raid | ~400 (none for the raid) | **about $0.003** | under 100 posts (15-minute batches), a few wave posts for the raid, 400 roles and 300 held ones given after the raid (12 minutes at 25 a minute) |
 
 **When the AI budget runs out:** names are checked by the pattern alone until it comes back. Everything else works.
+When camel is slow or down instead, a card waits up to 10 minutes for the check, and then the pattern decides.
 
 ## 9. Changes people will ask for
 
@@ -1010,8 +1031,9 @@ boosters" (`boosts: true` and a `boost` handler in its own file).
 - **No system channel and no welcome channel:** nothing is posted; a problem "There's no welcome channel. Pick one with
   the welcome setup command." once.
 - **Joins don't arrive** (no members intent): setup probes with `listMembers(guild, { limit: 1 })` (it throws without
-  the intent), at most once a day per server, and keeps the answer in `welcome_state`; any join that arrives sets it
-  to yes. The checklist and `/settings` say it. Interactions keep working, and I agree welcomes recent joiners. If
+  the intent), at most once a day per server, and keeps the answer in `welcome_state`; a join in the last day says yes
+  without asking (written at most once an hour), so a server with joins is never probed. Discord or camel saying wait
+  is not a "no": the old answer and the time it was asked stay. The checklist and `/settings` say it. Interactions keep working, and I agree welcomes recent joiners. If
   the intent comes back, a joiner who already pressed I agree isn't welcomed twice (their row is `welcomed`).
 - **DMs closed:** the DM is skipped and logged. Nothing else waits on it.
 - **Raids:** in raid mode (core's shared state) only wave cards, no DMs, join roles held until it ends, log lines a
@@ -1136,8 +1158,9 @@ registry, raid state) are marked ².
     by name"; Alex (not staff) pressing it gets "Only the staff can do that."; the owner pressing it posts the normal
     card, and pressing again says "They've been welcomed by name already."
 17. Given the AI budget is used up (`decide` throws), when Cy joins, then the card is posted with Cy's name.
-18. Given two joins with Discord's estimate unchanged at 50, then the cards say #51 and #52.
-19. Given Discord's estimate is 99, when Cy joins, then the foot reads "🎉 You're member #100! That's a milestone."
+18. Given two joins with Discord's estimate staying at 60 (it counts the first), then the cards say #60 and #61.
+19. Given Discord's estimate is 100, when the first card goes out, then the foot reads "🎉 You're member #100! That's a
+    milestone."
 20. Given the welcome channel refuses three times (`rig.refuse`), then the fourth join tries nothing there and
     `/settings` shows the welcome problem with Recheck.
 
