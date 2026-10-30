@@ -9,7 +9,8 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages, timeoutMember } from "./act.ts";
-import { cardCases, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case } from "./cases.ts";
+import { cardCases, getCase, handle, markCard, noteOnCard, serverFacts, slash, type Case, type CardNotes } from "./cases.ts";
+import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo, mayPress } from "./exempt.ts";
 import { refusalWords, respond } from "./respond.ts";
@@ -51,6 +52,7 @@ export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: Mo
     done.struck ||= was.struck;
     done.lifted ||= was.lifted;
     if (typeof back === "string") done.lost.push(back);
+    done.lost.push(...(await putBackSwept(ctx, one)));
     if ((one.kind === "remove" || one.kind === "urgent") && settings.dm) {
       await core.queue.add(server.guild, "dm", [{ user: one.user_id, message: DM.undone(name, was), at: Date.now() }], "dm");
     }
@@ -77,6 +79,18 @@ async function putBack(ctx: Ctx, c: Case): Promise<boolean | string> {
   } catch {
     return CARD.putBackFailed(channelMention(c.channel_id), c.text);
   }
+}
+
+/** The other messages a scam's cleanup took (their ids are in the case's card notes), put back as the scam message is. The texts that couldn't go back. */
+async function putBackSwept(ctx: Ctx, c: Case): Promise<string[]> {
+  let swept: string[] = [];
+  try { swept = (JSON.parse(c.notes || "{}") as CardNotes).swept ?? []; } catch { /* no notes */ }
+  const lost: string[] = [];
+  for (const row of swept.length ? await cachedMessages(ctx, c.guild_id, swept) : []) {
+    const result = await putBack(ctx, { ...c, kind: "remove", rule_id: "", channel_id: row.channel_id, text: row.text, at: row.at, reply_to: row.reply_to, files: row.files });
+    if (typeof result === "string") lost.push(result);
+  }
+  return lost;
 }
 
 /** The answers that only mark a case and its card: the status it takes, how the rule learns, what the card and presser read. */

@@ -93,9 +93,15 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     reason: reasonFor(rule, hit.found?.found),
   });
   if (plan.delete) done.unshift(refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
+  // A scam also takes the rest of their last 10 minutes; the card keeps which, so Undo can put them back.
+  let swept: string[] = [];
   if (rule.id === "scam" && plan.delete) {
     const others = (await messagesOf(ctx, guild, message.user.id, Date.now() - RAID.cleanMs)).filter(row => row.message_id !== message.id);
-    if (others.length) done.push(DONE.alsoDeleted((await deleteMessages(ctx, server, byChannel(others), auditReason("Scam link", null, caseId), "scam")).deleted));
+    if (others.length) {
+      const sent = await deleteMessages(ctx, server, byChannel(others), auditReason("Scam link", null, caseId), "scam");
+      swept = [...sent.done];
+      done.push(DONE.alsoDeleted(sent.deleted));
+    }
   }
   let timedOutUntil = 0, step: Step | null = null, active = 0;
   const steps = parseSteps(settings.steps).steps;
@@ -141,7 +147,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     await ctx.sql.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
   } else if (plan.card && !(quiet && plan.card === "removal")) {
     const c = (await getCase(ctx, guild, caseId))!;
-    const notes = await cardFor(ctx, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast });
+    const notes = await cardFor(ctx, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast, swept });
     await postCard(ctx, core, server, settings, c, notes, { exempt: plan.timeoutMs >= 86_400_000 });
   } else if (!plan.card && plan.delete) {
     await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
@@ -191,7 +197,7 @@ async function queueDm(ctx: Ctx, core: ModCore, server: Server, settings: ModSet
 }
 
 /** A removal, Unsure, safety or urgent card's embed, and what it keeps to be drawn again. */
-async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKind, done: string[], facts: { strikes: number; steps: Step[]; timedOutUntil: number; lasts: number }): Promise<CardNotes> {
+async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKind, done: string[], facts: { strikes: number; steps: Step[]; timedOutUntil: number; lasts: number; swept: string[] }): Promise<CardNotes> {
   const { rule, message, verdict, found } = hit;
   const guild = server.guild, mention = userMention(message.user.id);
   const removed = kind !== "unsure" && kind !== "safety" && kind !== "minorsHeld";
@@ -223,7 +229,7 @@ async function cardFor(ctx: Ctx, server: Server, hit: Hit, c: Case, kind: CardKi
     ],
     footer: { text: CARD.footer(c.case_id, message.user.id) },
   };
-  return { embed, kind, done, ...(removed ? {} : { link }) };
+  return { embed, kind, done, ...(removed ? {} : { link }), ...(facts.swept.length ? { swept: facts.swept } : {}) };
 }
 
 // ── Kicks and bans: the DM, and what is kept ──

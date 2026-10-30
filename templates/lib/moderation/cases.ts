@@ -146,7 +146,7 @@ export async function pingLine(ctx: Ctx, server: Server, settings: ModSettings):
 // ── Cards ──
 
 /** What a card keeps on its case, so it can be drawn again when handled or merged into. */
-export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null }
+export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null; swept?: string[] }
 export type CardKind = "removal" | "unsure" | "safety" | "urgent" | "staff" | "record" | "minorsHeld";
 
 /** A button (a form's when `modal` is given). */

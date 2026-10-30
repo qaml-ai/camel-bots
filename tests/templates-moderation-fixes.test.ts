@@ -636,6 +636,23 @@ test("S8: a card's strike count follows Strikes last; the first version's tables
   } finally { rig.close(); }
 });
 
+test("S8: Undo on a scam card puts back the messages the sweep took too, in their channels", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    await message(rig, "buy now my friends", { channel: A });
+    await message(rig, "buy now again", { channel: B });
+    const scam = await message(rig, "free nitro https://dlscord-gift.com/claim", { channel: C });
+    assert.equal(deletedIds(scam).length, 3, "the scam and the two others");
+    const c = cases(rig, IDS.bo)[0]!;
+    rig.exec("delete from core_queue");
+    const undone = await rig.click(`moderation:undo:${c.case_id}`, { messageId: c.card_id, user: ADA });
+    ok(undone);
+    const back = calls(undone, "send").filter(call => typeof call.args[1] !== "string" && (call.args[1] as Sent).embeds?.[0]?.footer?.text?.startsWith("Put back by staff"));
+    assert.deepEqual(back.map(call => [call.args[0], (call.args[1] as Sent).embeds?.[0]?.description?.replace(/\n.*$/, "")]).sort(), [[A, "buy now my friends"], [B, "buy now again"], [C, "free nitro https://dlscord-gift.com/claim"]].sort());
+  } finally { rig.close(); }
+});
+
 const RAID_LINE = "free robux for the first 100 members https://robux-free.example/join";
 const raidRows = (rig: TemplateRig) => rig.query<{ state: string; raiders: string }>("select state, raiders from moderation_raids");
 
