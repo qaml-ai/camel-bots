@@ -585,7 +585,7 @@ test("the welcome card holds the member's whole report; the setup card's AI line
 /** The Report form with a file field, and `ctx.fetch` answering each file from its own details (the rig's fetch has no files). */
 const withFiles = () => bot({
   "config.ts": ['formTitle: "Report a member",\n    questions: [', 'formTitle: "Report a member",\n    questions: [\n      { id: "shots", type: "file", label: "Screenshots", required: false, max: 10 },'],
-  "open.ts": ["(await ctx.fetch(file.url).catch(orNull))?.file", '({ name: file.name, data: new Uint8Array(3), contentType: "text/plain" })'],
+  "open.ts": ["ctx.fetch(file.url)", 'Promise.resolve({ ok: true, file: { name: file.name, data: new Uint8Array(3), contentType: "text/plain" } })'],
 });
 const MiB = 1024 * 1024;
 const attachment = (name: string, size: number, id = name) => ({ id, name, url: `https://cdn.example/${name}`, contentType: null, size });

@@ -11,6 +11,7 @@ import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelM
 import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
 import { hasFaq, recentOpens } from "./ai.ts";
 import { setCheck } from "./timers.ts";
+import { utf8 } from "./transcript.ts";
 
 export interface OpenRequest {
   guild: string;
@@ -81,17 +82,23 @@ async function makePlace(ctx: Ctx, core: TicketsCore, req: OpenRequest, s: Ticke
   });
 }
 
+/** The most a fetched text file's body holds (ctx.fetch), and the time a fetch is given (it waits up to 10 s). */
+const TEXT_MAX = 1024 * 1024, FETCH_ROOM_MS = 15_000;
+
 /**
  * Files a form's file fields brought: kept on the welcome card when a message may carry them (FILE_TYPES, FILE_MAX each,
- * FILES_MAX in all, counted before any is fetched); the rest are listed for the member to post themselves.
+ * FILES_MAX in all, counted before any is fetched); the rest are listed for the member to post themselves. The place is
+ * made by now, so no fetch error may throw (a slow or busy Discord is "fetch failed" or "timed out"): that file isn't kept.
  */
-async function keepFiles(ctx: Ctx, files: readonly Attachment[] = []): Promise<{ kept: BotFile[]; tooBig: string[] }> {
+async function keepFiles(ctx: Ctx, core: TicketsCore, files: readonly Attachment[] = []): Promise<{ kept: BotFile[]; tooBig: string[] }> {
   const kept: BotFile[] = [], tooBig: string[] = [];
   let room = FILES_MAX;
   for (const file of files.slice(0, 10)) {
-    const fits = FILE_TYPES.test(file.name) && file.size <= Math.min(FILE_MAX, room);
-    const fetched = fits ? (await ctx.fetch(file.url).catch(orNull))?.file : undefined;
-    if (fetched) { kept.push({ ...fetched, name: file.name }); room -= file.size; } else tooBig.push(file.name);
+    const fits = FILE_TYPES.test(file.name) && file.size <= Math.min(FILE_MAX, room) && core.timeLeft() > FETCH_ROOM_MS;
+    const res = fits ? await ctx.fetch(file.url).catch(() => null) : null;
+    // A picture, PDF or sound comes as `file`; a text file (.txt, .log, .json…) as `body`, with no `file`.
+    const got: BotFile | null = !res?.ok ? null : res.file ?? (res.body && file.size <= TEXT_MAX ? { name: file.name, data: utf8(res.body), contentType: "text/plain" } : null);
+    if (got) { kept.push({ ...got, name: file.name }); room -= file.size; } else tooBig.push(file.name);
   }
   return { kept, tooBig };
 }
@@ -156,8 +163,10 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
     return refuse(said.member);
   }
 
-  // Stored first (Discord's actions aren't undone), then the files fetched and everything shown.
-  const question =req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
+  // Stored first (Discord's actions aren't undone), then the files fetched and everything shown. The place exists now and
+  // Discord can't take it back, so from here nothing may throw busy: core would undo the writes, the place would stay,
+  // and the next press would make a second one. A busy step is tried again by a timer (finishOpen).
+  const question = req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
   const aiOff = state.ai_off_day === today() || s.ai === "off";
   const mayAnswer = !!question && !aiOff && !req.question && !req.from && type.ai !== false && s.ai === "answer" && recent.length + 1 < BURST && (await hasFaq(ctx, core, guild, s));
   await insertTicket(ctx, guild, number, {
@@ -169,48 +178,83 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   });
   await saveState(ctx, guild, { next_number: number + 1, burst: [...recent, now] });
   await core.cooldown(guild, req.user.id, "open", COOLDOWN_MS);
-  const t =(await getTicket(ctx, guild, number))!;
-  const files = await keepFiles(ctx, req.files);
+  const t = (await getTicket(ctx, guild, number))!;
+  const files = await keepFiles(ctx, core, req.files);
   if (files.kept.length || files.tooBig.length) await save(ctx, t, { extra: { ...t.extra, files: files.kept.length ? files.kept.map(file => file.name) : undefined, tooBig: files.tooBig.length ? files.tooBig : undefined } });
-  await save(ctx, t, { message_id: (await sendWelcome(ctx, core, t, s, files.kept)) ?? "" });
-  await tellStaff(ctx, core, t, s, pinged, mayAnswer, state.ai_off_day === today());
-  if (s.where === "thread" && !(await listPanels(ctx, guild)).some(panel => panel.channel_id === parent)) await checkThreads(ctx, core, t, parent!);
+  await finishOpen(ctx, core, t, s, files.kept, pinged);
 
   if (question && !aiOff) await core.queue.add(guild, "triage", [{ n: number, text: question, answer: mayAnswer }], "other");
   await setCheck(ctx, core, t, s);
   await core.problem(guild, "burst", null);
   await core.problem(guild, "open", null);
   await core.emit("tickets:opened", { guild, ticket: info(t) });
-  if (req.answer) await tell(ctx, fill(TEXT.opened, { channel: channelMention(t.channel_id) }));
+  // The ticket is open whether or not this answer gets through.
+  if (req.answer) await tell(ctx, fill(TEXT.opened, { channel: channelMention(t.channel_id) })).catch(() => undefined);
   return { opened: { number, channel: t.channel_id } };
 }
 
-/** The welcome card with its files. If Discord refuses the files, the card goes again without them, and they are listed for the member to post. Its id, or null. */
+/**
+ * What a new ticket still shows, each part once (what is done is marked, so a timer doesn't do it again): its welcome
+ * card, the staff told, and the staff warned when members can't write in the threads there. A busy Discord isn't
+ * thrown (see openTicket): the `staffcard` timer does the rest in a minute. `files` and `pinged` are known only on the
+ * first run: files can't wait for a timer (the welcome card then lists them for the member to post), and `pinged` is
+ * worked out again from the ticket.
+ */
+export async function finishOpen(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, files: BotFile[] = [], pinged?: { ids: string[]; owner: boolean }): Promise<void> {
+  const once = async (mark: "told" | "warned", run: () => Promise<void>) => {
+    if (!t.extra[mark]) await run().then(() => save(ctx, t, { extra: { ...t.extra, [mark]: true } }));
+  };
+  try {
+    if (!t.message_id) await save(ctx, t, { message_id: (await sendWelcome(ctx, core, t, s, files)) ?? "" });
+    await once("told", async () => tellStaff(ctx, core, t, s, pinged ?? (await pingedNow(ctx, t))));
+    await once("warned", () => checkThreads(ctx, core, t));
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await core.timers.set({ guild: t.guild_id, kind: "staffcard", key: String(t.number), when: 60_000 });
+  }
+}
+
+/** The welcome card with its files. If Discord refuses the files, the card goes again without them, and they are listed for the member to post. Its id, or null. A busy Discord throws, the files given up (they last one event). */
 async function sendWelcome(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, files: BotFile[]): Promise<string | null> {
   const welcome = welcomeCard(t, s);
-  const id = await sendIn(ctx, core, t, files.length ? { ...welcome, files } : welcome);
+  const listed = () => save(ctx, t, { extra: { ...t.extra, files: undefined, tooBig: [...(t.extra.tooBig ?? []), ...files.map(file => file.name)] } });
+  const id = await sendIn(ctx, core, t, files.length ? { ...welcome, files } : welcome).catch(async error => { if (files.length && isBusy(error)) await listed(); throw error; });
   if (id || !files.length || t.status !== "open") return id;
-  await save(ctx, t, { extra: { ...t.extra, files: undefined, tooBig: [...(t.extra.tooBig ?? []), ...files.map(file => file.name)] } });
+  await listed();
   return sendIn(ctx, core, t, welcomeCard(t, s));
 }
 
+/** Who a ticket's pinged are, for the ping that comes later: the ticket's list, and whether it is only the owner. */
+async function pingedNow(ctx: Ctx, t: Ticket): Promise<{ ids: string[]; owner: boolean }> {
+  const owner = (await ctx.discord.getServer(t.guild_id)).owner;
+  return { ids: t.pinged, owner: t.pinged.length === 1 && t.pinged[0] === owner && !(await pingList(ctx, t.guild_id, t.type)).length };
+}
+
 /**
- * The staff card through core.post, pinging the pinged (or the owner, with Ping me), unless the AI answers first (`held`).
- * With no staff channel, or one that refuses, the pinged are in the ticket and pinged there.
+ * The staff card through core.post, pinging the pinged (or the owner, with Ping me), unless the AI answers first.
+ * With no staff channel, or one that refuses, the pinged are in the ticket and pinged there. A busy Discord throws.
  */
-async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, pinged: { ids: string[]; owner: boolean }, held: boolean, aiOff: boolean): Promise<void> {
+async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettings, pinged: { ids: string[]; owner: boolean }): Promise<void> {
+  const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at;
   const role = await rolePing(ctx, t.guild_id, s);
   if (s.logChannel) {
+    const aiOff = (await getState(ctx, t.guild_id)).ai_off_day === today();
     const pings = held ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
     const posted = await core.post({ guild: t.guild_id, channel: s.logChannel, purpose: "staff" }, staffCard(t, s, { aiOff, pings, pingMe: pinged.owner && !held }));
     if (posted.ok) return void (await save(ctx, t, { staff_message_id: posted.id, staff_channel_id: s.logChannel }));
-    // Discord was busy, not refusing: the card is posted again in a minute (staffCardTimer), as it would have been now.
-    if (posted.problem === "busy") return void (await core.timers.set({ guild: t.guild_id, kind: "staffcard", key: String(t.number), when: new Date(Date.now() + 60_000) }));
+    // Discord was busy, not refusing: the card is posted again in a minute, as it would have been now.
+    if (posted.problem === "busy") throw new Error(posted.text);
     // A staff channel that stopped working: the no-staff-channel way, so nobody misses it. Those it adds are the ones named.
     const added: string[] = [];
     for (const user of pinged.ids.slice(0, 9)) {
       if (t.joined.includes(user)) continue;
-      if (await addToTicket(ctx, t, user, true).then(() => true, error => { core.log(`ticket #${t.number}: couldn't add ${user}: ${errorText(error)}`); return false; })) added.push(user);
+      try {
+        await addToTicket(ctx, t, user, true);
+        added.push(user);
+      } catch (error) {
+        if (isBusy(error)) throw error;
+        core.log(`ticket #${t.number}: couldn't add ${user}: ${errorText(error)}`);
+      }
     }
     await save(ctx, t, { joined: [...t.joined, ...added] });
   }
@@ -218,21 +262,18 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
   if (!held) await sendIn(ctx, core, t, fill(TEXT.waiting, { people: mentions(pinged.ids.filter(id => isIn(t, id)), t.kind === "thread" ? "" : role) || TEXT.staffWord }));
 }
 
-/** The staff card of a ticket whose staff channel was busy when it opened: posted now, as it would have been then. */
+/** The `staffcard` timer: what a new ticket still shows, after a busy Discord. */
 export async function staffCardTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Promise<void> {
   const t = await getTicket(ctx, timer.guild, Number(timer.key));
-  if (t?.status !== "open" || t.staff_message_id) return;
-  const s = await core.settings(t.guild_id), owner = (await ctx.discord.getServer(t.guild_id)).owner;
-  const alone = t.pinged.length === 1 && t.pinged[0] === owner && !(await pingList(ctx, t.guild_id, t.type)).length;
-  const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at;
-  await tellStaff(ctx, core, t, s, { ids: t.pinged, owner: alone }, held, (await getState(ctx, t.guild_id)).ai_off_day === today());
+  if (t?.status === "open") await finishOpen(ctx, core, t, await core.settings(t.guild_id));
 }
 
 /** A thread made where no panel is (another module's button): the staff are told when members can't write in threads there. */
-async function checkThreads(ctx: Ctx, core: TicketsCore, t: Ticket, parent: string): Promise<void> {
-  const channel = await ctx.discord.getChannel(parent).catch(orNull);
+async function checkThreads(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
+  if (t.kind !== "thread" || (await listPanels(ctx, t.guild_id)).some(panel => panel.channel_id === t.parent_id)) return;
+  const channel = await ctx.discord.getChannel(t.parent_id).catch(orNull);
   if (!channel?.overwrites.some(found => "role" in found && found.role === t.guild_id && found.deny.includes("threads"))) return;
-  await notify(ctx, core, t, here => fill(TEXT.cantWrite, { people: here.people, user: userMention(t.opener_id), channel: channelMention(parent) }));
+  await notify(ctx, core, t, here => fill(TEXT.cantWrite, { people: here.people, user: userMention(t.opener_id), channel: channelMention(t.parent_id) }));
 }
 
 /** A form's answers, by its questions: text and choices, picks, ticks, and files (by name). */

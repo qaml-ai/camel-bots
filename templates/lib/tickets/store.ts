@@ -43,6 +43,8 @@ export type Extra = {
   files?: string[]; tooBig?: string[];
   /** The opener was timed out when it opened. */
   timedOut?: boolean;
+  /** Opening's parts done: the staff told, and the staff warned about a parent where members can't write in threads (open.ts, finishOpen). */
+  told?: boolean; warned?: boolean;
   /** It was closed from inside the ticket (by someone who is in it). */
   closedHere?: boolean;
   /** Its thread or channel was deleted by hand: it was closed, and can't be reopened. */

@@ -160,3 +160,141 @@ test("S3. Ping a role never mentions the role inside a private thread: it would 
     assert.doesNotMatch(sendText(staffed, madeIn(staffed)), /<@&/);
   } finally { rig.close(); }
 });
+
+test("S1. Discord goes busy after the thread is made: the ticket is kept, its welcome and the staff's ping come a minute later, and a second press makes no second thread", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { panelId } = await panel(rig);
+    rig.refusals.set("send", BUSY);
+    const first = await openSupport(rig, panelId);
+    ok(first);
+    const thread = madeIn(first);
+    assert.deepEqual([ticket(rig).status, ticket(rig).channel_id, ticket(rig).message_id], ["open", thread, ""]);
+    assert.match(replies(first).join(" "), new RegExp(`Your ticket is open\\. Go to <#${thread}>\\.`));
+    assert.ok(timerDue(rig, "1", "staffcard"), "the rest is set for a minute later");
+    // The member presses again: the ticket they have, not a second thread.
+    rig.refusals.delete("send");
+    const again = await openSupport(rig, panelId);
+    assert.equal(called(again, "createThread").length, 0);
+    assert.match(replies(again).join(" "), /You already have a Support ticket open/);
+    // The timer posts the welcome card and the ping, each once.
+    const retried = await fire(rig, "1", Date.now(), "staffcard");
+    const shown = sends(retried, thread);
+    assert.match(words(shown[0]), /Support ticket #1[\s\S]*I paid but didn't get my role/);
+    assert.deepEqual(ids(shown[0]), ["tickets:close:1"]);
+    assert.equal(words(shown[1]), "🔔 <@300000000000000001>, a new ticket is waiting.");
+    assert.equal(shown.length, 2);
+    assert.notEqual(ticket(rig).message_id, "");
+    assert.equal(timerDue(rig, "1", "staffcard"), undefined, "nothing left to do");
+    assert.equal(sends(await fire(rig, "1", Date.now(), "staffcard"), thread).length, 0, "and a second run says nothing again");
+  } finally { rig.close(); }
+});
+
+test("S1. a busy Discord in the other steps after the thread is made (Ping a role's role read, adding the pinged) keeps the ticket too", { skip, timeout: 60_000 }, async () => {
+  // The role read for Ping a role.
+  const pinging = await TemplateRig.start(await bot({ "config.ts": ["export const ROLE_PINGS = false;", "export const ROLE_PINGS = true;"] }), pool);
+  try {
+    const panelId = await staffed(pinging, { pingRole: IDS.roleB });
+    pinging.refusals.set("listRoles", BUSY);
+    const opened = await openSupport(pinging, panelId);
+    ok(opened);
+    assert.equal(ticket(pinging).status, "open");
+    assert.equal(sends(opened, STAFF).length, 0);
+    assert.ok(timerDue(pinging, "1", "staffcard"));
+    pinging.refusals.delete("listRoles");
+    const retried = await fire(pinging, "1", Date.now(), "staffcard");
+    assert.match(sendText(retried, STAFF), /🔔 <@300000000000000001>/);
+    assert.notEqual(ticket(pinging).staff_message_id, "");
+  } finally { pinging.close(); }
+
+  // A staff channel that refuses, and adding the pinged to the ticket (the way in without one) slowed down: no "Staff" ping.
+  const adding = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(adding);
+    adding.refuse.set(STAFF, "Missing Permissions");
+    adding.refusals.set("addMember", BUSY);
+    const opened = await openSupport(adding, panelId);
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.equal(ticket(adding).status, "open");
+    assert.ok(timerDue(adding, "1", "staffcard"));
+    assert.doesNotMatch(sendText(opened, thread), /Staff, a new ticket|a new ticket is waiting/);
+    adding.refusals.delete("addMember");
+    const retried = await fire(adding, "1", Date.now(), "staffcard");
+    assert.equal(called(retried, "addMember").length, 1);
+    assert.match(sendText(retried, thread), /🔔 <@300000000000000001>, a new ticket is waiting\./);
+  } finally { adding.close(); }
+});
+
+/** The Report form with a file field, and `ctx.fetch` answered by `fakeFetch`, which gives what the runtime gives (src/runtime/run.ts, ctx.fetch): text as `body` with no `file`; a picture or other file as `file`. */
+const FAKE_FETCH = `async function fakeFetch(url: string): Promise<any> {
+  const answer = { status: 200, ok: true, headers: {}, body: "", text: async () => "", json: async () => ({}) };
+  if (url.endsWith("/boom.png")) throw new Error("fetch failed");
+  if (url.endsWith("/slow.pdf")) throw new Error("timed out");
+  if (url.endsWith("/gone.log")) return { ...answer, status: 404, ok: false };
+  if (/\\.(log|json)$/.test(url)) return { ...answer, headers: { "content-type": "text/plain" }, body: "line one\\nline two, with ünïcode" };
+  return { ...answer, headers: { "content-type": "image/png" }, file: { name: "x.png", data: new Uint8Array(3), contentType: "image/png" } };
+}`;
+const withFiles = () => bot({
+  "config.ts": ['formTitle: "Report a member",\n    questions: [', 'formTitle: "Report a member",\n    questions: [\n      { id: "shots", type: "file", label: "Screenshots", required: false, max: 10 },'],
+  "open.ts": ["ctx.fetch(file.url)", "fakeFetch(file.url)"],
+}, { "open.ts": FAKE_FETCH });
+const MiB = 1024 * 1024;
+const attachment = (name: string, size: number) => ({ id: name, name, url: `https://cdn.example/${name}`, contentType: null, size });
+/** Bo sends the Report form with files (the rig's click has no files option). */
+const reportWithFiles = (rig: TemplateRig, panelId: string, files: ReturnType<typeof attachment>[]) =>
+  (rig as unknown as { run(event: unknown): Promise<Run> }).run({
+    kind: "interaction", bot: "btemplatetest0001", guild: IDS.guildA, channel: IDS.general, user: bo, at: Date.now(), customId: "tickets:open:report", interaction: { id: "9", token: "rig" },
+    message: { id: panelId }, modal: "tickets-report", fields: { who: "Mallory", what: "He sent me a scam link in DMs." }, files: { shots: files },
+  });
+const fileNames = (message: unknown) => ((message as { files?: Array<{ name: string }> }).files ?? []).map(file => file.name);
+
+test("S1. a file that can't be fetched (\"fetch failed\", \"timed out\", a 404) isn't kept and is listed; the ticket opens", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withFiles(), pool);
+  try {
+    const { panelId } = await panel(rig);
+    const opened = await reportWithFiles(rig, panelId, [attachment("boom.png", 1000), attachment("slow.pdf", 1000), attachment("gone.log", 1000), attachment("fine.png", 1000)]);
+    ok(opened);
+    const thread = madeIn(opened);
+    const welcome = sends(opened, thread)[0];
+    assert.deepEqual(fileNames(welcome), ["fine.png"]);
+    for (const name of ["boom.png", "slow.pdf", "gone.log"]) assert.match(words(welcome), new RegExp(`📎 ${name.replace(".", "\\.")}: Couldn't keep this file here`));
+    assert.notEqual(ticket(rig).message_id, "");
+    assert.equal(timerDue(rig, "1", "staffcard"), undefined);
+  } finally { rig.close(); }
+});
+
+test("S1. the welcome card busy with files: the files (which last one event) are listed for the member, and the card comes a minute later without them", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withFiles(), pool);
+  try {
+    const { panelId } = await panel(rig);
+    rig.refusals.set("send", BUSY);
+    const opened = await reportWithFiles(rig, panelId, [attachment("fine.png", 1000)]);
+    ok(opened);
+    const thread = madeIn(opened);
+    assert.equal(ticket(rig).message_id, "");
+    rig.refusals.delete("send");
+    const retried = await fire(rig, "1", Date.now(), "staffcard");
+    const welcome = sends(retried, thread)[0];
+    assert.deepEqual(fileNames(welcome), []);
+    assert.match(words(welcome), /📎 fine\.png: Couldn't keep this file here\. Please post it in this ticket\./);
+    assert.deepEqual(JSON.parse(String(ticket(rig).extra)).files, undefined);
+  } finally { rig.close(); }
+});
+
+test("S4. a text file is kept: the runtime gives a fetched text file as a body, not a file", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withFiles(), pool);
+  try {
+    const { panelId } = await panel(rig);
+    const opened = await reportWithFiles(rig, panelId, [attachment("app.log", 2000), attachment("data.json", 500), attachment("huge.log", 2 * MiB), attachment("shot.png", 1000)]);
+    ok(opened);
+    const welcome = sends(opened, madeIn(opened))[0] as { files: Array<{ name: string; data: unknown; contentType: string }> };
+    assert.deepEqual(fileNames(welcome), ["app.log", "data.json", "shot.png"]);
+    // The bytes are the file's text, as UTF-8.
+    const log = welcome.files[0]!;
+    assert.equal(Buffer.from(log.data as Uint8Array).toString("utf8"), "line one\nline two, with ünïcode");
+    // A text file over the 1 MiB a body can hold isn't kept.
+    assert.match(words(welcome), /📎 huge\.log: Couldn't keep this file here/);
+    assert.deepEqual(JSON.parse(String(ticket(rig).extra)).tooBig, ["huge.log"]);
+  } finally { rig.close(); }
+});
