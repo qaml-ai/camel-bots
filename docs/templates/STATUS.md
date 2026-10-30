@@ -56,7 +56,7 @@ as a commit starting "WIP (<module>)", which may not build.
   - core v2, flat command names for one-template bots, `core.command`, `core.has`;
   - compose for every newer platform part: role pings, Twitch, webhooks, feeds, ER:LC, presence, recording;
   - `isBusy` and `classifyRefusal` exported, `isBusy` knows the AI service's 429 (81f27b27), and a post over an event's
-    200 Discord actions is busy, not a refusal (9a556248);
+    200 Discord actions, 32 files or 48 MiB is busy, not a refusal (9a556248, d5d6192f);
   - a fast `formatNumber`;
   - the harness's `webhook`, `twitch`, `feed` and `erlc` events.
 - **Platform changes:**
@@ -77,7 +77,7 @@ as a commit starting "WIP (<module>)", which may not build.
 | Module | Branch id | Size | Tests | Where it stands | Next step |
 |---|---|---|---|---|---|
 | moderation + logs | adb149df2276f4729 (was ae7ddddc2d917711d) | 214,378 B of 215,040 (662 spare) | 33 + 10 + 33 | r1 fixed (0b6b8a9b). Critic r2: 3 blockers (spaced letters, a raid over "hi", the 200-call cap) and 11 should-fixes, about +345 B. **Fix r2 running** (Sonnet) | Opus ship review, then merge |
-| tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | r2 fixed, S1-S9 (c08c9b82). **Ship review running** (Opus, S1 closely) | Merge on ship |
+| tickets | a41abe570d3d44585 (was a1d7a78dba5f34cc3, a3fb922212ee316df) | 130.7 KB | 18 + 20 + 23 | Ship review: ship after SF1-SF3 once core's call-limit fix lands (SF1 done in core, d5d6192f). **Last fixes running** (Sonnet) | Merge after core's fix |
 | character | afaa026c090aaf1ce (was af6462742adf8bb4b, aa745ef6f24026dc7) | 95.4 KB | 19 + 23 + 26 | Ship review: ship after B1-B3 and S3 (crisis paths), with S1-S2 (words). **Last fixes running** (Sonnet) | One focused check, then merge (after core's call-limit fix) |
 | helpdesk | a13ce09170ecfc61e | 106 KB | 21 | Critic r1: 5 blockers. **Fix r1 partly done (WIP)** | Finish fix r1, then critic r2 |
 | announce + events (+ when.ts) | a3709b6ff416f4eae | 83 + 54 KB | 41 | Critic r1: 3 blockers. **Fix r1 partly done (WIP)**: when.ts phrases done | Finish fix r1, merge again, critic r2 |
