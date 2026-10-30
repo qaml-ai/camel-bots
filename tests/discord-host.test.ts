@@ -198,14 +198,17 @@ test("edit: a bot can only edit its own messages, even in a shared channel", asy
   const rex = host(messageEvent("rex1"));
   const { id } = await mochi.send(BOUND, "mine");
   await mochi.edit(BOUND, id, { content: "edited", ephemeral: false });
+  // A card made for a private reply, edited later: the flag is ignored, not refused.
+  await mochi.edit(BOUND, id, { content: "edited again", ephemeral: true });
   await assert.rejects(rex.edit(BOUND, id, "hijack"), refused(/own messages/));
   await assert.rejects(mochi.edit(BOUND, snowflake(), "unknown"), refused(/own messages/));
   await assert.rejects(mochi.edit(BOUND, "1; drop", "x"), refused(/message id/));
   assert.deepEqual(
     fake.requests.map((r) => `${r.method} ${r.path}`),
-    [`POST /channels/${BOUND}/messages`, `PATCH /channels/${BOUND}/messages/${id}`],
+    [`POST /channels/${BOUND}/messages`, `PATCH /channels/${BOUND}/messages/${id}`, `PATCH /channels/${BOUND}/messages/${id}`],
   );
   assert.equal(fake.requests[1]!.body.flags, undefined);
+  assert.equal(fake.requests[2]!.body.flags, undefined);
 });
 
 test("delete: a bot can only delete its own messages; one already gone is done; a component's goes through its interaction", async () => {

@@ -1,0 +1,289 @@
+# Open critic findings, by module
+
+These are the fix lists critics produced and the lead's calls on them, saved on 2026-10-29. A fixer works from its
+module's section, with a test for each blocker and should-fix. The critics' repro tests are in `critic/<id>/`.
+
+Before fixing, merge `claude/discord-bot-templates-14bf59` into your branch. The templates branch has:
+- `isBusy` and `classifyRefusal` from core's index;
+- `core.command(name)` and `core.has(id)`;
+- a `formatNumber` that doesn't use toLocaleString;
+- edits that ignore `ephemeral`;
+- the 135 KB size ceiling;
+- the 1 MB script limit.
+
+Rules for every module:
+- `mentionRoles` sits behind `ROLE_PINGS = false` in config.ts, and with it off, Ping a role is hidden. Only the ping
+  meant to ping mentions a role; elsewhere, name the role in words or put it in an embed.
+- Copy names commands with `"/" + core.command(name)`.
+- A caught error that `isBusy` flags is retried, never treated as "no" or "unchecked".
+- No prototype-compatibility migrations: one `create table` per table.
+
+## moderation + logs: round 1, fixes not started
+Branch `worktree-agent-ae7ddddc2d917711d`. Repros: `critic/moderation/`. A public mistake on day one is the worst
+outcome for this template.
+
+**Blockers**
+1. **Built-in checks punish ordinary chat.**
+   - A scam phrase with no lookalike domain gets an Unsure card or a delete only. It never gets a timeout, a sweep,
+     or "your account may be hacked", and Allowed sites are never touched. Test with Steam/Epic, Nitro/PS5, an ETH
+     airdrop link on twitter.com, and someone reporting a scam link.
+   - Drop "chink", "tranny" and "spic" from the word list (config.ts:134).
+2. **Raid false positive** (raid.ts:43, 65-93). Five established members' "<@Ada> happy birthday!" started raid mode.
+   - A same-text sign counts only when new or first-time accounts are part of it.
+   - Only young or first-here senders are punished.
+   - Use `letBe`, not `isStaff`, so staff messages are never deleted (line 81).
+3. **The clean-text skip** (automod.ts:114, ai.ts:83). Mark `done` only when the first pass stayed below `ask` on every
+   rule, never for a failed second-look item.
+4. **Undo on a merged card** (cases.ts:245-258).
+   - A later case's note redraws the card's main case and keeps handled rows.
+   - Undo undoes every case on the card.
+   - A handled card never gets live buttons back.
+5. **A strike-step ban ignores Undo** (respond.ts:259-268).
+   - Check the case's status before banning, and DM once.
+   - Step bans get kind `ban`, so `nobans` applies and Accept unbans (appeals.ts:41, :112).
+6. **A kick or ban refused after the DM** (commands.ts:81-125). Check `mayActOn` and the bot's role before the DM, or
+   void the case and DM a correction. History never records a ban that didn't happen.
+7. **No channel note for `minors`** (respond.ts:153).
+8. **logs/entries.ts:91-98.**
+   - Pack embeds under 6,000 characters a message.
+   - Delete buffer rows only after a post succeeds.
+   - A size refusal doesn't count toward stopping the log.
+
+**Should fix**
+- **Raid mode:**
+  - established members' strikes still get cards;
+  - the raid card's counts and raiders update, so "Ban the N spam accounts" appears;
+  - its Ban checks Ban Members and queues once;
+  - say when timeouts wait on camel's rate, and point to Safety limits.
+- **Staff setup:**
+  - when setup's roles can't see #mod-alerts and the bot lacks `roles`, tell the owner how to fix it;
+  - admins and moderators with Discord permissions may press buttons (`memberPermissions` in buttons.ts:90 and
+    index.ts:84).
+- **The batch** (automod.ts:213-220):
+  - keep refusals per channel;
+  - cap hits per event under 200 Discord calls;
+  - put unhandled rows back to `wait`;
+  - never leave a deleted message without a case.
+- **Deletes:** `markRemoved` runs only after a delete succeeds (act.ts:82), and "Delete only" and `deleteHeld` handle
+  refusals (buttons.ts:141, 156).
+- **AI budget:** every server gets the pause card or problem.
+- **Rules:**
+  - rewording a built-in rule keeps its base criteria (server.ts:72-75);
+  - "What happens" for minors and self-harm works, or isn't shown;
+  - `MAX_AI_RULES` counts only rules that are on.
+- **Remove `LOCKDOWN`,** its stubs and settings, and config.ts:21's promise of `/mod lockdown`. Keep the raid card's
+  "lock by hand" help.
+- **Copy:**
+  - "the strike is gone" only when there was one;
+  - fix the broken why lines ("No blocked words caught it (retard)", "No flooding caught it (7)");
+  - no "Next time it's a strike" during GENTLE C's 3 days;
+  - logs never title a ban "Roles changed";
+  - the module description doesn't promise a server log;
+  - a raw "@here" in a question isn't "too many people".
+- **Smaller items:**
+  - the card's strike count uses Strikes last (respond.ts:218);
+  - an appeal turned into a ticket answers its form (appeals.ts:43);
+  - Undo on a scam puts back the swept messages.
+- **Drop** the dead `moderation_logbuf` table.
+
+**Nice to have**
+- Strip zero-width characters, and fold Cyrillic lookalikes and spaced letters, before the word check. Catch
+  punycode scam domains.
+- The README says that with the note off, a warning or delete-only tells the member nothing, and that a new default
+  AI rule takes one of the 12 slots.
+- Purge leaves a case and a log entry.
+- One DM builder, not three.
+
+**Decision:** saving mode stays cut. The README says a server past about 140,000 messages a day pauses its AI until
+midnight UTC.
+
+## tickets: round 1, fixes not started
+Branch `worktree-agent-a3fb922212ee316df`. Repros: `critic/tickets/`.
+
+**Blockers**
+1. **The ticket's side after a hand-off** (ai.ts:65-71, 133-138). `handOff` and `needPerson` save `last_side:
+   "member"`, `last_at: now` and `reminders: 0`, then call `setCheck`.
+2. **Mentions pull people into private threads.** Write one ping helper for the 7 copies.
+   - It mentions only verified, current staff, and in a ticket only people already in it.
+   - `t.pinged` keeps the filtered list.
+   - `noPings` covers the close reason, the outcome and the AI summary (cards.ts:205, 144-146).
+3. **Unlimited staff pings** (ai.ts:133, close.ts:87). Ping only on the change (`ai_state`; a conditional write on
+   `close_asked_at`), and remove the buttons once pressed.
+4. **The transcript DM** (transcript.ts:119) uses `transcriptText(t, made.read, { notes: false })`, with no second read.
+
+**Should fix**
+- **Stats** (queue.ts:48, store.ts:152): select only the numeric columns and `helpers`. Test with 5,000 closed tickets.
+- **The second AI answer** (ai.ts:80-86, timers.ts:61) gets the earlier answer and every message since.
+- **Form files** (open.ts:77-85, 144):
+  - store the row first;
+  - cap the total at 24 MiB and limit the file types;
+  - if the send fails, send again without the files.
+- **open.ts:44:** use `isBusy` and `classifyRefusal`, not `/limit/`.
+- **The cooldown** starts only after a successful open (open.ts:105).
+- **The full report text** goes on the welcome card.
+- **The setup card's AI line:** it says the AI also reads closed tickets, staff notes included, and is hidden when
+  the AI is off.
+- **Smaller items:**
+  - overflow categories don't stick for good (open.ts:53);
+  - the daily sweep doesn't always check the same 25 (store.ts:253);
+  - first-answer time can't go negative after a reopen;
+  - a ticket closed because its thread was deleted can't be reopened.
+
+**Decisions**
+- Ping a role, `rolesNeeded` and `OWNER_FALLBACK` stay.
+- The README says which tests a §9 change updates.
+
+**Nice to have**
+- Retention wipes all of `extra` but `rows`.
+- The welcome card drops "Checking our FAQ" once answered.
+- Remove `TEXT.claimed`, and compute the burst check once.
+
+## character: round 2, fixes partly done (WIP commit b6535be1)
+Branch `worktree-agent-aa745ef6f24026dc7`. Repros: `critic/character-r2/`.
+
+**Blockers**
+1. **No helpline when the AI budget is out.** `ctx.decide` shares the AI budget today, because decision 14 isn't built.
+   - Add a multilingual `CRISIS_WORDS` fallback in config.ts. It covers indirect phrasings ("don't want to be here
+     anymore", "better off without me", "goodbye forever") and Spanish, Portuguese, French and German.
+   - Use it in `crisisCheck`, in `decideFlags`'s catch, in `judge`'s rest return and catch, and in `sendWaiting`'s drop.
+   - While resting, use it in place of decide. A match never gets 💤.
+   - Test with decide throwing BUDGET.
+   - Fix the README and comments that say decide has its own allowance.
+2. **The batch overflow** past the newest 20 gets a crisis-only check (`items` takes up to 100), and crisis rows stay in
+   the turn.
+3. **Rest only for the day's budget.** A turn's own 10-cent limit is code `budget` too, so match the day-budget wording.
+   List the missing code as a platform gap.
+
+**Should fix**
+- Give the server's count back when a person's limit stops the message (listen.ts:118).
+- Hush in a chat channel stops only join-ins and starters (listen.ts:43, spec §10).
+- The rest copy is "for today", with the next midnight UTC; the hourly retry is silent, and a failed retry gets 💤.
+- Cap the turn's text under 16,000 characters.
+- `takePicture` gives the picture back on a failed send and doesn't count twice on a requeue.
+- `forgetNotes` matches in JS and deletes by id.
+- Add indirect examples to the crisis question.
+
+**Nice to have**
+- Server note changes re-send the DM About line.
+- `notesAbout` respects Memory off.
+- Sweep bus-saved notes.
+- Trim the instructions toward 3,700 characters.
+
+## helpdesk: round 1, fixes partly done (WIP commit caf49e97)
+Branch `worktree-agent-a13ce09170ecfc61e`. Repros: `critic/helpdesk/`, which includes a harness copy with a fetch stub.
+
+**Blockers**
+1. **Question ids** come from a `next_question` counter, and cardClick checks `row.card_id === event.message.id`.
+2. **Short numbered rules** get `size: line.length` (importer.ts:46/51).
+3. **Export, edit, import** updates notes with matching titles in place (importer.ts:184).
+4. **No cooldown when addressed** (ask.ts:148/229).
+5. **Quiet help channels:** clear `answer_id` (agent.ts:164), and skip mode `''` in `questionsDeleted`.
+
+**Should fix**
+- `refuses` means "only says it doesn't know, gives nothing from the notes".
+- `parseUsed` matches only "Notes: none" or numbers, and shows at most 3 titles.
+- `PING_ROLE` (`ROLE_PINGS`) defaults off, and `<@&id>` isn't stripped.
+- With the AI paused, record only messages with a "?".
+- Past perPerson in a help channel, not addressed: stay silent, and don't STOP.
+- The danger check says "real people at risk, not games, jokes or server problems", with the line at 0.75.
+- Ask the staff on the "Sorry…" follow-up edits `row.answer_id`.
+- The tickets path marks a question handed only once its ticket opens.
+- ROLE_CHECKS are spent per author.
+- `Q:` lines are headings.
+- cleanAnswer keeps a link only on an exact match.
+
+**Nice to have**
+- `nextRepeat` in place of `armWeekly`.
+- `ask_staff` reuses `passToStaff`.
+- Queries down to about 13.
+- Singular "time" for 1.
+- Strip the bot's name from stored questions.
+- Better copy for "Made 0 notes".
+
+## announce + events (+ when.ts): round 1, fixes partly done (WIP commit 2ada716f; when.ts phrases done in 3e257df1)
+Branch `worktree-agent-a3709b6ff416f4eae`. These modules are already merged into the templates branch, so merge
+again after fixing. Repros: `critic/announce/`. The fixer may change core's when.ts, time.ts and panel.ts's zone
+list, and nothing else in core.
+
+**Blockers**
+1. **Alerts:** clear `alert_id` and `alert_channel_id` in `recordSent` and `resumePost` (deliver.ts:37-43, 118-123).
+2. **CODE_POSTS** (sweep.ts:38-40): compare the rule without its anchor, compare the zone with `core.timezone`, and
+   keep the stored anchor.
+3. **Presses:** check host, author or `core.isStaff` on every press (rsvp.ts:98, posts.ts:85). Test the README's
+   "let members host" recipe.
+
+**Should fix**
+- The repair skips rows with `retry_at`.
+- Change clears the retry. Better: one timer per post with `{at, attempt}`, and one repair.
+- Moving a weekly event "only this one" keeps the series' slot.
+- "Every week" with a new day moves the rule.
+- Ping everyone going sends the mentions apart, 80 a message, with a cooldown.
+- **when.ts:**
+  - "every 2 days 9am" across DST;
+  - the 31st and 45th;
+  - "starting feb 15";
+  - "mon and thu";
+  - "jan 5" in November means next year;
+  - "everyday", "every hour", "every other week", "biweekly".
+
+  Check which of these 3e257df1 already covers.
+- `ROLE_PINGS` defaults false, and the composer says role mentions ping.
+- Staff can stop any reminder, and turning reminders off stops repeats.
+- `events:going` fires once per person per event.
+- **Smaller items:**
+  - check picture URLs;
+  - clean up by `last_at`;
+  - no reused post ids;
+  - remove Post now once posted.
+
+## applications: size pass, not started
+Branch `worktree-agent-a70ece05eaed9dc95`. 145 KB, over the 135 KB ceiling.
+1. Drop `inPlace()`, because edits ignore `ephemeral` now.
+2. Use core's `isBusy`, `formatNumber` and `core.has`.
+3. Cut from the spec's list, in order, until it's under 135 KB (aim near 125): votes, interview, the non-answer check,
+   records counts, the welcome post.
+4. Keep the copy, the form builder and the records.
+5. Set `ROLE_PINGS = false`, with the README recipe.
+
+Then it gets critic round 1.
+
+## giveaways and voice: round 1 fixed, round 2 not done
+- **giveaways** (5b7c4559): round 1 fixed the busy read at the draw, core's time parser, role names in logs, command
+  names, a skip cap, the reroll restoring the winner, the Manage Server recipe, the skip-reason line, CSV formulas,
+  and the per-role entries recipe.
+- **voice** (df247ce8): round 1 fixed late speech starting nothing, the clock after a move, the rename recipe,
+  `BOT_NAME`, the teen rules, the quiet timer, `VOICE_MODEL`, the 40 cap, leaving before replying, and command text
+  under 600.
+
+Round 2 checks each fix against round 1's repro tests (`critic/giveaways/`, `critic/voice/`), then makes a fresh pass.
+
+## giveaways: round 2 (Sonnet check, 2026-10-29): ship after S1-S4
+Branch `worktree-agent-a2c125bb371661b22`. All ten round-1 fixes verified. Repros and outputs: `critic/giveaways-r2/`
+(`busy2`, `probes`, `probes2`, `probes3`, `off`, `size`, `big`, `dates2`). 23/23 tests, checkBot clean, 68 KB.
+
+**Should fix**
+- **S1. `ROLE_PINGS` ships `true`** (config.ts:17). Set it `false`, the rule for every module. With it off, start.ts:78
+  shows the spec's line: "This bot can't ping roles. To tell a role about it, mention the role yourself in
+  <#channel>." Flip tests 4, 15, 16, 18 and 23 and the README rows. (Lead's call: follow the rule, no exception.)
+- **S2. A busy edit of the ended post is never retried** (finish.ts:47-55, `editPost` at :184). The post keeps Join and
+  "Ends…" for good, and Results never appears. `editPost` returns `"busy"` on `isBusy`, and the post step does
+  `return later(core, g, BUSY_RETRY_MS)`. enter.ts:78-83 treats `"busy"` like `"failed"`.
+- **S3. The host's claim notice is dropped on a busy send** (claim.ts:32). The `core.post` result is ignored. Queue it as
+  a job and rethrow `isBusy`, as `dmJob` does.
+- **S4. The 50-skip cap counts every skip, not skips in a row** (finish.ts:122, config.ts:43). 1,000 entrants, 4% eligible,
+  3 winners: four trials ended with 1, 0, 2 and 1 winners, and the post said "Nobody who entered could win". Count skips
+  in a row with a cap near 200. When the cap ends a draw, say so in the staff log, never "nobody could win", and let
+  `/reroll` redraw a giveaway with no winner.
+- **N3, promoted (lead): the Cancel buttons have no staff check** (finish.ts:279-290). Add `core.isStaff`, per the brief.
+
+**Nice to have**
+- N1. rules.ts:27 `needsMember =(g` (missing space); r1's per-role recipe repro fails only on it.
+- N2. `toLocaleString` at views.ts:14 (every post build), start.ts:36 and :40, config.ts:226: use core's `formatNumber`
+  (merge the templates branch first).
+- N4. A busy start shows the raw "slow down: camel allows 200…" text (start.ts:71). Say it in plain words.
+- N5. A blank prize posts "## 🎁 " (start.ts:35). Refuse it.
+- N6. A staff-replaced winner pressing Claim hears "time ran out" (claim.ts:23).
+- N7. An endless busy loop shows nothing in /settings.
+- N8. The daily sweep keeps the newest old giveaway's row but deletes its winners.
+- N9. A restored winner keeps `out_round`: harmless, comment it.
+- N10. Redraw announcements name the replaced winners twice.

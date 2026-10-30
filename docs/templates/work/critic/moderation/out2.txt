@@ -1,0 +1,37 @@
+## flush ok: true
+## log sends: 1
+## embeds/total chars: [10,23021]
+## logs lines: ["warn: [logs] log: not sent (invalid): invalid message: embeds have 21200 characters in all; the limit is 6000"]
+## core problems: [{"module":"logs","purpose":"log","failures":1,"detail":"Discord refused the message as the bot wrote it, a bug in the bot's code: invalid message: embeds have 21200 characters in all; the limit is 6000"}]
+✔ C8 logs: 10 long edits within 5 seconds, one flush (515.343958ms)
+## staff message deleted: true
+## deletes counted bot-wide: {"29888413":5}
+## cases: [["invites","remove",0,"card"],["invites","remove",0,"card"],["invites","remove",0,"card"],["invites","remove",0,"card"]]
+## cards in alerts: ["Possible raid"]
+✔ C9 raid: a staff member's own message with the raid text is deleted (173.815917ms)
+## A pause card: ["The AI check is paused"]
+## B sends: []
+## B problems: [{"guild":"100000000000000001","purpose":"ai-budget"}]
+✔ C10 AI budget used in server A: does server B get its pause card? (79.556875ms)
+## actions: ["discord"]
+## outcome: {"ok":true,"logs":[]}
+✔ C11 appeal through tickets: is the member's form answered? (78.977375ms)
+## Bo Put one back: Only staff can use these buttons. The owner can add your role with /setup.
+## Bo raid ban: Only staff can use these buttons. The owner can add your role with /setup.
+## Bo accept: Only staff can use these buttons. The owner can add your role with /setup.
+## helper raid ban (no raid row): That raid is gone.
+✔ C12 a crafted press: Bo (not staff) presses Ban the raiders / Accept an appeal / the summary's Put one back (142.228958ms)
+## createChannel: [{"guild":"100000000000000001","name":"mod-alerts","private":true,"roles":[],"topic":"Moderation cards from this bot. Only staff can see this channel."}]
+## first-hit send: <@300000000000000003>, I removed your message. It has a word that isn't allowed here.
+## first-hit send: {"content":"<@300000000000000001>, this is where the bot tells staff what it does.","title":"Moderation cards","desc":"The bot posts a card here each time it removes something or isn't sure, with buttons to undo it or act. This channel is private to staff.\n\nUntil staff roles are set, the owner alone can press the butt"}
+## first-hit send: {"title":"Removed · No blocked words","desc":"```\nyou absolute r3tard\n```\nIn <#200000000000000001> · <t:1793304828:R> · [See where it was](https://discord.com/channels/100000000000000001/200000000000000001)","fields":["Member: <@300000000000000003> Cy","Strikes: 1 now · next at 2, a 10-minute timeout","Flagged: Once in 30 days","Account: Made 9 years ago · joined 1 month ago","Why: No blocked words caught it (retard).","Done: Deleted. Gave strike 1. Told them in the channel and by DM."]}
+## setup staff calls: ["memberPermissions","edit"]
+✔ C13 day one: first hit makes #mod-alerts (no staff yet); then setup picks @Moderator as staff: can they see it? (97.116292ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1532.614125
