@@ -480,7 +480,7 @@ core half of blocker 3 is done on the templates branch (9a556248): merge it firs
 ## character: ship review (Opus, 2026-10-29): ship after B1-B3 and S3, with S1-S2
 Branch `worktree-agent-afaa026c090aaf1ce` (HEAD 9aa3b94e). Round 3 verified; words 0/31 misses, 0/8 false. Repro:
 `critic/character-ship/crisis-paths.test.ts` (tests 1, 2, 3, 5 print FINDING lines; 4 passes). Extra word probes:
-the lead's scratchpad `probe-words.ts` (not in the repo; S1 below lists what they missed). After these fixes, one focused
+`critic/character-ship/probe-words.ts` (S1 below lists what they missed). After these fixes, one focused
 check, no new round. B4 is in core: see "core: a run's 1,000 platform calls" below.
 
 **Blockers**
