@@ -1,6 +1,10 @@
 /** Referral credits: attribution at sign-in, qualification for 14 days, and reservations before every grant.
  * camelRun keeps the balance and idempotency keys. Postgres keeps the budget, cap and work left to retry.
  */
+import { REFERRAL_COPY as copy, referralDate } from "../shared/referral-copy.ts";
+import { escapeMarkdown } from "../discord/index.ts";
+import { camelBotsFrom, type Mailer } from "../api/mail.ts";
+import { paragraph, userEmail } from "../api/user-email.ts";
 import { randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
@@ -19,6 +23,7 @@ export interface ReferralClaim {
 export interface ReferralReward { referrer: string; friend: string; monthCount: number; cap: 10; capped: boolean }
 export interface ReferralsOptions {
   db: Db; credits: EndUserCredits; mode: ReferralMode; team: string[]; monthlyUsd: number;
+  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void>; mail?: { mailer: Mailer; from: string } };
   now?: () => Date; onReward?: (event: ReferralReward) => void;
   /** The node's existing lease helper. Tests may call round directly without it. */
   ownership?: Ownership;
@@ -88,6 +93,33 @@ export class Referrals {
       where c.code = $1 and c.disabled_at is null`, [code.trim().toUpperCase()]);
     return rows[0] && await this.eligible(rows[0].id) ? { referrer: rows[0] } : null;
   }
+  async summary(user: string, publicUrl: string) {
+    const enabled = this.covered(user);
+    const resetsOn = new Date(Date.UTC(this.now().getUTCFullYear(), this.now().getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+    const { rows: [account] } = await this.options.db.query("select notify_referrals from users where id = $1", [user]);
+    // Friend-side attribution is visible only while that referral's referrer is covered.
+    const { rows: [inviter] } = await this.options.db.query(`select r.referrer, u.name, r.friend_deferred, r.friend_granted_at
+      from referrals r join users u on u.id = r.referrer where r.friend = $1 and r.state <> 'void'`, [user]);
+    const invitedBy = inviter && this.covered(inviter.referrer) ? { name: inviter.name as string,
+      credits: inviter.friend_granted_at ? "granted" as const : inviter.friend_deferred ? "deferred" as const : "waiting" as const } : null;
+    const base = { enabled, eligible: false, link: null as string | null, waiting: 0, thisMonth: 0, cap: 10 as const, totalCredits: 0,
+      resetsOn, friends: [] as { name: string; status: "pending" | "granted" | "waiting_budget" | "capped" | "expired" }[], invitedBy,
+      notifyReferrals: account?.notify_referrals ?? true };
+    if (!enabled) return base;
+    const code = await this.codeFor(user);
+    const { rows: [counts] } = await this.options.db.query(`select
+      count(*) filter (where state in ('pending','qualified') and referrer_granted_at is null) as waiting,
+      count(*) filter (where referrer_month = $2) as month,
+      count(*) filter (where referrer_granted_at is not null) as total
+      from referrals where referrer = $1`, [user, monthOf(this.now())]);
+    const { rows: friends } = await this.options.db.query(`select u.name,
+      case when r.state = 'qualified' then case when r.referrer_month is null then 'waiting_budget' else 'pending' end else r.state end as status
+      from referrals r join users u on u.id = r.friend where r.referrer = $1 and r.state <> 'void'
+      order by r.claimed_at desc, r.friend desc limit 50`, [user]);
+    return { ...base, eligible: code !== null, link: code ? new URL(`/r/${code}`, publicUrl).toString() : null,
+      waiting: Number(counts.waiting), thisMonth: Number(counts.month), totalCredits: Number(counts.total) * 500, friends: friends as typeof base.friends };
+  }
+
   async claim(input: ReferralClaim): Promise<void> {
     const { db } = this.options;
     const refuse = async (reason: string) => {
@@ -235,6 +267,50 @@ export class Referrals {
     const due = await db.query(`select friend from referrals r where ${DUE_SQL("'friend'")} or ${DUE_SQL("'referrer'")}
       order by qualified_at nulls last, claimed_at, friend`);
     for (const { friend } of due.rows) { await attempt(friend, "friend"); await attempt(friend, "referrer"); }
+    await this.sendNotices();
+  }
+
+  private async sendNotices(): Promise<void> {
+    const notices = this.options.notices;
+    if (!notices) return;
+    const { db } = this.options;
+    const { rows } = await db.query(`select r.friend, r.referrer from referrals r
+      where r.referrer_granted_at is not null and r.referrer_notified_at is null and r.state <> 'void'
+      order by r.referrer_granted_at, r.claimed_at, r.friend`);
+    for (const pending of rows) {
+      if (!this.covered(pending.referrer)) continue;
+      // Claim before either external send. A failure is logged, never retried by this or another node.
+      const { rows: [row] } = await db.query(`update referrals r set referrer_notified_at = now()
+        from users u, users f where r.friend = $1 and r.referrer_notified_at is null
+        and r.referrer_granted_at is not null and r.state <> 'void' and u.id = r.referrer and f.id = r.friend
+        returning r.*, r.referrer_month::text as paid_month, u.name, f.name as friend_name,
+        u.notify_referrals, coalesce(u.contact_email, u.email) as email,
+        (select c.code from referral_codes c where c.user_id = r.referrer) as code,
+        (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = r.referrer_month
+          and c.referrer_granted_at is not null and (c.referrer_granted_at, c.claimed_at, c.friend) <=
+          (r.referrer_granted_at, r.claimed_at, r.friend)) as month_count`, [pending.friend]);
+      if (!row || !row.notify_referrals) continue;
+      const n = Number(row.month_count);
+      const next = new Date(`${row.paid_month}T00:00:00Z`);
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
+      const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)))
+        : copy.reward(escapeMarkdown(row.friend_name), n)) + (late ? copy.late : "");
+      const subject = copy.subject(row.friend_name);
+      const body = [copy.greeting(row.name), copy.email(row.friend_name, n), copy.emailLink(new URL(`/r/${row.code}`, notices.publicUrl).toString())];
+      const sends: [string, () => Promise<void>][] = [["dm", () => notices.dm(row.referrer, dm)]];
+      if (row.email && notices.mail) {
+        const { mailer, from } = notices.mail;
+        sends.push(["email", () => mailer.send({ to: [row.email], from: camelBotsFrom(from), subject,
+          text: [...body, copy.emailFooter].join("\n\n"),
+          html: userEmail({ title: subject, preheader: subject, publicUrl: notices.publicUrl, body: body.map(text => paragraph(text)), footer: [copy.emailFooter] }),
+        }, AbortSignal.timeout(15_000))]);
+      }
+      for (const [channel, send] of sends) {
+        try { await send(); }
+        catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel, error: clip(error) })); }
+      }
+    }
   }
 
   async void(friend: string, reason: string): Promise<void> {

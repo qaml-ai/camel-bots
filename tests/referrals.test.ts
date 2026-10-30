@@ -346,3 +346,148 @@ test("a friend promised credits at sign-up is paid once covered even after the r
   assert.equal(balance(f.referrer), 0);
   assert.equal((await row(friend)).state, "expired");
 });
+
+function noticeFixture() {
+  const dms: { user: string; text: string }[] = [];
+  const emails: import("../src/api/mail.ts").OutgoingMail[] = [];
+  const notices: NonNullable<ReferralsOptions["notices"]> = {
+    publicUrl: "https://bots.example", dm: async (user, text) => { dms.push({ user, text }); },
+    mail: { from: "support@example.com", mailer: { send: async mail => { emails.push(mail); } } },
+  };
+  return { dms, emails, notices };
+}
+
+test("reward notices claim once across rounds and two instances, with the effective email", async () => {
+  const sent = noticeFixture();
+  const f = await fixture({ notices: sent.notices });
+  await db.query("update users set email='discord@example.com',contact_email='added@example.com',contact_email_verified_at=now() where id=$1", [f.referrer]);
+  const friend = await person();
+  await f.claim(friend); await qualify(friend);
+  const other = new Referrals(f.service.options);
+  await Promise.all([f.service.round(), other.round()]);
+  await f.service.round();
+  assert.equal(sent.dms.length, 1);
+  assert.equal(sent.emails.length, 1);
+  assert.deepEqual(sent.emails[0].to, ["added@example.com"]);
+  assert.match(sent.dms[0].text, /500 credits added.*\(1\/10 this month\)/);
+  assert.ok((await row(friend)).referrer_notified_at);
+  assert.match(sent.emails[0].html!, /500 credits/);
+});
+
+test("opt-out is marked without sending; missing transports mark nothing", async () => {
+  const sent = noticeFixture();
+  const f = await fixture();
+  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  assert.equal((await row(friend)).referrer_notified_at, null);
+  await db.query("update users set notify_referrals=false where id=$1", [f.referrer]);
+  f.service.options.notices = sent.notices;
+  await f.service.round();
+  assert.ok((await row(friend)).referrer_notified_at);
+  assert.equal(sent.dms.length + sent.emails.length, 0);
+  await db.query("update users set notify_referrals=true where id=$1", [f.referrer]);
+  await f.service.round();
+  assert.equal(sent.dms.length, 0);
+});
+
+test("no email means DM only; a failed notice is not retried and does not prevent the other channel", async () => {
+  const sent = noticeFixture();
+  const f = await fixture({ notices: sent.notices });
+  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  assert.equal(sent.dms.length, 1); assert.equal(sent.emails.length, 0);
+  await db.query("update users set email='friend@example.com' where id=$1", [f.referrer]);
+  const second = await person(); await f.claim(second); await qualify(second);
+  let attempts = 0;
+  sent.notices.dm = async () => { attempts++; throw new Error("DM unavailable"); };
+  await f.service.round(); await f.service.round();
+  assert.equal(attempts, 1); assert.equal(sent.emails.length, 1);
+});
+
+test("the tenth notice names next month; capped and uncovered referrals send nothing", async () => {
+  const sent = noticeFixture();
+  const f = await fixture({ notices: sent.notices });
+  const friends: string[] = [];
+  for (let i = 0; i < 11; i++) {
+    const friend = await person(); friends.push(friend); await f.claim(friend); await qualify(friend);
+  }
+  await f.service.round();
+  assert.equal(sent.dms.length, 10);
+  assert.equal(sent.dms.filter(dm => dm.text.includes("That's 10 this month")).length, 1);
+  assert.match(sent.dms.find(dm => dm.text.includes("That's 10"))!.text, /November 1/);
+  assert.equal((await row(friends[10])).state, "capped");
+  const unannounced = friends[0];
+  await db.query("update referrals set referrer_notified_at=null where friend=$1", [unannounced]);
+  f.service.options.mode = "team";
+  await f.service.round();
+  assert.equal(sent.dms.length, 10);
+  assert.equal((await row(unannounced)).referrer_notified_at, null);
+  f.service.options.mode = "off";
+  await f.service.round();
+  assert.equal(sent.dms.length, 10);
+});
+
+test("a budget-delayed reward carries the last-month suffix", async () => {
+  const sent = noticeFixture();
+  const f = await fixture({ notices: sent.notices, monthlyUsd: 0 });
+  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  assert.equal(sent.dms.length, 0);
+  f.time(new Date("2026-11-01T12:00:00Z")); f.service.options.monthlyUsd = 100;
+  await f.service.round();
+  assert.match(sent.dms[0].text, / \(from last month\)$/);
+});
+
+test("summary counts reservations, limits newest names, hides void, and gates friend attribution by referrer", async () => {
+  const f = await fixture();
+  const friend = await person(1); await f.claim(friend);
+  const first = await f.service.summary(friend, "https://bots.example");
+  assert.deepEqual(first.invitedBy, { name: f.referrer, credits: "deferred" });
+  await qualify(friend); await f.service.round();
+  const summary = await f.service.summary(f.referrer, "https://bots.example");
+  assert.equal(summary.thisMonth, 1); assert.equal(summary.totalCredits, 500);
+  assert.deepEqual(summary.friends, [{ name: friend, status: "granted" }]);
+  assert.equal(summary.resetsOn, "2026-11-01");
+  assert.equal((await f.service.summary(friend, "https://bots.example")).invitedBy?.credits, "granted");
+  await db.query("update referrals set state='void' where friend=$1", [friend]);
+  assert.deepEqual((await f.service.summary(f.referrer, "https://bots.example")).friends, []);
+  await db.query("update referrals set state='qualified',referrer_granted_at=null,referrer_month=null,friend_granted_at=null,friend_deferred=false where friend=$1", [friend]);
+  assert.equal((await f.service.summary(friend, "https://bots.example")).invitedBy?.credits, "waiting");
+  const waiting = await f.service.summary(f.referrer, "https://bots.example");
+  assert.equal(waiting.waiting, 1); assert.equal(waiting.friends[0].status, "waiting_budget");
+  f.service.options.mode = "off";
+  const hidden = await f.service.summary(f.referrer, "https://bots.example");
+  assert.equal(hidden.enabled, false); assert.equal(hidden.link, null); assert.deepEqual(hidden.friends, []);
+  assert.equal((await f.service.summary(friend, "https://bots.example")).invitedBy, null);
+});
+
+test("summary shows the newest 50 names, keeps monthly reservations, and separates budget waits", async () => {
+  const f = await fixture();
+  const friends: string[] = [];
+  for (let i = 0; i < 52; i++) {
+    const friend = await person(); friends.push(friend);
+    await db.query(`insert into referrals(friend,referrer,code,claimed_at,state,friend_deferred) values($1,$2,$3,$4,'pending',false)`,
+      [friend, f.referrer, f.code, new Date(START.getTime() + i * 1000)]);
+  }
+  await db.query("update referrals set state='qualified',qualified_at=$2 where friend=$1", [friends[51], START]);
+  await db.query("update referrals set state='qualified',qualified_at=$2,referrer_month='2026-10-01' where friend=$1", [friends[50], START]);
+  let summary = await f.service.summary(f.referrer, "https://bots.example");
+  assert.equal(summary.friends.length, 50);
+  assert.deepEqual(summary.friends[0], { name: friends[51], status: "waiting_budget" });
+  assert.deepEqual(summary.friends[1], { name: friends[50], status: "pending" });
+  assert.equal(summary.friends.at(-1)?.name, friends[2]);
+  assert.equal(summary.waiting, 52); assert.equal(summary.thisMonth, 1);
+  await db.query("update referrals set state='void' where friend=$1", [friends[50]]);
+  summary = await f.service.summary(f.referrer, "https://bots.example");
+  assert.equal(summary.thisMonth, 1);
+  assert.equal(summary.waiting, 51);
+  assert.ok(!summary.friends.some(friend => friend.name === friends[50]));
+});
+
+test("a prior-month reservation paid later still gets the last-month suffix", async () => {
+  const f = await fixture();
+  const friend = await person(); await f.claim(friend); await qualify(friend); await f.service.round();
+  await db.query("update referrals set referrer_granted_at='2026-11-01T12:00:00Z' where friend=$1", [friend]);
+  const sent = noticeFixture();
+  f.service.options.notices = sent.notices;
+  f.time(new Date("2026-11-01T12:00:00Z"));
+  await f.service.round();
+  assert.match(sent.dms[0].text, / \(from last month\)$/);
+});

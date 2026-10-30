@@ -1,3 +1,7 @@
+import { toast } from "sonner";
+import { ReferralsPage, ReferralLanding } from "@/pages/referrals";
+import { useReferrals } from "@/api/queries";
+import { referralNotice } from "@/lib/referral-notice";
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useRef } from "react";
@@ -34,10 +38,24 @@ function BootBeacon() {
   return null;
 }
 
+function ReferralToast() {
+  const referrals = useReferrals();
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("referred") !== "1" || !referrals.data) return;
+    const message = referralNotice(referrals.data.invitedBy);
+    url.searchParams.delete("referred");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    if (message) toast.success(message);
+  }, [referrals.data]);
+  return null;
+}
+
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
     <TooltipProvider delayDuration={300}>
       <BootBeacon />
+      <ReferralToast />
       <DiscordLayout>
         <Outlet />
       </DiscordLayout>
@@ -297,8 +315,17 @@ const mockAppInstall = createRoute({
   },
 });
 
+const referrals = createRoute({
+  getParentRoute: () => root, path: "/referrals", staticData: { shell: true },
+  component: () => <RequireMe>{() => <ReferralsPage />}</RequireMe>,
+});
+const referralLanding = createRoute({
+  getParentRoute: () => root, path: "/r/$code",
+  component: function Invite() { return <ReferralLanding code={referralLanding.useParams().code} />; },
+});
+
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall] : [referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

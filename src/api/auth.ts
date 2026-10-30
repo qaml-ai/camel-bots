@@ -590,18 +590,18 @@ export class Auth {
    * (`termsChanged`, as src/api/terms.ts termsChanged): the dialog then says what changed. And the announcements above
    * their chat now (`announcements`, src/api/announcements.ts).
    */
-  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
+  async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; notifyReferrals: boolean; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[] }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
     const earlier = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version <> $2) as terms_earlier";
-    const columns = `email, contact_email, notify_offline, notify_tips, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
+    const columns = `email, contact_email, notify_offline, notify_tips, notify_referrals, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}`;
     // Each switch changes only when given (null: as it is).
-    const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined
+    const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined && change.notifyReferrals === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])
-      : await this.config.db.query(`update users set notify_offline = coalesce($3, notify_offline), notify_tips = coalesce($4, notify_tips), updated_at = now() where id = $1 returning ${columns}`,
-        [user, TERMS_VERSION, change.notifyOffline ?? null, change.notifyTips ?? null]);
+      : await this.config.db.query(`update users set notify_offline = coalesce($3, notify_offline), notify_tips = coalesce($4, notify_tips), notify_referrals = coalesce($5, notify_referrals), updated_at = now() where id = $1 returning ${columns}`,
+        [user, TERMS_VERSION, change.notifyOffline ?? null, change.notifyTips ?? null, change.notifyReferrals ?? null]);
     const email = emailOf(rows[0]);
     return {
-      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
+      email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, notifyReferrals: rows[0]?.notify_referrals ?? true, termsAgreed: rows[0]?.terms_agreed ?? false,
       termsChanged: !rows[0]?.terms_agreed && !!rows[0]?.terms_earlier,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
       announcements: announcementsOf(rows[0]),

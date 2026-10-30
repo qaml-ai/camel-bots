@@ -1,3 +1,5 @@
+import { ownerNoticeDm } from "../ops/owner-notices.ts";
+import { inviteCommand } from "../discord/camel/invite.ts";
 import { BuilderHealer } from "../ops/heal-builder.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -457,7 +459,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // camelRun's end-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
   const credits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined });
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
-    monthlyUsd: config.referrals?.monthlyUsd ?? 500, team: config.ops?.mcpUsers ?? OPS_MCP_USERS });
+    monthlyUsd: config.referrals?.monthlyUsd ?? 500, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
+    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text),
+      ...(config.issueReports?.mailer && config.issueReports.from ? { mail: { mailer: config.issueReports.mailer, from: config.issueReports.from } } : {}) } } : {}) });
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
   // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
@@ -790,7 +794,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots), helpCommand(publicUrl)];
-    camel = createCamelHandler({ subcommands, rest });
+    // /camel invite is registered (shown in Discord) only once referrals are on for everyone: under `team` the team
+    // tries it on the web. It's always handled, so a client that still lists it gets an answer.
+    const invite = inviteCommand(referrals, builder, publicUrl);
+    if (referrals.options.mode === "on") subcommands.push(invite);
+    camel = createCamelHandler({ subcommands: referrals.options.mode === "on" ? subcommands : [...subcommands, invite], rest });
     // Every node makes sure as it starts: a no-op when it matches already.
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)
       .then(result => console.log(JSON.stringify({ type: "camel_command_synced", result })))
@@ -833,7 +841,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
+    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, journey, referrals, ideas: new Ideas(db), builder, firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}) });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.

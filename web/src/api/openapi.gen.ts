@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in user's referral link, counts and display names */
+        get: operations["getApiReferrals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/referrals/invite/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute */
+        get: operations["getApiReferralsInviteBy_code"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -18,7 +52,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline, notifyTips (each only when given) */
+        /** Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given) */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -1295,6 +1329,7 @@ export interface components {
             emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only */
             notifyOffline: boolean;
+            notifyReferrals: boolean;
             /** @description Whether they get tips for getting their bots used ("Tips for getting my bots used", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off */
             notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
@@ -1371,6 +1406,7 @@ export interface components {
         UpdateMe: {
             notifyOffline?: boolean;
             notifyTips?: boolean;
+            notifyReferrals?: boolean;
         };
         AgreeToTerms: {
             /** @description The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken */
@@ -2603,6 +2639,34 @@ export interface components {
             /** @description Whether camel-builder was told; when false, accept its input from the chat */
             answered: boolean;
         };
+        ReferralInvite: {
+            referrer: {
+                name: string;
+            };
+            rewards: boolean;
+        };
+        Referrals: {
+            enabled: boolean;
+            eligible: boolean;
+            link: string | null;
+            waiting: number;
+            thisMonth: number;
+            /** @enum {number} */
+            cap: 10;
+            totalCredits: number;
+            resetsOn: string;
+            notifyReferrals: boolean;
+            friends: {
+                name: string;
+                /** @enum {string} */
+                status: "pending" | "granted" | "waiting_budget" | "capped" | "expired";
+            }[];
+            invitedBy: {
+                name: string;
+                /** @enum {string} */
+                credits: "granted" | "deferred" | "waiting";
+            } | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2612,6 +2676,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiReferrals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Referrals"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiReferralsInviteBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralInvite"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiMe: {
         parameters: {
             query?: never;

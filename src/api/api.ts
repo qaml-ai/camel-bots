@@ -1,3 +1,4 @@
+import type { Referrals } from "../app/referrals.ts";
 import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
@@ -77,6 +78,7 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  referrals?: Referrals;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -189,6 +191,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
+  /** Public invite lookups, per client per minute. */
+  const referralLookups = new ClientLimit(30);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
@@ -728,6 +732,21 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
     return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(credits ? { credits } : {}) });
   };
+
+  route("GET", "/api/referrals/invite/:code", async (request, params) => {
+    if (!referralLookups.take(clientIp(request))) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    const invite = await config.referrals?.lookup(params.code);
+    if (!invite) throw new ApiError(404, "not_found", "This invite link doesn't work any more. You can still sign up, free.");
+    return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id) });
+  });
+  route("GET", "/api/referrals", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    if (config.referrals) return ok(S.Referrals, await config.referrals.summary(user.id, config.publicUrl));
+    const now = new Date();
+    return ok(S.Referrals, { enabled: false, eligible: false, link: null, waiting: 0, thisMonth: 0, cap: 10, totalCredits: 0,
+      resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10), friends: [], invitedBy: null,
+      notifyReferrals: (await auth.account(user.id)).notifyReferrals });
+  });
 
   // The user.
   route("GET", "/api/me", async (_request, _params, context) => meOf(signedIn(context).user));
@@ -1270,8 +1289,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
+  { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
-  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips (each only when given)", body: S.UpdateMe, response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
     summary: "Agree to the Terms of Service and Privacy Policy as they are now (version: their date, src/shared/legal.ts), from the web app's dialog: the user's termsAgreed is then true. Again changes nothing (the first agreement stays). 409 terms_changed for any other version",

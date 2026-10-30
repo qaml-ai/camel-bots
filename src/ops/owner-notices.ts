@@ -1386,17 +1386,7 @@ export class OwnerNotices {
    * buttons whose SKU it won't show yet) sends `plain` instead, once, without them, so the notice still goes.
    */
   private async dm(user: string, text: string, components?: unknown[], plain?: string) {
-    const { rest } = this.options;
-    const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
-    const send = (content: string, rows?: unknown[]) =>
-      rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
-    try {
-      await send(text, components);
-    } catch (error) {
-      if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
-      console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
-      await send(plain);
-    }
+    await ownerNoticeDm(this.options.rest, user, text, components, plain);
   }
 
   /**
@@ -1518,3 +1508,17 @@ export const dmUnreachable = (error: unknown) => error instanceof DiscordApiErro
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;
+
+/** The shared camel app sends a private owner notice. */
+export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string): Promise<void> {
+  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+  const send = (content: string, rows?: unknown[]) =>
+    rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+  try {
+    await send(text, components);
+  } catch (error) {
+    if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
+    console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
+    await send(plain);
+  }
+}

@@ -253,9 +253,35 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
+
+  // Referral routes hide the program while off, and never expose a referrer's id publicly.
+  assert.equal((await call(null, "GET", "/api/referrals")).status, 401);
+  assert.equal((await call(ana, "GET", "/api/referrals")).body.enabled, false);
+  assert.equal((await call(ana, "PATCH", "/api/me", { notifyReferrals: false })).body.notifyReferrals, false);
+  assert.equal((await call(ana, "GET", "/api/me")).body.notifyTips, true);
+  assert.equal((await call(ana, "PATCH", "/api/me", { notifyReferrals: true })).body.notifyReferrals, true);
+  assert.equal((await call(null, "GET", "/api/referrals/invite/UNKNOWN")).status, 404);
+  const referralBot = "00000000-0000-4000-8000-000000000001";
+  await db.query("insert into app_bots(bot,owner) values($1,$2)", [referralBot, USERS.ana.id]);
+  await db.query("insert into bot_versions(bot,version,script,manifest) values($1,1,'','{}')", [referralBot]);
+  const referralCode = await node.referrals.codeFor(USERS.ana.id);
+  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: false });
+  node.referrals.options.mode = "team";
+  node.referrals.options.team = [USERS.ana.id];
+  const referralView = (await call(ana, "GET", "/api/referrals")).body;
+  assert.equal(referralView.enabled, true);
+  assert.equal(referralView.eligible, true);
+  assert.equal(referralView.link, `${publicUrl}/r/${referralCode}`);
+  assert.equal((await call(bo, "GET", "/api/referrals")).body.enabled, false);
+  assert.deepEqual((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).body, { referrer: { name: "Ana" }, rewards: true });
+  await db.query("update referral_codes set disabled_at=now() where user_id=$1", [USERS.ana.id]);
+  assert.equal((await call(null, "GET", `/api/referrals/invite/${referralCode}`)).status, 404);
+  await db.query("delete from referral_codes where user_id=$1", [USERS.ana.id]);
+  await db.query("delete from app_bots where bot=$1", [referralBot]);
+  node.referrals.options.mode = "off";
 
   // Guilds: only those the user manages, and whether the app is in them.
   await pool().query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);

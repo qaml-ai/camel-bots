@@ -1,9 +1,11 @@
+import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
+import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
 import { ChartColumn, Coins, LifeBuoy, LogOut, Mail } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
-import { useUpdateMe } from "@/api/queries";
+import { useReferrals, useUpdateMe } from "@/api/queries";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { UserAvatar, useSignOut } from "@/components/user-menu";
 import { creditsLine, planLine } from "@/lib/credits";
@@ -29,6 +31,7 @@ export function AccountMenu({ me }: { me: Me }) {
   const update = useUpdateMe();
   const notify = me.notifyOffline ?? true;
   const tips = me.notifyTips ?? true;
+  const referrals = useReferrals().data;
   // Paid credits: what they hold (when it could be read) and their plan, then Buy credits.
   const credits = me.credits;
   const held = credits ? creditsLine(credits) : null;
@@ -72,6 +75,8 @@ export function AccountMenu({ me }: { me: Me }) {
               <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
             </>
           ) : null}
+          {referrals?.enabled ? <DropdownMenuItem asChild><Link to="/referrals">{referralCopy.menu}</Link></DropdownMenuItem> : null}
+          {referrals?.invitedBy?.credits === "deferred" ? <DropdownMenuLabel className="whitespace-normal text-xs font-normal">{referralNotice(referrals.invitedBy)}</DropdownMenuLabel> : null}
           <DropdownMenuItem onSelect={() => setEmail(true)} className="gap-2.5">
             <Mail />
             {me.email ? (
@@ -107,6 +112,11 @@ export function AccountMenu({ me }: { me: Me }) {
               <span className="text-xs break-words text-muted-foreground">When a bot gets its first user, or nobody has used it yet</span>
             </span>
           </DropdownMenuCheckboxItem>
+          {referrals?.enabled ? <DropdownMenuCheckboxItem checked={me.notifyReferrals ?? true} disabled={update.isPending}
+            onSelect={event => event.preventDefault()}
+            onCheckedChange={checked => update.mutate({ notifyReferrals: checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}>
+            <span className="grid min-w-0"><span>{referralCopy.updates}</span><span className="text-xs break-words text-muted-foreground">{referralCopy.updatesHelp}</span></span>
+          </DropdownMenuCheckboxItem> : null}
           <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
           <DropdownMenuItem asChild className="gap-2.5">
             <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer">

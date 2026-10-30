@@ -41,6 +41,7 @@ export const meSchema = z
     notifyOffline: z.boolean().optional(),
     /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
     notifyTips: z.boolean().optional(),
+    notifyReferrals: z.boolean().optional(),
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**
@@ -1222,3 +1223,13 @@ export type PreviewTables = z.infer<typeof previewTablesSchema>;
 /** What a read of it found: columns and rows (200 at most, long text cut). */
 export const previewQueryResultSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))), more: z.number().optional() });
 export type PreviewQueryResult = z.infer<typeof previewQueryResultSchema>;
+
+export const referralInviteSchema = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean() });
+export const referralsSchema = z.object({
+  enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
+  cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
+  friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
+  invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+});
+export type Referrals = z.infer<typeof referralsSchema>;
+export type ReferralInvite = z.infer<typeof referralInviteSchema>;

@@ -6,6 +6,72 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/referrals": {
+      "get": {
+        "summary": "The signed-in user's referral link, counts and display names",
+        "operationId": "getApiReferrals",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Referrals"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/referrals/invite/{code}": {
+      "get": {
+        "summary": "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute",
+        "operationId": "getApiReferralsInviteBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralInvite"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me": {
       "get": {
         "summary": "The signed-in user",
@@ -34,7 +100,7 @@
         }
       },
       "patch": {
-        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips (each only when given)",
+        "summary": "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals (each only when given)",
         "operationId": "patchApiMe",
         "requestBody": {
           "required": true,
@@ -3833,6 +3899,9 @@
             "type": "boolean",
             "description": "Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"
           },
+          "notifyReferrals": {
+            "type": "boolean"
+          },
           "notifyTips": {
             "type": "boolean",
             "description": "Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"
@@ -3939,6 +4008,7 @@
           "avatarUrl",
           "email",
           "notifyOffline",
+          "notifyReferrals",
           "notifyTips",
           "ops",
           "termsAgreed",
@@ -4024,6 +4094,9 @@
             "type": "boolean"
           },
           "notifyTips": {
+            "type": "boolean"
+          },
+          "notifyReferrals": {
             "type": "boolean"
           }
         }
@@ -8055,6 +8128,130 @@
         "required": [
           "app",
           "answered"
+        ]
+      },
+      "ReferralInvite": {
+        "type": "object",
+        "properties": {
+          "referrer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "rewards": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "referrer",
+          "rewards"
+        ]
+      },
+      "Referrals": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "link": {
+            "nullable": true,
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "thisMonth": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cap": {
+            "type": "number",
+            "enum": [
+              10
+            ]
+          },
+          "totalCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "resetsOn": {
+            "type": "string"
+          },
+          "notifyReferrals": {
+            "type": "boolean"
+          },
+          "friends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "granted",
+                    "waiting_budget",
+                    "capped",
+                    "expired"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ]
+            }
+          },
+          "invitedBy": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "credits": {
+                "type": "string",
+                "enum": [
+                  "granted",
+                  "deferred",
+                  "waiting"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "credits"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "eligible",
+          "link",
+          "waiting",
+          "thisMonth",
+          "cap",
+          "totalCredits",
+          "resetsOn",
+          "notifyReferrals",
+          "friends",
+          "invitedBy"
         ]
       }
     }

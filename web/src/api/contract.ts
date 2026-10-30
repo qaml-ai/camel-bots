@@ -45,10 +45,12 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
+  referrals(): Promise<import("./types").Referrals>;
+  referralInvite(code: string): Promise<import("./types").ReferralInvite>;
   /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot has a problem (`notifyOffline`), and get tips for getting their bots used (`notifyTips`). */
-  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean }): Promise<Me>;
+  updateMe(patch: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean }): Promise<Me>;
   /**
    * Tell the server the create flow's step a user with no bots yet reached (where sign-ups stop), and the start screen
    * it opened on (`/new?for=<slug>`, a known one), for operations.
@@ -72,7 +74,7 @@ export interface Api {
    * Sign in with Discord, and come back to this page (lib/sign-in.ts). `agree`: the Terms' version the person agrees to
    * by signing in (only the sign-in page's button, under its line saying so).
    */
-  signIn(options?: { agree?: string }): void;
+  signIn(options?: { agree?: string; referral?: string }): void;
   /** Count a view of the front door (`/` signed out) or a sign-in from it, and how the visit came (POST /api/front-door): never who. Never fails. */
   frontDoor(event: FrontDoorEvent, source: FrontDoorSource): void;
   /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */

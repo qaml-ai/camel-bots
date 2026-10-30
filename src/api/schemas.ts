@@ -33,6 +33,7 @@ export const Me = z.object({
   email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camelBot, and an email) when a bot of theirs has a problem: its own Discord app went offline, or Discord refuses its sends for Missing Permissions. The name is from when it covered going offline only"),
+  notifyReferrals: z.boolean(),
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
   termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"),
@@ -63,7 +64,7 @@ export const OpsRows = z.object({
   signins: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: every sign-in with Discord in those days outside the team, by the kinds of browser it started and finished in: completed, other_browser, confirmed and held"),
   connects: z.array(z.record(z.string(), z.unknown())).optional().describe("after_signin only: MCP clients connecting (the OAuth server's steps, counted hourly on each node: mcp_oauth), by UTC day, client (chatgpt, codex, mcp or unknown), step (mcp_401, metadata, register, authorize, consent, token) and outcome: count, over the last days whole UTC days (today's so far included)"),
 }).meta({ id: "OpsRows" });
-export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const UpdateMe = z.object({ notifyOffline: z.boolean().optional(), notifyTips: z.boolean().optional(), notifyReferrals: z.boolean().optional() }).meta({ id: "UpdateMe" });
 export const AgreeToTerms = z.object({
   version: z.string().max(40).describe("The Terms' version the dialog showed (their date, 2026-10-21): only the current one is taken"),
 }).meta({ id: "AgreeToTerms" });
@@ -633,3 +634,11 @@ export const TokenAdded = z.object({
 }).meta({ id: "TokenAdded" });
 
 export const Ok = z.object({ ok: z.literal(true) });
+
+export const ReferralInvite = z.object({ referrer: z.object({ name: z.string() }), rewards: z.boolean() }).meta({ id: "ReferralInvite" });
+export const Referrals = z.object({
+  enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
+  cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
+  friends: z.array(z.object({ name: z.string(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
+  invitedBy: z.object({ name: z.string(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+}).meta({ id: "Referrals" });
