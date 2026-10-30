@@ -326,7 +326,7 @@ test("/camel invite: private link and counts, no live bot, and a cached command 
   const reply = await invoke();
   assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
   assert.match(reply.data.content!, /https:\/\/bots.example\/r\/ABCD2345/);
-  assert.match(reply.data.content!, /Waiting: 2 · Earned this month: 3 of 10/);
+  assert.match(reply.data.content!, /and so do you\. Up to 10 friends a month\.\nEarned this month: 3 of 10$/);
   eligible = false;
   assert.equal((await invoke()).data.content, "Publish a bot first, then `/camel invite` gives you a link to invite friends.");
   covered = false;
