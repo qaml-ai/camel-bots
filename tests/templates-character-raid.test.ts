@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
+import type { Ctx } from "camel-bots";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { listPending } from "../templates/lib/character/store.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -138,5 +140,78 @@ test("repro 1 (the checker's): the AI found a crisis among the newest 20 and the
     rig.decide = async () => { throw new Error(DECIDE_SLOW); };
     const later = await rig.alarm();
     assert.equal(later?.agentSends.length ?? 0, 0);
+  } finally { rig.close(); }
+});
+
+// ---- Blocker 2: the waiting rows a turn reads stay under the call's 1 MiB result, whatever the messages are made of.
+// A row's `heard` is JSON, and the result carries it as a JSON string again, so a quote or a backslash costs 4 bytes, a
+// control character 7, an emoji 4 and a CJK character 3.
+
+const TWO_THOUSAND = 2000;
+/** The worst a message can be at the 2,000 characters a waiting row keeps: what each is made of. */
+const WORST: Record<string, string> = {
+  quotes: '"'.repeat(TWO_THOUSAND),
+  backslashes: "\\".repeat(TWO_THOUSAND),
+  "control characters": "\u0001".repeat(TWO_THOUSAND),
+  newlines: "a" + "\n".repeat(TWO_THOUSAND - 2) + "a",
+  CJK: "漢".repeat(TWO_THOUSAND),
+  emoji: "😀".repeat(TWO_THOUSAND / 2),
+  "lone surrogates": "\ud83d".repeat(TWO_THOUSAND),
+  mixed: '\\"漢😀\u0001\n'.repeat(TWO_THOUSAND / 8),
+};
+/** The most the platform lets a call's result be (src/runtime/codemode.ts, resultBytes), as the bridge counts it. */
+const ONE_MIB = 1024 * 1024;
+/** What listPending would hand a turn from the rig's table, counted as the platform counts a result: its JSON. */
+async function readSize(rig: TemplateRig, key: string): Promise<{ rows: number; bytes: number }> {
+  const ctx = { sql: { query: async (statement: string, ...params: never[]) => rig.query(statement, ...params) } } as unknown as Ctx;
+  const rows = await listPending(ctx, IDS.guildA, key);
+  return { rows: rows.length, bytes: Buffer.byteLength(JSON.stringify(rows)) };
+}
+
+for (const [kind, text] of Object.entries(WORST)) {
+  test(`B3, worst case: 150 waiting rows of 2,000 ${kind} behind a turn: the turn's end goes, clears them, and a crisis message after gets a helpline and its turn`, { skip, timeout: 120_000 }, async () => {
+    const rig = await TemplateRig.start(["character"], pool);
+    try {
+      await rig.message("warm up", { user: jo, channel: MEMES });
+      decideBy(rig, /kill myself/);
+      await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+      for (let n = 1; n <= 150; n++) waitingRow(rig, `c:${TRY}`, n, text);
+      // What a turn would read: under the limit with room to spare, and the newest rows (the cap cuts the oldest).
+      const all = rig.query<{ id: number; heard: string; at: number }>("select id, heard, at from character_pending order by id");
+      const read = await readSize(rig, `c:${TRY}`);
+      console.log(`B3 ${kind}: all 150 rows would be ${Buffer.byteLength(JSON.stringify(all))} bytes of ${ONE_MIB}; a turn reads ${read.rows} of them, ${read.bytes} bytes`);
+      assert.ok(read.bytes < ONE_MIB * 0.75, `${read.bytes} bytes is too close to ${ONE_MIB}`);
+      assert.ok(read.rows >= 40, `only ${read.rows} rows read`);
+      const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+      assert.ok(ended.outcome.ok, String(ended.outcome.error ?? ""));
+      assert.equal(ended.agentSends.length, 1, "what waited went in one turn");
+      assert.match(ended.agentSends[0]!.text, /P150: /, "the newest is in it");
+      assert.equal(pendingRows(rig), 0);
+      // The conversation is not jammed: a crisis message gets the helpline at once, and its turn goes at the turn's end.
+      const queued = await rig.message("mochi i want to kill myself", { user: alex, channel: TRY, mentionsBot: true });
+      assert.equal(helplines(queued), 1);
+      const next = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "ok" });
+      assert.ok(next.outcome.ok, String(next.outcome.error ?? ""));
+      assert.match(next.agentSends[0]?.text ?? "", /Safety\. Alex/);
+    } finally { rig.close(); }
+  });
+}
+
+test("B3, worst case: rows with nine long attachments each are cut by their size, not their count, and a crisis message inside what fits is found", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    decideBy(rig, /kill myself/);
+    await rig.message("mochi hi", { user: sam, channel: TRY, mentionsBot: true });
+    const file = (n: number, kind: string) => ({ id: String(n), name: `a"b\\c ${n}.png`, url: `https://cdn.discordapp.com/attachments/1/2/${"x".repeat(900)}?ex="${n}"&kind=${kind}`, contentType: kind === "image" ? "image/png" : "audio/ogg", size: 1000 });
+    const attachments = { images: Array.from({ length: 4 }, (_, i) => file(i, "image")), audio: Array.from({ length: 5 }, (_, i) => file(i, "audio")) };
+    for (let n = 1; n <= 150; n++) waitingRow(rig, `c:${TRY}`, n, n === 100 ? "i want to kill myself" : `lol ${n}`, attachments);
+    const all = rig.query<{ id: number; heard: string; at: number }>("select id, heard, at from character_pending order by id");
+    assert.ok(Buffer.byteLength(JSON.stringify(all)) > ONE_MIB, "all 150 would not fit");
+    const ended = await rig.agent({ key: `c:${TRY}`, channel: TRY, text: "hi sam" });
+    assert.ok(ended.outcome.ok, String(ended.outcome.error ?? ""));
+    assert.equal(ended.agentSends.length, 1);
+    assert.match(ended.agentSends[0]!.text, /Safety\. P100/, "a crisis among the rows that fit is found");
+    assert.equal(pendingRows(rig), 0);
   } finally { rig.close(); }
 });

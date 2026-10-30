@@ -25,8 +25,10 @@ ends, answered together by name. When all 4 of the bot's turns are busy, a chann
 A message queued behind a running turn also has a `drain` timer, for when that turn counts as gone (3 minutes and a
 moment): a lost or crashed agent event doesn't strand it. A DM's doesn't (a timer can't post into a DM). If that timer
 fires while a newer turn runs, it sets itself again for when that turn counts as gone. A turn reads the newest 150
-waiting messages (`store.ts`, `PENDING_READ`), each kept to 2,000 characters, and clears the older ones with them: a raid
-of long messages can't pass a call's 1 MB result and jam the conversation, a crisis message included.
+waiting messages (`store.ts`, `PENDING_READ`), each kept to 2,000 characters, and no more than 700,000 bytes of them
+(`PENDING_BYTES`, counted as a call's result carries them: JSON inside JSON, so a quote or backslash costs 4 bytes and a
+control character 7), and clears the older ones with them: a raid of long messages can't pass a call's 1 MiB result and
+jam the conversation, a crisis message included.
 
 **A message that waits.** The turn's end reads only the newest of what waited and clears the older ones unread, so in a
 raid a message queued behind a running turn may never be checked. So it is read by words (`crisis.ts`) when it arrives,

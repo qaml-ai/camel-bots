@@ -189,17 +189,26 @@ export async function addPending(ctx: Ctx, guild: string, key: string, heard: { 
 }
 
 /**
- * The most waiting messages a turn reads: the newest. A call's result may not pass 1 MB, so a raid of long messages read
- * whole would fail every later turn here, a crisis one too. A turn that sends them also drops the older rows
- * (`dropPending` up to the newest read), and `heardOf` keeps each message to 2,000 characters.
+ * The most waiting messages a turn reads: the newest 150, and no more than PENDING_BYTES of them. A call's result may not
+ * pass 1 MiB, so a raid of long messages read whole would fail every later turn here, a crisis one too. A turn that sends
+ * them also drops the older rows (`dropPending` up to the newest read), and `heardOf` keeps each message to 2,000
+ * characters. The count alone is not enough: the result carries each row's JSON as a JSON string again, where a quote or
+ * a backslash costs 4 bytes and a control character 7, so 150 rows of 2,000 quotes pass 1 MiB.
  */
 const PENDING_READ = 150;
+/** What a row costs in the result: its UTF-8 bytes, and one more for each quote and backslash (the JSON string escapes them again). */
+const ROW_BYTES = "length(cast(heard as blob)) + (length(heard) - length(replace(heard, '\"', ''))) + (length(heard) - length(replace(heard, char(92), '')))";
+/** 700,000 bytes is 70% of the 1 MiB result, with room for each row's id and time and the brackets. */
+const PENDING_BYTES = 700_000;
 
-/** A conversation's waiting messages, oldest first: the newest PENDING_READ. */
+/** A conversation's waiting messages, oldest first: the newest that fit PENDING_READ rows and PENDING_BYTES. */
 export async function listPending(ctx: Ctx, guild: string, key: string): Promise<Pending[]> {
   return ctx.sql.query<Pending>(
-    "select id, heard, at from (select id, heard, at from character_pending where guild_id = ? and key = ? order by id desc limit ?) order by id",
-    guild, key, PENDING_READ,
+    `select id, heard, at from (
+select id, heard, at, sum(bytes) over (order by id desc) as total from (
+select id, heard, at, ${ROW_BYTES} as bytes from character_pending where guild_id = ? and key = ? order by id desc limit ?)
+) where total <= ? order by id`,
+    guild, key, PENDING_READ, PENDING_BYTES,
   );
 }
 
