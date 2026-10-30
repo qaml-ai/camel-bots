@@ -284,13 +284,44 @@ const PICK_KINDS: Record<string, PickKind> = { user: "user", role: "role", menti
 const formValues = (input: Pick<PreviewInput, "fields" | "selected" | "checked">) =>
   [input.fields, input.selected, input.checked].some(given => !!given && Object.keys(given).length > 0);
 
+/** A preview as camel-builder may send it: its kind left out when a field names the event (previewKind). */
+export type PreviewAsked = Omit<PreviewInput, "kind"> & { kind?: PreviewInput["kind"] | undefined };
+
+/** The fields that name an event when a preview leaves out its kind, and the fields of other events each may have beside it. */
+const PREVIEW_NAMES = {
+  command: { kind: "command", with: ["options", "fields", "selected", "checked", "modal"] },
+  customId: { kind: "interaction", with: ["values", "messageId", "fields", "selected", "checked", "modal"] },
+  schedule: { kind: "schedule", with: [] },
+  emoji: { kind: "reaction", with: ["messageId", "action"] },
+  content: { kind: "message", with: [] },
+} as const satisfies Record<string, { kind: PreviewInput["kind"]; with: readonly string[] }>;
+const PREVIEW_EVENT_FIELDS = ["options", "values", "messageId", "fields", "selected", "checked", "modal", "action", "auditAction", "webhook", "headers", "feed", "tool", "args"] as const;
+
+/**
+ * The kind a preview's fields name, when it left it out (#276: 45 of 123 failed previews). Refused when none names one,
+ * or they disagree: two names, or a field of another event (with content, options may mean a command left unnamed).
+ */
+function previewKind(input: PreviewAsked): PreviewInput["kind"] {
+  const given = (value: unknown) => typeof value === "string" ? !!value.trim() : !!value && (typeof value !== "object" || Object.keys(value).length > 0);
+  const names = (Object.keys(PREVIEW_NAMES) as Array<keyof typeof PREVIEW_NAMES>).filter(name => given(input[name]));
+  const [name, other] = names;
+  if (!name) throw badRequest("kind: which event to run. No field names one: send kind, or one of command, customId, schedule, emoji or content");
+  if (other) throw badRequest(`kind: ${names.join(" and ")} name different events: send kind to say which`);
+  const { kind, with: allowed } = PREVIEW_NAMES[name];
+  const stray = PREVIEW_EVENT_FIELDS.filter(field => given(input[field]) && !(allowed as readonly string[]).includes(field));
+  if (stray.length) throw badRequest(`kind: ${name} means kind ${kind}, but ${stray.join(" and ")} belong${stray.length === 1 ? "s" : ""} to another event: send kind to say which`);
+  return kind;
+}
+
 /**
  * A preview as meant when its kind and its fields disagree (camel-builder's usual slips): an interaction named by
  * `command` alone is that command run (or its form, with values); `customId` alone, an interaction; text alone, a message.
- * Empty strings are left out, as not given.
+ * Empty strings are left out, as not given. A kind left out is the one its fields name (previewKind); one given stays
+ * the starting point, whatever else they say.
  */
-export function previewAsked(input: PreviewInput): PreviewInput {
-  const asked = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== "")) as PreviewInput;
+export function previewAsked(input: PreviewAsked): PreviewInput {
+  const asked = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== "")) as unknown as PreviewInput;
+  asked.kind ??= previewKind(input);
   // Recover only when one field unambiguously names the event. Never invent text, a component or form values.
   const chat = asked.kind === "message" || asked.kind === "command" || asked.kind === "interaction";
   const message = !!asked.content?.trim() || !!asked.attachments?.length;
@@ -321,7 +352,7 @@ export const PREVIEW_DEFAULT_TEXT = "hi";
  * unnamed is the bot's only one. Each one taken is said in `defaulted`. Never a guess between several: then the error
  * names them, so the next call can be right.
  */
-export async function previewDefaults(given: PreviewInput, offer: () => Promise<PreviewOffered>): Promise<{ input: PreviewInput; defaulted: string[] }> {
+export async function previewDefaults(given: PreviewAsked, offer: () => Promise<PreviewOffered>): Promise<{ input: PreviewInput; defaulted: string[] }> {
   const input = previewAsked(given);
   const quoted = (list: string[]) => list.map(entry => JSON.stringify(entry)).join(", ");
   if ((input.kind === "message" && !input.content?.trim() && !input.attachments?.length) || (input.kind === "speech" && !input.content?.trim())) {
@@ -1918,7 +1949,7 @@ export class Bots {
    * A builder's preview with what it left out filled in where exactly one value makes sense (previewDefaults): from the
    * code it runs (the draft, else the saved code), the schedules set in its test data, and the latest preview's actions.
    */
-  async previewFill(user: string, bot: string, input: PreviewInput, draft?: Draft): Promise<{ input: PreviewInput; defaulted: string[] }> {
+  async previewFill(user: string, bot: string, input: PreviewAsked, draft?: Draft): Promise<{ input: PreviewInput; defaulted: string[] }> {
     return previewDefaults(input, async () => {
       const { previewGeneration } = await this.owned(user, bot);
       const bundled = draft?.problems.length ? null : await this.bundle(bot, draft && codeOf(draft.files));
