@@ -844,8 +844,8 @@ handler }`, run in the same event and transaction; `core.module(id)` for reads).
   (staff ended one within the hour), emitting `raid:started` when it starts; `end(guild, by)`, emitting `raid:ended`
   and keeping it from starting by itself for an hour. Verification starts it from presses and joins and changes its
   checks. **Moderation** starts it from message waves and does the heavy actions: timeouts for raiders and holding new
-  accounts by default, and locking channels only when the bot's owner turned on its `LOCKDOWN` (off by default, as it
-  asks servers for Manage Roles). Nothing here locks a channel. **Welcome** posts wave cards (no names, no pings) and
+  accounts by default. It locks no channels: its raid card tells staff how to lock by hand. Nothing here locks a
+  channel. **Welcome** posts wave cards (no names, no pings) and
   holds join roles until it ends. The module that newly starts it posts the alert; the others log a line.
   Moderation's raid mode ends 15 minutes after its last sign and verification's 30 minutes after its last burst: each
   start passes its own `ms`, and core keeps the later end.

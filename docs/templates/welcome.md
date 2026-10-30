@@ -1039,7 +1039,7 @@ boosters" (`boosts: true` and a `boost` handler in its own file).
 - **Raids:** in raid mode (core's shared state) only wave cards, no DMs, join roles held until it ends, log lines a
   minute apart. Without raid mode (welcome alone), a batch of 10 or more is a wave card and the next 10 minutes stay
   wave cards. No AI is spent on a raid either way. Quick leavers come off their cards. Kicking and timeouts are
-  moderation's job (and locking channels, only with its opt-in `LOCKDOWN`); raid mode starts in moderation and
+  moderation's job (it locks no channels: its raid card tells staff how to lock by hand); raid mode starts in moderation and
   verification; the join log's ⚠️ new-account lines help staff spot a raid.
 - **A join rush that isn't a raid** (a streamer's shout-out): the same wave cards, with join roles through the queue
   (25 a minute). Nobody is pinged, which is what a busy channel wants anyway.
@@ -1103,8 +1103,8 @@ boosters" (`boosts: true` and a `boost` handler in its own file).
 - **Drawn welcome images** and per-join generated pictures: not possible to keep, slow, and $0.01 a join (section 11).
 - **Real verification** (questions, checks, account-age gates, staff approval, alt detection): the verification
   template. This module has the I agree step (when nothing else lets people in) and the seam.
-- **Anti-raid actions** (kicks, bans, timeouts, starting raid mode): moderation and verification; locking channels is
-  moderation's, only with its opt-in `LOCKDOWN`. This module posts wave cards, holds its join roles and tells staff.
+- **Anti-raid actions** (kicks, bans, timeouts, starting raid mode): moderation and verification; moderation locks no
+  channels, and its raid card tells staff how to lock by hand. This module posts wave cards, holds its join roles and tells staff.
 - **A member-count channel** ("Members: 1,234" as a channel name): it needs Manage Channels and Discord allows 2
   renames per 10 minutes. A stats template's job.
 - **Invite tracking and invite rewards:** later, behind INVITES.

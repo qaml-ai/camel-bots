@@ -17,7 +17,7 @@ popular kind of bot we host (439 bots, 25% of all published), so the deepest spe
   removes the strike, says sorry, and makes that rule a little less strict here.
 - **When the AI isn't sure, it asks staff** instead of acting.
 - **Raids**: it spots them from messages and joins, times out the raiders, holds new accounts and posts one live card.
-  Locking channels is opt-in, because it needs Manage Roles.
+  It locks no channels (that needs Manage Roles); the raid card says how to lock by hand.
 - **A server log** (deleted and edited messages, role and server changes) once a log channel is picked.
 - **Cost**: about 4 cents of AI per 1,000 messages. The default $5 a day covers about 130,000 messages.
 
@@ -82,7 +82,7 @@ bounds):
 2. Stop spam, scams and hacked accounts fast, before members click.
 3. Treat repeat offenders more firmly over time, and forget old mistakes.
 4. Give staff one place to see what happened and act in one click: undo, time out, kick, ban.
-5. Get through a raid: notice it, slow it, clean it up, and undo the lockdown after.
+5. Get through a raid: notice it, slow it, clean it up, and end raid mode after.
 6. Keep a record: what was deleted or edited, who joined, who changed roles, who was punished and why.
 7. Let members who were wronged appeal.
 
@@ -143,7 +143,7 @@ Ideas, not copies. No other bot's names, words or look go into the template.
 - **How this template fits**: it does what AutoMod can't (plain-words rules with context, strikes that expire, cases,
   one-click undo, appeals, logs with the deleted text), never re-implements what AutoMod already blocks better, and
   tells staff in setup to turn AutoMod's spam and mention-spam rules on. It can't create AutoMod rules or pause
-  invites (§11), so its raid answer is timing out raiders, holding new accounts and (opt-in) locking channels, and
+  invites (§11), so its raid answer is timing out raiders and holding new accounts, and
   it points staff to Discord's pause button.
 
 ### What admins love and complain about
@@ -157,7 +157,8 @@ Complaints, ranked (each is a design target in §3):
 1. **False positives**: substring and wildcard matching ("class", "grass"), gaming talk ("nice kill"), reclaimed words,
    quotes of the rules, non-English text, medical talk, song lyrics.
 2. **Anti-raid locking out or kicking real newcomers.**
-3. **Lockdowns that don't fully lock** (roles that explicitly allow sending) **or never fully undo.**
+3. **Lockdowns that don't fully lock** (roles that explicitly allow sending) **or never fully undo.** (Moderation locks no
+   channels, so it has neither problem.)
 4. **Silent failures** from missing permissions or role order.
 5. **Noisy logs**: bots' messages, link-preview "edits", one entry per message of a purge, audit floods.
 6. **Punishments with no context or reason, and no undo.**
@@ -197,8 +198,8 @@ Complaints, ranked (each is a design target in §3):
    before camel's breaker would stop it.
 7. **Raids with the permissions it already has.** It spots raids from messages (the same text from many accounts, a
    burst of brand-new accounts) as well as from joins when it can see them, times out the raiders, and holds new
-   accounts instead of kicking them. Raid mode is core's, shared with verification and welcome. Locking channels
-   needs Manage Roles, so it is off until the owner asks for it; when on, it unlocks exactly what it locked.
+   accounts instead of kicking them. Raid mode is core's, shared with verification and welcome. It locks no channels,
+   which would need Manage Roles; the raid card says how to lock by hand.
 8. **Members are told plainly and can answer back.** A short note in the channel, a DM with what happened and what
    comes next, and an **Appeal** button that works even after a ban.
 
@@ -219,7 +220,7 @@ says how (§4, step 5).
 | Responses | Most rules: delete it and give a strike. Hate speech, threats: 2 strikes. Scams: delete and time out 1 day (a hacked account). Flooding: time out 5 minutes. Minors: time out 1 day and alert staff urgently. People at risk: never punished, staff alerted. |
 | Strike steps | 1 strike: a warning. 2: timed out 10 minutes. 3: 1 hour. 4: 1 day. 5 or more: 1 week. Each strike lasts 30 days. The bot never kicks or bans by itself. |
 | Members are told | A note in the channel (deleted after 15 seconds) and a DM with an Appeal button. |
-| Raid protection | On: times out the accounts that spam during a raid, holds new accounts that join, and posts one raid card. No channel locking (opt-in in code, `LOCKDOWN`, as it asks servers for Manage Roles). |
+| Raid protection | On: times out the accounts that spam during a raid, holds new accounts that join, and posts one raid card. No channel locking: the raid card says how to lock by hand. |
 | Staff | The server's owner, plus the staff roles on /settings' General page (none until set). Staff can undo, time out, kick and ban from cards (kick and ban can be narrowed to some roles). The rules skip staff. |
 | Mod alerts | None yet. The first time the bot needs it, it makes a private **#mod-alerts** that only staff roles and admins can see. |
 | Urgent pings | Urgent cards (minors, people at risk, raids) mention the people on the ping list: the owner to start with. Staff join or leave it with one button. |
@@ -227,8 +228,7 @@ says how (§4, step 5).
 
 **Permissions it asks servers for** (the manifest, §8): Manage Messages (delete, DM), Kick, Ban, Moderate Members and
 Manage Nicknames (`moderation`), Manage Channels and Manage Threads (`channels`: making #mod-alerts and #server-log,
-reading a channel's age restriction), View Audit Log (`audit`), and Read Message History (`history`). Not Manage Roles:
-that comes only with `LOCKDOWN`.
+reading a channel's age restriction), View Audit Log (`audit`), and Read Message History (`history`). Not Manage Roles.
 
 **The first card.** The first time anything needs staff, with no Mod alerts channel set:
 
@@ -772,7 +772,7 @@ tickets and applications pause new members. Whoever starts it, moderation's `on:
 follows here and posts its raid card in Mod alerts ("Started by verification. 10 new accounts tried to verify within
 2 minutes."), its `on: { "raid:ended" }` handler lifts the holds and edits the card, and **End raid mode** or **It's
 not a raid** on the card ends it for every module. Moderation keeps its own details (signs, counts,
-the card, what it locked) in `moderation_raids`.
+the card) in `moderation_raids`.
 
 **Raid mode** (when "Raid protection" is "Alert and act"; "Alert staff only" does only the card) lasts until 15
 minutes after the last sign (3 hours at most; then the card asks staff whether to keep it on):
@@ -789,30 +789,8 @@ minutes after the last sign (3 hours at most; then the card asks staff whether t
   Discord removes the messages. So past 300 raid deletes in 10 minutes the bot stops deleting raid messages and leaves
   them for **Ban the spam accounts**, which says so: "Banning them also removes their messages."
 
-**Lockdown** is opt-in: `LOCKDOWN` in config.ts (off). Locking any channel needs the manifest's `manageChannels`,
-which asks servers for Manage Channels and Manage Roles, more than moderation's core job; the README says how to turn
-it on, and the raid card's **What else to do** says how to lock by hand meanwhile. With it on, "Lock channels in a
-raid" offers "Ask, then lock after 5 minutes" (default), "Only when staff press Lock" and "Right away":
-
-- Channels: "Channels to lock", or when empty the 15 busiest channels in the message cache plus every channel the raid
-  posted in. (The bot can't list a server's channels; §11. With "Keep message text for" at 1 hour, "busiest" means in
-  the last hour.)
-- For each: `getChannel`, saving its slowmode and whether @everyone's overwrite there denies or allows Send.
-  - @everyone already can't send: skip it (it isn't the bot's to unlock).
-  - @everyone has no overwrite for Send: `lockChannel` (reason "Raid lockdown [case N]").
-  - @everyone is explicitly allowed to send (an open channel in a closed category): don't lock it, because
-    `unlockChannel` only removes the deny and couldn't put the allow back (§11). Set slowmode to 5 minutes instead.
-  - Any other role or member explicitly allowed to send there (staff and trusted roles aside) still could after
-    `lockChannel`, and rewriting their overwrite would drop the permissions the SDK doesn't name (§11). So the bot
-    also sets slowmode to 5 minutes there, which slows every role without Manage Messages.
-  - Then it posts "Only staff can post here for a little while. It opens again <t:…:R>." (or, slowed only, "This
-    channel is slowed down for a little while.") and keeps its id.
-- It ends after "Lockdowns last" (30 minutes) by a timer, or by **End lockdown**: `unlockChannel` only where it
-  locked and Send is still denied, slowmode back to the saved value only where it is still the bot's 5 minutes, its
-  notes deleted. What staff changed meanwhile is left as it is. Both are exact with today's SDK.
-- Auto-lock after 5 minutes happens only if nobody pressed anything on the card and a sign came in the last 2 minutes.
-- Locking uses camel's channel changes (30 a minute; a lock and a slowmode are one each): 15 channels fit in one
-  minute; past that, the rest go through the queue. It locks first, then times out.
+**Lockdown was cut (2026-10-29).** Moderation locks no channels and never asks servers for Manage Roles. The raid
+card's **What else to do** says how to lock by hand.
 
 **The raid card** (one, edited every 10 seconds at most while it runs; red; pings the list):
 
@@ -821,20 +799,13 @@ raid" offers "Ask, then lock after 5 minutes" (default), "Only when staff press 
   seen, in plain words).
 - **Raid mode**: "On until <t:…:t>, 15 minutes after the last sign."
 - **Done so far**: "41 messages deleted · 9 accounts timed out for 1 day · 14 new accounts held until it ends."
-- **Lockdown** (with `LOCKDOWN`): "Not locked. It locks by itself <t:…:R> if nobody answers." / "Locked 12
-  channels and slowed 3 <t:…:R>. Opens <t:…:R>." / "@Members can still post in #general, slowly. That role is allowed
-  to post there." / "Couldn't lock #general. The bot needs Manage Channels there."
-- **What else to do**: "Pause invites in Discord too. It's in Server Settings > Safety Setup." Without `LOCKDOWN`,
-  also: "To stop everyone posting for a while, lock channels by hand, or ask the bot's builder to let it lock them."
-- Row 1: **Lock down** (danger; with `LOCKDOWN`) or **End lockdown** · **End raid mode** · **It's not a raid** (ends
-  raid mode, lifts the holds and the raid timeouts, and doesn't call a raid again in this server for 1 hour unless
-  the signs are twice the line).
+- **What else to do**: "Pause invites in Discord too. It's in Server Settings > Safety Setup." Also: "To stop
+  everyone posting for a while, lock channels by hand."
+- Row 1: **End raid mode** · **It's not a raid** (ends raid mode, lifts the holds and the raid timeouts, and doesn't
+  call a raid again in this server for 1 hour unless the signs are twice the line).
 - Row 2: **Ban the 9 spam accounts** (danger; confirm "Ban 9 accounts and delete their messages from the last day?"
   **Ban them** / **Cancel**); queued at the paced rate (15 per 10 minutes, under camel's 20); the card counts "Banned
   9 of 9."
-
-`/mod lockdown` (Manage Channels; only with `LOCKDOWN`) shows the same lock state with **Lock for 30 minutes**, **Lock
-until I end it** and **End lockdown**, outside raids too.
 
 ### 5.9 The server log
 
@@ -940,7 +911,6 @@ carries the group and core v2's compose routes by it; in a bot where names must 
 | `unban member [reason]` | ban | |
 | `history member` | timeout | The member's record (below). |
 | `purge count [member]` | manageMessages | The newest `count` (1-100) of the last 100 messages here, under 14 days old; bots' messages are left. |
-| `lockdown` | manageChannels | The lock panel (§5.8). Only with `LOCKDOWN`. |
 
 Every command on a member checks `mayActOn`, does it with the reason in the audit log ("{reason} (by Ann) [case
 112]"), DMs the member when the setting says so, answers, and posts a staff action card. Replies (§5.13) say what was
@@ -963,7 +933,7 @@ The Moderation page's `panelText`: "Today the bot removed 12 messages. Staff und
 to timeouts of 10 minutes at 2, 1 hour at 3, 1 day at 4 and 1 week at 5, and each lasts 30 days. The AI check is on,
 and gentle until <t:…:D>. Urgent cards ping @Ann. The rules are in /mod rules."
 Problems at the top (core's): `alerts` (can't post cards), `log`, `delete` ("Couldn't delete a message in #general.
-The bot needs Manage Messages there."), `timeout` (role order), `ai-budget`, `ai-saving`, `ai-trouble`, `lockdown`,
+The bot needs Manage Messages there."), `timeout` (role order), `ai-budget`, `ai-saving`, `ai-trouble`,
 `content` ("The bot gets empty messages, so it can't check them. Its Discord app needs the Message Content intent.").
 
 `settingsChanged` (core v2): a new Mod alerts channel gets the intro card; Raid protection set to Off during raid
@@ -1081,10 +1051,7 @@ purpose).
   minutes, after more than 20 in 10 minutes. Timeouts still work." · duration: "Write a time like 10m, 2h or 1d, up to
   28 days. 0 lifts a timeout."
 
-**Channel notes**: §5.3. **Lockdown notes**: "Only staff can post here for a little while. It opens again <t:…:R>."
-(without a time: "Only staff can post here for a little while.") · slowed only: "This channel is slowed down for a
-little while."
-
+**Channel notes**: §5.3.
 ---
 
 ## 6. Settings
@@ -1107,11 +1074,8 @@ here: they're a list with their own fields.
 | `appeals` | choice | Appeals | `on`; `nobans` (On, but not for bans); `off` | Members wronged can say so. |
 | `appealChannel` | channel | Appeals channel | empty: "Same as Mod alerts" | Big servers split them. |
 | `raid` | choice | Raid protection | `act` (Alert and act); `watch` (Alert staff only); `off` | |
-| `raidLock` | choice | Lock channels in a raid | `ask` (Ask, then lock after 5 minutes); `never` (Only when staff press Lock); `now` (Right away) | Only with `LOCKDOWN`. Staff first, but an empty server at 3 am still gets locked. |
 | `raidJoins` | number (3-500) | Joins that start a raid | 10 | Help: "In one minute, and 4 times the usual. Only when the bot can see joins." |
 | `newAccount` | duration (1h-90d) | New account means younger than | 7d | Raid holds and strict treatment. |
-| `lockChannels` | channels | Channels to lock | empty: "The 15 busiest of the last day" | Only with `LOCKDOWN`. The bot can't list channels. |
-| `lockFor` | duration (5m-24h) | Lockdowns last | 30m | Only with `LOCKDOWN`. It always ends by itself. |
 | `logChannel` | channel | Server log | empty: "No log" | |
 | `logDeletes` | toggle | Log deleted messages | on | Most wanted. |
 | `logEdits` | toggle | Log edited messages | on | |
@@ -1132,8 +1096,7 @@ panel uses. The urgent ping list isn't a setting (core has no "members" kind): t
 
 **camel-builder changes in code** (`config.ts` unless said): the default rules and their wording (`DEFAULT_RULES`), the
 built-in word list (`BLOCKED_WORDS`), scam brands, bait words and phrases, risky file types, `SENSITIVITY`, `GENTLE`
-(founder decision 1) and a rule's trial (24 hours), `LOCKDOWN` (off; on adds `manageChannels` to the manifest and the
-lockdown settings and command), `APPEALS_AS_TICKETS` (on), `JUDGE_NOW_LAG_MS` (1,500), the AI's least letters (4), the
+(founder decision 1) and a rule's trial (24 hours), `APPEALS_AS_TICKETS` (on), `JUDGE_NOW_LAG_MS` (1,500), the AI's least letters (4), the
 second look's context (4 messages, 10 minutes), the note's life (15 s) and cooldowns, the card merge window (5
 minutes), `CARDS_PER_HOUR` (30) and the unsure cap (20 an hour), `MAX_AI_RULES` (12), `CASE_TEXT_DAYS` (30),
 `AI_BUDGET_USD` (5, camel's default: raise it with the bot's budget) and `AI_SAVE_AT` (0.8), `AI_DAILY_PER_SERVER`,
@@ -1168,9 +1131,8 @@ Every table's key starts with `guild_id` (TEXT); bot-wide rows use `guild_id = '
   summed (held back into the summary), dm_ok, appeal JSON (answers, the DM's channel and message, the answer and
   note), timed_out_until, unban_at, at, handled_by, handled_at), key (guild_id, case_id). Index (guild_id, user_id,
   at). **Expires**: `text`, `appeal` and `user_avatar` blanked after 30 days; rows deleted after 1 year.
-- **`moderation_raids`** (guild_id, raid_id, started_at, last_sign_at, ends_at, signs JSON, counts JSON, card_id, locked
-  JSON (channel → locked or slowed, the slowmode before, note id), lock_at, state), key (guild_id, raid_id). Deleted
-  after 90 days.
+- **`moderation_raids`** (guild_id, raid_id, started_at, last_sign_at, ends_at, by, signs JSON, counts JSON, raiders,
+  held, card_id, card_channel, state), key (guild_id, raid_id). Deleted after 90 days.
 - **`moderation_joins`** (guild_id, at, user_id, account_at), key (guild_id, at, user_id): 1 hour. **`moderation_join_days`**
   (guild_id, day, joins): 8 days.
 - **`moderation_logbuf`** (guild_id, id, kind, data JSON, at), key (guild_id, id): posted within seconds; rows over an
@@ -1212,10 +1174,10 @@ costs a query of its own, it is read only for messages that could be a raid (ste
   `judge()`, the one place to change. A server's own rules make questions per server, so screening needs per-server
   questions or the default set only; until then the first pass stays here.
 - **`ctx.ai`**: none, now the rules import is cut (§5.10). Nothing on the hot path. No agents.
-- **Embeds** for cards and logs (mentions inert). **Layouts** for setup, the rules panel, history and lockdown panels.
+- **Embeds** for cards and logs (mentions inert). **Layouts** for setup, the rules panel and history.
   **Forms**: 8 manifest modals. **Pickers** with `defaults` where a value is current.
 - **core.timers**: `ai:batch` (1 s, moved only sooner; needs core's `sooner` option, §11), `notice:<message>` (15 s),
-  `unban:<user>` (timed bans), `raid:lock` (5 minutes), `lock:end`, `cleanup` (every 10 minutes while there's data),
+  `unban:<user>` (timed bans), `cleanup` (every 10 minutes while there's data),
   `summary` (hourly), `log:flush` (5 s), `card:edit` (raid card, 10 s). Raid mode's end is core's own timer.
 - **core.queue**: `dm` lane (DMs), `moderation` lane (raid timeouts, holds and their lifting, paced kicks and bans),
   `delete` lane (deletes Discord said "slow down" to, scam cleanups of many messages).
@@ -1230,7 +1192,7 @@ costs a query of its own, it is read only for messages that could be a raid (ste
   the scenarios in §13.
 - **Manifest**: `moderation`, `messages`, `history`, `edits`, `channels` (making #mod-alerts and #server-log;
   `getChannel` for age restriction), `members` (joins: works where Discord allows it), `audit` (role and server
-  changes, staff's actions in Discord), `staff: true` on the module; `manageChannels` only with `LOCKDOWN`. Not
+  changes, staff's actions in Discord), `staff: true` on the module. Not
   `hearBots`, not `messageEvents: "addressed"` (#552): it must see every message.
 
 ### Files (short, one job each, as leveling's)
@@ -1332,10 +1294,10 @@ server's AI check pauses until midnight UTC with its own pause card).
    rules`; or turn the links check on there.
 7. **"Log joins and leaves" / "a separate channel for edits"**: `logJoins`; a second log channel is a new channel
    setting and a purpose in `logs.ts`.
-8. **"Auto-ban raiders" / "kick new accounts" / "lock channels in a raid"**: raid settings; `LOCKDOWN` in `config.ts`
-   for locking (it asks servers for Manage Roles); a ban step in raid mode is `raid.ts` (paced, and it bans with
-   "delete their last day" so it doesn't trip the delete breaker; warn that it costs real newcomers). A join gate
-   (verify first) is the Verification template.
+8. **"Auto-ban raiders" / "kick new accounts" / "lock channels in a raid"**: raid settings; locking channels was
+   cut (it asks servers for Manage Roles, and the raid card says how to lock by hand); a ban step in raid mode is
+   `raid.ts` (paced, and it bans with "delete their last day" so it doesn't trip the delete breaker; warn that it
+   costs real newcomers). A join gate (verify first) is the Verification template.
 9. **"Change what the bot says" / "in Spanish"**: every text is in `copy.ts`; the AI rules' wording in `config.ts`
    works in any language.
 10. **"Appeals as tickets" / "a member /report command"**: appeals already become tickets when the Tickets module is
@@ -1375,9 +1337,7 @@ server's AI check pauses until midnight UTC with its own pause card).
   own words.
 - **False positives on gaming talk, quotes, reclaimed words**: written into the default criteria; the second look adds
   context; undo tunes; Words never blocked.
-- **Raids**: §5.8. Holds use timeouts (not counted by the breaker); bans are staff's call and paced. Lockdown (opt-in)
-  never touches a channel already locked by someone else, never rewrites a role's permissions, and undoes only what
-  it did.
+- **Raids**: §5.8. Holds use timeouts (not counted by the breaker); bans are staff's call and paced.
 - **A raid big enough to back the bot up**: hits wait for the batch (step 4), so the bot drains its queue; past 200
   waiting events camel sheds new messages, which then stay up unseen. The raid card counts what it handled, and
   timeouts stop the raiders posting more.
@@ -1417,9 +1377,9 @@ server's AI check pauses until midnight UTC with its own pause card).
 | The design wants | camel-bots today | Workaround |
 |---|---|---|
 | Create Discord AutoMod rules; hear `AUTO_MODERATION_ACTION_EXECUTION` | No API | Setup tells staff to turn AutoMod's spam rules on. Later: AutoMod's blocks reach `audit` as `other` entries (types 143-145); record them as cases. |
-| Pause invites and DMs in a raid | No incident-actions API | Hold new joiners with timeouts, time out raiders, lock channels (opt-in), and the raid card says where Discord's Pause invites is. |
-| Lock a channel against every role, and undo it exactly | `lockChannel` denies @everyone only, and `unlockChannel` removes the deny but not an explicit allow it took away. `setPermissions` replaces an overwrite with only the permissions the SDK names (`getChannel` shows only those too), so rewriting a role's overwrite would drop others (stickers, voice messages, polls…). | Lock only where @everyone has no explicit Send; elsewhere, and where a role is allowed to send, set slowmode (saved and put back). Platform fix to ask for: `setPermissions` that keeps unnamed bits, or `unlockChannel` that restores what `lockChannel` took. |
-| List a server's channels | None (a triage request) | Lockdown uses "Channels to lock" or the busiest channels from the cache; setup counts channels seen. |
+| Pause invites and DMs in a raid | No incident-actions API | Hold new joiners with timeouts, time out raiders, and the raid card says where Discord's Pause invites is. |
+| Lock a channel against every role, and undo it exactly (why lockdown was cut) | `lockChannel` denies @everyone only, and `unlockChannel` removes the deny but not an explicit allow it took away. `setPermissions` replaces an overwrite with only the permissions the SDK names (`getChannel` shows only those too), so rewriting a role's overwrite would drop others (stickers, voice messages, polls…). | None: moderation locks no channels, and the raid card says how to lock by hand. Platform fix to ask for: `setPermissions` that keeps unnamed bits, or `unlockChannel` that restores what `lockChannel` took. |
+| List a server's channels | None (a triage request) | Setup counts channels seen. |
 | Read a role's permissions (skip admins; check a button presser may ban) | `GuildRole` has none (a triage request) | Staff roles and the owner are skipped; refusals explain role order; "Roles that can kick and ban" for card buttons. |
 | Know the bot's own role and permissions | None | Refusals are caught and explained; setup tips. |
 | Prefilled forms | Manifest modals are static | The page shows the current words to copy; empty keeps; selects show the current value as placeholder; pickers use `defaults`. |
@@ -1582,14 +1542,9 @@ rig to grow those events. "C" is Mod alerts.
      card's Ban button says banning also removes their messages.
 35. Given `members`, when 12 accounts join within a minute (usually 0), then raid mode starts and each account younger
     than 7 days is timed out for 1 hour through the queue; End raid mode lifts those holds.
-35a. Given `LOCKDOWN` off, then the manifest has no `manageChannels`, the raid card has no Lock down button, and its
-     What else to do says how to lock by hand.
-36. Given `LOCKDOWN`, raidLock "ask" and nobody presses anything, when 5 minutes pass with a sign in the last 2, then
-    the busiest channels are locked with `lockChannel`; a channel where @everyone already couldn't send is skipped; a
-    channel where @everyone is explicitly allowed to send, or a non-staff role is, gets slowmode 300 instead of (or as
-    well as) the lock, and no `setPermissions` call is made.
-37. When the lockdown ends (timer or End lockdown), then only the channels it locked and still denied are unlocked,
-    slowmode goes back to the saved value where it is still 300, and its notes are deleted.
+35a. Then the manifest has no `manageChannels`, the raid card has no Lock down button, and its What else
+     to do says how to lock by hand.
+36-37. CUT with lockdown (2026-10-29): moderation locks no channels.
 38. When staff press It's not a raid, then raid mode ends, holds and raid timeouts are lifted, and the same signs within
     the next hour don't start a raid.
 
@@ -1642,13 +1597,13 @@ log (deletes, edits, bulk deletes, joins, role, staff and server changes); `/mod
 test, strikes page) and the 8 other commands, with timed bans; the AI budget pause and saving mode; the
 breaker guards; the `sooner` core change.
 
-**Built but off in v1**: lockdown (`LOCKDOWN`), with slowmode for what a lock can't cover.
+**Cut from v1**: lockdown (2026-10-29). Moderation locks no channels; the raid card says how to lock by hand.
 
 **Later**: Discord AutoMod blocks as cases; `/report` for members; an image check for new accounts; "who deleted it"
 from the audit log; anti-nuke; impersonator check; per-server AI caps by default for public bots; pre-screening
-(`event.screened`) once it ships; locking roles' overwrites, once `setPermissions` keeps what it doesn't name.
+(`event.screened`) once it ships.
 
-**If v1 must be smaller**, cut in this order: lockdown (it's off anyway; keep the raid card's how-to); rules import
+**If v1 must be smaller**, cut in this order: rules import
 (add rules by hand); the Strikes page (the text setting stays); timed bans; learned examples (keep the threshold
 nudge); saving mode (keep the pause); the server log (keep the cache for undo and context); appeals for bans after a
 ban (keep appeals for strikes and timeouts). Never cut: undo, the second look, strike expiry, the hourly caps and
@@ -1679,8 +1634,9 @@ and the tickets, verification and welcome specs.
   press answers and edits it.
 - **Lockdown couldn't restore exactly.** `setPermissions` writes only the permissions the SDK names, and `getChannel`
   shows only those, so rewriting a role's overwrite would silently drop others; `unlockChannel` can't put back an
-  explicit allow. Lockdown now locks only where that's exact and uses slowmode elsewhere. It is also **off by
-  default** (`LOCKDOWN`), since it asks servers for Manage Roles, per your rule on permissions.
+  explicit allow. Lockdown was first limited to where that's exact, with slowmode elsewhere, and made off by default
+  since it asks servers for Manage Roles, per your rule on permissions. Then it was cut (2026-10-29): moderation locks
+  no channels, and the raid card says how to lock by hand.
 - **Raids and the batch.** Behind, code-check hits now wait for the batch too (a raid is all hits), so the bot drains
   its queue before camel sheds messages. Deleting a raid's messages could trip the 500-message breaker, which would
   also stop bans; past 300 the bot leaves them to the ban button, whose "delete their last day" counts one per member.
@@ -1716,8 +1672,8 @@ and the tickets, verification and welcome specs.
 **Disagreements with the original author**
 
 - The author made raid lockdown on by default ("asks staff, then locks by itself in 5 minutes"). The permission rule
-  makes it opt-in; the trade is a weaker raid answer out of the box (timeouts and holds, no locks) for not asking
-  every server for Manage Roles.
+  made it opt-in, and it was then cut (2026-10-29). The trade is a weaker raid answer (timeouts and holds, no locks)
+  for not asking every server for Manage Roles.
 - The author posted a card for every staff action in Discord; the critic moved them to the log as noise.
 
 **Still weak**
