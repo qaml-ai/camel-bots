@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, GuildMember } from "../src/types.ts";
 import { IDS, lastMessage, TemplateRig, textOf, components, type Run } from "./template-harness.ts";
 
@@ -279,6 +279,194 @@ test("S1. the welcome card busy with files: the files (which last one event) are
     assert.deepEqual(fileNames(welcome), []);
     assert.match(words(welcome), /📎 fine\.png: Couldn't keep this file here\. Please post it in this ticket\./);
     assert.deepEqual(JSON.parse(String(ticket(rig).extra)).files, undefined);
+  } finally { rig.close(); }
+});
+
+/** A decide that answers urgency `score` and answerable `noul`. */
+function decides(rig: TemplateRig, score: number, noul: number): void {
+  rig.decide = async request => {
+    const questions = "questions" in request ? request.questions : {};
+    const answers: Record<string, unknown> = {};
+    if ("urgency" in questions) answers.urgency = { type: "score", score, confidence: 0.9, probabilities: [0, 1, 0, 0] };
+    if ("answerable" in questions) answers.answerable = { type: "noul", noul };
+    return { answers } as never;
+  };
+}
+const faq = (rig: TemplateRig) => rig.exec("insert into tickets_faq (guild_id, text) values (?, ?) on conflict (guild_id) do update set text = excluded.text", IDS.guildA, "Q: How do I get verified? A: Press Verify in #welcome.");
+
+test("S2. \"I still need help\" with the staff channel busy changes nothing (the card keeps its buttons), so the next press pings staff once and the request is off", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    const answered = Date.now() - DAY;
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 1", answered);
+    const request = sentId(await fire(rig, "1", answered + DAY), thread);
+    const asked = Number(ticket(rig).close_asked_at);
+    assert.ok(asked > 0);
+
+    rig.refuse.set(STAFF, BUSY);
+    const busy = await rig.click("tickets:keep:1", { messageId: request, channel: thread, user: bo });
+    assert.equal(busy.outcome.ok, false, "the press is left for a retry");
+    assert.equal(edits(busy).some(edit => edit.messageId === request), false, "the request card keeps its buttons");
+    assert.doesNotMatch(replies(busy).join(" "), /It stays open/);
+    assert.deepEqual([Number(ticket(rig).close_asked_at), ticket(rig).last_side], [asked, "staff"]);
+
+    rig.refuse.delete(STAFF);
+    const keep = await rig.click("tickets:keep:1", { messageId: request, channel: thread, user: bo });
+    ok(keep);
+    assert.deepEqual(ids(edits(keep).find(edit => edit.messageId === request)!.message), []);
+    assert.match(words(edits(keep).find(edit => edit.messageId === request)!.message), /It stays open, and the staff will be with you/);
+    assert.equal(sends(keep, STAFF).length, 1);
+    assert.match(sendText(keep, STAFF), /needs a person/);
+    assert.deepEqual([Number(ticket(rig).close_asked_at), ticket(rig).last_side], [0, "member"]);
+    // A second press (the card is stale) pings nobody.
+    const second = await rig.click("tickets:keep:1", { messageId: request, channel: thread, user: bo });
+    ok(second);
+    assert.equal(sends(second, STAFF).length, 0);
+  } finally { rig.close(); }
+});
+
+test("S2. \"I need a person\" with the staff channel busy changes nothing (no \"I've let the staff know\", the AI cards keep their buttons); the next press does it all once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    faq(rig);
+    decides(rig, 1, 0.95);
+    rig.ai = async () => ({ text: "", json: { answer: "Press Verify in #welcome.", handOff: false } });
+    const thread = madeIn(await openSupport(rig, panelId, bo, "How do I get verified?"));
+    const [answered] = await drain(rig);
+    const aiCard = sentId(answered!, thread);
+    assert.equal(ticket(rig).ai_state, "answering");
+
+    rig.refuse.set(STAFF, BUSY);
+    const busy = await rig.click("tickets:human:1", { messageId: aiCard, channel: thread, user: bo });
+    assert.equal(busy.outcome.ok, false);
+    assert.equal(edits(busy).some(edit => edit.messageId === aiCard), false);
+    assert.doesNotMatch(replies(busy).join(" "), /let the staff know/);
+    assert.equal(ticket(rig).ai_state, "answering");
+
+    rig.refuse.delete(STAFF);
+    const human = await rig.click("tickets:human:1", { messageId: aiCard, channel: thread, user: bo });
+    ok(human);
+    assert.deepEqual(ids(edits(human).find(edit => edit.messageId === aiCard)!.message), []);
+    assert.match(replies(human).join(" "), /I've let the staff know/);
+    assert.equal(sends(human, STAFF).length, 1);
+    assert.equal(ticket(rig).ai_state, "off");
+  } finally { rig.close(); }
+});
+
+test("S2. Reopen with the thread's unlock busy leaves the ticket closed (and its card as it was); the next press unlocks it first", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    const closedCard = String(ticket(rig).closed_message_id);
+    rig.refusals.set("editThread", BUSY);
+    const busy = await rig.click("tickets:reopen:1", { messageId: closedCard, channel: thread, user: bo });
+    assert.equal(busy.outcome.ok, false);
+    assert.equal(ticket(rig).status, "closed", "not open while the thread is still locked");
+    assert.equal(edits(busy).some(edit => edit.messageId === closedCard), false);
+    assert.equal(ticket(rig).closed_message_id, closedCard);
+
+    rig.refusals.delete("editThread");
+    const reopened = await rig.click("tickets:reopen:1", { messageId: closedCard, channel: thread, user: bo });
+    ok(reopened);
+    assert.equal(ticket(rig).status, "open");
+    assert.deepEqual(called(reopened, "editThread").map(call => call.args[1]), [{ archived: false, locked: false }]);
+    assert.match(replies(reopened).join(" "), /reopened this ticket/);
+  } finally { rig.close(); }
+});
+
+test("S2. once the thread is unlocked, a busy staff channel only delays the reopened ping: a timer says it a minute later, once", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    rig.refuse.set(STAFF, BUSY);
+    const reopened = await rig.click("tickets:reopen:1", { messageId: String(ticket(rig).closed_message_id), channel: thread, user: bo });
+    ok(reopened);
+    assert.equal(ticket(rig).status, "open");
+    assert.match(replies(reopened).join(" "), /reopened this ticket/);
+    assert.ok(timerDue(rig, "1:reopened", "again"), "the ping is set for a minute later");
+    rig.refuse.delete(STAFF);
+    const later = await fire(rig, "1:reopened", Date.now(), "again");
+    assert.equal(sends(later, STAFF).length, 1);
+    assert.match(sendText(later, STAFF), /Support #1 was reopened by <@300000000000000002>/);
+    assert.equal(timerDue(rig, "1:reopened", "again"), undefined);
+  } finally { rig.close(); }
+});
+
+test("N1. closing with the thread's lock busy: the ticket closes, and a timer locks the thread a minute later", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    rig.refusals.set("editThread", BUSY);
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    assert.equal(ticket(rig).status, "closed");
+    assert.ok(timerDue(rig, "1:lock", "again"));
+    rig.refusals.delete("editThread");
+    const locked = await fire(rig, "1:lock", Date.now(), "again");
+    assert.deepEqual(called(locked, "editThread").map(call => call.args[1]), [{ locked: true }]);
+    assert.equal(timerDue(rig, "1:lock", "again"), undefined);
+  } finally { rig.close(); }
+});
+
+// Another module that asks for a ping on the bus, as the store would.
+const PROBE = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "probe", title: "Probe",
+  manifest: { commands: [{ name: "ping", group: "probe", description: "Ping", options: [{ name: "number", description: "Ticket", type: "string", required: true }, { name: "text", description: "Text", type: "string", required: true }] }] },
+  async command(event, ctx, core) {
+    await core.emit("tickets:ping", { guild: event.guild ?? "", number: Number(event.options.number), text: String(event.options.text) });
+    await ctx.reply({ content: "probe: asked", ephemeral: true });
+  },
+});`;
+
+test("N3. a ping asked on the bus: busy sets a timer instead of losing it, typed mentions are shown not pinged, and a closed ticket is left alone", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["tickets"]);
+  const rig = await TemplateRig.start({ ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs([...modules, "probe"]) }, pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    const ping = (text: string) => rig.command("probe ping", { number: "1", text }, { channel: IDS.general });
+    const pinged = await ping("the order <@300000000000000009> is ready @everyone");
+    ok(pinged);
+    assert.match(sendText(pinged, STAFF), /🔔 <@300000000000000001>, the order <​@300000000000000009> is ready @​everyone/);
+    // Busy.
+    rig.refuse.set(STAFF, BUSY);
+    const busy = await ping("it is paid");
+    ok(busy);
+    assert.equal(busy.actions.filter(action => action.type === "send").length, 0, "refused, so nothing was posted");
+    assert.ok(timerDue(rig, "1:ping", "again"));
+    rig.refuse.delete(STAFF);
+    assert.match(sendText(await fire(rig, "1:ping", Date.now(), "again"), STAFF), /🔔 <@300000000000000001>, it is paid/);
+    // Closed: nobody is pinged.
+    ok(await rig.command("ticket close", {}, { channel: thread, user: bo }));
+    assert.equal(sends(await ping("too late"), STAFF).length, 0);
+  } finally { rig.close(); }
+});
+
+test("N4. staff pressing \"Yes, close it\" on a close request don't say the opener said it's sorted", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const panelId = await staffed(rig);
+    const thread = madeIn(await openSupport(rig, panelId));
+    const answered = Date.now() - DAY;
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 1", answered);
+    const request = sentId(await fire(rig, "1", answered + DAY), thread);
+    ok(await rig.click("tickets:done:1", { messageId: request, channel: thread, user: ada }));
+    assert.equal(ticket(rig).close_reason, "");
+    // The opener's own word still counts.
+    rig.exec("delete from core_cooldowns");
+    const second = madeIn(await openSupport(rig, panelId, cy));
+    rig.exec("update tickets_tickets set last_side = 'staff', last_at = ? where number = 2", answered);
+    const askedAgain = sentId(await fire(rig, "2", answered + DAY), second);
+    ok(await rig.click("tickets:done:2", { messageId: askedAgain, channel: second, user: cy }));
+    assert.equal(ticket(rig, 2).close_reason, "Cy said it's sorted.");
   } finally { rig.close(); }
 });
 

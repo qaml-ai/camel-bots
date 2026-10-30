@@ -6,7 +6,7 @@ import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, i
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
 import { teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
 import { getState, pingList, pingRows, save, setPings, ticketIn, type Ticket } from "./store.ts";
-import { button, fill, isIn, joinClaimRow, mentions, named, orNull, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
+import { button, fill, isIn, joinClaimRow, mentions, named, noPings, orNull, pingMeButton, refreshCards, row, sendIn, tell, typeName, typeOf } from "./cards.ts";
 import { setCheck } from "./timers.ts";
 
 const ALL_TYPES = TICKET_TYPES.map(type => type.id);
@@ -98,6 +98,49 @@ export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, say: (here:
     if (posted.problem === "busy") throw new Error(posted.text);
   }
   await sendIn(ctx, core, t, say(await reach(ctx, core, t, true, claimer, role)));
+}
+
+/** What staff are told, or done, again later from a timer (its data): the bus's ping, a move, a reopen, and the lock on a closed ticket. */
+export interface Again { do: "ping" | "moved" | "reopened" | "lock"; user?: string; old?: string; text?: string }
+
+/** The words to staff for an `Again`, for the people they may name. */
+export function saying(t: Ticket, again: Again): (here: Reach) => Message {
+  return here => again.do === "moved" ? fill(TEXT.movedPing, { old: again.old ?? "", number: t.number, type: typeName(t), people: here.people })
+    : again.do === "ping" ? `🔔 ${here.people}, ${noPings(again.text ?? "")}`
+      : fill(TEXT.reopenedPing, { people: here.people, type: typeName(t), number: t.number, user: here.inTicket ? named(t, again.user ?? "") : userMention(again.user ?? "") });
+}
+
+/**
+ * `notify` for after Discord was changed and can't be undone (a move, a reopen) or when a throw would lose it (the bus's
+ * ping): a busy Discord must not throw then, as core would undo the ticket's writes and the change would stay. A timer (`again`)
+ * says it a minute later instead.
+ */
+export async function notifyAfter(ctx: Ctx, core: TicketsCore, t: Ticket, again: Again): Promise<void> {
+  try {
+    await notify(ctx, core, t, saying(t, again), { claimer: again.do !== "moved" });
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await core.timers.set({ guild: t.guild_id, kind: "again", key: `${t.number}:${again.do}`, when: 60_000, data: again });
+  }
+}
+
+/**
+ * Give roles access to a channel, or take it away (null), each safe to repeat. The roles it worked for. Discord's refusal
+ * is put on the Tickets page for staff to fix, and those roles are left out; a busy Discord throws, so the click runs again.
+ */
+export async function setAccess(ctx: Ctx, core: TicketsCore, guild: string, channel: string, changes: ReadonlyArray<readonly [string, ChannelPermissions | null]>): Promise<string[]> {
+  const done: string[] = [], refused: string[] = [];
+  for (const [role, access] of changes) {
+    try {
+      await ctx.discord.setPermissions(channel, { role }, access);
+      done.push(role);
+    } catch (error) {
+      if (isBusy(error)) throw error;
+      refused.push(`${roleMention(role)}: ${errorText(error)}`);
+    }
+  }
+  await core.problem(guild, "access", refused.length ? fill(TEXT.accessProblem, { channel: channelMention(channel), why: refused.join(" ") }) : null);
+  return done;
 }
 
 /** Ping a ticket's people: the AI handed off (`role`: the Ping a role mention, when this is the new ticket's ping), or the member asked for a person. */

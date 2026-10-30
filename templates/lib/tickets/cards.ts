@@ -31,6 +31,8 @@ export const orNull = (error: unknown): null => {
 };
 /** A private answer to a click or command. */
 export const tell = async (ctx: Ctx, text: string) => void (await ctx.reply(privately(text)));
+/** A last touch (a card edited, an answer given) that must not throw: after Discord was changed, core would undo the writes and the change would stay. */
+export const quietly = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
 /** Today, as the AI budget counts days (UTC). */
 export const today = () => new Date().toISOString().slice(0, 10);
 

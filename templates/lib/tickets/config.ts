@@ -174,6 +174,7 @@ export const TEXT = {
   made: "Made {channel}. Only staff can see it.",
   madeAlone: "Made {channel}. Only you can see it for now. Pick staff roles above and they'll be let in.",
   staffTopic: "New tickets show up here. Only staff can see this channel.",
+  accessProblem: "I couldn't change who can see {channel}. {why} Give my role Manage Roles and Manage Channels there, or change it by hand.",
   faqSaved: "Saved. Your FAQ has {n} characters.",
   faqCleared: "Your FAQ is cleared. The AI only sorts tickets now.",
   roleUnpingable: "⚠️ {role} can't be pinged yet, because the server doesn't let anyone mention it. In Server Settings, open Roles, pick it, and turn on Allow anyone to @mention this role.",

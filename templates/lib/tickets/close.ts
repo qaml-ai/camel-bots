@@ -3,12 +3,12 @@
 // closed; then the cards, the thread locked (or the channel read-only), the `after` timer, the transcript job, and
 // `tickets:closed` on the bus. Who may press each button is checked in index.ts (ACTIONS).
 import type { CommandEvent, Ctx, InteractionEvent } from "camel-bots";
-import { card, channelMention, fitText, privately, timestamp, userMention } from "../core/index.ts";
+import { card, channelMention, fitText, privately, timestamp, userMention, type Timer } from "../core/index.ts";
 import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
-import { info, save, ticketIn, type Ticket } from "./store.ts";
-import { closedCard, closesAt, fill, inWindow, logCard, named, refreshCards, sendIn, tell, typeName } from "./cards.ts";
-import { isTicketStaff, notify } from "./staff.ts";
+import { getTicket, info, save, ticketIn, type Ticket } from "./store.ts";
+import { closedCard, closesAt, fill, inWindow, logCard, named, orNull, quietly, refreshCards, sendIn, tell, typeName } from "./cards.ts";
+import { isTicketStaff, notify, notifyAfter, saying, type Again } from "./staff.ts";
 import { askToClose, setCheck } from "./timers.ts";
 import { copyFile } from "./transcript.ts";
 
@@ -38,15 +38,29 @@ export async function closeTicket(ctx: Ctx, core: TicketsCore, t: Ticket, how: C
   if (!closed) return how.reply ? tell(ctx, TEXT.alreadyClosed).then(() => false) : false;
   const guild = t.guild_id, s = await core.settings(guild), shown = closedCard(t, s);
   await save(ctx, t, { closed_message_id: (how.reply ? (await ctx.reply(shown)).id : await sendIn(ctx, core, t, shown)) ?? "" });
-  // Locked, not archived: the closed card's buttons keep working through the window.
-  if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { locked: true }).catch(() => undefined);
-  else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "history"], deny: ["send"] }).catch(() => undefined);
+  // The closed card is posted: from here a busy Discord must not throw, so the lock is tried again in a minute (the only throw is a busy one).
+  await lockClosed(ctx, t).catch(() => core.timers.set({ guild, kind: "again", key: `${t.number}:lock`, when: 60_000, data: { do: "lock" } satisfies Again }));
   await core.timers.cancel({ guild, kind: "check", key: String(t.number) });
   await core.timers.set({ guild, kind: "after", key: String(t.number), when: new Date(t.closed_at + (t.kind === "channel" ? s.deleteAfter : CLOSED_WINDOW)) });
   await refreshCards(ctx, core, t);
   if (s.transcripts && (s.transcriptChannel || t.staff_message_id)) await core.queue.add(guild, "transcript", [{ n: t.number }], "other");
   await core.emit("tickets:closed", { guild, ticket: info(t), by: how.by, reason: t.close_reason });
   return true;
+}
+
+/** Locked, not archived (a channel read-only for its members): the closed card's buttons keep working through the window. Only a busy Discord throws. */
+async function lockClosed(ctx: Ctx, t: Ticket): Promise<void> {
+  if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { locked: true }).catch(orNull);
+  else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "history"], deny: ["send"] }).catch(orNull);
+}
+
+/** The `again` timer: what couldn't be said or done when Discord was busy (`notifyAfter` in staff.ts, the lock on close). */
+export async function againTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Promise<void> {
+  const t = await getTicket(ctx, timer.guild, Number(timer.key.split(":")[0])), again = timer.data as Again | null;
+  if (!t || !again) return;
+  if (again.do === "lock") {
+    if (t.status === "closed") await lockClosed(ctx, t);
+  } else if (t.status === "open") await notify(ctx, core, t, saying(t, again), { claimer: again.do !== "moved" });
 }
 
 /** The welcome card's Close form. */
@@ -80,9 +94,10 @@ export const solvedByAi: Action = async (event, ctx, core, t) => {
   await closeTicket(ctx, core, t, { by: event.user.id, reason: TEXT.solvedReason, solvedByAi: true, reply: true });
 };
 
-/** The close request's "Yes, close it": with the staff member's reason, else the member's word. */
+/** The close request's "Yes, close it": with the staff member's reason, else the member's word (staff pressing it say nothing for them). */
 export const closeYes: Action = async (event, ctx, core, t) => {
-  await closeTicket(ctx, core, t, { by: event.user.id, reason: t.close_reason || fill(TEXT.saidSorted, { opener: t.opener_name }), reply: true });
+  const word = event.user.id === t.opener_id ? fill(TEXT.saidSorted, { opener: t.opener_name }) : "";
+  await closeTicket(ctx, core, t, { by: event.user.id, reason: t.close_reason || word, reply: true });
 };
 
 /**
@@ -91,12 +106,15 @@ export const closeYes: Action = async (event, ctx, core, t) => {
  */
 export const stillNeed: Action = async (event, ctx, core, t) => {
   const asked = await save(ctx, t, { close_asked_at: 0, close_reason: "", last_side: "member", last_at: Date.now(), reminders: 0 }, "asked");
+  if (asked) {
+    // Staff first: a busy Discord then undoes the save and leaves the card as it was, for the next press.
+    await notify(ctx, core, t, here => fill(TEXT.needsPerson, { people: here.people, type: typeName(t), number: t.number }), { claimer: true });
+    await setCheck(ctx, core, t);
+    await refreshCards(ctx, core, t);
+  }
+  // Last, and never thrown (staff are pinged by now): the card loses its buttons.
   const stays = card({ text: TEXT.staysOpen });
-  await (event.message ? ctx.discord.edit(event.message.id, stays) : ctx.reply(stays));
-  if (!asked) return;
-  await refreshCards(ctx, core, t);
-  await notify(ctx, core, t, here => fill(TEXT.needsPerson, { people: here.people, type: typeName(t), number: t.number }), { claimer: true });
-  await setCheck(ctx, core, t);
+  await quietly(event.message ? ctx.discord.edit(event.message.id, stays) : ctx.reply(stays));
 };
 
 /** A star on the closed card, or its comment form (`comment`): saved, thanked, and shown to staff. */
@@ -124,15 +142,17 @@ export const reopen: Action = async (event, ctx, core, t) => {
     last_side: "member", last_at: now, reminders: 0, ai_state: "off",
   }, "closed");
   if (!opened) return;
-  if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { archived: false, locked: false }).catch(() => undefined);
-  else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "send", "history", "attach", "embed"] }).catch(() => undefined);
+  // The unlock is the first change in Discord: a busy one throws (core undoes the save, the ticket stays closed as it was),
+  // and from here on nothing may throw busy.
+  if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { archived: false, locked: false }).catch(orNull);
+  else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "send", "history", "attach", "embed"] }).catch(orNull);
   await core.timers.cancel({ guild: t.guild_id, kind: "after", key: String(t.number) });
-  if (before.closed_message_id) await ctx.discord.edit(before.closed_message_id, closedCard(before, s, Infinity), t.channel_id).catch(() => undefined);
+  if (before.closed_message_id) await quietly(ctx.discord.edit(before.closed_message_id, closedCard(before, s, Infinity), t.channel_id));
   const line = fill(TEXT.reopened, { user: event.channel === t.channel_id ? userMention(event.user.id) : named(t, event.user.id) });
-  if (event.channel === t.channel_id) await ctx.reply(line);
-  else if (await sendIn(ctx, core, t, line)) await tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) }));
+  if (event.channel === t.channel_id) await quietly(ctx.reply(line));
+  else if (await sendIn(ctx, core, t, line).catch(() => null)) await quietly(tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) })));
   await refreshCards(ctx, core, t);
-  await notify(ctx, core, t, here => fill(TEXT.reopenedPing, { people: here.people, type: typeName(t), number: t.number, user: here.inTicket ? named(t, event.user.id) : userMention(event.user.id) }), { claimer: true });
+  await notifyAfter(ctx, core, t, { do: "reopened", user: event.user.id });
   await setCheck(ctx, core, t, s);
 };
 

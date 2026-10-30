@@ -11,7 +11,7 @@ import { formName, showPrivately, tell } from "./cards.ts";
 import { panelCommand, panelText, settingsChanged, setupClick } from "./setup.ts";
 import { openClick, openCommand, staffCardTimer } from "./open.ts";
 import { claim, isTicketStaff, join, memberCommand, move, note, pingMe, prioritize, take, unclaim } from "./staff.ts";
-import { closeCommand, closeForm, closeYes, getCopy, rate, reopen, solvedByAi, staffClose, stillNeed } from "./close.ts";
+import { againTimer, closeCommand, closeForm, closeYes, getCopy, rate, reopen, solvedByAi, staffClose, stillNeed } from "./close.ts";
 import { afterTimer, checkTimer, onMessage, sweep } from "./timers.ts";
 import { aiJob, needPerson } from "./ai.ts";
 import { transcriptJob } from "./transcript.ts";
@@ -133,6 +133,7 @@ export default defineModule({
     if (timer.kind === "check") await checkTimer(timer, ctx, core);
     if (timer.kind === "after") await afterTimer(timer, ctx, core);
     if (timer.kind === "staffcard") await staffCardTimer(timer, ctx, core);
+    if (timer.kind === "again") await againTimer(timer, ctx, core);
   },
 
   async job(job, ctx, core) {

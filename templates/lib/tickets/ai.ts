@@ -7,7 +7,7 @@ import { channelMention, errorText, fitText, isBusy, type Job } from "../core/in
 import { AI_ANSWER_AT, AI_INSTRUCTIONS, AI_MAX_ANSWERS, BURST, BURST_MS, FAQ, TEXT } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getFaq, getState, getTicket, save, saveFaq, saveState, type State, type Ticket } from "./store.ts";
-import { aiCard, fill, orNull, refreshCards, sendIn, today, typeName, typeOf } from "./cards.ts";
+import { aiCard, fill, orNull, quietly, refreshCards, sendIn, today, typeName, typeOf } from "./cards.ts";
 import { pingStaff, rolePing } from "./staff.ts";
 import { setCheck } from "./timers.ts";
 
@@ -71,9 +71,10 @@ export async function handOff(ctx: Ctx, core: TicketsCore, t: Ticket, said: stri
   const held = !t.asked_at && !t.first_reply_at, now = Date.now();
   const asked = held || ping ? { asked_at: t.asked_at || now, last_side: "member" as const, last_at: now, reminders: 0 } : {};
   await save(ctx, t, { ai_state: "off", ...asked });
-  if (said) await sendIn(ctx, core, t, said);
-  // The held first ping is the new ticket's, so it carries the Ping a role mention.
+  // The held first ping is the new ticket's, so it carries the Ping a role mention. A busy Discord throws here, before anything is posted.
   if (ping || held) await pingStaff(ctx, core, t, held && !ping ? TEXT.waiting : TEXT.needsPerson, held ? await rolePing(ctx, t.guild_id, await core.settings(t.guild_id)) : "");
+  // After the ping, and never thrown: a busy Discord would undo the save and the ping would come again.
+  if (said) await sendIn(ctx, core, t, said).catch(() => null);
   await setCheck(ctx, core, t);
   await refreshCards(ctx, core, t);
 }
@@ -168,7 +169,9 @@ export async function aiJob(job: Job, ctx: Ctx, core: TicketsCore): Promise<void
  * are pinged once, when the AI stops. A second press, or one on an older card, pings nobody.
  */
 export async function needPerson(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<void> {
-  await ctx.reply(TEXT.humanOk);
-  for (const [card, shown] of Object.entries(t.extra.ai ?? {})) await ctx.discord.edit(card, aiCard(t.number, shown, false), t.channel_id).catch(() => undefined);
+  // Staff first: a busy Discord then undoes the save and leaves the cards as they were, for the next press.
   await handOff(ctx, core, t, null, await save(ctx, t, { ai_state: "off" }, "aiOn"));
+  // Then, never thrown (staff are pinged by now): the cards lose their buttons and the member is told.
+  for (const [card, shown] of Object.entries(t.extra.ai ?? {})) await quietly(ctx.discord.edit(card, aiCard(t.number, shown, false), t.channel_id));
+  await quietly(ctx.reply(TEXT.humanOk));
 }

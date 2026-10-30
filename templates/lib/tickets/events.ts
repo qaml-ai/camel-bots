@@ -8,7 +8,7 @@ import { getTicket, save } from "./store.ts";
 import { refreshCards } from "./cards.ts";
 import { openTicket } from "./open.ts";
 import { closeTicket } from "./close.ts";
-import { notify } from "./staff.ts";
+import { notifyAfter } from "./staff.ts";
 import { setCheck } from "./timers.ts";
 
 type On = { [K in "tickets:open" | "tickets:update" | "tickets:close" | "tickets:ping"]: Listener<K, typeof SETTINGS> };
@@ -38,6 +38,7 @@ export const LISTENERS: On = {
 
   "tickets:ping": async (data, ctx, core) => {
     const t = await getTicket(ctx, data.guild, data.number);
-    if (t) await notify(ctx, core, t, here => `🔔 ${here.people}, ${data.text}`, { claimer: true });
+    // A busy Discord sets a timer: a throw here is lost (the emitting module goes on), and the ping with it.
+    if (t?.status === "open") await notifyAfter(ctx, core, t, { do: "ping", text: data.text });
   },
 };
