@@ -1,0 +1,103 @@
+TAP version 13
+# PROBE r2-S1 busy open: ok=true threads=1 rows=1 replies=["Your ticket is open. Go to <\#1565535018316027686>."] staffcard timer=1
+# PROBE r2-S1 second press: threads=0 replies=["You already have a Support ticket open. Go to <\#156553501831"]
+# Subtest: r2 again: busy after the thread (all sends busy), then a second press
+ok 1 - r2 again: busy after the thread (all sends busy), then a second press
+  ---
+  duration_ms: 105.140083
+  type: 'test'
+  ...
+# PROBE r2-S2 keep busy: ok=false card edited=false close_asked_at kept=true
+# PROBE r2-S2 keep again: ok=true staff told=1 close_asked_at=0
+# PROBE r2-S2 human busy: ok=false ai card edited=false ai_state=answering replies=["Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff."]
+# PROBE r2-S2 human again: ok=true staff pinged=1 ai_state=off
+# Subtest: r2 again: I still need help / I need a person with the staff channel busy
+ok 2 - r2 again: I still need help / I need a person with the staff channel busy
+  ---
+  duration_ms: 131.541709
+  type: 'test'
+  ...
+# PROBE r2-S3 role in thread: []
+# PROBE ship-S3 hand-off in thread: [] all=["🔔 <@300000000000000001>, a new ticket is waiting."]
+# Subtest: r2 again: ROLE_PINGS on, no staff channel, a Report thread
+ok 3 - r2 again: ROLE_PINGS on, no staff channel, a Report thread
+  ---
+  duration_ms: 72.565292
+  type: 'test'
+  ...
+# PROBE r2-S8 stats: \#\# Tickets of all time / **5,001** opened · **5,000** closed · **1** open now | platform calls=16
+# PROBE r2-S6 transcript busy: jobs ok=[true] marked=false
+# PROBE r2-S6 later: marked=false edits with file=0
+# PROBE r2-S9 long welcome: message_id set=true buttons=["tickets:close:1"] text length=3254
+# PROBE r2-S2 reopen busy: ok=false status=closed
+# PROBE r2-S5 move: in ticket=["This ticket was moved to Report a member. The right team will help.","↪️ Support \#1 was moved to Report a member. 🔔 <@300000000000000001> <@300000000000000004>"] addMember=["300000000000000004"]
+# Subtest: r2 again: stats past 5,000 rows, a transcript on the staff card with the edit busy, the long welcome, reopen busy, move
+ok 4 - r2 again: stats past 5,000 rows, a transcript on the staff card with the edit busy, the long welcome, reopen busy, move
+  ---
+  duration_ms: 453.024708
+  type: 'test'
+  ...
+# PROBE S1 waiting busy: ok=true rows=1 message_id set=true told=undefined sent=["\#\# 🛟 Support ticket \#1\\nThanks, <@300000","🔔 <@300000000000000001>, a new ticket i"] replies=["Your ticket is open. Go to <\#1565535021305927362>."] timer=1
+# PROBE S1 waiting busy, timer x2: first=["🔔 <@300000000000000001>, a new ticket is waiting."] second=[]
+# Subtest: S1: only the waiting line busy (no staff channel): one ticket, the welcome once, the ping a minute later once
+ok 5 - S1: only the waiting line busy (no staff channel): one ticket, the welcome once, the ping a minute later once
+  ---
+  duration_ms: 62.937333
+  type: 'test'
+  ...
+# PROBE S1 channel busy: ok=true channels made=1 rows=1 replies=["Your ticket is open. Go to <\#1565535021578989529>."]
+# PROBE S1 channel second press: channels made=0 rows=1
+# PROBE S1 channel later: sent=["\#\# 🛟 Support ticket \#1\\nThanks, <@3000000000000000","🔔 <@300000000000000001>, a new ticket is waiting."]
+# Subtest: S1: a channel ticket with every send busy: one channel, no second on the next press
+ok 6 - S1: a channel ticket with every send busy: one channel, no second on the next press
+  ---
+  duration_ms: 65.677791
+  type: 'test'
+  ...
+# PROBE S1 staff card busy: open ok=true busy timer ok=true re-set=0 staff cards=1 welcomes=1 staff_message_id set=true
+# Subtest: S1: the staff card busy, the timer busy again, then twice: one staff card
+ok 7 - S1: the staff card busy, the timer busy again, then twice: one staff card
+  ---
+  duration_ms: 71.610541
+  type: 'test'
+  ...
+# PROBE S1 hand-off first: in order=["🔔 <@300000000000000001>, a new ticket is waiting.","\#\# 🛟 Support ticket \#1\\nThanks, <@300000000000000002>. Here'","🔔 <@300000000000000001>, a new ticket is waiting."] pings of Bo's staff=2
+# Subtest: S1: no staff channel, all sends busy, the AI hands off before the staffcard timer: how many pings
+ok 8 - S1: no staff channel, all sends busy, the AI hands off before the staffcard timer: how many pings
+  ---
+  duration_ms: 64.987542
+  type: 'test'
+  ...
+# PROBE S7 one key: before=["I couldn't change who can see <\#1565535022422626700>. <@&4000000000000"] move ok=true after=[] made_roles still=["400000000000000001"] (roleA still sees the staff channel, roleB never let in)
+# Subtest: S7: a staff channel refusal on the Tickets page, then a Move on a channel ticket that works
+ok 9 - S7: a staff channel refusal on the Tickets page, then a Move on a channel ticket that works
+  ---
+  duration_ms: 78.09175
+  type: 'test'
+  ...
+# PROBE rename limited: ok=false type=support replies=["Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff."]
+# Subtest: Move when Discord rate-limits the rename (two renames in 10 minutes, by hand or by an undone move)
+ok 10 - Move when Discord rate-limits the rename (two renames in 10 minutes, by hand or by an undone move)
+  ---
+  duration_ms: 59.065625
+  type: 'test'
+  ...
+# PROBE calls: one open = 42 (discord 15, sql 27)
+# PROBE calls: one reminder = 23 (discord 13, sql 10) sent=["⏰ Support \#1 has waited 1 hour for an answer. 🔔 <"]
+# PROBE calls: 100 due at once: ok=true error=undefined calls=617 reminders sent=100 still due after=0
+# PROBE calls: the next alarm: ok=true error=undefined reminders sent=0 still due=0
+# Subtest: calls a run: one reminder, one open, and 100 check timers due in one alarm
+ok 11 - calls a run: one reminder, one open, and 100 check timers due in one alarm
+  ---
+  duration_ms: 180.465583
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1754.182708

@@ -1,0 +1,61 @@
+TAP version 13
+# uncut: 121 drawn, wins at 52 and 84
+# stop log: 🏁 Giveaway \#1 ended. 1000 entered. Nobody won. / ⚠️ The draw for giveaway \#1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again. / Check that the giveaway's role still exists. / giveaway-1-entries.csv
+# Subtest: busy resumes inside a skip run, on a winner, and on the 200th skip: the same rows, in the same order, as an uncut draw
+ok 1 - busy resumes inside a skip run, on a winner, and on the 200th skip: the same rows, in the same order, as an uncut draw
+  ---
+  duration_ms: 1846.260041
+  type: 'test'
+  ...
+# reroll reply: Nobody else who entered could win. The draw stopped early. To draw more, use /reroll.
+# reroll log: 🔁 Ada drew again for giveaway \#1. Nobody else who entered could win. / ⚠️ The draw for giveaway \#1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again. / Check that the giveaway's role still exists.
+# reroll post: The draw stopped before it found a winner. Staff can draw again.
+# rows: 400 round 2
+# Subtest: a reroll after a stop, the role still gone, stops again: what staff read
+ok 2 - a reroll after a stop, the role still gone, stops again: what staff read
+  ---
+  duration_ms: 385.076958
+  type: 'test'
+  ...
+# member reroll reply: Nobody else who entered could win, so M30 keeps the prize.
+# member reroll log: 🔁 Ada redrew giveaway \#1. Nobody else who entered could win, so M30 keeps the prize. / ⚠️ The draw for giveaway \#1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again. / Check that the giveaway's role still exists.
+# Subtest: a member reroll that stops at the cap: what staff read
+ok 3 - a member reroll that stops at the cap: what staff read
+  ---
+  duration_ms: 228.5035
+  type: 'test'
+  ...
+# claim redraw log: M30 didn't claim giveaway \#1 in time, and there's nobody left to draw. / ⚠️ The draw for giveaway \#1 stopped after 200 people in a row who couldn't win. Check who can enter, then use /reroll to draw again. / Check that the giveaway's role still exists.
+# claim redraw announcement sends: 0
+# Subtest: a claim redraw that stops at the cap: the staff log
+ok 4 - a claim redraw that stops at the cap: the staff log
+  ---
+  duration_ms: 235.753625
+  type: 'test'
+  ...
+# Bo /cancel: \#\# Cancel giveaway \#1?
+# Bo presses Cancel giveaway: Only staff can run giveaways. The server's owner can add staff roles in /settings, on the General page. | status: running
+# Subtest: the README's Manage Server recipe, applied: a Manage Server moderator can't confirm a cancel
+ok 5 - the README's Manage Server recipe, applied: a Manage Server moderator can't confirm a cancel
+  ---
+  duration_ms: 44.0075
+  type: 'test'
+  ...
+# confirm: Giveaway \#1 is cancelled. | status: cancelled
+# post edits later: 0 | timers: []
+# Join on the stale post: This giveaway was cancelled.
+# Subtest: a cancel whose post edit Discord slowed down: what the post shows after
+ok 6 - a cancel whose post edit Discord slowed down: what the post shows after
+  ---
+  duration_ms: 59.043458
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3230.106708
