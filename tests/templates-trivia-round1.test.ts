@@ -125,6 +125,20 @@ test("the bank's round-1 edits: the typed answers people give are accepted, thre
   assert.equal(byKey("food04").kind, "choice", "buttons only: several fruits could be argued");
 });
 
+test("round 2: a leading 'A' that is part of the answer is kept ('A negative', 'A-ha'); 'The' and a 'A' before a longer title still don't matter", () => {
+  assert.equal(codeMatches("negative", ["A negative"], ["O negative", "B negative"]), false);
+  assert.equal(codeMatches("a negative", ["A negative"]), true);
+  assert.equal(codeMatches("A Negative", ["A negative"], ["O negative"]), true);
+  assert.equal(codeMatches("major", ["A major"]), false);
+  assert.equal(codeMatches("ha", ["A-ha"]), false);
+  assert.equal(codeMatches("a-ha", ["A-ha"]), true);
+  assert.equal(codeMatches("Clockwork Orange", ["A Clockwork Orange"]), true);
+  assert.equal(codeMatches("A Clockwork Orange", ["Clockwork Orange"]), true);
+  assert.equal(codeMatches("Beatles", ["The Beatles"]), true);
+  assert.equal(codeMatches("The Beatles", ["Beatles"]), true);
+  assert.equal(codeMatches("an inconvenient truth", ["Inconvenient Truth"]), true);
+});
+
 test("round 2 S1: real words one changed letter away are different answers; an added, dropped or swapped letter is a typo", () => {
   const apart: Array<[string, string]> = [
     ["Manet", "Monet"], ["Rhone", "Rhine"], ["Rhône", "Rhine"], ["Mouse", "Moose"], ["Photon", "Proton"], ["Hindi", "Hindu"], ["Hindu", "Hindi"],

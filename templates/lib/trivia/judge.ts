@@ -13,7 +13,8 @@ export function normalize(text: string): string {
   const words = text.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/&/g, " and ")
     .replace(/(\d),(\d{3})/g, "$1$2").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean)
     .map(word => NUMBER_WORDS[word] ?? word);
-  if (words.length > 1 && /^(the|a|an)$/.test(words[0]!)) words.shift();
+  // "The" never matters; "a" and "an" only before a title of two words or more ("A Clockwork Orange", not "A negative" or "A-ha").
+  if (/^(the|a|an)$/.test(words[0] ?? "") && words.length > (words[0] === "the" ? 1 : 2)) words.shift();
   return words.join(" ");
 }
 
