@@ -71,7 +71,7 @@ test("CREDIT_SKUS: four products by SKU id, or off; anything malformed stops the
 
 test("paid on, camelRun gets the markup, the day's cap and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
   const settings = camelRun.credits.settings;
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, 5_000_000, { "*": 0, builder: 5_000_000, "bot:*": 5_000_000 }]);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, 5_000_000, { "*": 0, builder: 5_000_000, "bot:*": 5_000_000, "decide:*": 0 }]);
   Object.assign(settings, { markupBps: 0, dailyLimit: null, bucketLimits: {} });
   const calls = camelRun.calls.length;
   await creditsOf().configure();

@@ -13,6 +13,14 @@ export const BUSY: unique symbol = Symbol("busy");
 /** What `isolated` gives back for a run that threw (logged and counted). */
 export const FAILED: unique symbol = Symbol("failed");
 
+/** The daily credit field takes precedence; an optional regex checks older platforms by their existing words. */
+export function isDayBudget(error: unknown, fallback?: RegExp): boolean {
+  const limit = error && typeof error === "object" ? (error as { limit?: unknown }).limit : undefined;
+  if (limit !== undefined) return limit === "day";
+  const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  return fallback?.test(typeof message === "string" ? message : errorText(error)) ?? false;
+}
+
 /** Discord's or camel's "wait": rate limits, camel's caps ("slow down"), a backlog's fail-fast ("try it again later"),
  * the AI service's own 429 ("The AI service is busy; try again in a moment"), and Discord's DM-opening limit (40003). */
 export function isBusy(error: unknown): boolean {

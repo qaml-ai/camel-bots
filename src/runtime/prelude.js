@@ -14,12 +14,21 @@
   // size limit". Say which call, and what to do, instead.
   const ARGUMENT_CHARS = 128 * 1024;
   const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide" };
+  const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send"]);
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
     if (size > ARGUMENT_CHARS) {
       return Promise.reject(new RangeError(`${CTX_NAMES[name] ?? name} was given ${size} characters; one call takes at most ${ARGUMENT_CHARS} (128 KB). Pass less at once: split a big value or row into several, keep long text in a file, or trim what goes to the model.`));
     }
-    const promise = tools[name](args);
+    const called = tools[name](args);
+    const promise = CREDIT_CALLS.has(name) ? called.catch(async error => {
+      // Host errors cross as words alone. Only failed AI calls need the run's credit metadata.
+      try {
+        const info = await tools.error_info({ message: error.message });
+        if (info?.limit === "day") error.limit = "day";
+      } catch {} // A lookup failure must never replace the original error or its words.
+      throw error;
+    }) : called;
     calls.push(promise);
     return promise;
   };

@@ -63,7 +63,7 @@ test("the example moderation bot deletes a message the decision model scores hig
   const ran = await node.dispatcher.dispatch(scam);
   assert.ok(ran.ran && ran.outcome.ok, JSON.stringify(ran));
   const asked = camelRun.decisions.at(-1);
-  assert.deepEqual([asked.state, Object.keys(asked.questions), asked.context, asked.bucket], [scam.message.content, ["toxic", "spam", "nsfw", "harassment"], { bot: "mod" }, "bot:mod"]);
+  assert.deepEqual([asked.state, Object.keys(asked.questions), asked.context, asked.bucket], [scam.message.content, ["toxic", "spam", "nsfw", "harassment"], { bot: "mod" }, "decide:mod"]);
   const deleted = rest.find("DELETE", `/channels/${CHANNEL}/messages/${scam.message.id}`);
   assert.equal(deleted.length, 1);
   assert.match(String(deleted[0]!.headers["x-audit-log-reason"] ?? ""), /0\.97/);

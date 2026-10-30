@@ -11,7 +11,7 @@ export {
 export type { AnswerOf, Answers, Apis, EventName, Events, Person, TicketInfo, TicketOpen } from "./events.ts";
 export { classifyRefusal, fitMessage } from "./post.ts";
 // A Discord call that threw because camel or Discord said "slow down" or was briefly out: retry later, don't count it.
-export { isBusy } from "./guard.ts";
+export { isBusy, isDayBudget } from "./guard.ts";
 export { hasAnyRole } from "./people.ts";
 export { commandPath } from "./help.ts";
 export { COLORS, card, idParts, pageOf, pager, privately, type CardOptions } from "./ui.ts";

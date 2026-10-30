@@ -467,7 +467,10 @@ export interface AgentEvent extends TurnOrigin {
   text: string;
   /** Done early: the turn's time or spend limit stopped it, and `text` is what it had. */
   stopped?: "time" | "budget";
-  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+  /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+  stoppedBy?: "day" | "turn";
+  /** error.limit is present only for code "budget": "day" for daily credit, "turn" for maxUsd. */
+  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
   /** The Discord messages a stream wrote. */
   messages: Snowflake[];
   data: Record<string, string>;

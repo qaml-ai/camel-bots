@@ -233,7 +233,8 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   "giveaway end". Write "/" + it, never a fixed "giveaway end".
 - Errors: `isBusy(error)` is true for a Discord or camel call that threw because it was slowed down or briefly out:
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
-  "unchecked". `classifyRefusal(text)` says why Discord refused a post.
+  "unchecked". `isDayBudget(error, fallbackRegex)` uses `error.limit` first and the regex only on older platforms
+  without that field; `"turn"` is never the day. `classifyRefusal(text)` says why Discord refused a post.
 - Pings: `mentionRoles` from any module makes every module's role mentions ping (the platform has no per-message
   choice yet). Mention a role only where a ping is meant; logs and cards name the role in words, or put the mention in
   an embed (embeds never ping).

@@ -10,6 +10,20 @@ import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../sr
 import { planTemplate } from "../src/templates/draft.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { isDayBudget } from "../templates/lib/core/guard.ts";
+
+test("daily budget checks prefer metadata and retain each template's legacy wording", () => {
+  const legacy = /today's AI budget/i;
+  assert.equal(isDayBudget({ message: "try again in a moment", limit: "day" }), true);
+  assert.equal(isDayBudget(new Error("today's AI budget")), false, "without a fallback, only the field counts");
+  assert.equal(isDayBudget(Object.assign(new Error("credit unavailable"), { limit: "day" }), legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "credit unavailable", limit: "day" }, legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "today's AI budget", limit: "turn" }, legacy), false);
+  assert.equal(isDayBudget(new Error("today's AI budget"), legacy), true);
+  assert.equal(isDayBudget({ code: "budget", message: "today's AI budget" }, legacy), true);
+  assert.equal(isDayBudget(new Error("service unavailable"), legacy), false);
+  assert.equal(isDayBudget(undefined, legacy), false);
+});
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });

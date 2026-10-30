@@ -91,7 +91,9 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 - Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
   (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
 - `{ items }` is for a backlog (`fetchMessages`): check each result's `error` before its `answers`.
-- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). Same budget as `ctx.ai`.
+- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). `ctx.decide` uses its own
+  daily allowance first ($0.25 per bot by default), then the bot's AI budget. Previews use camel-builder's budget.
+  When that budget is used up, the thrown error has `limit: "day"`.
 
 ## Limits
 <!-- index: limits: before saying it can't: camel-bots and Discord limits, capabilities, API keys -->

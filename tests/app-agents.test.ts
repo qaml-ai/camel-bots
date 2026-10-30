@@ -12,6 +12,7 @@ import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { TurnStream, splitMessage } from "../src/app/stream.ts";
+import { dailyLimit } from "../src/app/agents.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { DiscordApps, LocalTokenVault, dmButtonRow } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
@@ -167,15 +168,35 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
   // A spend stop at the turn's own budget is the turn's; short of it, the service's monthly cap.
   assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
-  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget ($0.25) before answering" });
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This turn used its own budget ($0.25) before answering", limit: "turn" });
   assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
   // camelRun's end-user credit stopped it at the end of the day's budget, whatever it cost.
   const credit = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", usage: { costUsd: 0.01 } };
-  assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", costUsd: 0.01 });
-  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" });
+  assert.deepEqual(turnEnd(record({ ...credit, reply: "so far" }), 0.25, 1), { phase: "done", text: "so far", stopped: "budget", stoppedBy: "day", costUsd: 0.01 });
+  assert.deepEqual(turnEnd(record(credit), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC", limit: "day" });
   assert.equal(turnEnd(record({ code: "aborted" }), 0.25, 1).error!.code, "stopped");
   assert.equal(turnEnd(record({ error: "overloaded" }), 0.25, 1).error!.code, "failed");
   assert.equal(turnEnd({ id: "t", state: "completed", outcome: { error: "lost", uncertain: true } }, 0.25, 1).error!.code, "failed");
+
+  // New camelRun queue refusals are outcome.result, just as mid-run stops are. Words need not match.
+  const refused = { code: "end_user_credit", limit: "end_user", reason: "bucket_limit", error: "credit unavailable" };
+  assert.deepEqual(turnEnd(record(refused), 0.25, 1).error, { code: "budget", limit: "day", message: dailyLimit(1) });
+  const previewUsed = "the preview builder's day is used";
+  assert.deepEqual(turnEnd(record(refused), 0.25, 1, previewUsed).error, { code: "budget", limit: "day", message: previewUsed });
+  // A structured turn stop is authoritative even below the old cost heuristic; the tenant's remains service at it.
+  for (const text of ["", "so far"]) {
+    const end = turnEnd(record({ code: "spend_limit", limit: "run", reply: text, usage: { costUsd: 0.01 } }), 0.25, 1);
+    assert.equal(text ? end.stoppedBy : end.error?.limit, "turn");
+    const day = turnEnd(record({ ...refused, reply: text }), 0.25, 1);
+    assert.equal(text ? day.stoppedBy : day.error?.limit, "day");
+  }
+  for (const limit of ["tenant", "credit"]) {
+    const end = turnEnd(record({ code: "spend_limit", limit, error: "This end user misleading old words", usage: { costUsd: 1 } }), 0.25, 1);
+    assert.equal(end.error?.code, "service");
+    assert.equal(end.error?.limit, undefined);
+  }
+  const legacyDay = turnEnd(record({ error: "This end user has used the allowance" }), 0.25, 1);
+  assert.equal(legacyDay.error?.limit, "day");
 
   const text = new TurnText();
   text.take({ type: "message_start", message: { role: "assistant" } });

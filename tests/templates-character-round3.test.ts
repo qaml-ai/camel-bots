@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { HostError } from "../src/discord/index.ts";
 import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, lastMessage, textOf, type Run } from "./template-harness.ts";
 import { crisisWords } from "../templates/lib/character/crisis.ts";
@@ -631,6 +632,26 @@ test("a preview's 'camel-builder's own daily limit is used up' rests the charact
     await rig.message("mochi, hello again", { user: alex, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", message: PREVIEW } });
     assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+  } finally { rig.close(); }
+});
+
+test("the character reads day metadata before words, and a turn limit never rests the bot", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["character"], pool);
+  try {
+    await rig.message("warm up", { user: jo, channel: MEMES });
+    rig.refusals.set("agent.send", new HostError("credit unavailable", "day"));
+    const refused = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
+    assert.deepEqual(replies(refused), [REST_LINE()]);
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+    rig.exec("delete from kv where key = 'character:rest'");
+    rig.refusals.delete("agent.send");
+
+    await rig.message("mochi, hello", { user: alex, channel: HANGOUT, mentionsBot: true });
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", limit: "turn", message: BUDGET } });
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 0, "turn metadata overrides day-like words");
+    await rig.message("mochi, hello again", { user: sam, channel: HANGOUT, mentionsBot: true });
+    await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", limit: "day", message: "credit unavailable" } });
+    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1, "day metadata does not require old words");
   } finally { rig.close(); }
 });
 

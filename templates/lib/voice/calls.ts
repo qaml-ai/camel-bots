@@ -2,7 +2,7 @@
 // server, tuning people out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by
 // itself and saying why.
 import type { CommandEvent, Ctx, Message, ToolCall, VoiceCall } from "camel-bots";
-import { errorText, isBusy, privately, type Timer } from "../core/index.ts";
+import { isDayBudget, errorText, isBusy, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
 import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDOWN_MS, QUIET_RETRY_MS, TALKS } from "./config.ts";
 import { CALL, JOIN, resting, TOOL } from "./copy.ts";
@@ -13,7 +13,7 @@ import { endCall, getCall, ignoreList, ignoredOf, joinedCall, MODERATOR, queuePo
 export const QUIET_TIMER = "quiet";
 
 /** camel's refusals that mean the day's AI budget is used up. */
-export const isBudget = (error: unknown) => /budget/i.test(errorText(error));
+export const isBudget = (error: unknown) => isDayBudget(error, /budget/i);
 
 /** The bot's call in this server, as camel says (one per server), or null. */
 export async function callIn(ctx: Ctx, guild: string): Promise<VoiceCall | null> {

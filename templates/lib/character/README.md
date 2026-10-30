@@ -64,16 +64,16 @@ cleared when it goes out): their next message gets it, whatever it says. While r
 otherwise their turn is a crisis one (the safety line, and the helpline after its answer), past the daily cap and their
 own hourly limit.
 
-**The AI budget.** The agent and `ctx.decide` are billed to the same daily budget of the bot's owner, and `ctx.decide`
-has no allowance of its own yet. So on the day the budget runs out, the crisis check can't ask the model either, and it
-reads the message by words instead (`crisis.ts`, with `CRISIS_WORDS` and `CRISIS_NOT` in `config.ts`): plain and indirect
+**The AI budget.** `ctx.decide` uses its own small daily allowance first ($0.25 per bot by default), then the bot's
+normal AI budget. If neither can pay, the crisis check reads the message by words instead (`crisis.ts`, with
+`CRISIS_WORDS` and `CRISIS_NOT` in `config.ts`): plain and indirect
 phrasings in English, Spanish, Portuguese, French and German, whole words or stems, accents and apostrophes ignored, a
 stretched letter counted once. The words are used wherever `ctx.decide` fails (the checks of a turn, the crisis check for
 a message a limit would stop, a name or follow-up it can't judge) and while resting. A match gets the helpline and never
 just a 💤.
 
-When a send fails with the day's budget ("today's AI budget" in camel's words, or a preview's "camel-builder's own daily
-limit … is used up") it rests until the next midnight UTC, and tries again quietly every hour: its line ("I've used up
+When a send fails with `error.limit === "day"` (or, on older platforms, "today's AI budget" in camel's words, or a
+preview's "camel-builder's own daily limit … is used up") it rests until the next midnight UTC, and tries again quietly every hour: its line ("I've used up
 my energy for today…") goes once per conversation a day, then 💤 for the person who talked to it. The settings page says
 when it is resting. What waited when it went to rest is dropped: the rest line follows for a person who waited and was
 not given the helpline (one helpline post covers everyone it is due to, and when the person who just wrote was helped,
@@ -186,14 +186,9 @@ It reads every message (`messageEvents` stays "all"): chat channels, its name an
 
 - **Context size.** An agent can't set camelRun's `runLimits.contextTokens` yet (`CONTEXT_TOKENS` waits for it), so a
   conversation also starts fresh after `FRESH_START_TURNS` (300) turns. Ask: `limits.contextTokens` on `AgentConfig`.
-- **The day's budget has no code of its own.** An agent turn's error code `budget` means the day's AI budget used up
-  and also one turn's own 10-cent limit (`TURN_LIMITS.maxUsd`). Only camel's words tell them apart ("today's AI
-  budget", or a preview's "own daily limit … is used up"; `DAY_BUDGET` in `converse.ts`). Ask: a separate code
-  (`daily_budget`) on the agent event's `error`, and the same on `ctx.agent().send` and `ctx.decide` errors.
-- **`ctx.decide` has no allowance of its own** (founder decision 14 isn't built), so a safety check shares the budget the
-  agent spends and fails with it. The crisis check falls back to words (`crisis.ts`). Ask: a small separate decide
-  allowance, so the crisis check runs on a day the agent's budget is out.
-- **Send errors have no code**: `converse.ts`'s `sendError` reads camel's words (budget, turns running, refused).
+- **Other send errors have no code**: `converse.ts` reads camel's words for turns running or a refused send. Daily
+  credit has `error.limit: "day"`; an agent event's `error.limit: "turn"` never rests the bot. Words remain the fallback
+  on older platforms.
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
 - **A timer can't post into a DM.** A helpline line that Discord or camel told to wait on is sent again by a timer in a

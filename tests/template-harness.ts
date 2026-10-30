@@ -170,7 +170,7 @@ export class TemplateRig {
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
    * "agent.send" for ctx.agent().send. As camel-bots words them: "slow down: …" is a cap, "Missing Permissions" a refusal.
    */
-  readonly refusals = new Map<string, string>();
+  readonly refusals = new Map<string, string | Error>();
   /** Every agent send, across runs. */
   readonly agentSends: AgentSend[] = [];
   /** Who is in which voice channel (ctx.voice.channelOf), and the calls the bot is in (ctx.voice.list), by server. */
@@ -288,14 +288,14 @@ export class TemplateRig {
    * An agent's turn ending, as its `agent` event: `key` the conversation (the last send's when left out), `text` the
    * answer. `name` defaults to the agent of the last send for that key; the event's place is that send's.
    */
-  agent(reply: { key?: string; text?: string; name?: string; phase?: "done" | "error"; error?: { code: "budget" | "service" | "failed" | "stopped"; message: string }; data?: Record<string, string>; stopped?: "time" | "budget"; messages?: string[] } & At = {}): Promise<Run> {
+  agent(reply: { key?: string; text?: string; name?: string; phase?: "done" | "error"; error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" }; data?: Record<string, string>; stopped?: "time" | "budget"; stoppedBy?: "day" | "turn"; messages?: string[] } & At = {}): Promise<Run> {
     const send = [...this.agentSends].reverse().find(found => reply.key === undefined || found.key === reply.key);
     const name = reply.name ?? send?.name ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent";
     return this.run({
       kind: "agent", bot: BOT, at: Date.now(), guild: reply.guild ?? IDS.guildA, channel: reply.channel ?? IDS.general, user: reply.user ?? send?.options.user ?? null,
       agent: { name, key: reply.key ?? send?.key ?? "rig" }, turn: send?.turn ?? "turn-0", phase: reply.phase ?? (reply.error ? "error" : "done"),
       text: reply.text ?? "", messages: reply.messages ?? [], data: reply.data ?? send?.options.data ?? {},
-      ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}),
+      ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}), ...(reply.stoppedBy ? { stoppedBy: reply.stoppedBy } : {}),
     } as BotEvent);
   }
 
@@ -454,7 +454,7 @@ export class TemplateRig {
         return async (...args: unknown[]) => {
           calls.push({ method: String(property), args });
           const refusal = refusalFor(String(property), args);
-          if (refusal) throw new Error(refusal);
+          if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           return value.apply(target, args);
         };
       },
@@ -488,7 +488,7 @@ export class TemplateRig {
       agent: {
         send: async (name, key, text, options) => {
           const refusal = refusals.get("agent.send");
-          if (refusal) throw new Error(refusal);
+          if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           const send = { name, key, text, options, turn: `turn-${++turns}` };
           sends.push(send);
           agentSends.push(send);

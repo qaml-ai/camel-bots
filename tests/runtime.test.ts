@@ -12,7 +12,7 @@ import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { DiscordBotHost, DiscordRest, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
+import { DiscordBotHost, DiscordRest, HostError, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
@@ -1409,6 +1409,50 @@ test("an agent event reaches the agent handler without its delivery id; ctx.agen
     ["agent_reset", null, "c1"],
   ]);
   assert.match(logs[1], /refused: data's values must be strings/);
+});
+
+test("AI credit refusals cross the bridge with the day field and unchanged messages; other errors do not", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const errors = [];
+        for (const ask of [
+          () => ctx.ai("hi"),
+          () => ctx.decide({ state: "hi", questions: { spam: { type: "noul", instructions: "Spam?" } } }),
+          () => ctx.agent("k", "support").send("hi"),
+          () => ctx.images.generate({ prompt: "a camel" }),
+          () => ctx.transcribe({ url: "https://cdn.discordapp.com/a.ogg", name: "a.ogg", contentType: "audio/ogg", size: 3 }),
+        ]) {
+          try { await ask(); } catch (error) { errors.push({ message: error.message, limit: error.limit }); }
+        }
+        ctx.log(JSON.stringify(errors));
+        ctx.log(typeof ctx.error_info);
+      },
+    };
+  `);
+  const { host, db } = fakeHost();
+  let thrown: Error;
+  const refuse = async (): Promise<never> => { throw thrown; };
+  host.ai = refuse;
+  host.decide = refuse;
+  host.agent.send = refuse;
+  host.images.generate = refuse;
+  host.transcribe = refuse;
+  try {
+    for (const error of [
+      new HostError("This bot has used today's AI budget ($1); it resets at midnight UTC", "day"),
+      new HostError("camel-builder's own daily limit is used up.", "day"),
+      new HostError("The AI service is busy; try again in a moment"),
+      new Error("This bot has used today's AI budget ($1); it resets at midnight UTC"),
+    ]) {
+      thrown = error;
+      const outcome = await run(bot, events.message, host);
+      assert.equal(outcome.ok, true, outcome.error);
+      const limit = error instanceof HostError ? error.limit : undefined;
+      assert.deepEqual(JSON.parse(outcome.logs[0]!.message), Array.from({ length: 5 }, () => ({ message: error.message, ...(limit ? { limit } : {}) })));
+      assert.equal(outcome.logs[1]!.message, "undefined", "metadata is not a ctx API");
+    }
+  } finally { db.close(); }
 });
 
 test("ctx.decide: one state or a batch reach the host checked, with ctx.ai's deadline; a batch over 128 KB goes as several calls", { skip, timeout: 30_000 }, async () => {

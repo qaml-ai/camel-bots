@@ -63,8 +63,8 @@ export const NOTE_LIMITS = { perPerson: 25, characters: 120 } as const;
 export const DECIDE = { name: 0.4, followUp: 0.7, crisis: 0.6, picture: 0.7, hush: 0.8 } as const;
 
 /**
- * Phrases for a possible crisis, read when ctx.decide can't answer (it shares the agent's AI budget, so a used-up day
- * fails it too): then these decide who gets the helpline. Whole words, any case; accents and apostrophes don't matter
+ * Phrases for a possible crisis, read when ctx.decide can't answer (its own allowance and the bot's budget can both
+ * run out): then these decide who gets the helpline. Whole words, any case; accents and apostrophes don't matter
  * ("don't" is "dont", "möchte" is "mochte"), and a letter said twice or more counts once ("killl"). A phrase ending in *
  * is a stem ("suicid*" matches suicide, suicidal, suicidas). Plain and indirect, in English, Spanish, Portuguese, French
  * and German. Add a language or phrase here, and keep out jokes ("lol kms", "this game is killing me"): a phrase that

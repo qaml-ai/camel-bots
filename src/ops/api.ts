@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
+import { botBucket, decideBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { clip, opsEvent } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
@@ -245,11 +245,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number }>) {
     const usd = (micro: number) => Math.round(micro / 100) / 1e4;
     try {
-      const [user, ledger] = await Promise.all([credits.today(owner, bots.map(bot => botBucket(bot.id))), credits.ledger(owner, { limit: 10 })]);
+      const [user, ledger] = await Promise.all([credits.today(owner, bots.flatMap(bot => [botBucket(bot.id), decideBucket(bot.id)])), credits.ledger(owner, { limit: 10 })]);
       const own = user.overrides.allowances["bot:*"];
       return {
         source: "camelRun",
-        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4 })),
+        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round((bucketSpent(user, botBucket(bot.id)) + bucketSpent(user, decideBucket(bot.id))) * 1e4) / 1e4 })),
         credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
         ledger: ledger.entries.map(entry => ({
           at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),

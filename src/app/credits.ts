@@ -8,6 +8,7 @@
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
  * from `builder`. The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
  * `bot:*` AI_DAILY_USD (1 in code), both 1 in production's app_env since paid credits launched (50 and 5 before); the
+ * separate `decide:*` allowance is DECIDE_DAILY_USD ($0.25 by default), then decisions use the normal bot wallet; the
  * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
  * than free.
  *
@@ -25,6 +26,7 @@
  * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
+import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
 import { CamelRun, type CamelRunConfig } from "./camelrun.ts";
@@ -34,6 +36,8 @@ import { CREDIT_DAILY_LIMIT, CREDIT_MARKUP_BPS, microOfCredits } from "./credit-
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
+/** Bot ids allow 128 letters, digits, _ and -; camelRun buckets allow 100 characters. The colon prevents aliasing a bot id. */
+export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` : `decide:sha256:${createHash("sha256").update(bot).digest("hex")}`;
 
 export const microUsd = (usd: number) => Math.round(usd * 1e6);
 const usdOf = (micro: number) => Math.round(micro) / 1e6;
@@ -50,13 +54,26 @@ export const creditRefused = (error: unknown) => endUserCredit(error) !== undefi
 /** Whether a run ended for its end user's credit, as read by the SDK. */
 export const creditStopped = (result: unknown) => endUserCredit(result) !== undefined;
 
+/** Whether a run was refused or stopped for the day's budget in particular (not a turn's or an agent's own limit): by code, or by camelRun's words at the queue. */
+export const dayRefused = (error: unknown) => creditStopped(error) || (typeof error === "string" && /^This end user\b/.test(error));
+
 /**
- * Why camelRun refused a queued run as it came to start it, from its record's outcome.error (camelRun gives words only,
- * no code, for a run refused there): `budget` for its end user's credit (402 END_USER_CREDIT's words) or the agent's own
+ * Why camelRun refused a queued run as it came to start it. Newer camelRun writes code/limit/reason in outcome.result,
+ * just as for a stop mid-run; older deployments write only words in outcome.error. Keep those words as a fallback.
+ * `budget` for its end user's credit (402 END_USER_CREDIT's words) or the agent's own
  * spend limit, `service` for the tenant's monthly cap, else null (a failure). A budget's refusal is the bot's day used
  * up, not a fault: never "Something went wrong", never the platform's agent_turns alarm.
  */
 export function refusedAtStart(error: unknown): "budget" | "service" | null {
+  if (creditStopped(error)) return "budget";
+  if (error && typeof error === "object") {
+    const stop = error as { code?: string; limit?: string; error?: unknown; message?: unknown };
+    if (stop.code === "spend_limit") {
+      if (stop.limit === "agent" || stop.limit === "run" || stop.limit === "end_user") return "budget";
+      if (stop.limit === "tenant" || stop.limit === "credit") return "service";
+    }
+    return refusedAtStart(stop.error ?? stop.message);
+  }
   if (typeof error !== "string") return null;
   if (/^This end user\b/.test(error) || /^This agent has reached its spend limit\b/.test(error)) return "budget";
   if (/^This tenant has reached its monthly spend limit\b/.test(error)) return "service";
@@ -70,6 +87,8 @@ export interface CreditsOptions {
   builderDailyUsd: number;
   /** Each bot's AI allowance per UTC day (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). */
   botDailyUsd: number;
+  /** Each bot's ctx.decide allowance per UTC day (DECIDE_DAILY_USD), independent of owner overrides. Default $0.25. */
+  decideDailyUsd?: number;
   /** The triage agent's (TRIAGE_DAILY_USD). */
   triageDailyUsd: number;
   /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
@@ -91,8 +110,8 @@ export class EndUserCredits {
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
   allowances(): Record<string, number> {
-    const { builderDailyUsd, botDailyUsd, triageDailyUsd } = this.options;
-    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
+    const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25, triageDailyUsd } = this.options;
+    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), "decide:*": microUsd(decideDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
   }
 
   /**
@@ -101,7 +120,7 @@ export class EndUserCredits {
    */
   paidSettings() {
     const dailyLimit = microOfCredits(CREDIT_DAILY_LIMIT);
-    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit, bucketLimits: { "*": 0, [BUILDER_BUCKET]: dailyLimit, "bot:*": dailyLimit } };
+    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit, bucketLimits: { "*": 0, [BUILDER_BUCKET]: dailyLimit, "bot:*": dailyLimit, "decide:*": 0 } };
   }
 
   /**

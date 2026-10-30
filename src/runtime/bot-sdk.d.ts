@@ -572,8 +572,10 @@ declare module "camel-bots" {
     text: string;
     /** Cut short by the turn's time limit or budget. */
     stopped?: "time" | "budget";
-    /** `message` is fit to show people. */
-    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+    /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+    stoppedBy?: "day" | "turn";
+    /** `message` is fit to show people. Only code "budget" has limit: "day" for daily credit, "turn" for maxUsd. */
+    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
     messages: Snowflake[];
     data: Record<string, string>;
   }
@@ -916,6 +918,7 @@ declare module "camel-bots" {
     /**
      * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
      * answered 5 s before the event's time limit (30 s), leaving time to catch it and reply.
+     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too).
      */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
     /**
@@ -939,10 +942,11 @@ declare module "camel-bots" {
     };
     /**
      * Typed answers from a decision model, not text: yes/no (`noul`), one of a set of options (`choice`) or a level on
-     * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent, billed to the AI
-     * budget as ctx.ai is: use it, not ctx.ai, to moderate, classify, route, triage or score (spam, toxicity, topic,
-     * urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
+     * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent. Draws on its own
+     * small daily allowance first ($0.25 by default), then the bot's AI budget. Use it to moderate, classify, route,
+     * triage or score (spam, toxicity, topic, urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
      * Throws as ctx.ai does (the budget used, no answer 5 s before the event's time limit, a request it refused).
+     * `error.limit` is "day" when today's AI budget is used up. Previews use the builder's daily budget.
      *
      *   const { answers } = await ctx.decide({ state: event.message.content, questions: {
      *     spam: { type: "noul", instructions: "This message is spam or a scam." },
@@ -1605,7 +1609,8 @@ declare module "camel-bots" {
   }
 
   export interface Agent {
-    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images. */
+    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images.
+     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too). */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;

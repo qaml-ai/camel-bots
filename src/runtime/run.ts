@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HostError } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
 import { errorText } from "./rpc.ts";
@@ -153,7 +154,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
+export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member", 
   "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
@@ -510,6 +511,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, a
     return result;
   };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
+  const errorLimits = new Map<string, "day">();
   const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>) => Promise<unknown>> = {
     reply: args => host.discord.reply(event, message(args.message)),
     discord_send: args => host.discord.send(string(args.channel, "channel"), message(args.message)),
@@ -647,6 +649,10 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, a
       const contentType = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || (response.bytes ? "application/octet-stream" : "text/plain");
       const name = fetchedName(url, contentType);
       return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(bytes, name, contentType), name, contentType, size: bytes.byteLength } };
+    },
+    error_info: async args => {
+      const limit = errorLimits.get(string(args.message, "message"));
+      return limit ? { limit } : {};
     },
     ai: args => {
       const messages = optional(args.messages, "messages", value => {
@@ -873,7 +879,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, a
     async call(name, args) {
       // The host's errors reach the bot as their message alone.
       try { return (await tools[name as keyof typeof tools](args)) ?? null; }
-      catch (error) { throw new Error(errorText(error).slice(0, 2000)); }
+      catch (error) {
+        const message = errorText(error).slice(0, 2000);
+        if (error instanceof HostError && error.limit === "day") errorLimits.set(message, "day");
+        else errorLimits.delete(message);
+        throw new Error(message);
+      }
     },
     async end() {
       ended = true;

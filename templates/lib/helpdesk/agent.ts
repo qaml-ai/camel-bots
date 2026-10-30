@@ -3,7 +3,7 @@
 // turn ends, the after-check (one ctx.decide) judges that everything it says is in those notes, then code cleans it and
 // edits the placeholder into the answer. Past 4 turns at once, questions wait in line. Change the instructions here.
 import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
-import { errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
+import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
@@ -61,8 +61,8 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
 /** What a waiting question keeps, to send later. */
 export interface Prompt { text: string; images: Attachment[] }
 
-/** An error about the bot's AI allowance for the day (thrown errors have no code, so their words). */
-export const isBudget = (text: string) => /budget|allowance/i.test(text) && /today|daily|used|spent|run out|midnight/i.test(text);
+/** The daily limit field, with camel's words as a fallback on older platforms. */
+export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
 /** Whether AI is paused today in this server's state row: the bot's allowance ran out (until midnight UTC). */
 export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcDay();
 /** The allowance is the bot's, so every server's row says so at once. */
@@ -87,7 +87,7 @@ export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row:
     const said = errorText(error);
     await core.timers.cancel(late);
     if (row.status !== "answering") await updateQuestion(ctx, guild, row.id, { status: row.status });
-    if (isBudget(said)) {
+    if (isBudget(error)) {
       await pauseAi(ctx);
       return "budget";
     }
@@ -213,7 +213,8 @@ async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild
   if (!row || row.status !== "answering") return;
   // The conversation has history now: forgotten 30 minutes after their last question.
   await core.timers.set({ guild, kind: "forget", key: row.user_id, when: LIMITS.followUpMs });
-  if (event.error?.code === "budget" || event.stopped === "budget") await pauseAi(ctx);
+  if ((event.error?.limit === undefined ? event.error?.code === "budget" : event.error.limit === "day")
+    || (event.stoppedBy === undefined ? event.stopped === "budget" : event.stoppedBy === "day")) await pauseAi(ctx);
   if (event.phase === "error" || event.stopped || !event.text.trim()) {
     await core.timers.cancel({ guild, kind: "late", key: String(id) });
     return endWithout(ctx, core, guild, row, "failed");
@@ -241,7 +242,7 @@ async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
         await core.timers.set({ guild, kind: "recheck", key: String(row.id), when: 30_000 });
         return;
       }
-      if (isBudget(errorText(error))) await pauseAi(ctx);
+      if (isBudget(error)) await pauseAi(ctx);
       ended = "failed";
     }
   }

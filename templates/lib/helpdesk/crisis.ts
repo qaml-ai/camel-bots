@@ -1,5 +1,5 @@
-// A possible crisis by words: the check for when ctx.decide can't answer (it shares the agent's AI budget, so a used-up
-// day fails it too). Copied from the AI character's crisis.ts, since modules don't import each other; the one change is
+// A possible crisis by words: the check for when ctx.decide can't answer (its own daily allowance and the bot's
+// normal budget can both run out). Copied from the AI character's crisis.ts, since modules don't import each other; the one change is
 // that a game's slash command is left out ("/kill myself"). A message and the phrases (config.ts, CRISIS_WORDS) are read
 // the same way: lowercase, no accents or apostrophes, letters and numbers only, a letter said twice or more cut to one
 // ("diiie", "killl"). A phrase ending in * is a stem: it matches the start of a word ("suicid*" is suicide, suicidal,

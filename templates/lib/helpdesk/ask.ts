@@ -3,7 +3,7 @@
 // most messages before any query or AI (words of danger, crisis.ts, are never skipped). Then the slow path: limits, the conversation, one ctx.decide (check.ts), and
 // what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
 import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
-import { STOP, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";
+import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, userMention, type Stop, type Timer } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, CRISIS_AGAIN_MS, CRISIS_EVERY_MS, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markSafety, markTold, nextQuestionId, questionBy, safetyLately, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
@@ -162,9 +162,9 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     console.warn(`[helpdesk] the check didn't run: ${said}`);
     // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again. Words
     // of danger don't wait: they get the safety reply now.
-    if (isBusy(error) && !worried) return busy(ctx, core, q);
+    if (isBusy(error) && !isDayBudget(error) && !worried) return busy(ctx, core, q);
     // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
-    if (isBudget(said)) await pauseAi(ctx);
+    if (isBudget(error)) await pauseAi(ctx);
     return withoutAi(ctx, core, q, way, worried ? settings : null);
   }
   await countCheck(ctx, q.guild, q.user.id);

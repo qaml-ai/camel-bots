@@ -2,7 +2,7 @@
 // time) and checking each one four ways by code and six by ctx.decide before it may play; and judging typed answers
 // that code couldn't settle (one ctx.decide call for a question's pending guesses). The prompts are in config.ts.
 import type { Ctx } from "camel-bots";
-import { errorText, fillTemplate } from "../core/index.ts";
+import { isDayBudget, errorText, fillTemplate } from "../core/index.ts";
 import { AI_BATCH, CHECK_THRESHOLDS, CHECKS, JUDGE, JUDGE_RIGHT, TOPIC_CHECK, TOPIC_OK, WRITER_ASK, WRITER_PROMPT } from "./config.ts";
 import { normalize } from "./judge.ts";
 import type { Difficulty, NewQuestion } from "./questions.ts";
@@ -18,7 +18,7 @@ const DOWN = /is not available|request was refused/i;
  */
 export function aiTrouble(error: unknown): "budget" | "busy" | "down" {
   const said = errorText(error);
-  return BUDGET.test(said) ? "budget" : DOWN.test(said) ? "down" : "busy";
+  return isDayBudget(error, BUDGET) ? "budget" : DOWN.test(said) ? "down" : "busy";
 }
 
 /** Whether a topic is fine to write about; "busy" or "budget" when the check couldn't run (never read as fine). */

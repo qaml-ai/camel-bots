@@ -6,6 +6,12 @@ Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx
 Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
 `ctx.commandPrefix` is the bot's current name on the shared app (`"mochi"` for `/mochi end`), or `""` on its own app (`/end`).
 
+`ctx.decide` draws on its own small daily allowance first ($0.25 per bot per UTC day by default), then the bot's
+AI budget. Previews use the builder's daily budget. When today's AI budget is used up, errors from `ctx.ai`,
+`ctx.decide`, `ctx.transcribe`, `ctx.images.generate` and `ctx.agent().send` have `error.limit === "day"`.
+Agent events keep `error.code === "budget"`; `error.limit` distinguishes `"day"` from the turn's own `"turn"` limit.
+With a partial answer, `stopped === "budget"` has the same distinction in `stoppedBy`. Older platforms may omit these fields.
+
 ## How events and your writes fit together
 
 - Each handler run is one event, and all its SQL one unit: saved when the handler returns, none when it throws.
