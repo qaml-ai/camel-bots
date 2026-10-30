@@ -15,7 +15,10 @@ const GIVEAWAY = { name: "giveaway", description: "Its number (newest by default
 
 // Staff commands are shown to everyone and refused in code (core.isStaff: the owner and General's staff roles, which
 // Discord's `requires` can't express), so their descriptions start "Staff:". To keep them to Manage Server instead,
-// add `requires: ["manageServer"]` to each and drop the isStaff check in `command` below.
+// change both checks. Add `requires: ["manageServer"]` to each command and drop the isStaff check in `command` below.
+// Then, in `interaction`, swap the Cancel buttons' isStaff check (anyone can send a button's id) for
+// `ctx.discord.memberPermissions(guild, event.user.id)` including "manageServer", which needs `roles: true` in the
+// manifest. README.md has the exact line.
 const COMMANDS: Command[] = [
   {
     name: "start", group: "giveaway", description: "Staff: Start a giveaway", ephemeral: true,

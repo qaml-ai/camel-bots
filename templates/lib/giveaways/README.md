@@ -65,7 +65,7 @@ claiming), Winner message (`{winners}`, `{prize}`, `{host}`).
 | The words: the post, the replies, the announcement, the log | `TEXT` and `LOG` in `config.ts` (servers change the Winner message in /settings) |
 | The look of the post, the announcement, Results, the list | `views.ts` |
 | The Join button's label and emoji | `BUTTONS` in `config.ts` |
-| Only Manage Server can run giveaways | `COMMANDS` in `index.ts`: add `requires: ["manageServer"]` to all four staff commands (`start`, `end`, `reroll` and `cancel`), then drop the `core.isStaff` line in `command`, which guards all four at once. Their descriptions can lose "Staff:" (Discord hides them from members) |
+| Only Manage Server can run giveaways | `index.ts`, in three places. In `COMMANDS`, add `requires: ["manageServer"]` to all four staff commands (`start`, `end`, `reroll` and `cancel`); their descriptions can lose "Staff:" (Discord hides them from members). Drop the `core.isStaff` line in `command`, which guards all four at once. Then change the other `core.isStaff` check, in `interaction` for the Cancel it and Cancel giveaway buttons, to `(await ctx.discord.memberPermissions(guild, event.user.id))?.includes("manageServer")`: buttons have no `requires`, and anyone can send a button's id, so that check stays. It needs `roles: true` in the manifest (servers are then asked for Manage Roles) |
 | DM the winners | `GIVEAWAYS_DM = true` in `config.ts` (adds `messages: true`, so servers are asked for Manage Messages) |
 | Give winners a role, coins or an item | `onWin` in `prizes.ts` (it says how). A role needs `roles: true` in the manifest and the bot's role above it |
 | Entries that cost coins | `joinClick` in `enter.ts`, before `addEntry`: emit `economy:charge` and enter only on `ok` |

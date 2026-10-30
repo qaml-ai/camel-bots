@@ -140,3 +140,55 @@ test("SF1 an unclaimed prize whose redraw stops at the cap: the log says it stop
     assert.doesNotMatch(announced(redone), /Congratulations/, "nobody new was found, so nothing is announced");
   } finally { rig.close(); }
 });
+
+// The recipe for "only Manage Server can run giveaways" (README.md, "Where to change what"). Buttons have no `requires`,
+// so the Cancel buttons' own check must change too, to Discord's permissions (which need `roles` in the manifest).
+const MEMBER_CHECK = `(await ctx.discord.memberPermissions(guild, event.user.id))?.includes("manageServer")`;
+const STAFF_LINE = `if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));`;
+
+test("SF2 the README and index.ts name both staff checks in the Manage Server recipe, and the recipe works as written", { skip, timeout: 120_000 }, async () => {
+  const readme = readFileSync(new URL("../templates/lib/giveaways/README.md", import.meta.url), "utf8");
+  const row = readme.split("\n").find(line => line.startsWith("| Only Manage Server"))!;
+  assert.ok(row, "the README has the row");
+  for (const part of ['requires: ["manageServer"]', "`start`, `end`, `reroll` and `cancel`", "the `core.isStaff` line in `command`", "Cancel", "`interaction`", MEMBER_CHECK, "roles: true"]) {
+    assert.ok(row.includes(part), `the README row names ${part}`);
+  }
+  const { files } = await assembleTemplate(["giveaways"]);
+  const index = files["lib/giveaways/index.ts"]!;
+  const comment = index.slice(0, index.indexOf("const COMMANDS"));
+  for (const part of ["both checks", "`command`", "`interaction`", "memberPermissions", "manageServer", "roles: true"]) assert.ok(comment.includes(part), `the comment in index.ts names ${part}`);
+
+  // The recipe, applied to the bot's own copy: Discord keeps the four commands to Manage Server, and the Cancel buttons check it.
+  const recipe = (withRoles: boolean) => {
+    let text = index;
+    const swap = (from: string, to: string) => { assert.ok(text.includes(from), from); text = text.replace(from, to); };
+    for (const staff of ["Start a giveaway", "End a giveaway now and draw", "Draw a new winner in place of one", "Stop a giveaway with no winners"]) {
+      swap(`description: "Staff: ${staff}"`, `requires: ["manageServer"], description: "${staff}"`);
+    }
+    swap(`    ${STAFF_LINE}\n    if (event.name === "start")`, `    if (event.name === "start")`);
+    swap(`      ${STAFF_LINE}\n      if (action === "ask-cancel")`, `      if (!${MEMBER_CHECK}) return ctx.reply(privately(TEXT.notStaff));\n      if (action === "ask-cancel")`);
+    if (withRoles) swap("manifest: { ", "manifest: { roles: true, ");
+    return { ...files, "lib/giveaways/index.ts": text };
+  };
+  const rig = await TemplateRig.start(recipe(true), pool);
+  try {
+    const mod = { user: bo, permissions: ["manageServer" as const] };
+    assert.equal((await rig.command("giveaway start", { prize: "Nitro", duration: "1d" }, mod)).outcome.ok, true, "Bo, with Manage Server, starts one");
+    const ask = await rig.command("giveaway cancel");
+    assert.ok(components(ask.actions.flatMap(action => ("message" in action ? [action.message] : [])).at(-1)!).some(item => item.customId === "giveaways:cancel:1"));
+    assert.match(said(await rig.click("giveaways:cancel:1", { user: { id: IDS.ada, name: "Ada" } })), /Giveaway #1 is cancelled\./);
+    assert.equal(giveaway(rig).status, "cancelled");
+    // Someone without Manage Server who sends the button's id is refused.
+    await start(rig);
+    assert.match(said(await rig.click("giveaways:cancel:2", { user: cy })), /^Only staff can run giveaways\./m);
+    assert.equal(giveaway(rig, 2).status, "running");
+  } finally { rig.close(); }
+  // Without `roles: true` the call is refused, which is why the recipe names it.
+  const without = await TemplateRig.start(recipe(false), pool);
+  try {
+    await start(without);
+    const pressed = await without.click("giveaways:cancel:1", { user: { id: IDS.ada, name: "Ada" } });
+    assert.equal(pressed.outcome.ok, false);
+    assert.match(String(pressed.outcome.error), /memberPermissions/);
+  } finally { without.close(); }
+});
